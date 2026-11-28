@@ -1,6 +1,5 @@
 import React, { useMemo } from 'react';
 import {
-  Image,
   Platform,
   ScrollView,
   StyleSheet,
@@ -63,10 +62,9 @@ const NOTIF_TYPES: { key: NotificationType; label: string; desc: string }[] = [
 ];
 
 const WALLPAPER_OPTIONS: { key: ChatWallpaper; label: string }[] = [
+  // اختيار واحد بس — حسب الثيم (افتراضي). الفاتحة/الغامقة/بدون خلفية
+  // اتشالوا بطلب Alex (2026-11-28): الثيم الافتراضي بس.
   { key: 'default', label: 'حسب الثيم (افتراضي)' },
-  { key: 'light', label: 'الخلفية الفاتحة' },
-  { key: 'dark', label: 'الخلفية الغامقة' },
-  { key: 'none', label: 'بدون خلفية (لون سادة)' },
 ];
 
 const FONT_OPTIONS: { key: FontSize; label: string }[] = [
@@ -417,6 +415,8 @@ export default function Settings() {
             خلفية الشات
           </Text>
         </View>
+        {/* خلفية الشات: الكارت إزاز (GlowCard = BlurView 20/32) —
+            البلور تحت، والصورة المصغرة والنص فوقه، من غير elevation. */}
         <GlowCard>
           {WALLPAPER_OPTIONS.map((w) => (
             <TouchableOpacity
@@ -424,31 +424,7 @@ export default function Settings() {
               onPress={() => void onPickWallpaper(w.key)}
               style={styles.row}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-                {w.key === 'light' ? (
-                  <Image
-                    source={require('../assets/chat-bg-light.jpg')}
-                    style={styles.wpThumb}
-                  />
-                ) : w.key === 'dark' ? (
-                  <Image
-                    source={require('../assets/chat-bg-dark.jpg')}
-                    style={styles.wpThumb}
-                  />
-                ) : w.key === 'none' ? (
-                  <View style={[styles.wpThumb, { backgroundColor: colors.surface }]} />
-                ) : (
-                  <View
-                    style={[
-                      styles.wpThumb,
-                      {
-                        backgroundColor:
-                          w.key === 'default'
-                            ? colors.primary
-                            : colors.surface,
-                      },
-                    ]}
-                  />
-                )}
+                <View style={[styles.wpThumb, { backgroundColor: colors.primary }]} />
                 <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                   {w.label}
                 </Text>

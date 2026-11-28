@@ -114,7 +114,24 @@ export default function ProfileTab() {
       load();
     }, [load]),
   );
-  if (!profile) return <Screen>{null}</Screen>;
+  // البروفايل لسه بيتحمل — هياكل بدل صفحة فاضية (زي باقي التبويبات)
+  if (!profile) {
+    return (
+      <Screen>
+        <View style={{ alignItems: 'center', marginTop: spacing.lg, gap: spacing.sm }}>
+          <Skeleton width={110} height={110} borderRadius={55} />
+          <Skeleton width="50%" height={22} borderRadius={8} />
+          <Skeleton width="35%" height={14} borderRadius={7} />
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
+            <Skeleton width={90} height={32} borderRadius={16} />
+            <Skeleton width={90} height={32} borderRadius={16} />
+          </View>
+          <Skeleton width="100%" height={120} borderRadius={16} style={{ marginTop: spacing.md }} />
+          <Skeleton width="100%" height={80} borderRadius={16} />
+        </View>
+      </Screen>
+    );
+  }
 
   return (
     <TabSwipe current="profile">

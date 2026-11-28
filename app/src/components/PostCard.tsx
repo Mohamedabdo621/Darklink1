@@ -361,7 +361,8 @@ export default function PostCard({
         opacity: enter,
         transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
       }}>
-      <GlowCard style={styles.card}>
+      {/* بلور أقوى من المعتاد عشان الكارت يبان مميز عن الخلفية وباقي الإزاز */}
+      <GlowCard strong style={styles.card}>
         <View style={styles.header}>
           <Avatar uri={avatarUrl} name={post.shown_name} size={44} />
           <View style={{ flex: 1 }}>

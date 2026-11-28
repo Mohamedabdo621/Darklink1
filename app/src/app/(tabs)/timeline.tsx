@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../../components/ui';
@@ -32,7 +33,7 @@ const TABS: { key: TimelineFilter; label: string }[] = [
 // صفحة المجتمع — تبويبات (الكل/أصدقائي/الرائج/محفوظ) + شريط الرائج اليوم
 // + تحديث بالسحب لتحت، وزرار منشور جديد عايم، وفلترة بالهاشتاج
 export default function Timeline() {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile } = useAuth();
@@ -139,6 +140,16 @@ export default function Timeline() {
                   key={tab.key}
                   onPress={() => switchFilter(tab.key)}
                   style={[styles.tab, filter === tab.key && styles.tabOn]}>
+                  {/* الفلتر العادي إزاز (20/32)؛ النشط بيفضل بنفسجي معتم
+                      عشان يبان — والكروت (بلور أقوى) تبان أوضح منها */}
+                  {filter !== tab.key ? (
+                    <BlurView
+                      intensity={resolved === 'light' ? 20 : 32}
+                      tint={resolved === 'light' ? 'light' : 'dark'}
+                      style={StyleSheet.absoluteFill}
+                      pointerEvents="none"
+                    />
+                  ) : null}
                   <Text style={[styles.tabText, filter === tab.key && styles.tabTextOn]}>
                     {t(tab.label)}
                   </Text>
@@ -247,7 +258,8 @@ const makeStyles = (colors: ThemeColors) =>
       borderRadius: radius.full,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
-      backgroundColor: colors.surfaceLight,
+      backgroundColor: colors.glass,
+      overflow: 'hidden',
     },
     tabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
     tabText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },

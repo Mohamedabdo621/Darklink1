@@ -151,6 +151,9 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
   /** شريط زجاجي مستدير عايم — زي الصورة المرجعية */
   bar: {
     flexDirection: 'row',
+    // اتجاه ثابت LTR للشريط نفسه — الرئيسية في أقصى الشمال دايمًا
+    // (TABS أصلًا مرتبة كده: home, timeline, discover, chats, wallet, profile)
+    direction: 'ltr',
     backgroundColor: colors.tabBar,
     borderWidth: 1,
     borderColor: colors.glassBorderStrong,

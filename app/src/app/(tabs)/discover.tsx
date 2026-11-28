@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { Chip, NeonInput, Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { TabSwipe } from '../../components/TabSwipe';
+import { Skeleton } from '../../components/Skeleton';
 import { INTEREST_KEYS } from '../../lib/interests';
 import type { PublicProfile } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
@@ -32,7 +33,7 @@ export default function Discover() {
   const [items, setItems] = useState<PublicProfile[]>([]);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [ended, setEnded] = useState(false);
   const [interest, setInterest] = useState<string | null>(null);
@@ -144,10 +145,27 @@ export default function Discover() {
         }}
         onEndReachedThreshold={0.4}
         ListEmptyComponent={() =>
-          !loading ? <Text style={styles.empty}>{t('discover.noResults')}</Text> : null
+          loading ? (
+            // هياكل بطاقات اكتشاف (عمودين زي البطاقات) بدل صفحة فاضية
+            // + سبينر تحت أثناء التحميل الأول
+            <View style={{ flexDirection: 'row', gap: spacing.md }}>
+              {[0, 1].map((col) => (
+                <View key={col} style={{ flex: 1, gap: spacing.md }}>
+                  {[0, 1].map((i) => (
+                    <View key={i} style={{ gap: spacing.sm }}>
+                      <Skeleton height={150} borderRadius={12} />
+                      <Skeleton width="70%" height={14} borderRadius={7} />
+                    </View>
+                  ))}
+                </View>
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.empty}>{t('discover.noResults')}</Text>
+          )
         }
         ListFooterComponent={() =>
-          loading ? (
+          loading && items.length > 0 ? (
             <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
           ) : ended && items.length > 0 ? (
             <Text style={styles.empty}>{t('discover.endOfResults')}</Text>

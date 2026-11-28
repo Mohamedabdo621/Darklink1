@@ -11,6 +11,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -18,6 +19,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Reanimated, {
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { GlassIconButton } from '../components/GlassIconButton';
@@ -76,6 +85,49 @@ export default function StoryViewer() {
   const barValueRef = useRef(0);
   // ضغطة مطولة على الستوري = إيقاف مؤقت (زي واتساب)
   const [holding, setHolding] = useState(false);
+
+  // سحب لتحت للخروج من الاستوري (زي واتساب): الشاشة بتنزل مع الصباع
+  // وبتبهت؛ الإفلات بعد ربع الشاشة (أو بسرعة كافية لتحت) بيقفلها،
+  // وقبل كده بترجع مكانها بنابض.
+  const { height: winH } = useWindowDimensions();
+  const dragY = useSharedValue(0);
+  const dismissDragRef = useRef(false);
+  const dismissStartYRef = useRef(0);
+  const bottomBarTopRef = useRef(Number.POSITIVE_INFINITY);
+  const dismissStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: dragY.value }],
+    opacity: interpolate(dragY.value, [0, winH * 0.6], [1, 0.35], 'clamp'),
+  }));
+  // كولباكات الـ Pan دي إيفنت هاندلرز بتتنفذ عند اللمس (بعد الريندر)،
+  // مش أثناءه — الـ lint مبيقدرش يفرّقها عن طريق سلسلة الـ builder
+  // بتاعة gesture-handler، فالسطور دي مستثناة عمدًا.
+  /* eslint-disable react-hooks/refs, react-hooks/immutability */
+  const dismissPan = Gesture.Pan()
+    .activeOffsetY(12)
+    .failOffsetX([-12, 12])
+    .onBegin((e) => {
+      dismissDragRef.current = false;
+      dismissStartYRef.current = e.y;
+    })
+    .onUpdate((e) => {
+      // السحب اللي بيبدأ من شريط الرد تحت مبيقفلش الستوري
+      if (dismissStartYRef.current > bottomBarTopRef.current) return;
+      if (e.translationY <= 0) {
+        dragY.value = 0;
+        return;
+      }
+      dismissDragRef.current = true;
+      dragY.value = e.translationY;
+    })
+    .onEnd((e) => {
+      if (dismissStartYRef.current > bottomBarTopRef.current) return;
+      if (dragY.value > winH * 0.25 || e.velocityY > 900) {
+        runOnJS(router.back)();
+      } else {
+        dragY.value = withSpring(0, { damping: 20, stiffness: 300 });
+      }
+    });
+  /* eslint-enable react-hooks/refs, react-hooks/immutability */
 
   const load = useCallback(async () => {
     if (!userId) return;
@@ -165,6 +217,11 @@ export default function StoryViewer() {
   const holdRelease = () => {
     const pressMs = Date.now() - holdPressAtRef.current;
     setHolding(false);
+    // سحبة إغلاق لتحت حصلت — متتنقلش لقصة تانية بالغلط عند الإفلات
+    if (dismissDragRef.current) {
+      dismissDragRef.current = false;
+      return;
+    }
     if (pressMs < HOLD_TAP_MS) {
       if (holdZoneRef.current === 'start') {
         if (idx > 0) setIdx(idx - 1);
@@ -280,7 +337,8 @@ export default function StoryViewer() {
   };
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top }]}>
+    <GestureDetector gesture={dismissPan}>
+      <Reanimated.View style={[styles.root, { paddingTop: insets.top }, dismissStyle]}>
       {/* أشرطة التقدم — الحالية بتمتلئ مع الوقت، اللي فاتت ممتلئة، واللي جاية فاضية */}
       <View style={styles.bars}>
         {stories.map((s, i) => (
@@ -365,7 +423,12 @@ export default function StoryViewer() {
       />
 
       {/* شريط التفاعل: قلب + تعليق (مشاهد) أو إحصائيات (مالك) */}
-      <KeyboardAvoidingView behavior="padding" style={styles.bottomBarWrap}>
+      <KeyboardAvoidingView
+        behavior="padding"
+        style={styles.bottomBarWrap}
+        onLayout={(e) => {
+          bottomBarTopRef.current = e.nativeEvent.layout.y;
+        }}>
         <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 10 }]}>
           {mine ? (
             <>
@@ -486,7 +549,8 @@ export default function StoryViewer() {
           </Pressable>
         </Pressable>
       </Modal>
-    </View>
+      </Reanimated.View>
+    </GestureDetector>
   );
 }
 

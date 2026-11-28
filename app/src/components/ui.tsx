@@ -10,6 +10,7 @@ import {
   TextInput,
   Pressable,
   View,
+  useWindowDimensions,
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
@@ -58,6 +59,13 @@ export function Screen({
 }) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  // ملء كامل + زحزحة شمال: نفس الصورة (من غير أي ملف جديد) — تكبير
+  // خفيف (15%) وإزاحة 5% من عرض الشاشة شمال، فالزاوية الشمال فوق
+  // تبقى مغطية بالصورة نفسها والقص يبقى من اليمين بس؛ والتكبير
+  // بيضمن مفيش أي فراغ أسود على أي طرف (شريط الحالة/الإيماءات/الجوانب).
+  const { width: winW } = useWindowDimensions();
+  const BG_ZOOM = 1.15;
+  const BG_SHIFT_X = winW * 0.05;
   return (
     <SafeAreaView style={[styles.screen, style]}>
       {/* الخلفية الموحّدة لكل التطبيق (فاتحة/غامقة حسب الثيم) — الصورة
@@ -68,7 +76,14 @@ export function Screen({
             ? require('../assets/chat-bg-light.jpg')
             : require('../assets/chat-bg-dark.jpg')
         }
-        style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]}
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            width: '100%',
+            height: '100%',
+            transform: [{ scale: BG_ZOOM }, { translateX: -BG_SHIFT_X }],
+          },
+        ]}
         resizeMode="cover"
       />
       <FadeIn>{children}</FadeIn>
@@ -254,15 +269,20 @@ export function NeonInput({
 export function GlowCard({
   children,
   style,
+  strong,
 }: {
   children: React.ReactNode;
   style?: ViewStyle;
+  /** بلور أقوى بوضوح من المعتاد (40 فاتح / 64 غامق بدل 20/32) —
+   *  للكروت اللي لازم تبان مميزة عن باقي الإزاز (بوستات المجتمع). */
+  strong?: boolean;
 }) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const intensity = resolved === 'light' ? (strong ? 40 : 20) : (strong ? 64 : 32);
   return (
     <View style={[styles.card, style]}>
-      <BlurView intensity={resolved === 'light' ? 20 : 32} tint={resolved === 'light' ? 'light' : 'dark'} style={StyleSheet.absoluteFill} />
+      <BlurView intensity={intensity} tint={resolved === 'light' ? 'light' : 'dark'} style={StyleSheet.absoluteFill} />
       <LinearGradient
         colors={[...gradients.glassSheen]}
         start={{ x: 0, y: 0 }}

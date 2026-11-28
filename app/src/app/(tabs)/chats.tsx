@@ -15,12 +15,18 @@ import { BlurView } from 'expo-blur';
 import { useTranslation } from 'react-i18next';
 import { LinearGradient } from 'expo-linear-gradient';
 import Swipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
-import Animated, { useAnimatedReaction, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, {
+  makeMutable,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+} from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 import { Avatar } from '../../components/Avatar';
 import { Logo, Screen } from '../../components/ui';
 import { SkeletonList } from '../../components/Skeleton';
 import { TabSwipe } from '../../components/TabSwipe';
+import { setTabSwipeLocked } from '../../lib/tabSwipeLock';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import { formatTimeAr } from '../../lib/format';
@@ -35,7 +41,7 @@ import {
 } from '../../services/chat';
 import { avatarSignedUrl } from '../../services/profile';
 import { blockUser, fetchPublicProfile } from '../../services/social';
-import { fonts, gradients, lightShadowGlowSoft, radius, shadowGlowSoft, spacing } from '../../theme';
+import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -87,6 +93,7 @@ function SwipeAction({
   colors,
   onPress,
   handles,
+  mirror,
 }: {
   progress: SharedValue<number>;
   dragX: SharedValue<number>;
@@ -97,6 +104,9 @@ function SwipeAction({
   colors: ThemeColors;
   onPress: (item: ChatRow) => void;
   handles: { current: Map<string, SwipeRowHandle> };
+  /** عكس تقدّم السحب — سهم التلميح في الصف بيقراه (progress نفسه
+   *  بتاع الـ Swipeable مش متاح برّه الـ render actions) */
+  mirror: SharedValue<number>;
 }) {
   const { t } = useTranslation();
   const peakDrag = useSharedValue(0);
@@ -105,6 +115,16 @@ function SwipeAction({
     () => Math.abs(dragX.value),
     (abs) => {
       if (abs > peakDrag.value) peakDrag.value = abs;
+    },
+  );
+  useAnimatedReaction(
+    () => progress.value,
+    (v) => {
+      // الـ mirror دي SharedValue متباصية كـ prop — الكتابة فيها من
+      // ووركلت مقصودة (Reanimated بيصمم الـ SharedValue تتكتب من أي
+      // ووركلت)، والـ lint بيفتكرها تعديل على prop.
+      // eslint-disable-next-line react-hooks/immutability
+      mirror.value = v;
     },
   );
   useEffect(() => {
@@ -135,6 +155,18 @@ function SwipeAction({
   );
 }
 
+/** سهم تلميح السحب — مخفي تمامًا عند الراحة (progress = 0)، وبيظهر
+ *  بالتدريج مع السحب بس (نفس نمط أسهم الرد في الشات) — عشان مع
+ *  الصفوف الإزاز لون السهم مايبوظش شكل الصف وهو ساكن. */
+function RowChevron({ progress, color }: { progress: SharedValue<number>; color: string }) {
+  const fade = useAnimatedStyle(() => ({ opacity: progress.value }));
+  return (
+    <Animated.View style={fade}>
+      <Ionicons name="chevron-back" size={20} color={color} />
+    </Animated.View>
+  );
+}
+
 export default function Chats() {
   const { colors, resolved } = useTheme();
   /** اتجاه الواجهة — أزرار السحب بتتعكس معاه (شوف renderLeftActions) */
@@ -151,6 +183,20 @@ export default function Chats() {
   const swipeHandles = useRef(new Map<string, SwipeRowHandle>());
   const confirmShown = useRef(new Map<string, boolean>());
   const openedFromClosed = useRef(new Map<string, boolean>());
+  /** تقدّم السحب لكل صف (0 عند الراحة) — سهم التلميح بيقراه.
+   *  القيمة بتتعمل imperatively (makeMutable) عشان الـ renderItem
+   *  مش كومبوننت ومينفعش hooks جواه. */
+  const dragProgressById = useRef(new Map<string, SharedValue<number>>());
+  const getDragProgress = (conversationId: string) => {
+    let v = dragProgressById.current.get(conversationId);
+    if (!v) {
+      v = makeMutable(0);
+      dragProgressById.current.set(conversationId, v);
+    }
+    return v;
+  };
+  // لو الشاشة اتقفلت وصف مفتوح، القفل ميفضلش معلّق
+  useEffect(() => () => setTabSwipeLocked(false), []);
 
   const previewFor = useCallback(
     (m: Awaited<ReturnType<typeof fetchLastMessage>>): string => {
@@ -229,8 +275,11 @@ export default function Chats() {
     setRefreshing(false);
   };
 
-  const removeRow = (conversationId: string) =>
+  const removeRow = (conversationId: string) => {
+    // الصف اتشال (حذف/حظر) — فك قفل سحب التبويبات لو كان معلّق
+    setTabSwipeLocked(false);
     setRows((prev) => (prev ?? []).filter((r) => r.conversationId !== conversationId));
+  };
 
   const onHide = (
     item: ChatRow,
@@ -454,10 +503,19 @@ export default function Chats() {
             rightThreshold={40}
             overshootLeft={false}
             overshootRight={false}
-            onSwipeableOpenStartDrag={() => resetSwipeGesture(item.conversationId, true)}
-            onSwipeableCloseStartDrag={() => resetSwipeGesture(item.conversationId, false)}
+            onSwipeableOpenStartDrag={() => {
+              resetSwipeGesture(item.conversationId, true);
+              setTabSwipeLocked(true);
+            }}
+            onSwipeableCloseStartDrag={() => {
+              resetSwipeGesture(item.conversationId, false);
+              setTabSwipeLocked(true);
+            }}
             onSwipeableWillOpen={(direction) => handleSwipeWillOpen(item, direction)}
-            onSwipeableClose={() => handleSwipeClose(item)}
+            onSwipeableClose={() => {
+              handleSwipeClose(item);
+              setTabSwipeLocked(false);
+            }}
             renderLeftActions={(progress, dragX, methods) => (
               <SwipeAction
                 progress={progress}
@@ -469,6 +527,7 @@ export default function Chats() {
                 colors={colors}
                 onPress={isRTL ? onHide : onBlock}
                 handles={swipeHandles}
+                mirror={getDragProgress(item.conversationId)}
               />
             )}
             renderRightActions={(progress, dragX, methods) => (
@@ -482,17 +541,25 @@ export default function Chats() {
                 colors={colors}
                 onPress={isRTL ? onBlock : onHide}
                 handles={swipeHandles}
+                mirror={getDragProgress(item.conversationId)}
               />
             )}>
       <TouchableOpacity
-        style={[
-          styles.row,
-          resolved === 'light' ? lightShadowGlowSoft : shadowGlowSoft,
-        ]}
+        style={styles.row}
         onLongPress={() => onRowLongPress(item)}
         onPress={() =>
           router.push({ pathname: '/chat/[id]', params: { id: item.conversationId } })
         }>
+        {/* صف إزاز: البلور تحت والمحتوى فوقه — من غير elevation
+            (الـ elevation مع خلفية شفافة بيرسم مستطيل معتم على أندرويد).
+            زراير السحب اللي ورا الصف مخفية عند الراحة (opacity = progress)
+            فمبتظهرش من خلال الإزاز. */}
+        <BlurView
+          intensity={resolved === 'light' ? 20 : 32}
+          tint={resolved === 'light' ? 'light' : 'dark'}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
         <View style={{ alignItems: 'flex-end', gap: 5 }}>
           <Text style={styles.time}>{item.time}</Text>
           {item.unread > 0 ? (
@@ -520,7 +587,7 @@ export default function Chats() {
           </Text>
         </View>
         <Avatar uri={item.avatar} name={item.other?.shown_name} size={56} />
-        <Ionicons name="chevron-back" size={20} color={colors.muted} />
+        <RowChevron progress={getDragProgress(item.conversationId)} color={colors.muted} />
       </TouchableOpacity>
           </Swipeable>
         )}
@@ -586,8 +653,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.glassBorderStrong,
-    // معتم تمامًا — لو شفاف زراير السحب الحمراء اللي وراه تبان من خلاله
-    backgroundColor: colors.surface,
+    // إزاز خفيف — البلور نفسه عنصر BlurView جوه الصف. آمن دلوقتي
+    // لأن زراير السحب مخفية عند الراحة (opacity = progress) فمش
+    // بتبان من خلال الصف؛ ومفيش elevation (بيرسم مستطيل معتم).
+    backgroundColor: colors.glass,
+    overflow: 'hidden',
   },
   actions: {
     flexDirection: 'row',

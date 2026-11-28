@@ -1335,7 +1335,10 @@ export default function ChatScreen() {
     const r = emojiRowRectRef.current;
     if (!r || r.width <= 0) return -1;
     if (pageY < r.y - 24 || pageY > r.y + r.height + 24) return -1;
-    const idx = Math.floor((pageX - r.x) / (r.width / EMOJI_QUICK.length));
+    const raw = Math.floor((pageX - r.x) / (r.width / EMOJI_QUICK.length));
+    // الصف معروض RTL (أول إيموجي في أقصى اليمين) فالحساب بيتعكس:
+    // من غير العكس السحب فوق القلب (يمين) كان بيجيب إيموجي الناحية التانية
+    const idx = isRTL ? EMOJI_QUICK.length - 1 - raw : raw;
     return idx >= 0 && idx < EMOJI_QUICK.length ? idx : -1;
   };
 
@@ -1429,7 +1432,9 @@ export default function ChatScreen() {
     const h = slideRowHRef.current;
     if (w <= 0) return -1;
     if (locationY < -24 || locationY > h + 24) return -1;
-    const idx = Math.floor(locationX / (w / EMOJI_QUICK.length));
+    const raw = Math.floor(locationX / (w / EMOJI_QUICK.length));
+    // نفس العكس بتاع RTL — شوف emojiIndexFromPage
+    const idx = isRTL ? EMOJI_QUICK.length - 1 - raw : raw;
     return idx >= 0 && idx < EMOJI_QUICK.length ? idx : -1;
   };
 
