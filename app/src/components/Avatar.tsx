@@ -1,5 +1,6 @@
-import React from 'react';
-import { Image, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Text, View } from 'react-native';
+import { Image } from 'expo-image';
 import { useTheme } from '../contexts/ThemeContext';
 import { GradientRing } from './ui';
 
@@ -51,12 +52,26 @@ export function Avatar({
   size: number;
 }) {
   const inner = size - 6;
+  // لو الرابط الموقّع المحفوظ انتهت صلاحيته (ساعة) الصورة بتفشل —
+  // نرجع لدائرة الحرف الأول بدل دائرة فاضية، لحد ما التحديث الخلفي
+  // يجيب رابط جديد. (تصفير الخطأ وقت تغيير الرابط — نمط ضبط الحالة
+  // أثناء الرسم، مش تأثير — عشان الـ lint مبيقبلش setState في effect).
+  const [imgError, setImgError] = useState(false);
+  const [prevUri, setPrevUri] = useState(uri);
+  if (prevUri !== uri) {
+    setPrevUri(uri);
+    setImgError(false);
+  }
   return (
     <GradientRing size={size}>
-      {uri ? (
+      {uri && !imgError ? (
         <Image
           source={{ uri }}
           style={{ width: inner, height: inner, borderRadius: inner / 2 }}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          recyclingKey={uri}
+          onError={() => setImgError(true)}
         />
       ) : (
         <AvatarInitial name={name} size={inner} />

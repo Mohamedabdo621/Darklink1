@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   RefreshControl,
@@ -19,6 +19,12 @@ import PostCard from '../../components/PostCard';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchTimeline, fetchTrending, type TimelineFilter } from '../../services/timeline';
 import type { Post, TrendingPost } from '../../lib/types';
+import {
+  TAB_CACHE_TTL_MS,
+  isCacheFresh,
+  readTabCache,
+  writeTabCache,
+} from '../../lib/tabCache';
 import { fonts, radius, shadowGlow, spacing } from '../../theme';
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -46,9 +52,52 @@ export default function Timeline() {
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [trending, setTrending] = useState<TrendingPost[]>([]);
   const [firstLoaded, setFirstLoaded] = useState(false);
+  /** كاش أولي (العرض الافتراضي بس: الكل من غير تاج) + خنق 60 ثانية —
+   *  نفس نمط home. */
+  const lastLoadRef = useRef(0);
+  const loadingRef = useRef(false);
+  const networkLoadedRef = useRef(false);
+  const cacheKey = profile ? `tabcache:timeline:${profile.id}` : null;
+
+  type TimelineCache = { posts: Post[]; trending: TrendingPost[] };
+  const saveTimelineCache = useCallback(
+    async (patch: Partial<TimelineCache>) => {
+      if (!cacheKey) return;
+      const prev = await readTabCache<TimelineCache>(cacheKey);
+      await writeTabCache(cacheKey, {
+        posts: prev?.data.posts ?? [],
+        trending: prev?.data.trending ?? [],
+        ...patch,
+      });
+    },
+    [cacheKey],
+  );
+
+  // استرجاع الكاش: البوستات المحفوظة بتظهر فورًا من غير هياكل.
+  useEffect(() => {
+    if (!profile || !cacheKey) return;
+    let live = true;
+    readTabCache<TimelineCache>(cacheKey).then((c) => {
+      if (!live || !c || networkLoadedRef.current) return;
+      setPosts(c.data.posts);
+      setTrending(c.data.trending);
+      lastLoadRef.current = c.savedAt;
+      setFirstLoaded(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [profile, cacheKey]);
 
   const loadTimeline = useCallback(
-    async (before?: string, f: TimelineFilter = filter, tag: string | null = activeTag) => {
+    async (before?: string, f: TimelineFilter = filter, tag: string | null = activeTag, force = false) => {
+      const isDefault = !before && f === 'all' && !tag;
+      if (isDefault) {
+        if (loadingRef.current) return;
+        if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
+        loadingRef.current = true;
+      }
+      try {
       setTimelineBusy(true);
       const rows = await fetchTimeline(before, f, tag);
       setTimelineBusy(false);
@@ -60,19 +109,29 @@ export default function Timeline() {
         setPosts(rows);
         setTimelineDone(rows.length < 20);
       }
+      if (isDefault) {
+        lastLoadRef.current = Date.now();
+        networkLoadedRef.current = true;
+        await saveTimelineCache({ posts: rows });
+      }
+      } finally {
+        if (isDefault) loadingRef.current = false;
+      }
     },
-    [filter, activeTag],
+    [filter, activeTag, saveTimelineCache],
   );
 
-  const loadTrending = useCallback(async () => {
+  const loadTrending = useCallback(async (force = false) => {
+    if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
     const rows = await fetchTrending();
     setTrending(rows);
-  }, []);
+    await saveTimelineCache({ trending: rows });
+  }, [saveTimelineCache]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await loadTimeline();
-    if (filter === 'all' && !activeTag) await loadTrending();
+    await loadTimeline(undefined, filter, activeTag, true);
+    if (filter === 'all' && !activeTag) await loadTrending(true);
     setRefreshing(false);
   }, [loadTimeline, loadTrending, filter, activeTag]);
 
@@ -82,7 +141,7 @@ export default function Timeline() {
       setFilter(f);
       setPosts([]);
       setTimelineDone(false);
-      void loadTimeline(undefined, f, null);
+      void loadTimeline(undefined, f, null, true);
     },
     [loadTimeline],
   );
@@ -95,7 +154,7 @@ export default function Timeline() {
       setFilter('tag');
       setPosts([]);
       setTimelineDone(false);
-      void loadTimeline(undefined, 'tag', params.tag);
+      void loadTimeline(undefined, 'tag', params.tag, true);
     }
   }, [params.tag, loadTimeline]);
 

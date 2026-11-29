@@ -12,6 +12,7 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
+import * as VideoThumbnails from 'expo-video-thumbnails';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -1055,6 +1056,17 @@ export default function ChatScreen() {
     [pending, messages],
   );
 
+  /** ترتيب الرسايل الصوتية من الأقدم للأحدث — للتشغيل التلقائي
+   *  المتتابع في المشغّل المشترك (messages مترتبة الأحدث أولًا) */
+  const voiceQueueIds = useMemo(
+    () =>
+      messages
+        .filter((m) => m.type === 'voice' && !m.is_deleted)
+        .map((m) => m.id)
+        .reverse(),
+    [messages],
+  );
+
   /** النطّ للرسالة الأصلية لما تدوس على اقتباس (زي واتساب) + وميض ذهبي.
    *  لو الأصلية أقدم من آخر ١٠٠ رسالة محمّلة، بنحمّل دفعات أقدم الأول
    *  (٣ دفعات كحد أقصى) وبعدين ننطّ عليها. */
@@ -1126,6 +1138,7 @@ export default function ChatScreen() {
           dataSaver={dataSaver}
           forceLoad={!!loadedIds[item.id]}
           onLoadMedia={handleLoadMedia}
+          voiceQueue={voiceQueueIds}
         />
       );
       const pill = showDay ? (
@@ -1188,6 +1201,7 @@ export default function ChatScreen() {
       dataSaver,
       loadedIds,
       me,
+      voiceQueueIds,
       nameFor,
       snippetFor,
       onReact,
@@ -1538,12 +1552,35 @@ export default function ChatScreen() {
       isVideo ? 'video/mp4' : 'image/jpeg',
     );
     if (path) {
+      // الفيديو بس: صورة غلاف من أول فريم — بتترفع جنب الفيديو وبتتخزن
+      // في thumbnail_path عشان الفقاعة تعرضها. أي فشل هنا مبيمنعش
+      // الإرسال — الفيديو بيتبعت من غير غلاف (البلاطة الغامقة زي قبل كده)
+      let thumbnailPath: string | null = null;
+      if (isVideo) {
+        try {
+          const thumb = await VideoThumbnails.getThumbnailAsync(asset.uri, {
+            quality: 0.7,
+            time: 0,
+          });
+          thumbnailPath = await uploadChatFile(
+            'chat-media',
+            conversationId,
+            me.id,
+            thumb.uri,
+            'jpg',
+            'image/jpeg',
+          );
+        } catch {
+          thumbnailPath = null;
+        }
+      }
       const m = await sendMediaMessage(
         conversationId,
         me.id,
         isVideo ? 'video' : 'image',
         path,
         replyId,
+        thumbnailPath,
       );
       if (m) {
         setMessages((prev) => [attachReply(m), ...prev]);
@@ -1959,7 +1996,7 @@ export default function ChatScreen() {
           {shortRecHint ? (
             <Text style={styles.tooShortHint}>{t('chat.recTooShort')}</Text>
           ) : null}
-          <View style={styles.composer}>
+          <View style={[styles.composer, { marginBottom: insets.bottom + 12 }]}>
             {/* أيقونة السلة بتظهر وتكبر كل ما السحب باتجاه الإلغاء يقرّب منه —
                 بتتحدث من الـ SharedValue من غير إعادة رسم */}
             {phase === 'recording' ? (
@@ -2436,6 +2473,7 @@ const MessageBubble = React.memo(function MessageBubble({
   dataSaver,
   forceLoad,
   onLoadMedia,
+  voiceQueue,
 }: {
   m: Message;
   mine: boolean;
@@ -2459,6 +2497,8 @@ const MessageBubble = React.memo(function MessageBubble({
   /** المستخدم داس "تحميل" على الصورة دي */
   forceLoad: boolean;
   onLoadMedia: (id: string) => void;
+  /** ترتيب الرسايل الصوتية في الشات — للتشغيل التلقائي المتتابع */
+  voiceQueue?: string[];
 }) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -2469,6 +2509,8 @@ const MessageBubble = React.memo(function MessageBubble({
   );
   const { t } = useTranslation();
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  /** رابط صورة غلاف الفيديو — null للفيديوهات القديمة (من غير غلاف) */
+  const [thumbUrl, setThumbUrl] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -2488,6 +2530,18 @@ const MessageBubble = React.memo(function MessageBubble({
     };
   }, [m.type, m.media_path, dataSaver, forceLoad]);
 
+  useEffect(() => {
+    let live = true;
+    if (m.type === 'video' && m.thumbnail_path) {
+      mediaSignedUrl('chat-media', m.thumbnail_path).then((u) => {
+        if (live) setThumbUrl(u);
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [m.type, m.thumbnail_path]);
+
   const time = formatTimeAr(m.created_at);
 
   /** إيموجي بس من غير كلام ولا رد — من غير فقاعة (زي واتساب) */
@@ -2497,6 +2551,51 @@ const MessageBubble = React.memo(function MessageBubble({
     ? Array.from((m.body ?? '').trim().replace(/[\uFE0F\u200D]/g, '')).length
     : 0;
 
+  /** وسائط (صورة/فيديو) مش محذوفة — بتترسم من غير فقاعة خالص (زي واتساب):
+   *  الوسيط نفسه هو الفقاعة، والوقت فوقه. المحذوفة بتفضل نص في فقاعة. */
+  const isMedia = (m.type === 'image' || m.type === 'video') && !m.is_deleted;
+
+  /** شريط اقتباس الرد — نفسه فوق الوسائط وفوق النص (من غير فقاعة للوسائط) */
+  const quoteStrip =
+    !m.is_deleted && m.reply_to_id ? (
+      <TouchableOpacity
+        style={styles.quote}
+        activeOpacity={0.7}
+        onPress={() => m.reply_to_id && onQuotePress?.(m.reply_to_id)}
+        onLongPress={() => onLongPress(m)}>
+        <Text style={styles.quoteName} numberOfLines={1}>
+          {replyName ?? ''}
+        </Text>
+        <Text style={styles.quoteText} numberOfLines={1}>
+          {replySnippet ?? ''}
+        </Text>
+      </TouchableOpacity>
+    ) : null;
+  /** التفاعلات: شارة عائمة صغيرة فوق زاوية الرسالة السفلية —
+      مش صف تحت المحتوى (فالرسالة ما بتكبرش لما يتضاف تفاعل).
+      جوّه حدود الرسالة عشان Swipeable بيقصّ اللي برّه (overflow hidden).
+      كل الإيموجي في نفس الشارة، والعدد بيظهر لما يتكرر إيموجي واحد.
+      الضغطة بتبدّل التفاعل الأول المعروض (زي الضغطة على الشريحة قبل كده). */
+  const reactionBadgeEl = reactions.length ? (
+    <TouchableOpacity
+      style={styles.reactionBadge}
+      activeOpacity={0.8}
+      onPress={() => onReactPress(m, reactions[0].emoji)}>
+      <Text style={styles.reactionBadgeText}>
+        {reactions.map((r) => r.emoji).join('')}
+        {reactions.length === 1 && reactions[0].count > 1 ? ` ${reactions[0].count}` : ''}
+      </Text>
+    </TouchableOpacity>
+  ) : null;
+  /** نص الوقت + التعديل + علامات القراءة — فوق الوسائط كحبّة، وفي الفقاعة للنص */
+  const metaText = (
+    <>
+      {time}
+      {m.edited_at ? ` • ${t('chat.edited')}` : ''}
+      {mine && !m.is_deleted ? (m.read_at ? ' ✓✓' : ' ✓') : ''}
+    </>
+  );
+
   const bubbleStyle: StyleProp<ViewStyle> = [
     styles.bubble,
     mine ? styles.bubbleMine : styles.bubbleOther,
@@ -2505,20 +2604,7 @@ const MessageBubble = React.memo(function MessageBubble({
   ];
   const bubbleInner = (
     <>
-        {!m.is_deleted && m.reply_to_id ? (
-          <TouchableOpacity
-            style={styles.quote}
-            activeOpacity={0.7}
-            onPress={() => m.reply_to_id && onQuotePress?.(m.reply_to_id)}
-            onLongPress={() => onLongPress(m)}>
-            <Text style={styles.quoteName} numberOfLines={1}>
-              {replyName ?? ''}
-            </Text>
-            <Text style={styles.quoteText} numberOfLines={1}>
-              {replySnippet ?? ''}
-            </Text>
-          </TouchableOpacity>
-        ) : null}
+        {quoteStrip}
         {m.is_deleted ? (
           <Text style={styles.deleted}>🚫 {t('chats.deleted')}</Text>
         ) : m.type === 'text' ? (
@@ -2529,33 +2615,14 @@ const MessageBubble = React.memo(function MessageBubble({
               return url ? <LinkPreview url={url} mine={mine} /> : null;
             })()}
           </>
-        ) : m.type === 'image' ? (
-          dataSaver && !forceLoad ? (
-            <TouchableOpacity onPress={() => onLoadMedia(m.id)} style={styles.tapToLoad}>
-              <Ionicons name="image-outline" size={30} color={colors.muted} />
-              <Text style={styles.tapToLoadText}>↓ {t('chat.tapToLoad')}</Text>
-            </TouchableOpacity>
-          ) : mediaUrl ? (
-            <TouchableOpacity onPress={() => onMediaPress(mediaUrl, 'image')}>
-              <Image source={{ uri: mediaUrl }} style={styles.mediaImg} resizeMode="cover" />
-            </TouchableOpacity>
-          ) : (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Ionicons name="image-outline" size={18} color={colors.muted} />
-              <Text style={styles.msgText}>…</Text>
-            </View>
-          )
-        ) : m.type === 'video' ? (
-          <TouchableOpacity onPress={() => mediaUrl && onMediaPress(mediaUrl, 'video')}>
-            <View style={[styles.mediaImg, styles.videoTile]}>
-              <Ionicons name="play" size={40} color={colors.white} />
-              <Text style={{ color: colors.white, fontSize: fonts.sizes.xs }}>
-                {t('chats.video')}
-              </Text>
-            </View>
-          </TouchableOpacity>
         ) : m.type === 'voice' ? (
-          <VoiceBubble mediaPath={m.media_path} durationSec={m.voice_duration} mine={mine} />
+          <VoiceBubble
+            messageId={m.id}
+            mediaPath={m.media_path}
+            durationSec={m.voice_duration}
+            mine={mine}
+            queue={voiceQueue}
+          />
         ) : m.type === 'gift' ? (
           <TouchableOpacity activeOpacity={0.85} onPress={() => gift && onGiftPress?.(gift)}>
             <View style={{ alignItems: 'center', gap: 4 }}>
@@ -2571,28 +2638,9 @@ const MessageBubble = React.memo(function MessageBubble({
           </TouchableOpacity>
         ) : null}
         <Text style={[styles.time, mine && { color: 'rgba(255,255,255,0.7)' }]}>
-          {time}
-          {m.edited_at ? ` • ${t('chat.edited')}` : ''}
-          {mine && !m.is_deleted ? (m.read_at ? ' ✓✓' : ' ✓') : ''}
+          {metaText}
         </Text>
-        {/* التفاعلات: شارة عائمة صغيرة فوق زاوية الفقاعة السفلية —
-            مش صف تحت المحتوى (فالفقاعة ما بتكبرش لما يتضاف تفاعل).
-            جوّه حدود الفقاعة عشان Swipeable بيقصّ اللي برّه (overflow hidden).
-            كل الإيموجي في نفس الشارة، والعدد بيظهر لما يتكرر إيموجي واحد.
-            الضغطة بتبدّل التفاعل الأول المعروض (زي الضغطة على الشريحة قبل كده). */}
-        {reactions.length ? (
-          <TouchableOpacity
-            style={styles.reactionBadge}
-            activeOpacity={0.8}
-            onPress={() => onReactPress(m, reactions[0].emoji)}>
-            <Text style={styles.reactionBadgeText}>
-              {reactions.map((r) => r.emoji).join('')}
-              {reactions.length === 1 && reactions[0].count > 1
-                ? ` ${reactions[0].count}`
-                : ''}
-            </Text>
-          </TouchableOpacity>
-        ) : null}
+        {reactionBadgeEl}
     </>
   );
   if (emojiOnly) {
@@ -2625,6 +2673,58 @@ const MessageBubble = React.memo(function MessageBubble({
                 </Text>
               </TouchableOpacity>
             ) : null}
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  }
+  /** وسائط من غير فقاعة خالص (زي واتساب): لا تدرج للمرسلة ولا زجاج
+   *  للمستلمة، لا حدود ولا padding — الصورة/الفيديو نفسه هو الفقاعة،
+   *  والوقت حبّة فوقه. شريط الاقتباس فوق الوسيط زي ما هو. */
+  if (isMedia) {
+    return (
+      <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
+        <View style={!mine ? styles.receivedRow : undefined}>
+          {!mine ? <Avatar uri={avatarUri} name={avatarName} size={28} /> : null}
+          <View style={highlighted ? styles.mediaHighlight : undefined}>
+            {quoteStrip}
+            {m.type === 'image' ? (
+              dataSaver && !forceLoad ? (
+                <TouchableOpacity onPress={() => onLoadMedia(m.id)} style={styles.tapToLoad}>
+                  <Ionicons name="image-outline" size={30} color={colors.muted} />
+                  <Text style={styles.tapToLoadText}>↓ {t('chat.tapToLoad')}</Text>
+                  <Text style={styles.mediaTime}>{metaText}</Text>
+                </TouchableOpacity>
+              ) : mediaUrl ? (
+                <TouchableOpacity onPress={() => onMediaPress(mediaUrl, 'image')}>
+                  <Image source={{ uri: mediaUrl }} style={styles.mediaImg} resizeMode="cover" />
+                  <Text style={styles.mediaTime}>{metaText}</Text>
+                </TouchableOpacity>
+              ) : (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Ionicons name="image-outline" size={18} color={colors.muted} />
+                  <Text style={styles.msgText}>…</Text>
+                </View>
+              )
+            ) : (
+              <TouchableOpacity onPress={() => mediaUrl && onMediaPress(mediaUrl, 'video')}>
+                <View style={[styles.mediaImg, styles.videoTile]}>
+                  {thumbUrl ? (
+                    <Image
+                      source={{ uri: thumbUrl }}
+                      style={StyleSheet.absoluteFill}
+                      resizeMode="cover"
+                    />
+                  ) : null}
+                  <View style={styles.videoPlayBadge}>
+                    <Ionicons name="play" size={26} color={colors.white} />
+                  </View>
+                  <Text style={styles.videoOverlay}>{t('chats.video')}</Text>
+                  <Text style={styles.mediaTime}>{metaText}</Text>
+                </View>
+              </TouchableOpacity>
+            )}
+            {reactionBadgeEl}
           </View>
         </View>
       </TouchableOpacity>
@@ -2941,12 +3041,43 @@ const makeStyles = (colors: ThemeColors) => {
     overflow: 'hidden',
     fontSize: fonts.sizes.xs,
   },
+  /** حبّة الوقت فوق الوسائط نفسها (زي واتساب) — في الزاوية المقابلة
+   *  لحبّة "فيديو" عشان ميغطّوش على بعض */
+  mediaTime: {
+    color: colors.white,
+    position: 'absolute',
+    bottom: 8,
+    end: 8,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+    overflow: 'hidden',
+    fontSize: fonts.sizes.xs,
+  },
+  /** وميض النطّ للرسالة الأصلية على الوسائط: حد ذهبي سميك مؤقت حوالين الوسيط نفسه */
+  mediaHighlight: {
+    borderWidth: 2,
+    borderColor: colors.gold,
+    borderRadius: radius.md,
+  },
   giftImg: { width: 92, height: 92, borderRadius: radius.md },
   videoTile: {
     backgroundColor: '#1c0733',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+    // عشان صورة الغلاف متطلعش برا حدود الفقاعة المستديرة
+    overflow: 'hidden',
+  },
+  /** دايرة شبه شفافة حوالين زر التشغيل فوق صورة الغلاف (زي واتساب) */
+  videoPlayBadge: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   composer: {
     flexDirection: 'row',

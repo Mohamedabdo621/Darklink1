@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { compressImage } from '../lib/compressImage';
 import type { Conversation, Message, ReplyPreview } from '../lib/types';
 
 export async function getOrCreateConversation(otherId: string): Promise<string | null> {
@@ -267,7 +268,12 @@ export async function uploadChatFile(
 ): Promise<string | null> {
   const path = `${conversationId}/${senderId}/${Date.now()}.${ext}`;
   try {
-    const res = await fetch(localUri);
+    // الصور بس بتتضغط (أطول ضلع 1080 @ 80%) — الفيديو والصوت بيترفعوا زي ما هم.
+    const uploadUri =
+      contentType.startsWith('image/')
+        ? await compressImage(localUri, { maxSide: 1080, quality: 0.8 })
+        : localUri;
+    const res = await fetch(uploadUri);
     const blob = await res.blob();
     const { error } = await supabase.storage
       .from(bucket)
@@ -294,10 +300,13 @@ export function sendMediaMessage(
   type: 'image' | 'video',
   mediaPath: string,
   replyToId?: string | null,
+  /** مسار صورة الغلاف للفيديو (أول فريم) — بيتخزن في thumbnail_path */
+  thumbnailPath?: string | null,
 ) {
   return insertMessage(conversationId, senderId, {
     type,
     media_path: mediaPath,
+    thumbnail_path: thumbnailPath ?? null,
     reply_to_id: replyToId ?? null,
   });
 }

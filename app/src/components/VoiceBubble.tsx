@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
 import { mediaSignedUrl } from '../services/chat';
+import { registerVoiceUri, setVoiceRate, toggleVoice, useVoicePlayback } from '../lib/voicePlayback';
 import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -27,17 +27,25 @@ function cacheFileFor(bucket: string, mediaPath: string): File {
 }
 
 /** فقاعة رسالة صوتية: تشغيل/إيقاف + تقدم + سرعة 1x/1.5x/2x + موجة صوتية
- *  (bucket افتراضي voice-notes — لبوستات المجتمع بيتبعت post-media) */
+ *  (bucket افتراضي voice-notes — لبوستات المجتمع بيتبعت post-media).
+ *  التشغيل من المشغّل المشترك (src/lib/voicePlayback): رسالة واحدة بس
+ *  بتشتغل في التطبيق كله، ودوسة على رسالة تانية بتوقف الحالية.
+ *  queue = ترتيب الرسايل الصوتية في الشات (للتشغيل التلقائي المتتابع) —
+ *  بوستات المجتمع ملهاش قايمة فمبتتقدّمش تلقائيًا. */
 export default function VoiceBubble({
+  messageId,
   mediaPath,
   durationSec,
   mine,
   bucket = 'voice-notes',
+  queue,
 }: {
+  messageId: string;
   mediaPath: string | null;
   durationSec: number | null;
   mine: boolean;
   bucket?: 'voice-notes' | 'post-media';
+  queue?: string[];
 }) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -49,8 +57,15 @@ export default function VoiceBubble({
    *  التشغيل بيعرض ActivityIndicator في الفترة دي */
   const [preparing, setPreparing] = useState(true);
   const [speedIdx, setSpeedIdx] = useState(0);
-  const player = useAudioPlayer(uri ? { uri } : null);
-  const status = useAudioPlayerStatus(player);
+  /** حالة التشغيل من المشغّل المشترك — التقدم/الوقت للفقاعة النشطة بس */
+  const playback = useVoicePlayback(messageId);
+
+  /** لما الـ uri يجهز سجّله في المشغّل المشترك — عشان التشغيل
+   *  التلقائي المتتابع يقدر يشغّل الرسالة دي حتى لو فقاعتها
+   *  مش معروضة على الشاشة دلوقتي */
+  useEffect(() => {
+    if (uri) registerVoiceUri(messageId, uri);
+  }, [uri, messageId]);
 
   // مصدر الصوت: ملف محلي في كاش التطبيق لو موجود، وإلا نزّل الرابط
   // الموقّع مرة واحدة لـ Paths.cache وأعد استخدامه بعدها. الرابط نفسه
@@ -116,8 +131,8 @@ export default function VoiceBubble({
     };
   }, [mediaPath, bucket]);
 
-  const duration = status.duration || durationSec || 0;
-  const progress = duration > 0 ? Math.min(1, status.currentTime / duration) : 0;
+  const duration = playback.duration || durationSec || 0;
+  const progress = duration > 0 ? Math.min(1, playback.currentTime / duration) : 0;
 
   const bars = useMemo(() => {
     const seed = (durationSec ?? 7) * 13;
@@ -129,17 +144,15 @@ export default function VoiceBubble({
 
   const toggle = () => {
     if (!uri || preparing) return;
-    if (status.playing) player.pause();
-    else {
-      if (status.currentTime >= duration - 0.2) player.seekTo(0);
-      player.play();
-    }
+    // المشغّل المشترك: دوسة على اللي شغالة بتوقفها، ودوسة على تانية
+    // بتوقف الحالية وتشغّل الجديدة — وبتضبط قايمة الشات للتقدم التلقائي
+    toggleVoice(messageId, uri, { rate: SPEEDS[speedIdx], queue });
   };
 
   const cycleSpeed = () => {
     const next = (speedIdx + 1) % SPEEDS.length;
     setSpeedIdx(next);
-    player.setPlaybackRate(SPEEDS[next], 'high');
+    setVoiceRate(messageId, SPEEDS[next]);
   };
 
   return (
@@ -151,7 +164,7 @@ export default function VoiceBubble({
         {preparing ? (
           <ActivityIndicator size="small" color={colors.white} />
         ) : (
-          <Ionicons name={status.playing ? 'pause' : 'play'} size={16} color={colors.white} />
+          <Ionicons name={playback.playing ? 'pause' : 'play'} size={16} color={colors.white} />
         )}
       </TouchableOpacity>
       <View style={styles.bars}>
@@ -177,7 +190,7 @@ export default function VoiceBubble({
         ))}
       </View>
       <Text style={[styles.time, mine && { color: colors.white }]}>
-        {fmt(status.playing || status.currentTime > 0 ? status.currentTime : duration)}
+        {fmt(playback.playing || playback.currentTime > 0 ? playback.currentTime : duration)}
       </Text>
       <TouchableOpacity onPress={cycleSpeed} style={styles.speedBtn}>
         <Text style={[styles.speedText, mine && { color: colors.white }]}>

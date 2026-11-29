@@ -41,6 +41,12 @@ import {
 } from '../../services/chat';
 import { avatarSignedUrl } from '../../services/profile';
 import { blockUser, fetchPublicProfile } from '../../services/social';
+import {
+  TAB_CACHE_TTL_MS,
+  isCacheFresh,
+  readTabCache,
+  writeTabCache,
+} from '../../lib/tabCache';
 import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -178,6 +184,25 @@ export default function Chats() {
   const [rows, setRows] = useState<ChatRow[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
+  /** كاش أولي + خنق إعادة الجلب (60 ثانية) — نفس نمط home. */
+  const lastLoadRef = useRef(0);
+  const loadingRef = useRef(false);
+  const networkLoadedRef = useRef(false);
+  const cacheKey = me ? `tabcache:chats:${me.id}` : null;
+
+  // استرجاع الكاش: الصفوف المحفوظة بتظهر فورًا من غير هياكل.
+  useEffect(() => {
+    if (!me || !cacheKey) return;
+    let live = true;
+    readTabCache<ChatRow[]>(cacheKey).then((c) => {
+      if (!live || !c || networkLoadedRef.current) return;
+      setRows(c.data);
+      lastLoadRef.current = c.savedAt;
+    });
+    return () => {
+      live = false;
+    };
+  }, [me, cacheKey]);
   // حالة السحب لكل صف: أقصى مسافة سحب + أدوات التحكم في الصف (للإغلاق)
   // وعلامة إن نافذة تأكيد معروضة + إن السحب بدأ من صف مقفول.
   const swipeHandles = useRef(new Map<string, SwipeRowHandle>());
@@ -218,8 +243,12 @@ export default function Chats() {
     [t],
   );
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     if (!me) return;
+    if (loadingRef.current) return;
+    if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
+    loadingRef.current = true;
+    try {
     const convs = await fetchConversations(me.id);
     const built: ChatRow[] = [];
     for (const c of convs) {
@@ -244,7 +273,13 @@ export default function Chats() {
     // المثبتة أولًا مع الحفاظ على ترتيب آخر رسالة داخل كل مجموعة
     built.sort((a, b) => Number(b.pinned) - Number(a.pinned));
     setRows(built);
-  }, [me, previewFor]);
+    lastLoadRef.current = Date.now();
+    networkLoadedRef.current = true;
+    if (cacheKey) await writeTabCache(cacheKey, built);
+    } finally {
+      loadingRef.current = false;
+    }
+  }, [me, previewFor, cacheKey]);
 
   useFocusEffect(
     useCallback(() => {
@@ -261,7 +296,8 @@ export default function Chats() {
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'messages' },
-        () => load(),
+        // رسالة جديدة = تحديث مقصود: لازم يعدّي الخنق فورًا
+        () => load(true),
       )
       .subscribe();
     return () => {
@@ -271,14 +307,19 @@ export default function Chats() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await load();
+    await load(true);
     setRefreshing(false);
   };
 
   const removeRow = (conversationId: string) => {
     // الصف اتشال (حذف/حظر) — فك قفل سحب التبويبات لو كان معلّق
     setTabSwipeLocked(false);
-    setRows((prev) => (prev ?? []).filter((r) => r.conversationId !== conversationId));
+    setRows((prev) => {
+      const next = (prev ?? []).filter((r) => r.conversationId !== conversationId);
+      // حدّث الكاش المحفوظ كمان عشان الصف ميرجعش من الكاش في الفتحة الجاية
+      if (cacheKey) void writeTabCache(cacheKey, next);
+      return next;
+    });
   };
 
   const onHide = (

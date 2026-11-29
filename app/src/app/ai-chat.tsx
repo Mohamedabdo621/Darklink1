@@ -24,9 +24,7 @@ import {
   FlatList,
   I18nManager,
   Image,
-  KeyboardAvoidingView,
   Linking,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -34,6 +32,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -422,7 +421,7 @@ export default function AiChat() {
     <Screen>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        behavior="padding">
         {/* تحميل مسبق: thinking وerror بيتركبوا بس لما يُحتاجوا (أثناء
             انتظار الرد / عند الفشل)، والملف ~1.9MB مكانش بيلحق يتحمل
             قبل ما الفقاعة تختفي — فبنحملهم من أول ما الشاشة تتفتح في

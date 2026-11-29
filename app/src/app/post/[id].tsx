@@ -1,5 +1,6 @@
 import React, { useCallback, useState, useMemo } from 'react';
-import { Image, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Image } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
@@ -90,7 +91,13 @@ export default function PostDetail() {
             </View>
             <Text style={styles.body}>{post.body}</Text>
             {imgUrl ? (
-              <Image source={{ uri: imgUrl }} style={styles.postImg} resizeMode="cover" />
+              <Image
+                source={{ uri: imgUrl }}
+                style={styles.postImg}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                recyclingKey={imgUrl}
+              />
             ) : null}
             <View
               style={{

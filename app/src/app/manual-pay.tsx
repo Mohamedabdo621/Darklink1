@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { GlowCard, NeonButton, Screen } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { appAlert } from '../lib/dialog';
+import { compressImage } from '../lib/compressImage';
 import { createPaymentOrder, fetchCashNumbers, uploadProof } from '../services/economy';
 import { fonts, radius, spacing } from '../theme';
 import { useAuth } from '../contexts/AuthContext';
@@ -73,7 +74,12 @@ export default function ManualPay() {
     }
     setBusy(true);
     let proofPath: string | null = null;
-    if (proofUri) proofPath = await uploadProof(me.id, proofUri);
+    // ضغط قبل الرفع: أطول ضلع 1080 @ 85% عشان النص يفضل مقروء —
+    // والضغط بيرجع الأصلي لو فشل.
+    if (proofUri) {
+      const uri = await compressImage(proofUri, { maxSide: 1080, quality: 0.85 });
+      proofPath = await uploadProof(me.id, uri);
+    }
     const res = await createPaymentOrder(packageId, method, phone.trim(), proofPath);
     setBusy(false);
     if (res.ok && res.result) {

@@ -1,5 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 import { supabase } from '../lib/supabase';
+import { compressImage } from '../lib/compressImage';
 import type { FollowUser, Post, PostComment, ReferralStats, TrendingPost } from '../lib/types';
 
 export type TimelineFilter = 'all' | 'friends' | 'trending' | 'saved' | 'mine' | 'tag';
@@ -44,9 +45,15 @@ export async function createPost(
   let mediaPath: string | null = null;
   if (mediaUri) {
     try {
-      const res = await fetch(mediaUri);
+      // الصور بس بتتضغط (أطول ضلع 1080 @ 80%) — الفيديو والصوت بيترفعوا زي ما هم.
+      // الـ URI المضغوط JPEG فالامتداد بيبقى jpg والـ contentType بيبقى image/jpeg.
+      const uploadUri =
+        mediaType === 'image'
+          ? await compressImage(mediaUri, { maxSide: 1080, quality: 0.8 })
+          : mediaUri;
+      const res = await fetch(uploadUri);
       const blob = await res.blob();
-      const ext = mediaUri.split('.').pop()?.split('?')[0] ?? 'jpg';
+      const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
       mediaPath = `${uid}/${Date.now()}.${ext}`;
       const { error } = await supabase.storage
         .from('post-media')
@@ -94,12 +101,23 @@ export async function pickPostImage(): Promise<string | null> {
   return res.assets[0].uri;
 }
 
+const postMediaSignedCache = new Map<string, { url: string; at: number }>();
+
+/** رابط موقّع لعرض وسائط البوست — يُخزّن مؤقتًا 50 دقيقة (نفس نمط
+ *  avatarSignedUrl): من غيره كل تركيب لـ PostCard كان بيوقّع رابط
+ *  جديد، فكاش expo-image (المفتاح = الرابط نفسه) مكانش بيلقط أبدًا
+ *  والصور كانت بتتنزّل من الأول مع كل مشاهدة. */
 export async function postMediaUrl(path: string | null): Promise<string | null> {
   if (!path) return null;
+  if (path.startsWith('http')) return path;
+  const hit = postMediaSignedCache.get(path);
+  if (hit && Date.now() - hit.at < 50 * 60 * 1000) return hit.url;
   const { data } = await supabase.storage
     .from('post-media')
     .createSignedUrl(path, 3600);
-  return data?.signedUrl ?? null;
+  if (!data?.signedUrl) return null;
+  postMediaSignedCache.set(path, { url: data.signedUrl, at: Date.now() });
+  return data.signedUrl;
 }
 
 export async function togglePostLike(

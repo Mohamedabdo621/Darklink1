@@ -169,6 +169,8 @@ export interface Message {
   body: string | null;
   media_path: string | null;
   voice_duration: number | null;
+  /** مسار صورة الغلاف (أول فريم) للفيديو في chat-media — null للقديم */
+  thumbnail_path?: string | null;
   gift_send_id: string | null;
   is_deleted: boolean;
   read_at: string | null;

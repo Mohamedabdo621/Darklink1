@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { compressImage } from '../lib/compressImage';
 import type { Profile } from '../lib/types';
 import { PUBLIC_CODE_RE } from './social';
 
@@ -134,7 +135,9 @@ export async function updatePrivacySetting(
 
 export async function uploadAvatar(userId: string, localUri: string): Promise<string | null> {
   const path = `${userId}/avatar.jpg`;
-  const res = await fetch(localUri);
+  // الصورة الرمزية: أطول ضلع 512 @ 75% — والضغط بيرجع الأصلي لو فشل.
+  const uri = await compressImage(localUri, { maxSide: 512, quality: 0.75 });
+  const res = await fetch(uri);
   const blob = await res.blob();
   const { error } = await supabase.storage
     .from('avatars')

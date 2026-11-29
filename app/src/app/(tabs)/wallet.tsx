@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   FlatList,
   Platform,
@@ -19,6 +19,12 @@ import { appAlert } from '../../lib/dialog';
 import type { Transaction } from '../../lib/types';
 import { redeemPromo } from '../../services/economy';
 import { fetchTransactions, fetchWallet } from '../../services/wallet';
+import {
+  TAB_CACHE_TTL_MS,
+  isCacheFresh,
+  readTabCache,
+  writeTabCache,
+} from '../../lib/tabCache';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -57,10 +63,43 @@ export default function WalletTab() {
   const [ended, setEnded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [firstLoaded, setFirstLoaded] = useState(false);
+  /** كاش أولي (الرصيد + أول صفحة معاملات) + خنق 60 ثانية — نفس نمط
+   *  home. الترقيم (صفحات تانية) مبيتخنقش لأنه طلب صريح من المستخدم. */
+  const lastLoadRef = useRef(0);
+  const loadingRef = useRef(false);
+  const networkLoadedRef = useRef(false);
+  const cacheKey = me ? `tabcache:wallet:${me.id}` : null;
+
+  type WalletCache = { balance: number | null; txs: Transaction[] };
+
+  // استرجاع الكاش: الرصيد والمعاملات المحفوظة بيظهروا فورًا.
+  useEffect(() => {
+    if (!me || !cacheKey) return;
+    let live = true;
+    readTabCache<WalletCache>(cacheKey).then((c) => {
+      if (!live || !c || networkLoadedRef.current) return;
+      setBalance(c.data.balance);
+      setTxs(c.data.txs);
+      setPage(0);
+      setEnded(c.data.txs.length < 30);
+      lastLoadRef.current = c.savedAt;
+      setFirstLoaded(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [me, cacheKey]);
 
   const load = useCallback(
-    async (p: number, replace: boolean) => {
+    async (p: number, replace: boolean, force = false) => {
       if (!me) return;
+      const isInitial = p === 0 && replace;
+      if (isInitial) {
+        if (loadingRef.current) return;
+        if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
+        loadingRef.current = true;
+      }
+      try {
       const [w, rows] = await Promise.all([
         fetchWallet(me.id),
         fetchTransactions(me.id, p),
@@ -70,8 +109,21 @@ export default function WalletTab() {
       setTxs((prev) => (replace ? rows : [...prev, ...rows]));
       setPage(p);
       setFirstLoaded(true);
+      if (isInitial) {
+        lastLoadRef.current = Date.now();
+        networkLoadedRef.current = true;
+        if (cacheKey) {
+          await writeTabCache(cacheKey, {
+            balance: w?.balance ?? null,
+            txs: rows,
+          });
+        }
+      }
+      } finally {
+        if (isInitial) loadingRef.current = false;
+      }
     },
-    [me],
+    [me, cacheKey],
   );
 
   useFocusEffect(
@@ -82,7 +134,7 @@ export default function WalletTab() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await load(0, true);
+    await load(0, true, true);
     setRefreshing(false);
   };
 
@@ -100,7 +152,7 @@ export default function WalletTab() {
           ? t('wallet.promoGems', { value: res.value })
           : t('wallet.promoVip', { value: res.value }),
       );
-      load(0, true);
+      load(0, true, true);
     } else {
       appAlert(t('common.error'), t(`wallet.promoErr_${res.reason ?? 'invalid'}`));
     }

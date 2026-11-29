@@ -55,7 +55,17 @@
       "expo-notifications",
       "expo-secure-store",
       "expo-font",
-      "expo-asset"
+      "expo-asset",
+      "expo-image",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#07010d",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain"
+        }
+      ]
     ],
     "scheme": "darklink",
     "slug": "darklink",

@@ -19,6 +19,12 @@ import { INTEREST_KEYS } from '../../lib/interests';
 import type { PublicProfile } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchDiscover, fetchPublicProfile, isPublicCode } from '../../services/social';
+import {
+  TAB_CACHE_TTL_MS,
+  isCacheFresh,
+  readTabCache,
+  writeTabCache,
+} from '../../lib/tabCache';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -39,14 +45,52 @@ export default function Discover() {
   const [interest, setInterest] = useState<string | null>(null);
   const interestRef = useRef<string | null>(null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** كاش أولي (العرض الافتراضي بس: أول صفحة من غير بحث/اهتمام) +
+   *  خنق 60 ثانية — نفس نمط home. القايمة عامة فالمفتاح من غير
+   *  معرّف مستخدم. */
+  const lastLoadRef = useRef(0);
+  const loadingRef = useRef(false);
+  const networkLoadedRef = useRef(false);
+  const CACHE_KEY = 'tabcache:discover';
 
-  const load = useCallback(async (p: number, s: string, replace: boolean) => {
+  // استرجاع الكاش: البطاقات المحفوظة بتظهر فورًا من غير هياكل.
+  useEffect(() => {
+    let live = true;
+    readTabCache<PublicProfile[]>(CACHE_KEY).then((c) => {
+      if (!live || !c || networkLoadedRef.current) return;
+      setItems(c.data);
+      setEnded(c.data.length < 20);
+      setPage(0);
+      lastLoadRef.current = c.savedAt;
+      setLoading(false);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const load = useCallback(async (p: number, s: string, replace: boolean, force = false) => {
+    const isDefault = p === 0 && s === '' && interestRef.current === null && replace;
+    if (isDefault) {
+      if (loadingRef.current) return;
+      if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
+      loadingRef.current = true;
+    }
+    try {
     setLoading(true);
     const rows = await fetchDiscover(p, s, interestRef.current);
     setLoading(false);
     setEnded(rows.length < 20);
     setItems((prev) => (replace ? rows : [...prev, ...rows]));
     setPage(p);
+    if (isDefault) {
+      lastLoadRef.current = Date.now();
+      networkLoadedRef.current = true;
+      await writeTabCache(CACHE_KEY, rows);
+    }
+    } finally {
+      if (isDefault) loadingRef.current = false;
+    }
   }, []);
 
   const pickInterest = (k: string | null) => {
@@ -57,7 +101,6 @@ export default function Discover() {
 
   useEffect(() => {
     // تحميل أول صفحة عند فتح الشاشة (نمط جلب بيانات قياسي)
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     load(0, '', true);
   }, [load]);
 
@@ -80,7 +123,7 @@ export default function Discover() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await load(0, search, true);
+    await load(0, search, true, true);
     setRefreshing(false);
   };
 

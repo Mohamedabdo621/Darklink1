@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ErrorUtils, View } from 'react-native';
+import { ErrorUtils } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -32,10 +32,16 @@ function ThemedRoot() {
   const [directionKey, setDirectionKey] = useState(0);
 
   useEffect(() => {
-    const onLanguageChanged = () => setDirectionKey((k) => k + 1);
-    i18n.on('languageChanged', onLanguageChanged);
+    // i18n.init بيطلع 'initialized' (+ 'languageChanged') — إعادة بناء
+    // الـ Stack هنا بتضمن إن اتجاه الواجهة (RTL) يتطبّق من أول فتحة
+    // حتى لو اللغة اتحمّلت بعد أول رسمة (الفيديو الافتتاحي مغطي
+    // الشاشة في اللحظة دي أصلًا).
+    const bump = () => setDirectionKey((k) => k + 1);
+    i18n.on('languageChanged', bump);
+    i18n.on('initialized', bump);
     return () => {
-      i18n.off('languageChanged', onLanguageChanged);
+      i18n.off('languageChanged', bump);
+      i18n.off('initialized', bump);
     };
   }, []);
 
@@ -85,11 +91,13 @@ function ThemedRoot() {
 }
 
 export default function RootLayout() {
-  const [ready, setReady] = useState(false);
-
+  // مفيش شاشة انتظار هنا خالص: الشجرة بتتركّب فورًا والفيديو الافتتاحي
+  // (SplashIntro جوه ThemedRoot) هو أول حاجة بتظهر على البارد — i18n
+  // بتتحمّل في الخلفية وراه (الفيديو ملوش لغة أصلًا)، ولما تخلص بنسمح
+  // بالتنقل من الإشعارات. الشاشة السودا + السبينر اللي كانوا هنا
+  // (حوالي ثانية بين السبلاش والفيديو) اتشالوا نهائيًا.
   useEffect(() => {
     initI18n().finally(() => {
-      setReady(true);
       // التنقل من الإشعارات مسموح فقط بعد اكتمال التحميل
       setNavReady();
     });
@@ -115,20 +123,6 @@ export default function RootLayout() {
       // ErrorUtils مش متاح — التجاهل آمن
     }
   }, []);
-
-  if (!ready) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: '#030014',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}>
-        <ActivityIndicator color="#a855f7" size="large" />
-      </View>
-    );
-  }
 
   return (
     <ErrorBoundary>

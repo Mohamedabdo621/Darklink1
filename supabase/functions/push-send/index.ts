@@ -2,7 +2,9 @@
 // تُستدعى من زناد قاعدة البيانات (pg_net) عند كل إشعار جديد.
 // المصادقة: ترويسة x-push-secret تُقارن بسرّ Edge Function
 // (PUSH_SECRET في Supabase Secrets) — لا JWT، ولا قراءة من app_config.
-// الخصوصية: نص الإشعار لا يحتوي أبدًا على محتوى الرسائل — اسم العرض فقط.
+// الخصوصية: نص الرسالة نفسها يظهر في إشعار رسالة نصية جديدة —
+// قرار صريح من أليكس (2026-11-29): النص يظهر على شاشة القفل.
+// الرسائل الصوتية والهدايا تظل باسم العرض فقط دون محتوى.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const json = (body: unknown, status = 200) =>
@@ -94,14 +96,46 @@ Deno.serve(async (req) => {
       fallback: ["DARKLINK", "You have a new notification"],
     },
   }[lang];
-  const [title, body] =
+  const [title, body0] =
     (L as Record<string, string[]>)[notif.type] ?? L.fallback;
+  let body = body0;
+
+  // رسالة نصية جديدة: نعرض نص الرسالة نفسه في الإشعار
+  // ("الاسم: نص الرسالة"، مقصوص ~110 حرف).
+  // الزناد (notify_on_message) لا يمرّر message_id — الـ payload فيه
+  // conversation_id و sender_id فقط — فنجلب أحدث رسالة نصية من المرسل
+  // في نفس المحادثة (وهي عمليًا الرسالة التي أشعلت الزناد).
+  // لو الرسالة مش نصية (صورة/فيديو) أو لم تُجلب، نبقي النص العام.
+  if (notif.type === "new_message") {
+    const convId = payload.conversation_id as string | undefined;
+    if (convId) {
+      let q = admin
+        .from("messages")
+        .select("body")
+        .eq("conversation_id", convId)
+        .eq("type", "text")
+        .order("created_at", { ascending: false })
+        .limit(1);
+      if (senderId) q = q.eq("sender_id", senderId);
+      const { data: msg } = await q.maybeSingle();
+      const text = (msg?.body ?? "").replace(/\s+/g, " ").trim();
+      if (text) {
+        const clipped =
+          text.length > 110 ? text.slice(0, 110).trimEnd() + "…" : text;
+        body = senderName ? `${senderName}: ${clipped}` : clipped;
+      }
+    }
+  }
 
   const messages = tokens.map((t) => ({
     to: t.token,
     title,
     body,
     sound: "default",
+    // فئة الرد من الإشعار (زر "رد" مع حقل نص) — للرسائل النصية فقط
+    ...(notif.type === "new_message"
+      ? { categoryId: "darklink-message" }
+      : {}),
     data: {
       type: notif.type,
       conversation_id: payload.conversation_id ?? null,

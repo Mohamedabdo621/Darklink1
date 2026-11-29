@@ -4,6 +4,14 @@ import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
+import { sendTextMessage } from './chat';
+
+// فئة إشعارات الرسائل النصية: زر "رد" بحقل نص — الرد من ستارة
+// الإشعارات دون فتح التطبيق (opensAppToForeground: false).
+// تُسجَّل في setupNotificationHandler؛ والـ Edge Function push-send
+// يرسل categoryId: 'darklink-message' مع إشعارات new_message فقط.
+const MESSAGE_CATEGORY_ID = 'darklink-message';
+const REPLY_ACTION_ID = 'reply';
 
 // التنقل من الإشعارات لا يعمل قبل اكتمال تحميل التطبيق — نؤجله حتى الجاهزية
 let navReady = false;
@@ -33,6 +41,60 @@ function goToNotification(data: { conversation_id?: string | null }) {
   }
 }
 
+/** تسجيل فئة الرد من الإشعار (زر "رد" + حقل نص). الشكل مطابق
+ *  تمامًا لنوع NotificationAction في expo-notifications ~58.1.10
+ *  (textInput: { submitButtonTitle, placeholder }، و
+ *  options.opensAppToForeground: false عشان الرد يتبعت من غير
+ *  ما التطبيق يتفتح — على أندرويد من الستارة مباشرة، وعلى iOS
+ *  لما التطبيق يصحى في الخلفية). */
+async function registerMessageReplyCategory(): Promise<void> {
+  try {
+    await Notifications.setNotificationCategoryAsync(MESSAGE_CATEGORY_ID, [
+      {
+        identifier: REPLY_ACTION_ID,
+        buttonTitle: 'رد',
+        textInput: { submitButtonTitle: 'إرسال', placeholder: 'اكتب ردك...' },
+        options: { opensAppToForeground: false },
+      },
+    ]);
+  } catch {
+    // الفئات غير مدعومة على هذه المنصة (مثلًا الويب) — الرد من
+    // الإشعار مش متاح، وباقي الإشعارات شغالة عادي
+  }
+}
+
+/** الرد من الإشعار: يرسل النص للمحادثة دون فتح التطبيق.
+ *  يرجع true لو اتبعت الرد (فلا داعي للتنقل)، و false لو لازم
+ *  التنقل العادي (ضغطة عادية، أو رد بلا محادثة/جلسة). */
+async function handleNotificationReply(
+  response: Notifications.NotificationResponse,
+): Promise<boolean> {
+  const replyText = response.userText?.trim();
+  if (response.actionIdentifier !== REPLY_ACTION_ID || !replyText) {
+    return false;
+  }
+  const data = response.notification.request.content.data as {
+    conversation_id?: string | null;
+  };
+  if (data?.conversation_id) {
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const me = session?.user?.id;
+      if (me) {
+        await sendTextMessage(data.conversation_id, me, replyText);
+        return true;
+      }
+    } catch {
+      // فشل الإرسال — نقع على التنقل لشاشة الإشعارات
+    }
+  }
+  if (navReady) goToNotification({ conversation_id: null });
+  else pendingNav = { conversation_id: null };
+  return true;
+}
+
 /** إعداد سلوك الإشعارات أثناء فتح التطبيق + التنقل عند الضغط عليها */
 export function setupNotificationHandler() {
   try {
@@ -44,12 +106,17 @@ export function setupNotificationHandler() {
         shouldSetBadge: false,
       }),
     });
+    void registerMessageReplyCategory();
     Notifications.addNotificationResponseReceivedListener((response) => {
-      const data = response.notification.request.content.data as {
-        conversation_id?: string | null;
-      };
-      if (navReady) goToNotification(data);
-      else pendingNav = data;
+      void (async () => {
+        const replied = await handleNotificationReply(response);
+        if (replied) return;
+        const data = response.notification.request.content.data as {
+          conversation_id?: string | null;
+        };
+        if (navReady) goToNotification(data);
+        else pendingNav = data;
+      })();
     });
   } catch {
     // الإشعارات اختيارية — لا نعطّل التطبيق لو فشلت

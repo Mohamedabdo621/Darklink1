@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
+import { compressImage } from '../lib/compressImage';
 import { createImageStory, createTextStory } from '../services/features';
 import { fonts, radius, spacing } from '../theme';
 
@@ -40,7 +41,9 @@ export default function StoryNew() {
     });
     if (res.canceled || !res.assets[0]) return;
     setBusy(true);
-    const ok = await createImageStory(me.id, res.assets[0].uri);
+    // ضغط قبل الرفع: أطول ضلع 1080 @ 80% — والضغط بيرجع الأصلي لو فشل.
+    const uri = await compressImage(res.assets[0].uri, { maxSide: 1080, quality: 0.8 });
+    const ok = await createImageStory(me.id, uri);
     setBusy(false);
     if (ok) router.back();
     else appAlert(t('common.error'), t('common.error'));

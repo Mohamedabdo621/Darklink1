@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,6 +22,12 @@ import {
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
 import { fetchUnreadNotifications } from '../../services/wallet';
+import {
+  TAB_CACHE_TTL_MS,
+  isCacheFresh,
+  readTabCache,
+  writeTabCache,
+} from '../../lib/tabCache';
 import { fonts, radius, spacing, textGlow } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -49,18 +55,63 @@ export default function Home() {
    *  "استلمت ✓" كاذبة): هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
    *  ظاهرة لحد ما الجديد ييجي (مفيش وميض هياكل مع كل رجوع للصفحة). */
   const [firstLoaded, setFirstLoaded] = useState(false);
+  /** كاش أولي + خنق إعادة الجلب: آخر تحميل ناجح من الشبكة (أو من الكاش
+   *  المحفوظ) — الجلب من الشبكة مبيتكررش قبل 60 ثانية إلا بتحديث
+   *  مقصود (سحب/مطالبة/إعادة محاولة). loadingRef بيمنع تحميلين
+   *  متزامنين لما تأثير التركيب والتركيز يضربوا مع بعض عند الفتح. */
+  const lastLoadRef = useRef(0);
+  const loadingRef = useRef(false);
+  const networkLoadedRef = useRef(false);
 
-  const load = useCallback(async () => {
+  type HomeCache = {
+    wallet: Wallet | null;
+    avatar: string | null;
+    unreadNotifs: number;
+    daily: DailyStatus | null;
+    storyGroups: StoryGroup[];
+  };
+  const cacheKey = profile ? `tabcache:home:${profile.id}` : null;
+
+  // استرجاع الكاش عند توفّر البروفايل: البيانات المحفوظة بتظهر فورًا
+  // (من غير هياكل) والتحديث بييجي في الخلفية من load(). الحارس بيمنع
+  // كاش قديم يغطّي على بيانات شبكة أحدث لو الجلب خلص الأول.
+  useEffect(() => {
+    if (!profile || !cacheKey) return;
+    let live = true;
+    readTabCache<HomeCache>(cacheKey).then((c) => {
+      if (!live || !c || networkLoadedRef.current) return;
+      setWallet(c.data.wallet);
+      setAvatar(c.data.avatar);
+      setUnreadNotifs(c.data.unreadNotifs);
+      setDaily(c.data.daily);
+      setStoryGroups(c.data.storyGroups);
+      lastLoadRef.current = c.savedAt;
+      setFirstLoaded(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [profile, cacheKey]);
+
+  const load = useCallback(async (force = false) => {
     if (!profile) return;
+    if (loadingRef.current) return;
+    if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
+    loadingRef.current = true;
+    try {
     const { data } = await supabase
       .from('wallets')
       .select('*')
       .eq('user_id', profile.id)
       .single();
-    if (data) setWallet(data as Wallet);
-    setAvatar(await avatarSignedUrl(profile.avatar_url));
-    setUnreadNotifs(await fetchUnreadNotifications(profile.id));
-    setDaily(await fetchDailyStatus());
+    const walletData = (data as Wallet | null) ?? null;
+    if (walletData) setWallet(walletData);
+    const avatarUrl = await avatarSignedUrl(profile.avatar_url);
+    setAvatar(avatarUrl);
+    const unread = await fetchUnreadNotifications(profile.id);
+    setUnreadNotifs(unread);
+    const dailyStatus = await fetchDailyStatus();
+    setDaily(dailyStatus);
     // الستوري: تجميع حسب المستخدم
     const stories = await fetchStories();
     const byUser = new Map<string, Story[]>();
@@ -93,7 +144,21 @@ export default function Home() {
       );
     }
     setFirstLoaded(true);
-  }, [profile, t]);
+    lastLoadRef.current = Date.now();
+    networkLoadedRef.current = true;
+    if (cacheKey) {
+      await writeTabCache(cacheKey, {
+        wallet: walletData,
+        avatar: avatarUrl,
+        unreadNotifs: unread,
+        daily: dailyStatus,
+        storyGroups: groups,
+      } satisfies HomeCache);
+    }
+    } finally {
+      loadingRef.current = false;
+    }
+  }, [profile, t, cacheKey]);
 
   const onClaim = async () => {
     setClaiming(true);
@@ -104,9 +169,17 @@ export default function Home() {
         t('home.dailyTitle'),
         `${t('home.dailyGot')} ${res.amount} 💎 — ${res.streak} ${t('home.streakDays')}`,
       );
-      load();
+      load(true);
     }
   };
+
+  // جلب مسبق: الشاشة دي بتتركّب على البارد والفيديو الافتتاحي لسه
+  // شغال (~2.2 ثانية) — فالجلب بيبدأ ورا الفيديو والبيانات بتكون
+  // جاهزة (أو شبه جاهزة) لما يخلص. حارس التحميل المتزامن بيمنع
+  // ازدواج مع useFocusEffect اللي بيضرب هو كمان عند التركيب.
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   useFocusEffect(
     useCallback(() => {
@@ -272,7 +345,7 @@ export default function Home() {
                   تعذّر تحميل الحالة — دوس لإعادة المحاولة
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => void load()} hitSlop={8}>
+              <TouchableOpacity onPress={() => void load(true)} hitSlop={8}>
                 <Ionicons name="refresh-outline" size={24} color={colors.primaryBright} />
               </TouchableOpacity>
             </View>

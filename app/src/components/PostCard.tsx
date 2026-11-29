@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   Animated,
-  Image,
   Share,
   StyleSheet,
   Text,
@@ -10,6 +9,7 @@ import {
   View,
   type TextStyle,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -415,7 +415,13 @@ export default function PostCard({
           <TouchableOpacity activeOpacity={1} onPress={onTap}>
             {post.body ? <RichBody text={post.body} style={styles.body} /> : null}
             {mediaUrl && post.media_type === 'image' ? (
-              <Image source={{ uri: mediaUrl }} style={styles.postImg} resizeMode="cover" />
+              <Image
+                source={{ uri: mediaUrl }}
+                style={styles.postImg}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                recyclingKey={mediaUrl}
+              />
             ) : null}
             {mediaUrl && post.media_type === 'video' ? (
               <VideoView
@@ -428,6 +434,7 @@ export default function PostCard({
             {post.media_type === 'voice' ? (
               <View style={styles.voiceRow}>
                 <VoiceBubble
+                  messageId={post.id}
                   mediaPath={post.media_path}
                   durationSec={post.voice_duration}
                   mine={false}
@@ -442,7 +449,13 @@ export default function PostCard({
                   <Text style={styles.repostBody} numberOfLines={4}>{post.repost_body}</Text>
                 ) : null}
                 {repostImgUrl ? (
-                  <Image source={{ uri: repostImgUrl }} style={styles.repostImg} resizeMode="cover" />
+                  <Image
+                    source={{ uri: repostImgUrl }}
+                    style={styles.repostImg}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    recyclingKey={repostImgUrl}
+                  />
                 ) : null}
               </View>
             ) : null}
