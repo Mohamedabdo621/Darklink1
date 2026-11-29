@@ -13,7 +13,7 @@ export default function SplashIntro({ onDone }: { onDone: () => void }) {
     onDoneRef.current = onDone;
   });
 
-  const player = useVideoPlayer(require('../assets/splash-intro.mp4'), (p) => {
+  const player = useVideoPlayer(require('../../assets/splash-intro.mp4'), (p) => {
     p.loop = false;
     p.muted = true;
     p.play();
