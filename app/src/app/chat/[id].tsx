@@ -40,6 +40,7 @@ import {
 import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
 import { EMOJI_QUICK, loadQuickEmoji, saveQuickEmoji } from '../../lib/quickEmoji';
 import { loadDataSaver } from '../../lib/dataSaver';
+import { useComposerBottomMargin } from '../../lib/composerKeyboardMargin';
 import {
   editMessage,
   fetchHiddenMessageIds,
@@ -190,6 +191,10 @@ function isEmojiOnly(text: string): boolean {
 export default function ChatScreen() {
   const { colors, resolved } = useTheme();
   const insets = useSafeAreaInsets();
+  // الهامش السفلي للكمبوزر بيتبع الكيبورد: 6 ثابتة والكيبورد مفتوح
+  // (لازق فيه زي واتساب على كل الأجهزة)، وinsets.bottom + 8
+  // والكيبورد مقفول (فوق شريط التنقل بتاع الجهاز).
+  const composerMarginStyle = useComposerBottomMargin(insets.bottom + 8);
   const styles = useMemo(() => makeStyles(colors), [colors]);
   /** توهج نيون خفيف (فاتح: ظل بنفسجي أهدى — الغامق: توهج كامل زي المرجع) */
   const glowSoft = useMemo(
@@ -1996,7 +2001,7 @@ export default function ChatScreen() {
           {shortRecHint ? (
             <Text style={styles.tooShortHint}>{t('chat.recTooShort')}</Text>
           ) : null}
-          <View style={[styles.composer, { marginBottom: insets.bottom + 12 }]}>
+          <Reanimated.View style={[styles.composer, composerMarginStyle]}>
             {/* أيقونة السلة بتظهر وتكبر كل ما السحب باتجاه الإلغاء يقرّب منه —
                 بتتحدث من الـ SharedValue من غير إعادة رسم */}
             {phase === 'recording' ? (
@@ -2124,7 +2129,7 @@ export default function ChatScreen() {
                 </View>
               </View>
             )}
-          </View>
+          </Reanimated.View>
         </>
       )}
       </KeyboardAvoidingView>

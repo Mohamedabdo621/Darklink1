@@ -33,6 +33,9 @@ import {
   View,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Reanimated from 'react-native-reanimated';
+import { useComposerBottomMargin } from '../lib/composerKeyboardMargin';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -153,6 +156,10 @@ export default function AiChat() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile } = useAuth();
+  const insets = useSafeAreaInsets();
+  // نفس قاعدة كمبوزر الشات: 6 ثابتة والكيبورد مفتوح،
+  // وinsets.bottom + 8 والكيبورد مقفول.
+  const composerMarginStyle = useComposerBottomMargin(insets.bottom + 8);
   const [view, setView] = useState<'chat' | 'history'>('chat');
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<AiMessage[]>([]);
@@ -533,7 +540,7 @@ export default function AiChat() {
         )}
 
         {view === 'chat' && (
-          <View style={styles.composerWrap}>
+          <Reanimated.View style={[styles.composerWrap, composerMarginStyle]}>
             {inlineError ? (
               <View style={styles.errorBubble}>
                 <Image source={NOVA_GIFS.error} style={styles.errorGif} />
@@ -566,7 +573,7 @@ export default function AiChat() {
                 </LinearGradient>
               </TouchableOpacity>
             </View>
-          </View>
+          </Reanimated.View>
         )}
       </KeyboardAvoidingView>
     </Screen>
@@ -688,7 +695,9 @@ const makeStyles = (colors: ThemeColors) =>
     aiMeta: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, gap: spacing.md },
     aiTime: { color: colors.faint, fontSize: fonts.sizes.xs },
     copyBtn: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
-    composerWrap: { paddingHorizontal: spacing.md, paddingBottom: spacing.md },
+    // المسافة السفلية مش هنا — الـ marginBottom المتحرك من
+    // useComposerBottomMargin هو اللي بيحددها حسب الكيبورد.
+    composerWrap: { paddingHorizontal: spacing.md },
     errorBubble: {
       backgroundColor: colors.dangerSoft,
       borderRadius: radius.md,
