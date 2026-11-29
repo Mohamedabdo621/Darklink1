@@ -8,6 +8,7 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import AppDialog from '../components/AppDialog';
 import { AppLockGate } from '../components/AppLockGate';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import SplashIntro from '../components/SplashIntro';
 import UpdateScreen from '../components/UpdateScreen';
 import i18n, { initI18n } from '../i18n';
 import { AuthProvider } from '../contexts/AuthContext';
@@ -20,6 +21,9 @@ function ThemedRoot() {
   const { colors, resolved } = useTheme();
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  // الفيديو الافتتاحي: مرة واحدة عند فتح التطبيق من البرد بس —
+  // حالة محلية بتتصفّر مع أول تشغيل، ومبتتأثرش بتغيير اللغة/الثيم.
+  const [showIntro, setShowIntro] = useState(true);
   /** مفتاح إعادة بناء شجرة التنقل: تغيير اللغة بيقلب I18nManager.isRTL
    *  (عن طريق applyDirection في setLanguage) لكن ريأكت نيتف مبيعيدش
    *  تخطيط الشاشات الحالية — تغيير المفتاح ده بيعيد بناء الـ Stack
@@ -75,6 +79,7 @@ function ThemedRoot() {
       ) : null}
       <AppDialog />
       <AppLockGate />
+      {showIntro ? <SplashIntro onDone={() => setShowIntro(false)} /> : null}
     </>
   );
 }

@@ -1,5 +1,5 @@
 import React, { forwardRef, useEffect, useMemo, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
@@ -64,10 +64,14 @@ const TabButton = forwardRef<
 });
 
 export default function TabsLayout() {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const { t } = useTranslation();
   const { session, profile, loading, profileError, refreshProfile, signOut } =
     useAuth();
+  // نفس خلفية Screen بالظبط (تكبير 15% + إزاحة 5% شمال) — مرسومة
+  // ورا الـ Tabs كله، فالشريط اللي تحت الشريط العايم (خارج الـ TabSlot)
+  // بيبقى خلفية مش لون الجذر الفاضي.
+  const { width: winW } = useWindowDimensions();
   // مسافة أمان سفلية على الموبايل — الشريط كان قاعد على حافة الشاشة
   // وبيتداخل مع شريط إيماءات أندرويد.
   const insets = useSafeAreaInsets();
@@ -126,24 +130,42 @@ export default function TabsLayout() {
     return <Redirect href="/complete-profile" />;
   }
   return (
-    <Tabs>
-      <TabSlot />
-      <TabList style={styles.bar}>
-        {TABS.map((tab) => (
-          <TabTrigger
-            key={tab.name}
-            name={tab.name}
-            href={tab.href}
-            asChild>
-            <TabButton
-              icon={tab.icon}
-              iconFocused={tab.iconFocused}
-              label={t(tab.labelKey)}
-            />
-          </TabTrigger>
-        ))}
-      </TabList>
-    </Tabs>
+    <View style={{ flex: 1 }}>
+      <Image
+        source={
+          resolved === 'light'
+            ? require('../../assets/chat-bg-light.jpg')
+            : require('../../assets/chat-bg-dark.jpg')
+        }
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            width: '100%',
+            height: '100%',
+            transform: [{ scale: 1.15 }, { translateX: -winW * 0.05 }],
+          },
+        ]}
+        resizeMode="cover"
+      />
+      <Tabs>
+        <TabSlot />
+        <TabList style={styles.bar}>
+          {TABS.map((tab) => (
+            <TabTrigger
+              key={tab.name}
+              name={tab.name}
+              href={tab.href}
+              asChild>
+              <TabButton
+                icon={tab.icon}
+                iconFocused={tab.iconFocused}
+                label={t(tab.labelKey)}
+              />
+            </TabTrigger>
+          ))}
+        </TabList>
+      </Tabs>
+    </View>
   );
 }
 

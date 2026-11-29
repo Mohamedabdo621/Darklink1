@@ -53,5 +53,11 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,
+    // PKCE: لينكات الإيميل (استعادة + تأكيد تسجيل) ترجع بـ ?code= في
+    // نص العنوان بدل التوكن في الـ hash — كروم بيشيل الـ hash وهو
+    // بيسلّم لينك darklink:// للتطبيق، فاللينك كان بيوصل فاضي
+    // وبيظهر "اللينك غلط" على الموبايل كل مرة. الـ code بيعيش في
+    // نص العنوان فبيوصل سليم، وبيتبادل بجلسة في handleAuthLink.
+    flowType: 'pkce',
   },
 });

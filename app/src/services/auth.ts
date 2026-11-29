@@ -166,6 +166,11 @@ export async function handleAuthLink(url: string): Promise<LinkResult> {
       if (!data.session) return { ok: false, errorKey: 'auth.invalidLink' };
     }
   } catch (e) {
+    // احتياطي: تبادل الكود/التوكن فشل (لينك قديم أو مستخدم قبل كده)
+    // لكن الجلسة قائمة أصلًا — نعتبر اللينك ناجح ونكمل حسب النية
+    // المحفوظة، بدل ما نرمي "اللينك غلط" لمستخدم داخل بالفعل.
+    const { data } = await supabase.auth.getSession();
+    if (data.session) return { ok: true, intent };
     return {
       ok: false,
       errorKey: mapError(e instanceof Error ? e.message : ''),
