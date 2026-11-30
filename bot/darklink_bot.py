@@ -52,8 +52,8 @@ WELCOME_EN = (
 NOT_YET = (
     "التطبيق لسه منزلش — الإطلاق الرسمي يوم 1 ديسمبر 🚀\n"
     "دوس على الجرس تحت، وهنبعتلك أول ما ملف الـ APK ينزل 👇\n\n"
-    "وفي الوقت ده تقدر تجرّب نسخة الويب شغالة دلوقتي:\n"
-    "https://darklink-app-amber.vercel.app/"
+    "وفي الوقت ده تقدر تشوف الموقع الرسمي:\n"
+    "https://darklinkeg.vercel.app/"
 )
 
 APK_CAPTION = (
@@ -254,7 +254,7 @@ FAQ_LABELS = [
     ("signup", "📝 التسجيل"),
 ]
 
-WEB_URL = "https://darklink-app-amber.vercel.app/"
+SITE_URL = "https://darklinkeg.vercel.app/"
 CHANNEL_URL = "https://t.me/darklink_app"
 INSTA_URL = "https://www.instagram.com/darklink.app"
 BOT_USERNAME = "darklink_app_bot"
@@ -270,13 +270,13 @@ KNOWLEDGE = [
      "keywords": ["امتي", "متي", "ينزل", "موعد", "اطلاق", "هينزل",
                   "launch", "release", "when"],
      "ar": ("التطبيق هينزل يوم 1 ديسمبر 2026 🚀\n"
-            "وفي الوقت ده تقدر تجرّب نسخة الويب شغالة دلوقتي:\n"
-            + WEB_URL +
+            "وفي الوقت ده تقدر تشوف الموقع الرسمي:\n"
+            + SITE_URL +
             "\nولو عايز نبّهك أول ما الـ APK ينزل، دوس على 📥 تحميل "
             "التطبيق وبعدين 🔔 نبّهني لما ينزل."),
      "en": ("DARKLINK launches on 1 December 2026 🚀\n"
-            "You can try the web version right now:\n"
-            + WEB_URL +
+            "Check the official site:\n"
+            + SITE_URL +
             "\nTap 📥 Download, then 🔔 Notify me, and I'll message you "
             "as soon as the APK is out.")},
     {"key": "download",
@@ -286,13 +286,13 @@ KNOWLEDGE = [
      "ar": ("تقدر تحمّل التطبيق كده:\n"
             "📱 الـ APK هينزل يوم 1 ديسمبر — دوس 📥 تحميل التطبيق من "
             "القايمة، ولو لسه منزلش دوس 🔔 نبّهني لما ينزل وهنبعتلك.\n"
-            "🌐 ونسخة الويب شغالة دلوقتي من غير تحميل:\n"
-            + WEB_URL),
+            "🌐 الموقع الرسمي — التطبيق APK للأندرويد بس، مفيش نسخة ويب:\n"
+            + SITE_URL),
      "en": ("You can get DARKLINK here:\n"
             "📱 The APK launches 1 December — tap 📥 Download in the "
             "menu, or 🔔 Notify me and I'll message you when it's out.\n"
-            "🌐 The web version works right now, no download needed:\n"
-            + WEB_URL)},
+            "🌐 Official site — the app is Android APK only, no web version:\n"
+            + SITE_URL)},
     {"key": "install", "faq_key": "install",
      "keywords": ["تثبيت", "ثبت", "تثبت", "اثبت", "install", "setup"]},
     {"key": "vip", "faq_key": "vip",
@@ -412,11 +412,11 @@ KNOWLEDGE = [
      "ar": ("تابعنا هنا 👇\n"
             "• القناة: " + CHANNEL_URL +
             "\n• إنستجرام: " + INSTA_URL +
-            "\n• نسخة الويب: " + WEB_URL),
+            "\n• الموقع الرسمي: " + SITE_URL),
      "en": ("Follow us 👇\n"
             "• Channel: " + CHANNEL_URL +
             "\n• Instagram: " + INSTA_URL +
-            "\n• Web version: " + WEB_URL)},
+            "\n• Official site: " + SITE_URL)},
     {"key": "greeting",
      "keywords": ["سلام", "مرحبا", "هاي", "اهلا", "صباح", "مساء",
                   "hello", "hi", "hey"],

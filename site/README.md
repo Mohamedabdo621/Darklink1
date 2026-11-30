@@ -5,10 +5,14 @@
 ## النشر (Vercel — مجاني)
 
 - اربط ريبو جيت هاب في Vercel، وخلّي **Root Directory = `site/`**.
-- اسم المشروع لازم يكون **`darklink`** عشان الدومين يبقى `darklink.vercel.app`.
+- الدومين الرسمي: **`darklinkeg.vercel.app`** (مضاف كـ domain على مشروع Vercel
+  `darklink` — الدومين القديم `darklink-kappa.vercel.app` شغال برضه كـ alias).
 - الـ rewrites في `vercel.json` بتحوّل:
   - `/u/<code>` ← `u.html` (صفحة مشاركة بروفايل)
   - `/r/<code>` ← `r.html` (صفحة دعوة)
+  - `/post/<id>` ← `post.html` (صفحة مشاركة بوست)
+- نسخة Netlify (`darklinkeg.netlify.app`) موجودة كـ backup بس — `*.netlify.app`
+  محظور في مصر على مستوى شركات النت، فمش هو الدومين الرسمي.
 
 ## الصفحات
 
@@ -27,10 +31,7 @@
 1. **رابط الـ APK:** غيّر الـ href في `index.html` و `u.html` و `r.html` من
    `https://github.com/Mohamedabdo621/Darklink1/releases/tag/test-apk-20261128-release`
    إلى رابط إصدار v1.0.0 الرسمي (متعلّم بـ `TODO` في الكود).
-2. **رابط نسخة الويب:** غيّر الـ web-app URL في `app.js` من
-   `https://mohamedabdo621.github.io/Darklink1/...` إلى رابط نسخة الويب على Vercel
-   لما تتنقل من GitHub Pages (متعلّم بـ `TODO` في الكود).
-3. **صفحة النسخ:** املأ في `download.html` رابط التحميل المباشر + الحجم الدقيق +
+2. **صفحة النسخ:** املأ في `download.html` رابط التحميل المباشر + الحجم الدقيق +
    بصمة SHA-256 بتاعة ملف `DARKLINK-1.0.0.apk` (متعلّم بـ `TODO` في الكود).
 
 ## ملاحظات

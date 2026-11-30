@@ -50,7 +50,7 @@ export default function ProfileTab() {
   /** أول تحميل اكتمل؟ — الأرقام بتبدأ 0، فقبل التحميل لازم هياكل مش 0/0 */
   const [firstLoaded, setFirstLoaded] = useState(false);
 
-  const inviteLink = `https://darklinkeg.netlify.app/r/${refCode}`;
+  const inviteLink = `https://darklinkeg.vercel.app/r/${refCode}`;
 
   const shareInvite = async () => {
     if (!refCode) return;

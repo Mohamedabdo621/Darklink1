@@ -229,7 +229,7 @@ export default function PostCard({
 
   const onShare = useCallback(async () => {
     await Share.share({
-      message: `${post.shown_name}: ${post.body}\nhttps://darklinkeg.netlify.app/post/${post.id}`,
+      message: `${post.shown_name}: ${post.body}\nhttps://darklinkeg.vercel.app/post/${post.id}`,
     });
   }, [post]);
 
