@@ -1,10 +1,11 @@
 // DARKLINK — فحص التحديثات (v1.0.0)
 // بيقرأ مفاتيح app_config الأربعة (apk_latest_version / apk_min_version /
 // apk_download_url / apk_changelog) وبيقارنها بالنسخة المثبتة.
-// مسار القراءة: (1) قراءة مباشرة من جدول app_config إن كانت سياسة
-// RLS تسمح، (2) بديل: RPC عام public_app_info إن وُجد (نفس نمط
-// public_cash_info اللي بيستخدمه الدفع اليدوي). أي فشل في الجلب أو
-// انقطاع النت = مفيش تحديث (ساكت)، مش خطأ يوقف التطبيق.
+// مسار القراءة: RPC عام public_app_info (نفس نمط public_cash_info اللي
+// بيستخدمه الدفع اليدوي) — مفيش قراءة مباشرة من جدول app_config لأن
+// مفيش سياسة RLS بتسمح بيها (القراءة المباشرة كانت مسار ميت بيرجع
+// فاضي وبيقع على الـ RPC على طول). أي فشل في الجلب أو انقطاع النت =
+// مفيش تحديث (ساكت)، مش خطأ يوقف التطبيق.
 // على الويب مفيش فحص أصلًا — التحديث للـ APK / Play بس.
 import { Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
@@ -67,35 +68,12 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-const APK_KEYS = [
-  'apk_latest_version',
-  'apk_min_version',
-  'apk_download_url',
-  'apk_changelog',
-] as const;
-
 type RawConfig = Partial<Record<string, string>>;
 
-/** يقرأ المفاتيح الأربعة من app_config — بيرجع null لو مفيش أي مفتاح
- *  أو لو القراءة فشلت (مفيش صلاحية / مفيش نت / المفاتيح لسه متعملتش). */
+/** يقرأ المفاتيح الأربعة عبر RPC عام public_app_info (نفس نمط
+ *  public_cash_info) — بيرجع null لو مفيش أي مفتاح أو لو القراءة
+ *  فشلت (مفيش نت / المفاتيح لسه متعملتش). */
 export async function fetchUpdateConfig(): Promise<RawConfig | null> {
-  // 1) قراءة مباشرة من الجدول (تشتغل لو سياسة RLS بتسمح بالقراءة العامة)
-  try {
-    const { data, error } = await supabase
-      .from('app_config')
-      .select('key, value')
-      .in('key', [...APK_KEYS]);
-    if (!error && data && data.length > 0) {
-      const out: RawConfig = {};
-      for (const row of data as { key: string; value: string }[]) {
-        out[row.key] = row.value;
-      }
-      return out;
-    }
-  } catch {
-    // كمّل للبديل
-  }
-  // 2) RPC عام (نفس نمط public_cash_info) — بيرجع المفاتيح كـ JSON
   try {
     const { data, error } = await supabase.rpc('public_app_info');
     if (!error && data && typeof data === 'object') {
