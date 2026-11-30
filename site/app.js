@@ -30,12 +30,10 @@
     el.setAttribute("href", deepLink);
   });
 
-  // View the same destination on the web app.
-  // TODO: this web-app URL will change to the Vercel web-app URL
-  // once the web app moves off GitHub Pages.
+  // View the same destination on the web app (Vercel).
   var webUrl = kind === "r"
-    ? "https://mohamedabdo621.github.io/Darklink1/register?ref=" + encodeURIComponent(code)
-    : "https://mohamedabdo621.github.io/Darklink1/user/" + encodeURIComponent(code);
+    ? "https://darklink-app.vercel.app/register?ref=" + encodeURIComponent(code)
+    : "https://darklink-app.vercel.app/user/" + encodeURIComponent(code);
   document.querySelectorAll("[data-view-web]").forEach(function (el) {
     el.setAttribute("href", webUrl);
   });
