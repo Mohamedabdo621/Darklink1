@@ -1,7 +1,7 @@
 /* DARKLINK site — shared JS.
    Used by u.html / r.html: reads the code from the URL path
    (/u/<code> or /r/<code> — served via vercel.json rewrites)
-   and wires the download / open-in-app / web buttons. */
+   and wires the download / open-in-app buttons. */
 (function () {
   "use strict";
 
@@ -28,13 +28,5 @@
     : "darklink://user/" + encodeURIComponent(code);
   document.querySelectorAll("[data-open-app]").forEach(function (el) {
     el.setAttribute("href", deepLink);
-  });
-
-  // View the same destination on the web app (Vercel).
-  var webUrl = kind === "r"
-    ? "https://darklink-app-amber.vercel.app/register?ref=" + encodeURIComponent(code)
-    : "https://darklink-app-amber.vercel.app/user/" + encodeURIComponent(code);
-  document.querySelectorAll("[data-view-web]").forEach(function (el) {
-    el.setAttribute("href", webUrl);
   });
 })();
