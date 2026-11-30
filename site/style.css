@@ -1,0 +1,189 @@
+/* DARKLINK — official site. Dark premium neon-purple. Mobile-first, RTL. */
+:root {
+  --bg: #030014;
+  --surface: #0d0221;
+  --surface-2: #150330;
+  --primary: #a855f7;
+  --accent: #e879f9;
+  --gold: #fbbf24;
+  --text: #ffffff;
+  --muted: #b3a1d1;
+  --faint: #7a6a96;
+  --glass: rgba(255, 255, 255, 0.06);
+  --glass-border: rgba(232, 121, 249, 0.35);
+  --radius: 22px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html { direction: rtl; }
+
+body {
+  background:
+    radial-gradient(600px 300px at 50% -80px, rgba(168, 85, 247, 0.25), transparent 70%),
+    var(--bg);
+  color: var(--text);
+  font-family: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
+  line-height: 1.8;
+  min-height: 100vh;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+img { max-width: 100%; }
+
+.container { width: min(920px, 92%); margin: 0 auto; }
+
+/* Header */
+header.site {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: rgba(3, 0, 20, 0.85);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(168, 85, 247, 0.25);
+}
+header.site .container {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 800; font-size: 20px; letter-spacing: 1px; }
+.brand:hover { text-decoration: none; }
+.brand img { width: 40px; height: 40px; border-radius: 12px; }
+nav.main { display: flex; gap: 4px; flex-wrap: wrap; }
+nav.main a {
+  color: var(--muted);
+  font-size: 14px;
+  padding: 6px 10px;
+  border-radius: 999px;
+}
+nav.main a:hover, nav.main a.active { color: var(--text); background: var(--glass); text-decoration: none; }
+
+/* Hero */
+.hero { text-align: center; padding: 56px 0 32px; }
+.hero .logo { width: 148px; height: 148px; border-radius: 32px; box-shadow: 0 0 60px rgba(168, 85, 247, 0.45); }
+.hero h1 {
+  font-size: clamp(40px, 9vw, 64px);
+  font-weight: 900;
+  letter-spacing: 3px;
+  margin-top: 18px;
+  background: linear-gradient(90deg, #a855f7, #e879f9, #fbbf24);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.hero .tagline { color: var(--muted); font-size: clamp(17px, 4.5vw, 21px); margin-top: 6px; }
+.badge {
+  display: inline-block;
+  margin-top: 16px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--gold);
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+}
+.badge.soon { color: var(--accent); background: rgba(232, 121, 249, 0.1); border-color: rgba(232, 121, 249, 0.4); }
+
+/* Buttons */
+.btn {
+  display: inline-block;
+  padding: 14px 28px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 17px;
+  text-align: center;
+  border: none;
+  cursor: pointer;
+}
+.btn:hover { text-decoration: none; filter: brightness(1.12); }
+.btn-primary {
+  background: linear-gradient(135deg, #7c3aed, #a855f7, #e879f9);
+  color: #fff;
+  box-shadow: 0 8px 30px rgba(168, 85, 247, 0.45);
+}
+.btn-ghost { background: var(--glass); color: var(--text); border: 1px solid var(--glass-border); }
+.btn-gold { background: linear-gradient(135deg, #d97706, #fbbf24); color: #2a0a4a; }
+.btn-block { display: block; width: 100%; }
+.btn-row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 24px; }
+.btn-row .btn { flex: 1 1 200px; }
+.note { color: var(--faint); font-size: 13px; margin-top: 12px; }
+
+/* Sections & cards */
+section { padding: 28px 0; }
+section h2 { font-size: 24px; margin-bottom: 16px; text-align: center; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.card {
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius);
+  padding: 20px;
+  backdrop-filter: blur(8px);
+}
+.card .icon { font-size: 32px; }
+.card h3 { font-size: 18px; margin: 8px 0 4px; }
+.card p { color: var(--muted); font-size: 15px; }
+
+/* Versions (download page) */
+.version { margin-bottom: 16px; }
+.version .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.version .ver { font-size: 22px; font-weight: 900; }
+.version dl { margin-top: 12px; font-size: 15px; }
+.version dl div { display: flex; gap: 8px; padding: 4px 0; border-bottom: 1px dashed rgba(255, 255, 255, 0.08); }
+.version dt { color: var(--faint); min-width: 90px; }
+.version dd { color: var(--muted); word-break: break-all; }
+.version dd code { direction: ltr; unicode-bidi: embed; font-size: 13px; }
+
+/* Legal pages */
+.legal ol { padding-inline-start: 22px; }
+.legal ol li { margin-bottom: 14px; color: var(--text); }
+.legal ol li::marker { color: var(--accent); font-weight: 800; }
+.legal .contact { margin-top: 28px; padding: 16px; border-radius: var(--radius); background: var(--glass); border: 1px solid var(--glass-border); color: var(--muted); }
+.legal .contact a { direction: ltr; unicode-bidi: embed; }
+
+/* Share landing */
+.share { text-align: center; padding: 48px 0 28px; }
+.share .preview {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 28px 20px;
+}
+.share .preview .avatar {
+  width: 96px; height: 96px; margin: 0 auto 12px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 44px;
+  background: linear-gradient(135deg, #7c3aed, #e879f9);
+  box-shadow: 0 0 40px rgba(168, 85, 247, 0.5);
+}
+.share .code {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 8px 18px;
+  border-radius: 12px;
+  background: rgba(168, 85, 247, 0.15);
+  border: 1px dashed var(--primary);
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  direction: ltr;
+  unicode-bidi: embed;
+}
+.share .actions { max-width: 480px; margin: 24px auto 0; display: grid; gap: 12px; }
+
+/* Footer */
+footer.site { border-top: 1px solid rgba(168, 85, 247, 0.25); margin-top: 40px; padding: 28px 0 36px; color: var(--muted); font-size: 14px; }
+footer.site .container { display: flex; flex-direction: column; gap: 12px; align-items: center; text-align: center; }
+footer.site nav { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; }
+footer.site nav a { color: var(--muted); }
+footer.site .social { display: flex; gap: 12px; }
+
+@media (min-width: 640px) {
+  .hero { padding: 72px 0 40px; }
+  .hero .logo { width: 180px; height: 180px; }
+}
