@@ -9,8 +9,10 @@ import { sendTextMessage } from './chat';
 // فئة إشعارات الرسائل النصية: زر "رد" بحقل نص — الرد من ستارة
 // الإشعارات دون فتح التطبيق (opensAppToForeground: false).
 // تُسجَّل في setupNotificationHandler؛ والـ Edge Function push-send
-// يرسل categoryId: 'darklink-message' مع إشعارات new_message فقط.
-const MESSAGE_CATEGORY_ID = 'darklink-message';
+// يرسل categoryId: 'darklinkmessage' مع إشعارات new_message فقط.
+// ملحوظة: الاسم بدون شرطة — Expo تحذر أن '-' أو ':' في معرّف الفئة
+// قد يمنع ظهور أزرارها على أندرويد.
+const MESSAGE_CATEGORY_ID = 'darklinkmessage';
 const REPLY_ACTION_ID = 'reply';
 
 // التنقل من الإشعارات لا يعمل قبل اكتمال تحميل التطبيق — نؤجله حتى الجاهزية

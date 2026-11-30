@@ -133,8 +133,10 @@ Deno.serve(async (req) => {
     body,
     sound: "default",
     // فئة الرد من الإشعار (زر "رد" مع حقل نص) — للرسائل النصية فقط
+    // بدون شرطة في الاسم: Expo تحذر أن '-' في معرّف الفئة قد يمنع
+    // ظهور الأزرار على أندرويد — والتطبيق يسجّل نفس الاسم.
     ...(notif.type === "new_message"
-      ? { categoryId: "darklink-message" }
+      ? { categoryId: "darklinkmessage" }
       : {}),
     data: {
       type: notif.type,
