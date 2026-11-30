@@ -25,7 +25,7 @@ const INTENT_KEY = 'darklink.authLinkIntent';
 // (darklink://...) المتصفح مش بيعرف يفتحه، فاللينك كان بيضيع.
 export const authCallbackUrl = () => {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    return `${window.location.origin}/Darklink1/auth-callback`;
+    return `${window.location.origin}/auth-callback`;
   }
   return Linking.createURL('auth-callback');
 };

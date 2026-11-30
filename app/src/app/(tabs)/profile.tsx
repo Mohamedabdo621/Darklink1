@@ -49,7 +49,7 @@ export default function ProfileTab() {
   /** أول تحميل اكتمل؟ — الأرقام بتبدأ 0، فقبل التحميل لازم هياكل مش 0/0 */
   const [firstLoaded, setFirstLoaded] = useState(false);
 
-  const inviteLink = `https://mohamedabdo621.github.io/Darklink1/register?ref=${refCode}`;
+  const inviteLink = `https://darklink-app-amber.vercel.app/register?ref=${refCode}`;
 
   const shareInvite = async () => {
     if (!refCode) return;

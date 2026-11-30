@@ -32,8 +32,8 @@
 
   // View the same destination on the web app (Vercel).
   var webUrl = kind === "r"
-    ? "https://darklink-app.vercel.app/register?ref=" + encodeURIComponent(code)
-    : "https://darklink-app.vercel.app/user/" + encodeURIComponent(code);
+    ? "https://darklink-app-amber.vercel.app/register?ref=" + encodeURIComponent(code)
+    : "https://darklink-app-amber.vercel.app/user/" + encodeURIComponent(code);
   document.querySelectorAll("[data-view-web]").forEach(function (el) {
     el.setAttribute("href", webUrl);
   });

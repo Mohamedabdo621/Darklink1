@@ -9,7 +9,7 @@ import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
-// نقطة هبوط لينكات الإيميل (ويب: /Darklink1/auth-callback، موبايل: darklink://auth-callback):
+// نقطة هبوط لينكات الإيميل (ويب: /auth-callback، موبايل: darklink://auth-callback):
 // تفعيل الحساب → الرئيسية، استعادة كلمة المرور → شاشة تعيين كلمة مرور جديدة.
 export default function AuthCallback() {
   const { colors } = useTheme();

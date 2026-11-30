@@ -17,7 +17,7 @@
       "googleServicesFile": "./google-services.json"
     },
     "experiments": {
-      "baseUrl": "/Darklink1",
+      "baseUrl": "",
       "typedRoutes": true
     },
     "extra": {

@@ -229,7 +229,7 @@ export default function PostCard({
 
   const onShare = useCallback(async () => {
     await Share.share({
-      message: `${post.shown_name}: ${post.body}\nhttps://mohamedabdo621.github.io/Darklink1/post/${post.id}`,
+      message: `${post.shown_name}: ${post.body}\nhttps://darklink-app-amber.vercel.app/post/${post.id}`,
     });
   }, [post]);
 
