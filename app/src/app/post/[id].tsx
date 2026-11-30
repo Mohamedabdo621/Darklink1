@@ -26,6 +26,7 @@ export default function PostDetail() {
   const { profile } = useAuth();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [post, setPost] = useState<Post | null>(null);
+  const [postAvatar, setPostAvatar] = useState<string | null>(null);
   const [imgUrl, setImgUrl] = useState<string | null>(null);
   const [comments, setComments] = useState<PostComment[]>([]);
   const [avatars, setAvatars] = useState<Record<string, string>>({});
@@ -37,6 +38,7 @@ export default function PostDetail() {
     const rows = await fetchTimeline();
     const found = rows.find((p) => p.id === id) ?? null;
     setPost(found);
+    setPostAvatar(await avatarSignedUrl(found?.avatar_url ?? null));
     if (found?.media_path) setImgUrl(await postMediaUrl(found.media_path));
     const cs = await fetchPostComments(id);
     setComments(cs);
@@ -77,8 +79,12 @@ export default function PostDetail() {
         </TouchableOpacity>
         {post ? (
           <GlowCard>
-            <View style={styles.header}>
-              <Avatar uri={post.avatar_url ?? null} name={post.shown_name} size={44} />
+            <TouchableOpacity
+              style={styles.header}
+              onPress={() =>
+                router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
+              }>
+              <Avatar uri={postAvatar} name={post.shown_name} size={44} />
               <View>
                 <Text style={styles.name}>
                   {post.shown_name}
@@ -88,7 +94,7 @@ export default function PostDetail() {
                   {new Date(post.created_at).toLocaleString()}
                 </Text>
               </View>
-            </View>
+            </TouchableOpacity>
             <Text style={styles.body}>{post.body}</Text>
             {imgUrl ? (
               <Image
@@ -122,7 +128,12 @@ export default function PostDetail() {
         {comments.map((c) => (
           <GlowCard key={c.id} style={styles.comment}>
             <View style={styles.header}>
-              <Avatar uri={avatars[c.user_id] ?? null} name={c.shown_name} size={36} />
+              <TouchableOpacity
+                onPress={() =>
+                  router.push({ pathname: '/user/[id]', params: { id: c.user_id } })
+                }>
+                <Avatar uri={avatars[c.user_id] ?? null} name={c.shown_name} size={36} />
+              </TouchableOpacity>
               <View style={{ flex: 1 }}>
                 <Text style={styles.name}>
                   {c.shown_name}

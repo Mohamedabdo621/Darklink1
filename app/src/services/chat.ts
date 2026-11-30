@@ -2,9 +2,13 @@ import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import type { Conversation, Message, ReplyPreview } from '../lib/types';
 
-export async function getOrCreateConversation(otherId: string): Promise<string | null> {
+export async function getOrCreateConversation(
+  otherId: string,
+  scope?: 'public' | 'anonymous',
+): Promise<string | null> {
   const { data, error } = await supabase.rpc('get_or_create_conversation', {
     other: otherId,
+    p_scope: scope ?? 'public',
   });
   if (error) return null;
   return data as string;

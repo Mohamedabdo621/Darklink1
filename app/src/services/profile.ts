@@ -143,7 +143,8 @@ export async function uploadAvatar(userId: string, localUri: string): Promise<st
     .from('avatars')
     .upload(path, blob, { upsert: true, contentType: 'image/jpeg' });
   if (error) return null;
-  const upd = await updateMyProfile(userId, { avatar_url: path });
+  // الصورة الجديدة بتتشارك افتراضيًا (المستخدم يقدر يقفلها من تعديل الملف)
+  const upd = await updateMyProfile(userId, { avatar_url: path, share_photo: true });
   return upd.ok ? path : null;
 }
 

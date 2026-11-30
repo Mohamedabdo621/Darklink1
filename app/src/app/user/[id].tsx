@@ -91,7 +91,7 @@ export default function UserProfile() {
   if (!user) return <Screen>{null}</Screen>;
 
   const startChat = async () => {
-    const cid = await getOrCreateConversation(user.id);
+    const cid = await getOrCreateConversation(user.id, me.identity_mode);
     if (!cid) {
       appAlert(t('common.error'), t('chat.blockedNotice'));
       return;
@@ -126,7 +126,18 @@ export default function UserProfile() {
     <Screen>
       <ScrollView showsVerticalScrollIndicator={false}>
         <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
-          <Avatar uri={avatar} name={user.shown_name} size={104} />
+          <TouchableOpacity
+            activeOpacity={avatar ? 0.7 : 1}
+            onPress={() => {
+              if (avatar) {
+                router.push({
+                  pathname: '/media-viewer',
+                  params: { url: avatar, type: 'image' },
+                });
+              }
+            }}>
+            <Avatar uri={avatar} name={user.shown_name} size={104} />
+          </TouchableOpacity>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md }}>
             <Text style={[styles.name, { marginTop: 0 }]}>{user.shown_name}</Text>
             {user.follows_me ? (

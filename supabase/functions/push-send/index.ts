@@ -19,6 +19,7 @@ interface ProfileRow {
   display_name: string | null;
   anonymous_alias: string;
   language: string;
+  avatar_url: string | null;
 }
 
 function shownName(p: ProfileRow): string {
@@ -65,19 +66,49 @@ Deno.serve(async (req) => {
     .eq("user_id", notif.user_id);
   if (!tokens?.length) return json({ ok: true, skipped: "no tokens" });
 
-  // اسم عرض المرسل (إن وجد)
+  // اسم عرض المرسل (إن وجد) — يتبع نطاق المحادثة لا هوية المرسل الحالية:
+  // في محادثة مجهولة يظهر الاسم المستعار دائمًا.
   const payload = (notif.payload ?? {}) as Record<string, unknown>;
   let senderName = "";
+  let avatarImage: string | undefined;
   const senderId = (payload.sender_id ?? payload.from_user_id) as
     | string
     | undefined;
   if (senderId) {
     const { data: sender } = await admin
       .from("profiles")
-      .select("identity_mode, share_info, display_name, anonymous_alias, language")
+      .select("identity_mode, share_info, display_name, anonymous_alias, language, avatar_url")
       .eq("id", senderId)
       .single();
-    if (sender) senderName = shownName(sender as ProfileRow);
+    if (sender) {
+      const convId0 = payload.conversation_id as string | undefined;
+      if (convId0) {
+        const { data: conv } = await admin
+          .from("conversations")
+          .select("scope")
+          .eq("id", convId0)
+          .single();
+        senderName = conv?.scope === "anonymous"
+          ? sender.anonymous_alias
+          : shownName(sender as ProfileRow);
+      } else {
+        senderName = shownName(sender as ProfileRow);
+      }
+      // صورة المرسل كأيقونة كبيرة في الإشعار: رابط موقّع 1 ساعة من
+      // حاوية avatars الخاصة (service_role يتجاوز RLS). عند الفشل أو
+      // غياب الصورة لا نرسل صورة فينطبق الأيقونة الاحتياطية.
+      const avatarPath = (sender as ProfileRow).avatar_url;
+      if (avatarPath) {
+        if (avatarPath.startsWith("http")) {
+          avatarImage = avatarPath;
+        } else {
+          const { data: signed } = await admin.storage
+            .from("avatars")
+            .createSignedUrl(avatarPath, 3600);
+          if (signed?.signedUrl) avatarImage = signed.signedUrl;
+        }
+      }
+    }
   }
 
   const L = {
@@ -137,6 +168,14 @@ Deno.serve(async (req) => {
     // ظهور الأزرار على أندرويد — والتطبيق يسجّل نفس الاسم.
     ...(notif.type === "new_message"
       ? { categoryId: "darklinkmessage" }
+      : {}),
+    // صورة المرسل في الإشعار (richContent) — لأنواع الإشعارات التي لها
+    // مرسل فقط؛ purchase_success بلا مرسل فلا صورة. أندرويد يعرضها
+    // كأيقونة كبيرة بدل largeIcon الافتراضي.
+    ...((notif.type === "new_message" ||
+      notif.type === "voice_note" ||
+      notif.type === "gift_received") && avatarImage
+      ? { richContent: { image: avatarImage } }
       : {}),
     data: {
       type: notif.type,

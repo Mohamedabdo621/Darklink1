@@ -41,6 +41,10 @@ export interface Profile {
 export interface PublicProfile {
   id: string;
   shown_name: string;
+  /** الاسم العام — مقيّد من الخادم (public + share_info)؛ لتثبيت الاسم على نطاق المحادثة */
+  display_name?: string | null;
+  /** الاسم المستعار — ظاهر دائمًا؛ هو الاسم في المحادثات المجهولة */
+  anonymous_alias?: string | null;
   username: string | null;
   avatar_url: string | null;
   bio: string | null;
@@ -126,6 +130,9 @@ export interface Conversation {
   id: string;
   user_a: string;
   user_b: string;
+  /** نطاق المحادثة: 'public' أو 'anonymous' — نفس الزوج ممكن يكون
+   *  عنده محادثتين منفصلتين بنطاقين مختلفين */
+  scope: 'public' | 'anonymous';
   last_message_at: string;
   created_at: string;
   hidden_for: string[];
@@ -195,9 +202,16 @@ export interface AppNotification {
   created_at: string;
 }
 
-/** الاسم المعروض لأي مستخدم حسب وضع هويته وإعدادات المشاركة */
-export function shownNameOf(p: Pick<Profile, 'identity_mode' | 'share_info' | 'display_name' | 'anonymous_alias'>): string {
-  return p.identity_mode === 'public' && p.share_info && p.display_name
+/** الاسم المعروض لأي مستخدم حسب وضع هويته وإعدادات المشاركة.
+ *  مع scope اختياري: الوضع الفعّال هو scope لو اتبعت، وإلا identity_mode
+ *  الحالي — فالاسم بيتثبّت على نطاق المحادثة مش على الوضع الحالي.
+ *  من غير scope السلوك مطابق لما كان عليه. */
+export function shownNameOf(
+  p: Pick<Profile, 'identity_mode' | 'share_info' | 'display_name' | 'anonymous_alias'>,
+  scope?: 'public' | 'anonymous',
+): string {
+  const mode = scope ?? p.identity_mode;
+  return mode === 'public' && p.share_info && p.display_name
     ? p.display_name
     : p.anonymous_alias;
 }

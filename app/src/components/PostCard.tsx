@@ -364,13 +364,24 @@ export default function PostCard({
       {/* بلور أقوى من المعتاد عشان الكارت يبان مميز عن الخلفية وباقي الإزاز */}
       <GlowCard strong style={styles.card}>
         <View style={styles.header}>
-          <Avatar uri={avatarUrl} name={post.shown_name} size={44} />
+          <TouchableOpacity
+            onPress={() =>
+              router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
+            }>
+            <Avatar uri={avatarUrl} name={post.shown_name} size={44} />
+          </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.name} numberOfLines={1}>
-                {post.shown_name}
-                {post.is_vip ? ' 👑' : ''}
-              </Text>
+              <TouchableOpacity
+                style={{ flexShrink: 1, minWidth: 0 }}
+                onPress={() =>
+                  router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
+                }>
+                <Text style={styles.name} numberOfLines={1}>
+                  {post.shown_name}
+                  {post.is_vip ? ' 👑' : ''}
+                </Text>
+              </TouchableOpacity>
               {post.follows_me ? (
                 <View style={styles.followsYouBadge}>
                   <Text style={styles.followsYouText}>يتابعك</Text>

@@ -30,6 +30,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { giftImage } from '../../lib/giftAssets';
 import { supabase } from '../../lib/supabase';
 import type { Message, PublicProfile, ReplyPreview } from '../../lib/types';
+import { shownNameOf } from '../../lib/types';
 import {
   enqueueOutbox,
   flushOutbox,
@@ -224,6 +225,9 @@ export default function ChatScreen({
   const { profile: me } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
   const [other, setOther] = useState<PublicProfile | null>(null);
+  /** نطاق المحادثة ('public' | 'anonymous') — الاسم المعروض للطرف
+   *  الآخر بيتثبّت عليه مش على وضعه الحالي */
+  const [convScope, setConvScope] = useState<'public' | 'anonymous'>('public');
   const [otherAvatar, setOtherAvatar] = useState<string | null>(null);
   /** شريط الإرفاق الزجاجي (صورة/كاميرا/هدية) — بيتفتح من زرار + */
   const [attachOpen, setAttachOpen] = useState(false);
@@ -738,6 +742,7 @@ export default function ChatScreen({
     if (conv) {
       const oid = conv.user_a === me.id ? conv.user_b : conv.user_a;
       setOtherId(oid);
+      setConvScope(conv.scope === 'anonymous' ? 'anonymous' : 'public');
       const pub = await fetchPublicProfile(oid);
       setOther(pub);
       if (pub) setOtherAvatar(await avatarSignedUrl(pub.avatar_url));
@@ -993,10 +998,30 @@ export default function ChatScreen({
     [t],
   );
 
+  /** الاسم المعروض للطرف الآخر مثبّت على نطاق المحادثة (convScope).
+   *  get_public_profile بيرجع display_name (مقيّد بنفس قاعدة shown_name)
+   *  و anonymous_alias، فـ shownNameOf بيحسب الاسم المثبّت من الحقول
+   *  الحقيقية: محادثة anonymous بتظهر الـ alias حتى لو الطرف بقى public
+   *  بعد إنشائها، ومحادثة public بتظهر الاسم العام لو متاح وإلا الـ alias. */
+  const otherScopedName = useMemo(() => {
+    if (!other) return '';
+    return shownNameOf(
+      {
+        identity_mode: other.identity_mode,
+        // display_name بييجي مقيّد من الخادم (public + share_info)،
+        // فوجوده يغني عن قيمة share_info منفصلة.
+        share_info: other.display_name != null,
+        display_name: other.display_name ?? null,
+        anonymous_alias: other.anonymous_alias ?? other.shown_name,
+      },
+      convScope,
+    );
+  }, [other, convScope]);
+
   const nameFor = useCallback(
     (senderId: string): string =>
-      senderId === me?.id ? t('chat.youName') : (other?.shown_name ?? ''),
-    [me, other, t],
+      senderId === me?.id ? t('chat.youName') : otherScopedName,
+    [me, otherScopedName, t],
   );
 
   const onReact = useCallback(
@@ -1147,7 +1172,7 @@ export default function ChatScreen({
           m={item}
           mine={mine}
           avatarUri={!mine ? otherAvatar : undefined}
-          avatarName={!mine ? (other?.shown_name ?? undefined) : undefined}
+          avatarName={!mine ? (otherScopedName || undefined) : undefined}
           gift={item.gift_send_id ? giftMap[item.gift_send_id] : undefined}
           replyName={item.reply_preview ? nameFor(item.reply_preview.sender_id) : undefined}
           replySnippet={item.reply_preview ? snippetFor(item.reply_preview) : undefined}
@@ -1238,7 +1263,7 @@ export default function ChatScreen({
       dayKey,
       dayLabel,
       otherAvatar,
-      other,
+      otherScopedName,
       styles,
       isRTL,
     ],
@@ -1789,11 +1814,12 @@ export default function ChatScreen({
               params: { id: other?.public_code ?? otherId },
             })
           }>
-          <Avatar uri={otherAvatar} name={other?.shown_name} size={38} />
+          <Avatar uri={otherAvatar} name={otherScopedName || undefined} size={38} />
           <View>
             <Text style={styles.headerName} numberOfLines={1} ellipsizeMode="tail">
-              {other?.shown_name ?? '...'}
+              {otherScopedName || '...'}
               {other?.is_vip ? ' 👑' : ''}
+              {convScope === 'anonymous' ? ' 🕶' : ''}
               {muted ? ' 🔇' : ''}
             </Text>
             {typing ? (

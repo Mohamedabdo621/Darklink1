@@ -57,6 +57,8 @@ import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
 interface ChatRow {
   conversationId: string;
+  /** نطاق المحادثة — نفس الزوج ممكن يكون عنده صفين بنطاقين مختلفين */
+  scope: 'public' | 'anonymous';
   other: PublicProfile | null;
   avatar: string | null;
   preview: string;
@@ -210,7 +212,8 @@ export default function Chats() {
     let live = true;
     readTabCache<ChatRow[]>(cacheKey).then((c) => {
       if (!live || !c || networkLoadedRef.current) return;
-      setRows(c.data);
+      // كاش قديم من قبل نطاق المحادثات ممكن ميكونش فيه scope
+      setRows(c.data.map((r) => ({ ...r, scope: r.scope ?? 'public' })));
       lastLoadRef.current = c.savedAt;
     });
     return () => {
@@ -272,9 +275,19 @@ export default function Chats() {
         fetchLastMessage(c.id),
         fetchUnreadCount(c.id, me.id),
       ]);
+      // الاسم مثبّت على نطاق المحادثة: get_public_profile بيرجع display_name
+      // و anonymous_alias، فبنحسب الاسم المثبّت هنا مرة واحدة وكل العرض
+      // (الصف، البحث، التنبيهات) بيستخدمه. محادثة anonymous بتظهر الـ alias
+      // حتى لو الطرف بقى public بعد إنشائها.
+      const frozenName = !other
+        ? ''
+        : c.scope === 'anonymous'
+          ? (other.anonymous_alias ?? other.shown_name)
+          : (other.display_name ?? other.shown_name);
       built.push({
         conversationId: c.id,
-        other,
+        scope: c.scope ?? 'public',
+        other: other ? { ...other, shown_name: frozenName || other.shown_name } : null,
         avatar: other ? await avatarSignedUrl(other.avatar_url) : null,
         preview: previewFor(last),
         time: last ? formatTimeAr(last.created_at) : '',
@@ -646,6 +659,7 @@ export default function Chats() {
           <Text style={styles.name} numberOfLines={1}>
             {item.other?.shown_name ?? '—'}
             {item.other?.is_vip ? ' 👑' : ''}
+            {item.scope === 'anonymous' ? ' 🕶' : ''}
             {item.pinned ? ' 📌' : ''}
             {item.muted ? ' 🔇' : ''}
           </Text>

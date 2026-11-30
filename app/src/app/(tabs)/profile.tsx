@@ -139,7 +139,18 @@ export default function ProfileTab() {
       <Screen>
       <WebPageScroll showsVerticalScrollIndicator={false}>
         <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
-          <Avatar uri={avatar} name={shownNameOf(profile)} size={110} />
+          <TouchableOpacity
+            activeOpacity={avatar ? 0.7 : 1}
+            onPress={() => {
+              if (avatar) {
+                router.push({
+                  pathname: '/media-viewer',
+                  params: { url: avatar, type: 'image' },
+                });
+              }
+            }}>
+            <Avatar uri={avatar} name={shownNameOf(profile)} size={110} />
+          </TouchableOpacity>
           {/* شارة VIP جنب الاسم نفسه (الشريحة اللي تحت لسه موجودة) */}
           <Text style={styles.name}>
             {shownNameOf(profile)}

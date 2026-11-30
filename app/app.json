@@ -52,7 +52,14 @@
       "expo-status-bar",
       "expo-localization",
       "expo-video",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "color": "#a855f7",
+          "icon": "./assets/notification-icon.png",
+          "largeIcon": "./assets/icon.png"
+        }
+      ],
       "expo-secure-store",
       "expo-font",
       "expo-asset",

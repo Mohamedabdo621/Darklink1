@@ -322,7 +322,7 @@ export default function StoryViewer() {
   const onReplyDM = async () => {
     if (!current || !me || !commentText.trim()) return;
     const body = commentText.trim();
-    const convId = await getOrCreateConversation(current.user_id);
+    const convId = await getOrCreateConversation(current.user_id, me.identity_mode);
     if (!convId) {
       appAlert(t('common.error'), t('common.error'));
       return;
