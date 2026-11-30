@@ -15,6 +15,7 @@ import { Chip, NeonInput, Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { TabSwipe } from '../../components/TabSwipe';
 import { Skeleton } from '../../components/Skeleton';
+import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { INTEREST_KEYS } from '../../lib/interests';
 import type { PublicProfile } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
@@ -127,6 +128,16 @@ export default function Discover() {
     setRefreshing(false);
   };
 
+  // تحميل لا نهائي على سكرول الصفحة — ويب بس (بديل onEndReached بتاع
+  // الـ FlatList). على الموبايل مفيش أي تغيير.
+  useWebWindowScrollEndReached(
+    useCallback(() => {
+      if (loading || ended) return;
+      load(page + 1, search, false);
+    }, [loading, ended, page, search, load]),
+    Platform.OS === 'web',
+  );
+
   return (
     <TabSwipe current="discover">
       <Screen>
@@ -170,6 +181,25 @@ export default function Discover() {
           </TouchableOpacity>
         ))}
       </ScrollView>
+      {Platform.OS === 'web' ? (
+        <View style={styles.webGrid}>
+          {items.map((item) => (
+            <View key={item.id} style={styles.webGridCell}>
+              <DiscoverCard item={item} />
+            </View>
+          ))}
+          {loading && items.length === 0 ? <DiscoverSkeletons /> : null}
+          {loading && items.length > 0 ? (
+            <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
+          ) : null}
+          {ended && items.length > 0 ? (
+            <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
+          ) : null}
+          {items.length === 0 && !loading ? (
+            <Text style={styles.empty}>{t('discover.noResults')}</Text>
+          ) : null}
+        </View>
+      ) : (
       <FlatList
         data={items}
         keyExtractor={(item) => item.id}
@@ -177,9 +207,7 @@ export default function Discover() {
         columnWrapperStyle={{ gap: spacing.md }}
         contentContainerStyle={{
           gap: spacing.md,
-          // على الويب الشريط السفلي مثبّت (fixed) فوق المحتوى، فلازم مساحة
-          // تكفي ارتفاعه (62) + بعده عن الحافة (8) + نفس
-          paddingBottom: Platform.OS === 'web' ? 96 : spacing.xl,
+          paddingBottom: spacing.xl,
         }}
         refreshing={refreshing}
         onRefresh={onRefresh}
@@ -191,18 +219,7 @@ export default function Discover() {
           loading ? (
             // هياكل بطاقات اكتشاف (عمودين زي البطاقات) بدل صفحة فاضية
             // + سبينر تحت أثناء التحميل الأول
-            <View style={{ flexDirection: 'row', gap: spacing.md }}>
-              {[0, 1].map((col) => (
-                <View key={col} style={{ flex: 1, gap: spacing.md }}>
-                  {[0, 1].map((i) => (
-                    <View key={i} style={{ gap: spacing.sm }}>
-                      <Skeleton height={150} borderRadius={12} />
-                      <Skeleton width="70%" height={14} borderRadius={7} />
-                    </View>
-                  ))}
-                </View>
-              ))}
-            </View>
+            <DiscoverSkeletons />
           ) : (
             <Text style={styles.empty}>{t('discover.noResults')}</Text>
           )
@@ -216,8 +233,26 @@ export default function Discover() {
         }
         renderItem={({ item }) => <DiscoverCard item={item} />}
       />
+      )}
     </Screen>
     </TabSwipe>
+  );
+}
+
+function DiscoverSkeletons() {
+  return (
+    <View style={{ flexDirection: 'row', gap: spacing.md }}>
+      {[0, 1].map((col) => (
+        <View key={col} style={{ flex: 1, gap: spacing.md }}>
+          {[0, 1].map((i) => (
+            <View key={i} style={{ gap: spacing.sm }}>
+              <Skeleton height={150} borderRadius={12} />
+              <Skeleton width="70%" height={14} borderRadius={7} />
+            </View>
+          ))}
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -288,6 +323,18 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: 'center',
     marginTop: spacing.xl,
     fontSize: fonts.sizes.md,
+  },
+  // شبكة الويب: نفس عمودين الـ FlatList بس كـ View عادية في تدفق
+  // المستند، فالصفحة نفسها بتسكرول (WebPageScroll). الخلية 47% زي
+  // بطاقات المتجر — عشان الـ gap ميفضلش عمود تاني على السطر.
+  webGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.md,
+    paddingBottom: 96,
+  },
+  webGridCell: {
+    width: '47%',
   },
   card: {
     flex: 1,

@@ -6,6 +6,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -16,6 +17,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { Avatar } from './Avatar';
 import { Logo } from './ui';
+import { WebScrollToTop } from './WebPageScroll';
 import {
   WEB_CONTENT_MAX_WIDTH,
   WEB_SIDEBAR_WIDTH,
@@ -134,6 +136,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
   const { session, profile } = useAuth();
   const pathname = usePathname();
   const isDesktop = useIsDesktopWeb();
+  const { height: winH } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
   // CSS الويب: مرة واحدة بس، على الويب بس
@@ -155,7 +158,13 @@ export function WebShell({ children }: { children: React.ReactNode }) {
   }, [pathname, t]);
 
   const showSidebar = isDesktop && !!session && !isBareRoute(pathname);
-  if (!showSidebar) return <>{children}</>;
+  if (!showSidebar)
+    return (
+      <>
+        {children}
+        <WebScrollToTop />
+      </>
+    );
 
   const shownName =
     profile?.identity_mode === 'anonymous'
@@ -168,8 +177,15 @@ export function WebShell({ children }: { children: React.ReactNode }) {
   return (
     <View style={styles.shell}>
       {/* الشريط الجانبي: اتجاه LTR ثابت (الرئيسية في أقصى الشمال)
-          زي شريط التبويبات — حتى في العربي */}
-      <View style={styles.sidebar}>
+          زي شريط التبويبات — حتى في العربي. على الديسكتوب بقى
+          position:sticky بطول الشاشة، فبيفضل ظاهر والصفحة بتسكرول
+          تحته (من غيره كان هيتمدد بطول الصفحة كلها والبروفايل المصغّر
+          هيقع في آخرها). */}
+      <View
+        style={[
+          styles.sidebar,
+          { position: 'sticky', top: 0, height: winH } as unknown as ViewStyle,
+        ]}>
         <View style={styles.brand}>
           <Logo size={20} />
         </View>
@@ -246,6 +262,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
       <View style={styles.content}>
         <View style={styles.contentInner}>{children}</View>
       </View>
+      <WebScrollToTop />
     </View>
   );
 }

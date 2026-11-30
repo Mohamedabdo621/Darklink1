@@ -1,5 +1,5 @@
 import React, { forwardRef, useEffect, useMemo, useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type ViewStyle } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type ImageStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
@@ -148,6 +148,11 @@ export default function TabsLayout() {
             height: '100%',
             transform: [{ scale: 1.15 }, { translateX: -winW * 0.05 }],
           },
+          // على الويب الخلفية ثابتة في الشاشة (position:fixed) — نفس
+          // سبب خلفية Screen: من غيرها بتتمدد بطول الصفحة وتتكبّر.
+          Platform.OS === 'web'
+            ? ({ position: 'fixed' } as unknown as ImageStyle)
+            : null,
         ]}
         resizeMode="cover"
       />

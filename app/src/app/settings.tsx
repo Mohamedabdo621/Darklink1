@@ -1,7 +1,6 @@
 import React, { useMemo } from 'react';
 import {
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -13,6 +12,7 @@ import { Paths } from 'expo-file-system';
 import { appAlert, appPrompt } from '../lib/dialog';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { WebPageScroll } from '../components/WebPageScroll';
 import { GlowCard, NeonButton, Screen, ToggleRow } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { bindReferral } from '../services/economy';
@@ -353,7 +353,7 @@ export default function Settings() {
 
   return (
     <Screen>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <WebPageScroll showsVerticalScrollIndicator={false}>
         <Text style={styles.title}>{t('settings.title')}</Text>
 
         <Text style={styles.section}>{t('settings.language')}</Text>
@@ -612,7 +612,7 @@ export default function Settings() {
           )}
         </GlowCard>
         <View style={{ height: spacing.xxl }} />
-      </ScrollView>
+      </WebPageScroll>
     </Screen>
   );
 }

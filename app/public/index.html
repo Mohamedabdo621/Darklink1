@@ -12,14 +12,21 @@
       body {
         height: 100%;
       }
-      /* These styles disable body scrolling if you are using <ScrollView> */
+      /* سكرول صفحة المتصفح نفسه هو اللي بيحرّك الصفحات (نمط المواقع):
+         كان overflow:hidden بيمنع سكرول الـ body خالص، فكل شاشة كانت
+         محبوسة في حاوية ثابتة الارتفاع. دلوقتي الـ body بيسكرول عموديًا
+         عادي، و#root بطول المحتوى (min-height:100% عشان الصفحات القصيرة
+         تفضل مالية الشاشة) — والشاشات اللي ليها سكرول داخلي (الشات)
+         محافظة على ارتفاع الشاشة بنفسها. */
       body {
-        overflow: hidden;
+        overflow-y: auto;
+        overflow-x: hidden;
       }
-      /* These styles make the root element full-height */
+      /* These styles make the root element at least full-height */
       #root {
         display: flex;
-        height: 100%;
+        min-height: 100%;
+        height: auto;
         flex: 1;
       }
       /* خلفية داكنة من أول لحظة — قبل ما أي JS يتحمّل */

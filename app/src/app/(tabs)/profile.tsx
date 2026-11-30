@@ -1,10 +1,11 @@
 import React, { useCallback, useState, useMemo } from 'react';
-import { I18nManager, Platform, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { I18nManager, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { TabSwipe } from '../../components/TabSwipe';
+import { WebPageScroll } from '../../components/WebPageScroll';
 import { useTranslation } from 'react-i18next';
 import { Chip, GlowCard, NeonButton, Screen } from '../../components/ui';
 import { Skeleton } from '../../components/Skeleton';
@@ -136,7 +137,7 @@ export default function ProfileTab() {
   return (
     <TabSwipe current="profile">
       <Screen>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <WebPageScroll showsVerticalScrollIndicator={false}>
         <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
           <Avatar uri={avatar} name={shownNameOf(profile)} size={110} />
           {/* شارة VIP جنب الاسم نفسه (الشريحة اللي تحت لسه موجودة) */}
@@ -436,7 +437,7 @@ export default function ProfileTab() {
         {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
             المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
         <View style={{ height: Platform.OS === 'web' ? 86 : 0 }} />
-      </ScrollView>
+      </WebPageScroll>
     </Screen>
     </TabSwipe>
   );

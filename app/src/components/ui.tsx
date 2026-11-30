@@ -12,6 +12,7 @@ import {
   Pressable,
   View,
   useWindowDimensions,
+  type ImageStyle,
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
@@ -84,6 +85,12 @@ export function Screen({
             height: '100%',
             transform: [{ scale: BG_ZOOM }, { translateX: -BG_SHIFT_X }],
           },
+          // على الويب الخلفية ثابتة في الشاشة (position:fixed) فالمحتوى
+          // بيسكرول فوقها زي ما كان؛ من غيرها كانت هتتمدد بطول الصفحة
+          // كلها وتتكبّر ~2x على الصفحات الطويلة.
+          Platform.OS === 'web'
+            ? ({ position: 'fixed' } as unknown as ImageStyle)
+            : null,
         ]}
         resizeMode="cover"
       />

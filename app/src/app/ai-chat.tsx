@@ -25,12 +25,14 @@ import {
   I18nManager,
   Image,
   Linking,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -157,6 +159,11 @@ export default function AiChat() {
   const { t } = useTranslation();
   const { profile } = useAuth();
   const insets = useSafeAreaInsets();
+  // ارتفاع الشاشة على الويب: شات الذكاء الاصطناعي ليه سكرول داخلي ثابت
+  // زي شاشة الشات — بيحتاج ارتفاع صريح = ارتفاع النافذة، من غيره
+  // (بعد ما الصفحة بقت بتسكرول) الرسايل كانت هتكبّر مع المحتوى
+  // والكمبوزر هيقع في آخر الصفحة.
+  const { height: winH } = useWindowDimensions();
   // نفس قاعدة كمبوزر الشات: 6 ثابتة والكيبورد مفتوح،
   // وinsets.bottom + 8 والكيبورد مقفول.
   const composerMarginStyle = useComposerBottomMargin(insets.bottom + 8);
@@ -425,7 +432,7 @@ export default function AiChat() {
   if (!profile) return <Screen>{null}</Screen>;
 
   return (
-    <Screen>
+    <Screen style={Platform.OS === 'web' ? { height: winH } : undefined}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior="padding">

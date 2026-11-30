@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
-import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { FlatList, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Screen } from '../components/ui';
@@ -22,6 +22,40 @@ const ICONS: Record<AppNotification['type'], GlassIconName> = {
   security: 'shield-outline',
   app_update: 'sparkles-outline',
 };
+
+/** صف إشعار واحد — مكون مستقل عشان يترسم في الـ FlatList (موبايل)
+ *  وفي قايمة الـ View العادية (ويب) من غير تكرار الـ JSX. */
+function NotificationRow({
+  item,
+  onOpen,
+  text,
+}: {
+  item: AppNotification;
+  onOpen: (n: AppNotification) => void;
+  text: string;
+}) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  return (
+    <TouchableOpacity style={styles.row} onPress={() => onOpen(item)}>
+      <GlassIconChip name={ICONS[item.type]} size={18} />
+      <View style={{ flex: 1 }}>
+        <Text
+          style={{
+            color: colors.text,
+            fontSize: fonts.sizes.md,
+            fontWeight: item.is_read ? '400' : '700',
+          }}>
+          {text}
+        </Text>
+        <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
+          {new Date(item.created_at).toLocaleString()}
+        </Text>
+      </View>
+      {!item.is_read ? <View style={styles.dot} /> : null}
+    </TouchableOpacity>
+  );
+}
 
 export default function Notifications() {
   const { colors } = useTheme();
@@ -187,6 +221,21 @@ export default function Notifications() {
           <Text style={styles.enableBtnText}>{t('notifications.enablePush')}</Text>
         </View>
       </TouchableOpacity>
+      {Platform.OS === 'web' ? (
+        <View style={{ paddingBottom: 86 }}>
+          {items.map((item) => (
+            <NotificationRow
+              key={item.id}
+              item={item}
+              onOpen={open}
+              text={textFor(item)}
+            />
+          ))}
+          {items.length === 0 ? (
+            <Text style={styles.empty}>{t('notifications.empty')}</Text>
+          ) : null}
+        </View>
+      ) : (
       <FlatList
         data={items}
         keyExtractor={(n) => n.id}
@@ -194,25 +243,10 @@ export default function Notifications() {
           <Text style={styles.empty}>{t('notifications.empty')}</Text>
         )}
         renderItem={({ item }) => (
-          <TouchableOpacity style={styles.row} onPress={() => open(item)}>
-            <GlassIconChip name={ICONS[item.type]} size={18} />
-            <View style={{ flex: 1 }}>
-              <Text
-                style={{
-                  color: colors.text,
-                  fontSize: fonts.sizes.md,
-                  fontWeight: item.is_read ? '400' : '700',
-                }}>
-                {textFor(item)}
-              </Text>
-              <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
-                {new Date(item.created_at).toLocaleString()}
-              </Text>
-            </View>
-            {!item.is_read ? <View style={styles.dot} /> : null}
-          </TouchableOpacity>
+          <NotificationRow item={item} onOpen={open} text={textFor(item)} />
         )}
       />
+      )}
     </Screen>
   );
 }

@@ -14,6 +14,7 @@ import { GlowCard, Screen } from '../../components/ui';
 import { Skeleton, SkeletonChatRow } from '../../components/Skeleton';
 import { GlassIconChip, type GlassIconName } from '../../components/GlassIconButton';
 import { TabSwipe } from '../../components/TabSwipe';
+import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import type { Transaction } from '../../lib/types';
@@ -50,6 +51,55 @@ const TX_KEY: Record<Transaction['type'], string> = {
   transfer_sent: 'wallet.txTransferSent',
   transfer_received: 'wallet.txTransferReceived',
 };
+
+/** صف معاملة واحد — مكون مستقل عشان يترسم في الـ FlatList (موبايل)
+ *  وفي قايمة الـ View العادية (ويب) من غير تكرار الـ JSX. */
+function TxRow({ item }: { item: Transaction }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { t } = useTranslation();
+  return (
+    <View style={styles.txRow}>
+      {item.type === 'vip' ? (
+        <View style={styles.txIconWrap}>
+          <Text style={{ fontSize: 18 }}>👑</Text>
+        </View>
+      ) : (
+        <GlassIconChip name={TX_ICON[item.type]} size={18} />
+      )}
+      {/* minWidth:0 + numberOfLines عشان التاريخ ميتقصّش من اليمين:
+          النص الطويل كان بيطلع برّه حدود الصف وبيتقص. */}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ color: colors.text, fontSize: fonts.sizes.md }} numberOfLines={1}>
+          {t(TX_KEY[item.type])}
+        </Text>
+        <Text
+          style={{ color: colors.faint, fontSize: fonts.sizes.xs }}
+          numberOfLines={1}
+          ellipsizeMode="tail">
+          {new Date(item.created_at).toLocaleString(undefined, {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          })}
+          {item.status === 'sandbox_verified' ? ` • ${t('wallet.sandboxBadge')}` : ''}
+        </Text>
+      </View>
+      <Text
+        style={{
+          color: item.amount >= 0 ? colors.success : colors.danger,
+          fontWeight: '700',
+          fontSize: fonts.sizes.md,
+          flexShrink: 0,
+        }}>
+        {item.amount >= 0 ? '+' : ''}
+        {item.amount} 💎
+      </Text>
+    </View>
+  );
+}
 
 export default function WalletTab() {
   const { colors } = useTheme();
@@ -158,6 +208,16 @@ export default function WalletTab() {
     }
   };
 
+  // تحميل لا نهائي على سكرول الصفحة — ويب بس (بديل onEndReached بتاع
+  // الـ FlatList). على الموبايل مفيش أي تغيير.
+  useWebWindowScrollEndReached(
+    useCallback(() => {
+      if (ended) return;
+      load(page + 1, false);
+    }, [ended, page, load]),
+    Platform.OS === 'web',
+  );
+
   return (
     <TabSwipe current="wallet">
       <Screen>
@@ -230,13 +290,20 @@ export default function WalletTab() {
             <SkeletonChatRow key={i} />
           ))}
         </View>
+      ) : Platform.OS === 'web' ? (
+        <View style={{ paddingBottom: 86 }}>
+          {txs.map((tx) => (
+            <TxRow key={tx.id} item={tx} />
+          ))}
+          {txs.length === 0 ? (
+            <Text style={styles.empty}>{t('wallet.noTransactions')}</Text>
+          ) : null}
+        </View>
       ) : (
       <FlatList
         data={txs}
         style={{ flex: 1 }}
-        // مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
-        // المحتوى، ومن غيرها آخر المعاملات بتقعد تحته.
-        contentContainerStyle={{ paddingBottom: Platform.OS === 'web' ? 86 : 0 }}
+        contentContainerStyle={{ paddingBottom: 0 }}
         keyExtractor={(tx) => tx.id}
         refreshing={refreshing}
         onRefresh={onRefresh}
@@ -247,47 +314,7 @@ export default function WalletTab() {
         ListEmptyComponent={() => (
           <Text style={styles.empty}>{t('wallet.noTransactions')}</Text>
         )}
-        renderItem={({ item }) => (
-          <View style={styles.txRow}>
-            {item.type === 'vip' ? (
-              <View style={styles.txIconWrap}>
-                <Text style={{ fontSize: 18 }}>👑</Text>
-              </View>
-            ) : (
-              <GlassIconChip name={TX_ICON[item.type]} size={18} />
-            )}
-            {/* minWidth:0 + numberOfLines عشان التاريخ ميتقصّش من اليمين:
-                النص الطويل كان بيطلع برّه حدود الصف وبيتقص. */}
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }} numberOfLines={1}>
-                {t(TX_KEY[item.type])}
-              </Text>
-              <Text
-                style={{ color: colors.faint, fontSize: fonts.sizes.xs }}
-                numberOfLines={1}
-                ellipsizeMode="tail">
-                {new Date(item.created_at).toLocaleString(undefined, {
-                  day: '2-digit',
-                  month: '2-digit',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-                {item.status === 'sandbox_verified' ? ` • ${t('wallet.sandboxBadge')}` : ''}
-              </Text>
-            </View>
-            <Text
-              style={{
-                color: item.amount >= 0 ? colors.success : colors.danger,
-                fontWeight: '700',
-                fontSize: fonts.sizes.md,
-                flexShrink: 0,
-              }}>
-              {item.amount >= 0 ? '+' : ''}
-              {item.amount} 💎
-            </Text>
-          </View>
-        )}
+        renderItem={({ item }) => <TxRow item={item} />}
       />
       )}
     </Screen>

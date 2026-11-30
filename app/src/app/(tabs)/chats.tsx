@@ -9,6 +9,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -185,6 +186,11 @@ export default function Chats() {
   const { profile: me } = useAuth();
   // ويب ديسكتوب: القايمة + الشات جنب بعض (master-detail) بدل الدفع بملء الشاشة
   const isDesktopWeb = useIsDesktopWeb();
+  // ارتفاع الشاشة على الويب: الشات ليه سكرول داخلي ثابت (master-detail)
+  // فبيحتاج ارتفاع صريح = ارتفاع النافذة — من غيره (بعد ما الصفحة بقت
+  // بتسكرول) القايمة/الشات كانوا هيكبّروا مع المحتوى والصفحة كلها
+  // هتسكرول بدل القايمة. الخلفية (wallpaper) مبتتلمسش.
+  const { height: winH } = useWindowDimensions();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** الصف اللي الماوس فوقه على الويب (hover) — بيتظبط من onHoverIn/Out */
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -665,7 +671,7 @@ export default function Chats() {
   if (isDesktopWeb) {
     return (
       <TabSwipe current="chats">
-        <View style={styles.desktopWrap}>
+        <View style={[styles.desktopWrap, Platform.OS === 'web' && { height: winH }]}>
           <View style={styles.listPane}>{listBody}</View>
           <View style={styles.chatPane}>
             {selectedId ? (
@@ -694,7 +700,7 @@ export default function Chats() {
 
   return (
     <TabSwipe current="chats">
-      <Screen>{listBody}</Screen>
+      <Screen style={Platform.OS === 'web' ? { height: winH } : undefined}>{listBody}</Screen>
     </TabSwipe>
   );
 }

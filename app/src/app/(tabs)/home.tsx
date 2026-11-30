@@ -6,12 +6,18 @@ import { BlurView } from 'expo-blur';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
 import { Chip, GlowCard, Logo, NeonButton, Screen } from '../../components/ui';
-import { Skeleton } from '../../components/Skeleton';
+import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
+import PostCard from '../../components/PostCard';
+import {
+  WebPageScroll,
+  useWebWindowScrollEndReached,
+} from '../../components/WebPageScroll';
+import { fetchTimeline } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import { supabase } from '../../lib/supabase';
-import { shownNameOf, type PublicProfile, type Story, type Wallet } from '../../lib/types';
+import { shownNameOf, type Post, type PublicProfile, type Story, type Wallet } from '../../lib/types';
 import {
   checkAchievements,
   claimDailyReward,
@@ -187,6 +193,41 @@ export default function Home() {
     }, [load]),
   );
 
+  // فيد المجتمع على الرئيسية — ويب بس: الرئيسية بقت صفحة طويلة واحدة
+  // (تحية → مكافأة يومية → اختصارات → الذكاء الاصطناعي → منشورات
+  // المجتمع) بتحميل لا نهائي على سكرول الصفحة. على الموبايل مفيش أي
+  // تغيير: المنشورات بتفضل في شاشة «المجتمع» بس.
+  const [feedPosts, setFeedPosts] = useState<Post[]>([]);
+  const [feedBusy, setFeedBusy] = useState(false);
+  const [feedDone, setFeedDone] = useState(false);
+  const [feedLoaded, setFeedLoaded] = useState(false);
+  const feedLoadingRef = useRef(false);
+  const loadFeed = useCallback(async (before?: string) => {
+    if (feedLoadingRef.current) return;
+    feedLoadingRef.current = true;
+    setFeedBusy(true);
+    try {
+      const rows = await fetchTimeline(before, 'all', null);
+      if (rows.length < 20) setFeedDone(true);
+      setFeedPosts((prev) => (before ? [...prev, ...rows] : rows));
+      setFeedLoaded(true);
+    } finally {
+      setFeedBusy(false);
+      feedLoadingRef.current = false;
+    }
+  }, []);
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    void loadFeed();
+  }, [loadFeed]);
+  useWebWindowScrollEndReached(
+    useCallback(() => {
+      if (feedDone || feedBusy || feedPosts.length === 0) return;
+      void loadFeed(feedPosts[feedPosts.length - 1]?.created_at);
+    }, [feedDone, feedBusy, feedPosts, loadFeed]),
+    Platform.OS === 'web',
+  );
+
   if (!profile) return <Screen>{null}</Screen>;
 
   const name = shownNameOf(profile);
@@ -196,7 +237,7 @@ export default function Home() {
   return (
     <TabSwipe current="home">
       <Screen>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <WebPageScroll showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
           <View style={{ width: 40 }} />
           <Logo size={24} />
@@ -418,10 +459,47 @@ export default function Home() {
             onPress={() => router.push('/ai-chat')}
           />
         </View>
+        {Platform.OS === 'web' ? (
+          <View style={{ marginTop: spacing.xl }}>
+            <Text style={styles.sectionTitle}>{t('timeline.title')}</Text>
+            {!feedLoaded ? (
+              <>
+                <SkeletonPost />
+                <SkeletonPost />
+              </>
+            ) : (
+              feedPosts.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  currentUserId={profile.id}
+                  isAdmin={profile.is_admin}
+                  onChanged={(updated) =>
+                    setFeedPosts((prev) =>
+                      prev.map((p) => (p.id === updated.id ? updated : p)),
+                    )
+                  }
+                  onDeleted={(deletedId) =>
+                    setFeedPosts((prev) =>
+                      prev.filter((p) => p.id !== deletedId),
+                    )
+                  }
+                  onOpenComments={(p) =>
+                    router.push({
+                      pathname: '/post/[id]',
+                      params: { id: p.id },
+                    })
+                  }
+                />
+              ))
+            )}
+            {feedBusy && feedLoaded ? <SkeletonPost /> : null}
+          </View>
+        ) : null}
         {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
             المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
         <View style={{ height: Platform.OS === 'web' ? 86 : 0 }} />
-      </ScrollView>
+      </WebPageScroll>
     </Screen>
     </TabSwipe>
   );

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Animated, FlatList, I18nManager, Image, Keyboard, Linking, Modal, Platform, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, FlatList, I18nManager, Image, Keyboard, Linking, Modal, Platform, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
@@ -203,6 +203,11 @@ export default function ChatScreen({
 } = {}) {
   const { colors, resolved } = useTheme();
   const insets = useSafeAreaInsets();
+  // ارتفاع الشاشة على الويب: الشات ليه سكرول داخلي ثابت فبيحتاج
+  // ارتفاع صريح = ارتفاع النافذة — من غيره (بعد ما الصفحة بقت
+  // بتسكرول) الرسايل كانت هتكبّر مع المحتوى والكمبوزر هيقع في آخر
+  // الصفحة. الخلفية (wallpaper) مبتتلمسش.
+  const { height: winH } = useWindowDimensions();
   // الهامش السفلي للكمبوزر بيتبع الكيبورد: 6 ثابتة والكيبورد مفتوح
   // (لازق فيه زي واتساب على كل الأجهزة)، وinsets.bottom + 8
   // والكيبورد مقفول (فوق شريط التنقل بتاع الجهاز).
@@ -1731,7 +1736,7 @@ export default function ChatScreen({
             : require('../../assets/chat-bg-dark.jpg');
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, Platform.OS === 'web' && { height: winH }]}>
       {/* خلفية الشات: صورة أليكس نفسها (غامق/فاتح حسب الوضع) — ثابتة ورا كل حاجة.
           العرض/الطول 100% صريحين لأن React Native Web من غيرهم بياخد مقاس
           الصورة الأصلي (941×1672) فبتتقص على الموبايل وبتقف عند نص الشاشة على الديسكتوب */}

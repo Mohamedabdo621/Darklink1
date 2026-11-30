@@ -7,6 +7,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,6 +17,11 @@ import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../../components/ui';
 import { SkeletonPost } from '../../components/Skeleton';
 import PostCard from '../../components/PostCard';
+import {
+  WebPageScroll,
+  useWebWindowScrollEndReached,
+} from '../../components/WebPageScroll';
+import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchTimeline, fetchTrending, type TimelineFilter } from '../../services/timeline';
 import type { Post, TrendingPost } from '../../lib/types';
@@ -165,14 +171,26 @@ export default function Timeline() {
     }, [loadTimeline, loadTrending, filter, activeTag]),
   );
 
+  // تحميل لا نهائي على سكرول الصفحة — ويب بس (زرار «تحميل المزيد» اللي
+  // تحت لسه موجود كبديل). على الموبايل مفيش أي تغيير.
+  const isDesktopWeb = useIsDesktopWeb();
+  useWebWindowScrollEndReached(
+    useCallback(() => {
+      if (timelineDone || timelineBusy || posts.length === 0) return;
+      void loadTimeline(posts[posts.length - 1]?.created_at);
+    }, [timelineDone, timelineBusy, posts, loadTimeline]),
+    Platform.OS === 'web',
+  );
+
   if (!profile) return <Screen>{null}</Screen>;
 
   return (
     <TabSwipe current="timeline">
       <Screen>
-        {/* flex:1 هو الإصلاح: من غيره الـ ScrollView بيكبر مع المحتوى
+        {/* على الويب الصفحة نفسها بتسكرول (WebPageScroll)؛ على الموبايل
+            flex:1 هو الإصلاح: من غيره الـ ScrollView بيكبر مع المحتوى
             والزرار العايم "+" بيتحرك مع القايمة بدل ما يثبت. */}
-        <ScrollView
+        <WebPageScroll
           style={{ flex: 1 }}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -289,11 +307,20 @@ export default function Timeline() {
           {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
               المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
           <View style={{ height: Platform.OS === 'web' ? 86 : 0 }} />
-        </ScrollView>
-        {/* زر منشور جديد عايم فوق الشريط السفلي */}
+        </WebPageScroll>
+        {/* زر منشور جديد عايم فوق الشريط السفلي — على الويب position:fixed
+            في الشاشة (من غيرها كان هيقع في آخر الصفحة الطويلة). */}
         <TouchableOpacity
           onPress={() => router.push('/compose-post')}
-          style={styles.fab}
+          style={[
+            styles.fab,
+            Platform.OS === 'web' &&
+              ({
+                position: 'fixed',
+                bottom: isDesktopWeb ? 24 : 102,
+                zIndex: 10,
+              } as unknown as ViewStyle),
+          ]}
           hitSlop={8}>
           <Ionicons name="add" size={28} color={colors.white} />
         </TouchableOpacity>

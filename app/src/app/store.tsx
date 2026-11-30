@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Image, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { WebPageScroll } from '../components/WebPageScroll';
 import { GlowCard, NeonButton, Screen } from '../components/ui';
 import GiftAnimation from '../components/GiftAnimation';
 import { useAuth } from '../contexts/AuthContext';
@@ -160,7 +161,7 @@ export default function Store() {
 
   return (
     <Screen>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <WebPageScroll showsVerticalScrollIndicator={false}>
         <Text style={styles.title}>{t('store.title')}</Text>
         <Text style={{ color: colors.muted, marginBottom: spacing.md }}>
           💎 {balance} {t('common.gems')}
@@ -265,7 +266,7 @@ export default function Store() {
         {/* مسافة سفلية: على الويب الشريط السفلي مثبّت (fixed) فوق المحتوى،
             فلازم مساحة تكفي ارتفاعه (62) + بعده عن الحافة (8) + نفس */}
         <View style={{ height: Platform.OS === 'web' ? 86 : spacing.xxl }} />
-      </ScrollView>
+      </WebPageScroll>
     </Screen>
   );
 }
