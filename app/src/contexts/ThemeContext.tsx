@@ -11,7 +11,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Appearance } from 'react-native';
+import { Appearance, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import {
@@ -106,7 +106,13 @@ function isThemeMode(v: string | null | undefined): v is ThemeMode {
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
-  const [mode, setModeState] = useState<ThemeMode>('system');
+  // على الويب: الافتراضي داكن لزائر جديد من غير اختيار محفوظ — الوضع
+  // الفاتح (حسب النظام) كان بيطلع الصفحة بيضا على ديسكتوب جديد.
+  // الاختيار المحفوظ (محلي أو من البروفايل) بيحل محله بعد التحميل
+  // زي ما هو؛ على الموبايل الافتراضي بيفضل "حسب النظام" زي قبل كده.
+  const [mode, setModeState] = useState<ThemeMode>(
+    Platform.OS === 'web' ? 'dark' : 'system',
+  );
   const [fontSize, setFontSizeState] = useState<FontSize>('medium');
   const [ready, setReady] = useState(false);
   const [systemScheme, setSystemScheme] = useState<'light' | 'dark'>(

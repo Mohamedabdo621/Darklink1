@@ -109,6 +109,11 @@ export default function RootLayout() {
       setNavReady();
     });
     setupNotificationHandler();
+    // احتياطي (ويب بس): شيل اللودر الثابت من غلاف HTML (public/index.html)
+    // لو الـ MutationObserver مشالوش لأي سبب — بيتنفذ بعد أول فريم.
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.getElementById('darklink-static-loader')?.remove();
+    }
   }, []);
 
   // معالج الأخطاء العام: بيحافظ على المعالج الافتراضي وبيسجّل الخطأ

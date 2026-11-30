@@ -2,6 +2,7 @@ import React, { useRef, useState, useMemo } from 'react';
 import {
   Dimensions,
   FlatList,
+  I18nManager,
   Platform,
   ScrollView,
   StyleSheet,
@@ -16,7 +17,8 @@ import { useTranslation } from 'react-i18next';
 import { Logo, NeonButton, Screen } from '../components/ui';
 import { setLanguage } from '../i18n';
 import type { Language } from '../lib/types';
-import { fonts, radius, spacing } from '../theme';
+import { useIsDesktopWeb } from '../lib/useWebLayout';
+import { fonts, radius, shadowGlow, spacing } from '../theme';
 import { ONBOARDING_KEY } from './index';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -27,6 +29,8 @@ export default function Onboarding() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t, i18n } = useTranslation();
+  // بيتنده دايمًا (مش جوه شرط) — على الموبايل بيرجع false.
+  const isDesktopWeb = useIsDesktopWeb();
   const [page, setPage] = useState(0);
   const listRef = useRef<FlatList>(null);
 
@@ -59,8 +63,10 @@ export default function Onboarding() {
     }
   };
 
-  // على الويب: صفحة ترحيب ويب (هيرو + مميزات + لغة + زر) بدل
-  // الكاروسيل بتاع الموبايل — نفس finish() ونفس اختيار اللغة.
+  // على الويب: هيرو بعرض كامل — على الديسكتوب عمودين (نص + زر + لغة
+  // في ناحية، لوحة عرض بصرية في الناحية التانية)، كروت المميزات في
+  // صف مفرود على عرض الصفحة، وبانر البرومو بعرض كامل؛ وعلى موبايل
+  // الويب بيفضل التدفق المكدّس بعمود واحد. نفس finish() ونفس اللغة.
   if (Platform.OS === 'web') {
     const features: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
       { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
@@ -69,40 +75,86 @@ export default function Onboarding() {
     ];
     return (
       <ScrollView style={styles.webHero} contentContainerStyle={styles.webHeroContent}>
-        <Logo size={40} />
-        <Text style={styles.webHeroTitle}>{t('web.heroTitle')}</Text>
-        <Text style={styles.webHeroSubtitle}>{t('web.heroSubtitle')}</Text>
-        <View style={styles.webFeatures}>
-          {features.map((f) => (
-            <View key={f.title} style={styles.webFeatureCard}>
-              <Ionicons name={f.icon} size={28} color={colors.primaryBright} />
-              <Text style={styles.webFeatureTitle}>{f.title}</Text>
-              <Text style={styles.webFeatureBody}>{f.body}</Text>
+        <View style={[styles.webContainer, isDesktopWeb && styles.webContainerDesktop]}>
+          <View style={[styles.webHeroGrid, !isDesktopWeb && styles.webHeroGridStacked]}>
+            <View style={[styles.webHeroText, !isDesktopWeb && styles.webHeroTextCentered]}>
+              <Logo size={isDesktopWeb ? 46 : 40} />
+              <Text style={[styles.webHeroTitle, isDesktopWeb && styles.webHeroTitleDesktop]}>
+                {t('web.heroTitle')}
+              </Text>
+              <Text style={[styles.webHeroSubtitle, isDesktopWeb && styles.webHeroSubtitleDesktop]}>
+                {t('web.heroSubtitle')}
+              </Text>
+              <View style={[styles.langRow, { width: '100%', maxWidth: 420 }]}>
+                <Text style={{ color: colors.muted }}>{t('onboarding.chooseLanguage')}</Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {(['ar', 'en'] as Language[]).map((l) => (
+                    <TouchableOpacity
+                      key={l}
+                      onPress={() => pickLanguage(l)}
+                      style={[
+                        styles.langChip,
+                        i18n.language === l && { borderColor: colors.accent, backgroundColor: colors.card },
+                      ]}>
+                      <Text style={{ color: colors.text, fontWeight: '700' }}>
+                        {l === 'ar' ? 'العربية' : 'English'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+              <View style={styles.webCta}>
+                <NeonButton title={t('onboarding.getStarted')} onPress={finish} />
+              </View>
             </View>
-          ))}
-        </View>
-        <View style={[styles.langRow, { width: '100%', maxWidth: 420 }]}>
-          <Text style={{ color: colors.muted }}>{t('onboarding.chooseLanguage')}</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {(['ar', 'en'] as Language[]).map((l) => (
-              <TouchableOpacity
-                key={l}
-                onPress={() => pickLanguage(l)}
-                style={[
-                  styles.langChip,
-                  i18n.language === l && { borderColor: colors.accent, backgroundColor: colors.card },
-                ]}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>
-                  {l === 'ar' ? 'العربية' : 'English'}
-                </Text>
-              </TouchableOpacity>
+            {isDesktopWeb ? (
+              <View style={styles.webHeroVisual}>
+                <Logo size={64} />
+                <Text style={styles.webHeroVisualTag}>{t('common.tagline')}</Text>
+                <View style={styles.webHeroChips}>
+                  <View style={styles.webHeroChip}>
+                    <Ionicons name="chatbubbles-outline" size={16} color={colors.primaryBright} />
+                    <Text style={styles.webHeroChipText}>{t('tabs.chats')}</Text>
+                  </View>
+                  <View style={styles.webHeroChip}>
+                    <Ionicons name="gift-outline" size={16} color={colors.primaryBright} />
+                    <Text style={styles.webHeroChipText}>{t('web.featureGemsTitle')}</Text>
+                  </View>
+                  <View style={styles.webHeroChip}>
+                    <Ionicons name="diamond-outline" size={16} color={colors.gold} />
+                    <Text style={styles.webHeroChipText}>{t('vip')}</Text>
+                  </View>
+                </View>
+              </View>
+            ) : null}
+          </View>
+          <View style={styles.webFeatures}>
+            {features.map((f) => (
+              <View
+                key={f.title}
+                style={[styles.webFeatureCard, isDesktopWeb && styles.webFeatureCardDesktop]}>
+                <Ionicons name={f.icon} size={28} color={colors.primaryBright} />
+                <Text style={styles.webFeatureTitle}>{f.title}</Text>
+                <Text style={styles.webFeatureBody}>{f.body}</Text>
+              </View>
             ))}
           </View>
+          <View style={styles.webPromoBanner}>
+            <Text style={styles.webPromo}>{t('web.promo')}</Text>
+          </View>
+          <View style={[styles.webFooter, !isDesktopWeb && styles.webFooterStacked]}>
+            <Text style={styles.webFooterText}>© 2026 DARKLINK</Text>
+            <View style={styles.webFooterLinks}>
+              <TouchableOpacity onPress={() => router.push('/legal')}>
+                <Text style={styles.webFooterLink}>{t('web.privacy')}</Text>
+              </TouchableOpacity>
+              <Text style={{ color: colors.faint }}>·</Text>
+              <TouchableOpacity onPress={() => router.push('/legal')}>
+                <Text style={styles.webFooterLink}>{t('web.terms')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
         </View>
-        <View style={styles.webCta}>
-          <NeonButton title={t('onboarding.getStarted')} onPress={finish} />
-        </View>
-        <Text style={styles.webPromo}>{t('web.promo')}</Text>
       </ScrollView>
     );
   }
@@ -224,22 +276,54 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   dots: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginBottom: spacing.lg },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.stroke },
-  /** نسخة الويب: هيرو متمركز بملء الصفحة (بدل الكاروسيل) */
+  /** نسخة الويب: هيرو بعرض كامل (بدل الكاروسيل وبدل العمود المتمركز) */
   webHero: { flex: 1, backgroundColor: colors.bg },
   webHeroContent: {
     flexGrow: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
+  },
+  /** حاوية الديسكتوب: عرض أقصى 1200px متمركزة — المحتوى مفرود عليها */
+  webContainer: {
+    width: '100%',
+    maxWidth: 1200,
+    alignSelf: 'center',
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.xxl,
+    gap: spacing.xl,
+  },
+  webContainerDesktop: {
+    paddingHorizontal: spacing.xxl,
+    paddingVertical: 48,
+    gap: spacing.xxl,
+  },
+  /** شبكة الهيرو: عمودين على الديسكتوب (نص + لوحة بصرية) */
+  webHeroGrid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 56,
+  },
+  webHeroGridStacked: {
+    flexDirection: 'column',
+    alignItems: 'center',
     gap: spacing.lg,
   },
+  webHeroText: {
+    flex: 1,
+    gap: spacing.lg,
+    alignItems: 'flex-start',
+  },
+  webHeroTextCentered: { alignItems: 'center' },
   webHeroTitle: {
     color: colors.text,
     fontSize: 32,
     fontWeight: fonts.weights.black,
     textAlign: 'center',
     lineHeight: 40,
+  },
+  webHeroTitleDesktop: {
+    fontSize: 44,
+    lineHeight: 54,
+    textAlign: I18nManager.isRTL ? 'right' : 'left',
   },
   webHeroSubtitle: {
     color: colors.muted,
@@ -248,13 +332,60 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     lineHeight: 26,
     maxWidth: 560,
   },
+  webHeroSubtitleDesktop: {
+    fontSize: 18,
+    lineHeight: 28,
+    maxWidth: 520,
+    textAlign: I18nManager.isRTL ? 'right' : 'left',
+  },
+  /** اللوحة البصرية في عمود الهيرو التاني (ديسكتوب بس) */
+  webHeroVisual: {
+    flex: 1,
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.lg,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+    borderRadius: radius.xl,
+    padding: spacing.xxl,
+    ...shadowGlow,
+  },
+  webHeroVisualTag: {
+    color: colors.muted,
+    fontSize: fonts.sizes.md,
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  webHeroChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: spacing.sm,
+  },
+  webHeroChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+    borderRadius: radius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  webHeroChipText: {
+    color: colors.text,
+    fontSize: fonts.sizes.sm,
+    fontWeight: fonts.weights.bold,
+  },
   webFeatures: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
     gap: spacing.md,
     width: '100%',
-    maxWidth: 860,
   },
   webFeatureCard: {
     flexGrow: 1,
@@ -267,6 +398,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     padding: spacing.lg,
+  },
+  /** على الديسكتوب الكروت بتتفرد بالتساوي على عرض الصفحة كله */
+  webFeatureCardDesktop: {
+    flexBasis: 0,
+    maxWidth: '100%',
   },
   webFeatureTitle: {
     color: colors.text,
@@ -281,12 +417,50 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     lineHeight: 21,
   },
   webCta: { width: '100%', maxWidth: 320 },
+  /** بانر البرومو بعرض الصفحة كله */
+  webPromoBanner: {
+    width: '100%',
+    backgroundColor: 'rgba(251, 191, 36, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.35)',
+    borderRadius: radius.lg,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    alignItems: 'center',
+  },
   webPromo: {
     color: colors.gold,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
     textAlign: 'center',
     lineHeight: 21,
-    maxWidth: 560,
+    maxWidth: 720,
+  },
+  /** تذييل صغير بيقفل الصفحة من تحت */
+  webFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: 1,
+    borderTopColor: colors.stroke,
+    paddingTop: spacing.lg,
+  },
+  webFooterStacked: {
+    flexDirection: 'column',
+    gap: spacing.sm,
+  },
+  webFooterText: {
+    color: colors.faint,
+    fontSize: fonts.sizes.sm,
+  },
+  webFooterLinks: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  webFooterLink: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontWeight: fonts.weights.bold,
   },
 });
