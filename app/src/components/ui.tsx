@@ -4,6 +4,7 @@ import {
   Animated,
   I18nManager,
   Image,
+  Platform,
   StyleSheet,
   Switch,
   Text,
@@ -175,6 +176,9 @@ export function NeonButton({
 
   const iconColor =
     variant === 'ghost' ? colors.text : variant === 'danger' ? colors.danger : colors.white;
+  // hover على الويب بس — onHoverIn/Out هما الطريقة المكتوبة في أنواع
+  // RN 0.88 (حالة hovered مش موجودة في PressableStateCallbackType).
+  const [hovered, setHovered] = useState(false);
   const label = (
     <View style={styles.btnContent}>
       {icon ? <Ionicons name={icon} size={19} color={iconColor} /> : null}
@@ -198,10 +202,13 @@ export function NeonButton({
           onPress={onPress}
           onPressIn={pressIn}
           onPressOut={pressOut}
+          onHoverIn={() => setHovered(true)}
+          onHoverOut={() => setHovered(false)}
           disabled={off}
           style={[
             styles.ghostBtn,
             variant === 'danger' && { borderColor: colors.danger },
+            hovered && Platform.OS === 'web' && { opacity: 0.88 },
           ]}>
           {loading ? <ActivityIndicator color={colors.text} /> : label}
         </Pressable>
@@ -210,7 +217,14 @@ export function NeonButton({
   }
   return (
     <Animated.View style={{ transform: [{ scale }], opacity: off ? 0.5 : 1 }}>
-      <Pressable onPress={onPress} onPressIn={pressIn} onPressOut={pressOut} disabled={off}>
+      <Pressable
+        onPress={onPress}
+        onPressIn={pressIn}
+        onPressOut={pressOut}
+        onHoverIn={() => setHovered(true)}
+        onHoverOut={() => setHovered(false)}
+        disabled={off}
+        style={{ opacity: hovered && Platform.OS === 'web' ? 0.92 : 1 }}>
         <LinearGradient
           colors={variant === 'gold' ? [...gradients.gold] : [...gradients.button]}
           start={{ x: 0, y: 0 }}

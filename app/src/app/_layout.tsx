@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ErrorUtils } from 'react-native';
+import { ErrorUtils, Platform } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -9,6 +9,7 @@ import AppDialog from '../components/AppDialog';
 import { AppLockGate } from '../components/AppLockGate';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import SplashIntro from '../components/SplashIntro';
+import { WebShell } from '../components/WebShell';
 import UpdateScreen from '../components/UpdateScreen';
 import i18n, { initI18n } from '../i18n';
 import { AuthProvider } from '../contexts/AuthContext';
@@ -22,8 +23,10 @@ function ThemedRoot() {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   // الفيديو الافتتاحي: مرة واحدة عند فتح التطبيق من البرد بس —
-  // حالة محلية بتتصفّر مع أول تشغيل، ومبتتأثرش بتغيير اللغة/الثيم.
-  const [showIntro, setShowIntro] = useState(true);
+  // على الويب مفيش فيديو أصلًا (SplashIntro.web.tsx بيرجع null،
+  // وشاشة التحميل الخفيفة في index.tsx هي اللي بتظهر)، فالحالة
+  // بتبدأ false على الويب. على الموبايل بتفضل true زي ما هي.
+  const [showIntro, setShowIntro] = useState(Platform.OS !== 'web');
   /** مفتاح إعادة بناء شجرة التنقل: تغيير اللغة بيقلب I18nManager.isRTL
    *  (عن طريق applyDirection في setLanguage) لكن ريأكت نيتف مبيعيدش
    *  تخطيط الشاشات الحالية — تغيير المفتاح ده بيعيد بناء الـ Stack
@@ -71,15 +74,19 @@ function ThemedRoot() {
   return (
     <>
       <StatusBar style={resolved === 'light' ? 'dark' : 'light'} />
-      <Stack
-        key={directionKey}
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: colors.bg },
-          animation: 'slide_from_right',
-          gestureEnabled: true,
-        }}
-      />
+      {/* WebShell: على الديسكتوب بيحط الشريط الجانبي حوالين الـ Stack؛
+          على الموبايل (تطبيق أو ويب) بيعدّي الـ Stack زي ما هو. */}
+      <WebShell>
+        <Stack
+          key={directionKey}
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: colors.bg },
+            animation: 'slide_from_right',
+            gestureEnabled: true,
+          }}
+        />
+      </WebShell>
       {update?.status === 'optional' && !updateDismissed ? (
         <UpdateScreen info={update} onDismiss={() => setUpdateDismissed(true)} />
       ) : null}

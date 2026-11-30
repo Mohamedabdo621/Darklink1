@@ -188,7 +188,19 @@ function isEmojiOnly(text: string): boolean {
   );
 }
 
-export default function ChatScreen() {
+/**
+ * شاشة الشات — بتتفتح كمسار /chat/[id] عادي، أو مضمّنة جوه قايمة
+ * المحادثات على الويب الديسكتوب (master-detail): في الحالة التانية
+ * الـ conversationId بييجي prop، وزرار الرجوع بيقفّل الجزء المضمّن
+ * بدل ما يرجّع في الـ Stack. خلفية الشات (wallpaper) مبتتلمسش.
+ */
+export default function ChatScreen({
+  conversationId: conversationIdProp,
+  onClose,
+}: {
+  conversationId?: string;
+  onClose?: () => void;
+} = {}) {
   const { colors, resolved } = useTheme();
   const insets = useSafeAreaInsets();
   // الهامش السفلي للكمبوزر بيتبع الكيبورد: 6 ثابتة والكيبورد مفتوح
@@ -202,7 +214,8 @@ export default function ChatScreen() {
     [resolved],
   );
   const { t, i18n } = useTranslation();
-  const { id: conversationId } = useLocalSearchParams<{ id: string }>();
+  const { id: paramId } = useLocalSearchParams<{ id: string }>();
+  const conversationId = conversationIdProp ?? paramId;
   const { profile: me } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
   const [other, setOther] = useState<PublicProfile | null>(null);
@@ -1754,7 +1767,12 @@ export default function ChatScreen() {
           pointerEvents="none"
           style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
         />
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity
+          onPress={() => {
+            if (onClose) onClose();
+            else router.back();
+          }}
+          style={styles.backBtn}>
           <Ionicons name="chevron-back" size={24} color={colors.text} />
         </TouchableOpacity>
         <TouchableOpacity

@@ -3,6 +3,7 @@ import {
   FlatList,
   I18nManager,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -23,7 +24,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 import { Avatar } from '../../components/Avatar';
-import { Logo, Screen } from '../../components/ui';
+import { Logo, NeonButton, Screen } from '../../components/ui';
+import ChatScreen from '../chat/[id]';
 import { SkeletonList } from '../../components/Skeleton';
 import { TabSwipe } from '../../components/TabSwipe';
 import { setTabSwipeLocked } from '../../lib/tabSwipeLock';
@@ -47,6 +49,7 @@ import {
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
+import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -180,6 +183,11 @@ export default function Chats() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile: me } = useAuth();
+  // ويب ديسكتوب: القايمة + الشات جنب بعض (master-detail) بدل الدفع بملء الشاشة
+  const isDesktopWeb = useIsDesktopWeb();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** الصف اللي الماوس فوقه على الويب (hover) — بيتظبط من onHoverIn/Out */
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   /** null = لسه بيتحمل (هياكل)؛ [] بعد التحميل = مفيش محادثات فعلًا */
   const [rows, setRows] = useState<ChatRow[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -479,9 +487,10 @@ export default function Chats() {
     );
   }, [rows, query]);
 
-  return (
-    <TabSwipe current="chats">
-      <Screen>
+  // جسم القايمة (هيدر + بحث + صفوف) — بيتشارك بين عرض الموبايل
+  // (جوه Screen) وعرض الديسكتوب (عمود القايمة في الـ master-detail).
+  const listBody = (
+    <>
       {/* هيدر زجاجي زي الصورة المرجعية: بيت + DARKLINK + بحث + ⋮ */}
       <View style={styles.headerPill}>
         <BlurView
@@ -526,8 +535,10 @@ export default function Chats() {
         refreshing={refreshing}
         onRefresh={onRefresh}
         // مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
-        // المحتوى، ومن غيرها آخر الصفوف بتقعد تحته.
-        contentContainerStyle={{ paddingBottom: Platform.OS === 'web' ? 86 : 0 }}
+        // المحتوى، ومن غيرها آخر الصفوف بتقعد تحته. على الديسكتوب
+        // الشريط السفلي مخفي أصلًا فمفيش حاجة تحتها.
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: isDesktopWeb ? 0 : Platform.OS === 'web' ? 86 : 0 }}
         ListEmptyComponent={
           rows === null ? (
             <SkeletonList rows={6} />
@@ -585,12 +596,23 @@ export default function Chats() {
                 mirror={getDragProgress(item.conversationId)}
               />
             )}>
-      <TouchableOpacity
-        style={styles.row}
+      <Pressable
+        style={[
+          styles.row,
+          // على الديسكتوب: الصف المختار باين، والـ hover بيفتّح الصف (ويب بس)
+          isDesktopWeb && selectedId === item.conversationId && styles.rowSelected,
+          hoveredId === item.conversationId && Platform.OS === 'web' && styles.rowHover,
+        ]}
+        onHoverIn={() => setHoveredId(item.conversationId)}
+        onHoverOut={() =>
+          setHoveredId((cur) => (cur === item.conversationId ? null : cur))
+        }
         onLongPress={() => onRowLongPress(item)}
-        onPress={() =>
-          router.push({ pathname: '/chat/[id]', params: { id: item.conversationId } })
-        }>
+        onPress={() => {
+          if (isDesktopWeb) setSelectedId(item.conversationId);
+          else
+            router.push({ pathname: '/chat/[id]', params: { id: item.conversationId } });
+        }}>
         {/* صف إزاز: البلور تحت والمحتوى فوقه — من غير elevation
             (الـ elevation مع خلفية شفافة بيرسم مستطيل معتم على أندرويد).
             زراير السحب اللي ورا الصف مخفية عند الراحة (opacity = progress)
@@ -629,11 +651,49 @@ export default function Chats() {
         </View>
         <Avatar uri={item.avatar} name={item.other?.shown_name} size={56} />
         <RowChevron progress={getDragProgress(item.conversationId)} color={colors.muted} />
-      </TouchableOpacity>
+      </Pressable>
           </Swipeable>
         )}
       />
-    </Screen>
+    </>
+  );
+
+  // ويب ديسكتوب: القايمة والشات جنب بعض — الشات بيتفتح في الجزء
+  // التاني بدل الدفع بملء الشاشة (key بيعيد بناء الشات مع كل محادثة
+  // زي ما بيحصل في التنقل بالمسار بالظبط).
+  if (isDesktopWeb) {
+    return (
+      <TabSwipe current="chats">
+        <View style={styles.desktopWrap}>
+          <View style={styles.listPane}>{listBody}</View>
+          <View style={styles.chatPane}>
+            {selectedId ? (
+              <ChatScreen
+                key={selectedId}
+                conversationId={selectedId}
+                onClose={() => setSelectedId(null)}
+              />
+            ) : (
+              <View style={styles.emptyChat}>
+                <Logo size={30} />
+                <Text style={styles.emptyChatText}>
+                  {t('web.selectConversation')}
+                </Text>
+                <NeonButton
+                  title={t('web.startChat')}
+                  onPress={() => router.push('/(tabs)/discover')}
+                />
+              </View>
+            )}
+          </View>
+        </View>
+      </TabSwipe>
+    );
+  }
+
+  return (
+    <TabSwipe current="chats">
+      <Screen>{listBody}</Screen>
     </TabSwipe>
   );
 }
@@ -699,6 +759,44 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     // بتبان من خلال الصف؛ ومفيش elevation (بيرسم مستطيل معتم).
     backgroundColor: colors.glass,
     overflow: 'hidden',
+  },
+  /** الصف المختار في الـ master-detail على الديسكتوب */
+  rowSelected: {
+    backgroundColor: colors.card,
+    borderColor: colors.accent,
+  },
+  /** hover على الويب بس (بيتظبط من onHoverIn/Out) */
+  rowHover: {
+    backgroundColor: colors.glassStrong,
+  },
+  /** ويب ديسكتوب: القايمة + الشات جنب بعض بملء الارتفاع */
+  desktopWrap: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  listPane: {
+    width: 380,
+    flexShrink: 0,
+    height: '100%',
+    paddingHorizontal: spacing.lg,
+    backgroundColor: colors.surface,
+  },
+  chatPane: {
+    flex: 1,
+    minWidth: 0,
+  },
+  emptyChat: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.lg,
+    padding: spacing.xxl,
+  },
+  emptyChatText: {
+    color: colors.muted,
+    fontSize: fonts.sizes.md,
+    textAlign: 'center',
+    lineHeight: 24,
   },
   actions: {
     flexDirection: 'row',

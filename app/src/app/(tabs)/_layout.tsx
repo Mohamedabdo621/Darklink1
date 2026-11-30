@@ -10,6 +10,7 @@ import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
 import { useAuth, getCachedProfile } from '../../contexts/AuthContext';
 import { NeonButton } from '../../components/ui';
+import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -68,6 +69,9 @@ export default function TabsLayout() {
   const { t } = useTranslation();
   const { session, profile, loading, profileError, refreshProfile, signOut } =
     useAuth();
+  // على الديسكتوب الشريط الجانبي (WebShell) بيحل محل شريط التبويبات
+  // السفلي — فالشريط السفلي بيختفي على الويب العريض بس.
+  const isDesktopWeb = useIsDesktopWeb();
   // نفس خلفية Screen بالظبط (تكبير 15% + إزاحة 5% شمال) — مرسومة
   // ورا الـ Tabs كله، فالشريط اللي تحت الشريط العايم (خارج الـ TabSlot)
   // بيبقى خلفية مش لون الجذر الفاضي.
@@ -149,21 +153,23 @@ export default function TabsLayout() {
       />
       <Tabs>
         <TabSlot />
-        <TabList style={styles.bar}>
-          {TABS.map((tab) => (
-            <TabTrigger
-              key={tab.name}
-              name={tab.name}
-              href={tab.href}
-              asChild>
-              <TabButton
-                icon={tab.icon}
-                iconFocused={tab.iconFocused}
-                label={t(tab.labelKey)}
-              />
-            </TabTrigger>
-          ))}
-        </TabList>
+        {isDesktopWeb ? null : (
+          <TabList style={styles.bar}>
+            {TABS.map((tab) => (
+              <TabTrigger
+                key={tab.name}
+                name={tab.name}
+                href={tab.href}
+                asChild>
+                <TabButton
+                  icon={tab.icon}
+                  iconFocused={tab.iconFocused}
+                  label={t(tab.labelKey)}
+                />
+              </TabTrigger>
+            ))}
+          </TabList>
+        )}
       </Tabs>
     </View>
   );

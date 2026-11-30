@@ -2,6 +2,8 @@ import React, { useRef, useState, useMemo } from 'react';
 import {
   Dimensions,
   FlatList,
+  Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -56,6 +58,54 @@ export default function Onboarding() {
       finish();
     }
   };
+
+  // على الويب: صفحة ترحيب ويب (هيرو + مميزات + لغة + زر) بدل
+  // الكاروسيل بتاع الموبايل — نفس finish() ونفس اختيار اللغة.
+  if (Platform.OS === 'web') {
+    const features: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
+      { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
+      { icon: 'chatbubbles-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
+      { icon: 'gift-outline', title: t('web.featureGemsTitle'), body: t('web.featureGemsBody') },
+    ];
+    return (
+      <ScrollView style={styles.webHero} contentContainerStyle={styles.webHeroContent}>
+        <Logo size={40} />
+        <Text style={styles.webHeroTitle}>{t('web.heroTitle')}</Text>
+        <Text style={styles.webHeroSubtitle}>{t('web.heroSubtitle')}</Text>
+        <View style={styles.webFeatures}>
+          {features.map((f) => (
+            <View key={f.title} style={styles.webFeatureCard}>
+              <Ionicons name={f.icon} size={28} color={colors.primaryBright} />
+              <Text style={styles.webFeatureTitle}>{f.title}</Text>
+              <Text style={styles.webFeatureBody}>{f.body}</Text>
+            </View>
+          ))}
+        </View>
+        <View style={[styles.langRow, { width: '100%', maxWidth: 420 }]}>
+          <Text style={{ color: colors.muted }}>{t('onboarding.chooseLanguage')}</Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {(['ar', 'en'] as Language[]).map((l) => (
+              <TouchableOpacity
+                key={l}
+                onPress={() => pickLanguage(l)}
+                style={[
+                  styles.langChip,
+                  i18n.language === l && { borderColor: colors.accent, backgroundColor: colors.card },
+                ]}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
+                  {l === 'ar' ? 'العربية' : 'English'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+        <View style={styles.webCta}>
+          <NeonButton title={t('onboarding.getStarted')} onPress={finish} />
+        </View>
+        <Text style={styles.webPromo}>{t('web.promo')}</Text>
+      </ScrollView>
+    );
+  }
 
   return (
     <Screen>
@@ -174,4 +224,69 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   dots: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginBottom: spacing.lg },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.stroke },
+  /** نسخة الويب: هيرو متمركز بملء الصفحة (بدل الكاروسيل) */
+  webHero: { flex: 1, backgroundColor: colors.bg },
+  webHeroContent: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.xxl,
+    gap: spacing.lg,
+  },
+  webHeroTitle: {
+    color: colors.text,
+    fontSize: 32,
+    fontWeight: fonts.weights.black,
+    textAlign: 'center',
+    lineHeight: 40,
+  },
+  webHeroSubtitle: {
+    color: colors.muted,
+    fontSize: fonts.sizes.lg,
+    textAlign: 'center',
+    lineHeight: 26,
+    maxWidth: 560,
+  },
+  webFeatures: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: spacing.md,
+    width: '100%',
+    maxWidth: 860,
+  },
+  webFeatureCard: {
+    flexGrow: 1,
+    flexBasis: 220,
+    maxWidth: 260,
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+  },
+  webFeatureTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+    textAlign: 'center',
+  },
+  webFeatureBody: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    textAlign: 'center',
+    lineHeight: 21,
+  },
+  webCta: { width: '100%', maxWidth: 320 },
+  webPromo: {
+    color: colors.gold,
+    fontSize: fonts.sizes.sm,
+    fontWeight: fonts.weights.bold,
+    textAlign: 'center',
+    lineHeight: 21,
+    maxWidth: 560,
+  },
 });

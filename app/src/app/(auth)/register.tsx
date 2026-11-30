@@ -1,10 +1,11 @@
 import React, { useState, useMemo } from 'react';
-import { StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { Platform, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { appAlert } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Logo, NeonButton, NeonInput, Screen } from '../../components/ui';
+import { WebAuthShell } from '../../components/WebAuthShell';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { isValidEmail, signUp } from '../../services/auth';
 import { bindReferral } from '../../services/economy';
@@ -65,9 +66,8 @@ ${res.raw}` : t(res.errorKey));
     }
   };
 
-  return (
-    <Screen>
-      <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
+  const form = (
+    <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
         <View style={{ alignItems: 'center', marginBottom: spacing.xl }}>
           <Logo size={32} />
           <Text style={styles.subtitle}>{t('auth.createAccount')}</Text>
@@ -130,8 +130,12 @@ ${res.raw}` : t(res.errorKey));
           </TouchableOpacity>
         </View>
       </KeyboardAwareScrollView>
-    </Screen>
   );
+
+  // على الويب: شاشة تسجيل مقسومة (براند + فورم) بدل شاشة الموبايل
+  if (Platform.OS === 'web') return <WebAuthShell>{form}</WebAuthShell>;
+
+  return <Screen>{form}</Screen>;
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
