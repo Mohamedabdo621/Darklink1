@@ -597,11 +597,12 @@ export default function Chats() {
               />
             )}>
       <Pressable
-        style={[
+        style={({ pressed }) => [
           styles.row,
           // على الديسكتوب: الصف المختار باين، والـ hover بيفتّح الصف (ويب بس)
           isDesktopWeb && selectedId === item.conversationId && styles.rowSelected,
           hoveredId === item.conversationId && Platform.OS === 'web' && styles.rowHover,
+          pressed && { opacity: 0.75 },
         ]}
         onHoverIn={() => setHoveredId(item.conversationId)}
         onHoverOut={() =>
