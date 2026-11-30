@@ -1,1 +1,1 @@
-{"$schema":"https://openapi.vercel.sh/vercel.json","rewrites":[{"destination":"/u.html","source":"/u/:code"},{"destination":"/r.html","source":"/r/:code"},{"destination":"/post.html","source":"/post/:id"}]}
+{"$schema":"https://openapi.vercel.sh/vercel.json","rewrites":[{"destination":"/index.html","source":"/u/:code"},{"destination":"/index.html","source":"/r/:code"},{"destination":"/index.html","source":"/post/:id"},{"destination":"/index.html","source":"/(.*)"}]}
