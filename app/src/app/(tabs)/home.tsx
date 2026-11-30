@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
@@ -13,6 +13,7 @@ import {
   WebPageScroll,
   useWebWindowScrollEndReached,
 } from '../../components/WebPageScroll';
+import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fetchTimeline } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
@@ -48,6 +49,7 @@ interface StoryGroup {
 
 export default function Home() {
   const { colors } = useTheme();
+  const isDesktopWeb = useIsDesktopWeb();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile } = useAuth();
@@ -238,7 +240,25 @@ export default function Home() {
     <TabSwipe current="home">
       <Screen>
       <WebPageScroll showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
+        <View
+          style={[
+            styles.header,
+            // على ديسكتوب الويب بس: الشريط العلوي بيثبت فوق والصفحة
+            // بتسكرول تحته — من غيره كان بيختفي مع السكرول. خلفية معتمة
+            // + zIndex عشان المحتوى اللي بيعدّي تحته ميبانش من خلاله
+            // ولا يغطيه (الأخوات اللي بعده في الـ DOM بتترسم فوقه
+            // من غير zIndex صريح).
+            isDesktopWeb
+              ? ({
+                  position: 'sticky',
+                  top: 0,
+                  zIndex: 10,
+                  backgroundColor: colors.bg,
+                  marginVertical: 0,
+                  paddingVertical: spacing.md,
+                } as unknown as ViewStyle)
+              : null,
+          ]}>
           <View style={{ width: 40 }} />
           <Logo size={24} />
           <TouchableOpacity

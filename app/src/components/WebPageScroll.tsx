@@ -27,6 +27,25 @@ type WebPageScrollProps = Pick<
   'style' | 'contentContainerStyle' | 'refreshControl' | 'showsVerticalScrollIndicator'
 > & { children: React.ReactNode };
 
+/** قراية قوية لموضع سكرول الصفحة: window.scrollY هو الأساس،
+ *  والبديلان بيغطّوا الحالات اللي بيكون فيها documentElement أو
+ *  الـ body هو عنصر السكرول. */
+function getWindowScrollY(): number {
+  if (typeof window === 'undefined') return 0;
+  return (
+    window.scrollY ||
+    document.documentElement.scrollTop ||
+    document.body.scrollTop ||
+    0
+  );
+}
+
+/** المسافة اللي بعدها يظهر زر «الرجوع للأعلى»: كانت 600px — أعلى من
+ *  أقصى سكرول ممكن في صفحات زي الرئيسية والمتجر على شاشة ديسكتوب
+ *  (الصفحة ~1200–1650px والشاشة ~998px، فأقصى scrollY حوالي
+ *  200–650px) فالزرار مكانش بيظهر أبدًا عمليًا. */
+const SCROLL_TO_TOP_THRESHOLD = 300;
+
 export function WebPageScroll({
   children,
   style,
@@ -77,7 +96,7 @@ export function useWebWindowScrollEndReached(
       if (!enabledRef.current) return;
       const distanceToBottom =
         document.documentElement.scrollHeight -
-        (window.innerHeight + window.scrollY);
+        (window.innerHeight + getWindowScrollY());
       if (distanceToBottom < 600) cbRef.current();
     };
     const onScroll = () => {
@@ -104,7 +123,7 @@ export function WebScrollToTop() {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    const onScroll = () => setVisible(window.scrollY > 600);
+    const onScroll = () => setVisible(getWindowScrollY() > SCROLL_TO_TOP_THRESHOLD);
     window.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
     return () => window.removeEventListener('scroll', onScroll);
@@ -139,6 +158,10 @@ export function WebScrollToTop() {
           '(prefers-reduced-motion: reduce)',
         ).matches;
         window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+        // احتياطي: لو عنصر السكرول هو documentElement أو الـ body
+        // مش الـ window، السطرين دول بيرجّعوا الصفحة لفوق برضه.
+        document.documentElement.scrollTop = 0;
+        document.body.scrollTop = 0;
       }}
       style={btnStyle}
       accessibilityRole="button">

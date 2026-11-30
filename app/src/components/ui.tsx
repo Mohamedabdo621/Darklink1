@@ -78,6 +78,10 @@ export function Screen({
             ? require('../assets/chat-bg-light.jpg')
             : require('../assets/chat-bg-dark.jpg')
         }
+        // زخرفية بس — مينفعش تاكل أي كليك: على الويب هي position:fixed
+        // وبتغطي الشاشة كلها، فلو اترسمت فوق أي عنصر (زي الشريط الجانبي)
+        // الكليك بيروح لها بدل العنصر.
+        pointerEvents="none"
         style={[
           StyleSheet.absoluteFill,
           {

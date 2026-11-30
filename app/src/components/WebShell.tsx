@@ -284,6 +284,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     // اتجاه ثابت LTR للشريط نفسه — بيخليه على الشمال دايمًا
     direction: 'ltr',
+    // zIndex صريح فوق خلفيات الشاشات: خلفية Screen وخلفيات التبويبات
+    // position:fixed وبتغطي الشاشة كلها، وRNW بيدي كل View ز-index 0
+    // فالأخوات بتترسم بترتيب الـ DOM — والخلفية (جوّه فرع المحتوى)
+    // بتيجي بعد الشريط فكانت بتغطيه وتاكل الكليكات. من غير الـ zIndex
+    // ده الشريط موجود في الـ DOM بس مش باين.
+    zIndex: 20,
   },
   brand: {
     paddingHorizontal: spacing.sm,

@@ -141,6 +141,9 @@ export default function TabsLayout() {
             ? require('../../assets/chat-bg-light.jpg')
             : require('../../assets/chat-bg-dark.jpg')
         }
+        // زخرفية بس — مينفعش تاكل أي كليك (نفس سبب Screen: على الويب
+        // هي position:fixed وبتغطي الشاشة كلها).
+        pointerEvents="none"
         style={[
           StyleSheet.absoluteFill,
           {
