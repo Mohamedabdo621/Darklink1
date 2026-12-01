@@ -53,15 +53,20 @@ export default function UserProfile() {
       setLoaded(true);
       return;
     }
+    // الملف المجهول (مش أنا): مفيش حاجة بتتكشف غير الاسم المستعار —
+    // الهدايا والمستوى والصورة مبتتجابش أصلًا عشان متتسربش للعرض.
+    const anonView = me.id !== u.id && u.identity_mode === 'anonymous';
     const [g, b] = await Promise.all([
-      fetchReceivedGifts(u.id),
+      anonView
+        ? Promise.resolve([] as ReceivedGiftSummary[])
+        : fetchReceivedGifts(u.id),
       isBlockedByMe(me.id, u.id),
     ]);
     setUser(u);
     setGifts(g);
     setBlocked(b);
-    setLevel(await fetchUserLevel(u.id));
-    setAvatar(await avatarSignedUrl(u.avatar_url));
+    setLevel(anonView ? null : await fetchUserLevel(u.id));
+    setAvatar(anonView ? null : await avatarSignedUrl(u.avatar_url));
     recordProfileVisit(u.id);
     if (u.last_seen_at) {
       const seen = new Date(u.last_seen_at);
@@ -89,6 +94,11 @@ export default function UserProfile() {
     );
   }
   if (!user) return <Screen>{null}</Screen>;
+
+  // الملف المجهول (مش أنا): الزاير يشوف الاسم المستعار بس — الصورة
+  // واليوزر والبايو والاهتمامات والمتابَعين وآخر ظهور والمستوى وVIP
+  // والهدايا كلها مخفية عشان محدش يعرف مين ده. أنا بشوف ملفي كامل عادي.
+  const anonView = me.id !== user.id && user.identity_mode === 'anonymous';
 
   const startChat = async () => {
     const cid = await getOrCreateConversation(user.id, me.identity_mode);
@@ -129,7 +139,7 @@ export default function UserProfile() {
           <TouchableOpacity
             activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
-              if (avatar) {
+              if (avatar && !anonView) {
                 router.push({
                   pathname: '/media-viewer',
                   params: { url: avatar, type: 'image' },
@@ -140,13 +150,13 @@ export default function UserProfile() {
           </TouchableOpacity>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md }}>
             <Text style={[styles.name, { marginTop: 0 }]}>{user.shown_name}</Text>
-            {user.follows_me ? (
+            {!anonView && user.follows_me ? (
               <View style={styles.followsYouBadge}>
                 <Text style={styles.followsYouText}>يتابعك</Text>
               </View>
             ) : null}
           </View>
-          {user.username ? (
+          {!anonView && user.username ? (
             <Text style={{ color: colors.faint }}>@{user.username}</Text>
           ) : null}
           <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
@@ -157,10 +167,11 @@ export default function UserProfile() {
                   : `🌐 ${t('common.public')}`
               }
             />
-            {user.is_vip ? <Chip label="👑 VIP" gold /> : null}
-            {level ? <Chip label={`⭐ ${t('level.level')} ${level}`} /> : null}
+            {!anonView && user.is_vip ? <Chip label="👑 VIP" gold /> : null}
+            {!anonView && level ? <Chip label={`⭐ ${t('level.level')} ${level}`} /> : null}
           </View>
           {/* عدّادات المتابعة — دوسة بتفتح قائمة الأسماء */}
+          {!anonView ? (
           <View style={styles.followRow}>
             <TouchableOpacity
               style={styles.followStat}
@@ -189,13 +200,14 @@ export default function UserProfile() {
               <Text style={styles.followLabel}>يتابع</Text>
             </TouchableOpacity>
           </View>
-          {seenText ? (
+          ) : null}
+          {!anonView && seenText ? (
             <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: spacing.sm }}>
               {seenText}
             </Text>
           ) : null}
-          {user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
-          {user.interests?.length ? (
+          {!anonView && user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
+          {!anonView && user.interests?.length ? (
             <View
               style={{
                 flexDirection: 'row',
@@ -212,7 +224,7 @@ export default function UserProfile() {
         </View>
 
         {/* الكود العام للحساب (A-1…) — دوسة بتنسخه */}
-        {user.public_code ? (
+        {!anonView && user.public_code ? (
           <TouchableOpacity
             style={styles.accountIdRow}
             onPress={async () => {
@@ -241,6 +253,8 @@ export default function UserProfile() {
           </TouchableOpacity>
         ) : null}
 
+        {!anonView ? (
+        <>
         <View style={styles.sectionRow}>
           <GlassIconChip name="gift-outline" size={15} />
           <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
@@ -265,6 +279,8 @@ export default function UserProfile() {
             ))}
           </View>
         )}
+        </>
+        ) : null}
 
         <View style={{ gap: spacing.md, marginTop: spacing.xl }}>
           <NeonButton

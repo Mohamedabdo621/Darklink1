@@ -176,7 +176,8 @@ export default function Notifications() {
   const open = (n: AppNotification) => {
     const cid = n.payload.conversation_id;
     if ((n.type === 'new_message' || n.type === 'voice_note') && typeof cid === 'string') {
-      router.push({ pathname: '/chat/[id]', params: { id: cid } });
+      // via=notification: الشات بيتفتح زي ما هو (الشات اللي الرسالة فيه)
+      router.push({ pathname: '/chat/[id]', params: { id: cid, via: 'notification' } });
     }
     const pid = n.payload.post_id;
     if (

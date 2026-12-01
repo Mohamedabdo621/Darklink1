@@ -55,6 +55,7 @@ import {
   mediaSignedUrl,
   rateLimitMessage,
   REACTION_EMOJIS,
+  resolveIdentityThread,
   sendMediaMessage,
   sendTextMessage,
   sendVoiceMessage,
@@ -198,9 +199,12 @@ function isEmojiOnly(text: string): boolean {
 export default function ChatScreen({
   conversationId: conversationIdProp,
   onClose,
+  onConversationResolved,
 }: {
   conversationId?: string;
   onClose?: () => void;
+  /** ديسكتوب (مضمّن): الشات اتحلّ لشات تاني — الأب يبدّل المحدد */
+  onConversationResolved?: (id: string) => void;
 } = {}) {
   const { colors, resolved } = useTheme();
   const insets = useSafeAreaInsets();
@@ -220,7 +224,7 @@ export default function ChatScreen({
     [resolved],
   );
   const { t, i18n } = useTranslation();
-  const { id: paramId } = useLocalSearchParams<{ id: string }>();
+  const { id: paramId, via } = useLocalSearchParams<{ id: string; via?: string }>();
   const conversationId = conversationIdProp ?? paramId;
   const { profile: me } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -471,9 +475,10 @@ export default function ChatScreen({
   const sendRecording = async (uri: string, dur: number) => {
     if (!me || !conversationId) return;
     const replyId = replyTo?.id ?? null;
+    const targetId = await resolveSendTarget();
     if (!online) {
       const item = await enqueueOutbox({
-        conversationId,
+        conversationId: targetId,
         senderId: me.id,
         type: 'voice',
         localUri: uri,
@@ -488,7 +493,7 @@ export default function ChatScreen({
     setSending(true);
     const path = await uploadChatFile(
       'voice-notes',
-      conversationId,
+      targetId,
       me.id,
       uri,
       'm4a',
@@ -496,7 +501,7 @@ export default function ChatScreen({
     );
     if (path) {
       const m = await sendVoiceMessage(
-        conversationId,
+        targetId,
         me.id,
         path,
         dur,
@@ -743,6 +748,18 @@ export default function ChatScreen({
       const oid = conv.user_a === me.id ? conv.user_b : conv.user_a;
       setOtherId(oid);
       setConvScope(conv.scope === 'anonymous' ? 'anonymous' : 'public');
+      // حلّ الشات الصحيح لهوية الفاتح (صارم): مجهول → شات مجهول،
+      // عام → الشات العام — إلا لو جاي من إشعار: الضغطة على إشعار
+      // بتفتح الشات اللي الرسالة فيه على طول (المستخدم ضغط عشان
+      // يشوف رسالة معينة). فشل الـ RPC = افتح الشات المطلوب عادي.
+      if (via !== 'notification') {
+        const resolved = await resolveIdentityThread(oid, me.identity_mode);
+        if (resolved && resolved !== conversationId) {
+          if (conversationIdProp) onConversationResolved?.(resolved);
+          else router.replace({ pathname: '/chat/[id]', params: { id: resolved } });
+          return;
+        }
+      }
       const pub = await fetchPublicProfile(oid);
       setOther(pub);
       if (pub) setOtherAvatar(await avatarSignedUrl(pub.avatar_url));
@@ -761,7 +778,7 @@ export default function ChatScreen({
     loadGiftInfo(visible);
     setReactions(await fetchReactions(visible.map((m) => m.id), me.id));
     await markConversationRead(conversationId);
-  }, [conversationId, me, loadGiftInfo]);
+  }, [conversationId, me, loadGiftInfo, via, conversationIdProp, onConversationResolved]);
 
   // v1.6.0 — استرجاع المسودة + الرسائل المعلقة + وضع توفير البيانات
   useEffect(() => {
@@ -1269,6 +1286,22 @@ export default function ChatScreen({
     ],
   );
 
+  /** الشات اللي الإرسال يروح له — بهوية الفاتح الحالية (صارم).
+   *  لو اختلف عن المفتوح، بننتقل له الأول عشان الواجهة تتبع الرسالة.
+   *  الإشعارات: الرد بيروح للشات اللي الرسالة فيه. أوفلاين: مفيش حلّ
+   *  (الـ RPC محتاج نت) — الإرسال بيروح للشات المفتوح. */
+  const resolveSendTarget = useCallback(async (): Promise<string> => {
+    if (!me || !otherId || !conversationId) return conversationId;
+    if (via === 'notification' || !online) return conversationId;
+    const resolved = await resolveIdentityThread(otherId, me.identity_mode);
+    if (resolved && resolved !== conversationId) {
+      if (conversationIdProp) onConversationResolved?.(resolved);
+      else router.replace({ pathname: '/chat/[id]', params: { id: resolved } });
+      return resolved;
+    }
+    return conversationId;
+  }, [me, otherId, conversationId, conversationIdProp, onConversationResolved, via, online]);
+
   if (!me || !conversationId) return <View style={styles.root} />;
 
   /** كتابة: تحديث النص + حفظ مسودة مؤجل + بث «بيكتب» مثبّتًا كل ٢.٥ ثانية */
@@ -1315,10 +1348,11 @@ export default function ChatScreen({
       flushDraft();
     }
     setSending(true);
+    const targetId = await resolveSendTarget();
     // أوفلاين: احفظها في القائمة وهتتبعت تلقائي لما النت يرجع
     if (!online) {
       const item = await enqueueOutbox({
-        conversationId,
+        conversationId: targetId,
         senderId: me.id,
         type: 'text',
         body,
@@ -1332,7 +1366,7 @@ export default function ChatScreen({
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       return;
     }
-    const m = await sendTextMessage(conversationId, me.id, body, replyId);
+    const m = await sendTextMessage(targetId, me.id, body, replyId);
     setSending(false);
     if (!m) {
       // حد سرعة؟ اعرض رسالته للمستخدم (بدل ما الرسالة تتحط في القائمة
@@ -1342,7 +1376,7 @@ export default function ChatScreen({
       if (rl) appAlert('⏳', rl);
       // فشل رغم الاتصال — حطها في القائمة وحاول تاني تلقائيًا
       const item = await enqueueOutbox({
-        conversationId,
+        conversationId: targetId,
         senderId: me.id,
         type: 'text',
         body,
@@ -1575,9 +1609,10 @@ export default function ChatScreen({
   /** إرسال وسائط: أوفلاين بيتخزن في القائمة، ومتصل بيرفع على طول */
   const sendPickedMedia = async (asset: { uri: string }, isVideo: boolean) => {
     const replyId = replyTo?.id ?? null;
+    const targetId = await resolveSendTarget();
     if (!online) {
       const item = await enqueueOutbox({
-        conversationId,
+        conversationId: targetId,
         senderId: me.id,
         type: isVideo ? 'video' : 'image',
         localUri: asset.uri,
@@ -1593,7 +1628,7 @@ export default function ChatScreen({
     setSending(true);
     const path = await uploadChatFile(
       'chat-media',
-      conversationId,
+      targetId,
       me.id,
       asset.uri,
       isVideo ? 'mp4' : 'jpg',
@@ -1612,7 +1647,7 @@ export default function ChatScreen({
           });
           thumbnailPath = await uploadChatFile(
             'chat-media',
-            conversationId,
+            targetId,
             me.id,
             thumb.uri,
             'jpg',
@@ -1623,7 +1658,7 @@ export default function ChatScreen({
         }
       }
       const m = await sendMediaMessage(
-        conversationId,
+        targetId,
         me.id,
         isVideo ? 'video' : 'image',
         path,
@@ -1654,13 +1689,14 @@ export default function ChatScreen({
   /** الكاميرا — شاشة كاميرا جوّه التطبيق (كاميرا الهاتف نفسها، مش
    *  معرض الصور — على الويب launchCameraAsync كان بيفتح المعرض).
    *  الصورة بتتاخد لملف مؤقت وبتتمسح بعد الإرسال، مبتتحفظش على الهاتف. */
-  const onCamera = () => {
+  const onCamera = async () => {
     setAttachOpen(false);
     if (!me || !conversationId) return;
+    const targetId = await resolveSendTarget();
     router.push({
       pathname: '/camera',
       params: {
-        conversationId,
+        conversationId: targetId,
         senderId: me.id,
         replyToId: replyTo?.id ?? '',
       },

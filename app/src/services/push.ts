@@ -31,9 +31,11 @@ export function setNavReady() {
 function goToNotification(data: { conversation_id?: string | null }) {
   try {
     if (data?.conversation_id) {
+      // via=notification: الشات بيتفتح زي ما هو (الشات اللي الرسالة
+      // فيه) من غير حلّ بهوية الفاتح — المستخدم ضغط عشان يشوف رسالة معينة.
       router.push({
         pathname: '/chat/[id]',
-        params: { id: data.conversation_id },
+        params: { id: data.conversation_id, via: 'notification' },
       });
     } else {
       router.push('/notifications');

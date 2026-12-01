@@ -40,6 +40,7 @@ import {
   fetchLastMessage,
   fetchUnreadCount,
   hideConversation,
+  resolveIdentityThread,
   toggleConversationFlag,
 } from '../../services/chat';
 import { avatarSignedUrl } from '../../services/profile';
@@ -51,22 +52,33 @@ import {
   writeTabCache,
 } from '../../lib/tabCache';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
+import { REFRESH_TIMEOUT_MS, ROW_FETCH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
 interface ChatRow {
-  conversationId: string;
-  /** نطاق المحادثة — نفس الزوج ممكن يكون عنده صفين بنطاقين مختلفين */
+  /** id شات الهوية الحالية — null لو لسه متعملش (صف جديد: الضغطة بتنشئه) */
+  conversationId: string | null;
+  /** الطرف التاني — مفتاح تجميع الصف (صف واحد لكل زوج) */
+  otherId: string;
+  /** نطاق المحادثة — دايمًا نطاق هوية الفاتح الحالية */
   scope: 'public' | 'anonymous';
   other: PublicProfile | null;
   avatar: string | null;
   preview: string;
   time: string;
+  /** آخر نشاط للترتيب (ISO) — لصف جديد: آخر نشاط للزوج في أي نطاق */
+  sortTime: string;
   unread: number;
   mine: boolean;
   pinned: boolean;
   muted: boolean;
+}
+
+/** مفتاح الصف — الشات نفسه أو معرّف مؤقت لصف لسه متعملش. */
+function chatRowKey(r: ChatRow): string {
+  return r.conversationId ?? `pending:${r.otherId}`;
 }
 
 /** عرض زر إجراء السحب الواحد — لازم يطابق styles.actionBtn */
@@ -141,13 +153,14 @@ function SwipeAction({
   );
   useEffect(() => {
     const map = handles.current;
-    map.set(item.conversationId, { peakDrag, methods });
+    const key = chatRowKey(item);
+    map.set(key, { peakDrag, methods });
     return () => {
-      if (map.get(item.conversationId)?.peakDrag === peakDrag) {
-        map.delete(item.conversationId);
+      if (map.get(key)?.peakDrag === peakDrag) {
+        map.delete(key);
       }
     };
-  }, [handles, item.conversationId, methods, peakDrag]);
+  }, [handles, item, methods, peakDrag]);
   const isHide = kind === 'hide';
   return (
     <Animated.View style={[styles.actions, fade]}>
@@ -204,7 +217,9 @@ export default function Chats() {
   const lastLoadRef = useRef(0);
   const loadingRef = useRef(false);
   const networkLoadedRef = useRef(false);
-  const cacheKey = me ? `tabcache:chats:${me.id}` : null;
+  // الكاش مربوط بالهوية: تبديل الهوية يغيّر الشات الظاهر (صف واحد لكل
+  // زوج) فكاش الهوية التانية مينفعش يظهر هنا ولو لحظة.
+  const cacheKey = me ? `tabcache:chats:${me.id}:${me.identity_mode}` : null;
 
   // استرجاع الكاش: الصفوف المحفوظة بتظهر فورًا من غير هياكل.
   useEffect(() => {
@@ -212,8 +227,15 @@ export default function Chats() {
     let live = true;
     readTabCache<ChatRow[]>(cacheKey).then((c) => {
       if (!live || !c || networkLoadedRef.current) return;
-      // كاش قديم من قبل نطاق المحادثات ممكن ميكونش فيه scope
-      setRows(c.data.map((r) => ({ ...r, scope: r.scope ?? 'public' })));
+      // كاش قديم من قبل نطاق المحادثات ممكن ميكونش فيه scope/otherId
+      setRows(
+        c.data.map((r) => ({
+          ...r,
+          scope: r.scope ?? 'public',
+          otherId: r.otherId ?? r.other?.id ?? '',
+          sortTime: r.sortTime ?? '',
+        })),
+      );
       lastLoadRef.current = c.savedAt;
     });
     return () => {
@@ -265,44 +287,104 @@ export default function Chats() {
     if (loadingRef.current) return;
     if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
     loadingRef.current = true;
+    // نطاق هوية الفاتح الحالية — صف واحد لكل زوج، والصف بيعرض شات
+    // الهوية دي بس (صارم): مجهول → شات مجهول، عام → الشات العام.
+    const myScope = me.identity_mode === 'anonymous' ? 'anonymous' : 'public';
     try {
-    const convs = await fetchConversations(me.id);
-    const built: ChatRow[] = [];
+    const convs = await withTimeout(fetchConversations(me.id), ROW_FETCH_TIMEOUT_MS, 'conversations');
+    // تجميع حسب الطرف التاني: شات الهوية الحالية هو اللي بيتعرض؛
+    // لو لسه متعملش، الصف بيظهر فاضي والضغطة بتنشئه.
+    const byPeer = new Map<string, typeof convs>();
     for (const c of convs) {
       const otherId = c.user_a === me.id ? c.user_b : c.user_a;
-      const [other, last, unread] = await Promise.all([
-        fetchPublicProfile(otherId),
-        fetchLastMessage(c.id),
-        fetchUnreadCount(c.id, me.id),
-      ]);
-      // الاسم مثبّت على نطاق المحادثة: get_public_profile بيرجع display_name
-      // و anonymous_alias، فبنحسب الاسم المثبّت هنا مرة واحدة وكل العرض
-      // (الصف، البحث، التنبيهات) بيستخدمه. محادثة anonymous بتظهر الـ alias
-      // حتى لو الطرف بقى public بعد إنشائها.
+      const arr = byPeer.get(otherId) ?? [];
+      arr.push(c);
+      byPeer.set(otherId, arr);
+    }
+    const built: ChatRow[] = [];
+    for (const [otherId, threads] of byPeer) {
+      const mine = threads.find((c) => c.scope === myScope) ?? null;
+      const latestAny = threads.reduce((a, b) =>
+        (a.last_message_at ?? '') >= (b.last_message_at ?? '') ? a : b,
+      );
+      let other: PublicProfile | null = null;
+      let last: Awaited<ReturnType<typeof fetchLastMessage>> = null;
+      let unread = 0;
+      let avatar: string | null = null;
+      if (mine) {
+        // طلب واحد واقف مبيوقفش باقي الصفوف — الصف بيتبني ببيانات فاضية.
+        try {
+          [other, last, unread] = await withTimeout(
+            Promise.all([
+              fetchPublicProfile(otherId),
+              fetchLastMessage(mine.id),
+              fetchUnreadCount(mine.id, me.id),
+            ]),
+            ROW_FETCH_TIMEOUT_MS,
+            'chat-row',
+          );
+          avatar = await withTimeout(
+            avatarSignedUrl(other?.avatar_url ?? null),
+            ROW_FETCH_TIMEOUT_MS,
+            'avatar',
+          ).catch(() => null);
+        } catch {
+          other = null;
+          last = null;
+          unread = 0;
+          avatar = null;
+        }
+      } else {
+        // صف جديد (شات الهوية لسه متعملش): الاسم والصورة من الملف العام.
+        try {
+          other = await withTimeout(fetchPublicProfile(otherId), ROW_FETCH_TIMEOUT_MS, 'profile');
+          avatar = await withTimeout(
+            avatarSignedUrl(other?.avatar_url ?? null),
+            ROW_FETCH_TIMEOUT_MS,
+            'avatar',
+          ).catch(() => null);
+        } catch {
+          other = null;
+          avatar = null;
+        }
+      }
+      // الاسم مثبّت على نطاق الهوية الحالية: get_public_profile بيرجع
+      // display_name و anonymous_alias، فبنحسب الاسم المثبّت هنا مرة
+      // واحدة وكل العرض (الصف، البحث، التنبيهات) بيستخدمه. محادثة
+      // anonymous بتظهر الـ alias حتى لو الطرف بقى public بعد إنشائها.
       const frozenName = !other
         ? ''
-        : c.scope === 'anonymous'
+        : myScope === 'anonymous'
           ? (other.anonymous_alias ?? other.shown_name)
           : (other.display_name ?? other.shown_name);
       built.push({
-        conversationId: c.id,
-        scope: c.scope ?? 'public',
+        conversationId: mine?.id ?? null,
+        otherId,
+        scope: myScope,
         other: other ? { ...other, shown_name: frozenName || other.shown_name } : null,
-        avatar: other ? await avatarSignedUrl(other.avatar_url) : null,
+        avatar,
         preview: previewFor(last),
         time: last ? formatTimeAr(last.created_at) : '',
+        sortTime: mine?.last_message_at ?? latestAny.last_message_at ?? '',
         unread,
         mine: last?.sender_id === me.id,
-        pinned: (c.pinned_for ?? []).includes(me.id),
-        muted: (c.muted_for ?? []).includes(me.id),
+        pinned: mine ? (mine.pinned_for ?? []).includes(me.id) : false,
+        muted: mine ? (mine.muted_for ?? []).includes(me.id) : false,
       });
     }
-    // المثبتة أولًا مع الحفاظ على ترتيب آخر رسالة داخل كل مجموعة
-    built.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+    // المثبتة أولًا، وبعدها آخر نشاط — مع الحفاظ على ترتيب آخر رسالة
+    // داخل كل مجموعة
+    built.sort(
+      (a, b) =>
+        Number(b.pinned) - Number(a.pinned) ||
+        (b.sortTime ?? '').localeCompare(a.sortTime ?? ''),
+    );
     setRows(built);
     lastLoadRef.current = Date.now();
     networkLoadedRef.current = true;
     if (cacheKey) await writeTabCache(cacheKey, built);
+    } catch {
+      // فشل/مهلة التحميل — الصفوف القديمة بتفضل زي ما هي
     } finally {
       loadingRef.current = false;
     }
@@ -334,15 +416,49 @@ export default function Chats() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await load(true);
-    setRefreshing(false);
+    try {
+      // مهلة قصوى: السهم ميفضلش معلق لو طلب شبكة وقف
+      await withTimeout(load(true), REFRESH_TIMEOUT_MS, 'refresh');
+    } catch {
+      // المهلة خلصت أو التحميل فشل — السهم يتطفى في finally
+    } finally {
+      setRefreshing(false);
+    }
   };
 
-  const removeRow = (conversationId: string) => {
+  /** فتح الشات — الشات بيتحدد بهوية الفاتح (صارم): مجهول → شات
+   *  مجهول (بينشئ لو مش موجود)، عام → الشات العام الأصلي. بلا
+   *  استثناء للرسايل غير المقروءة. */
+  const openRow = async (item: ChatRow) => {
+    if (!me || !item.otherId) return;
+    const cid = await resolveIdentityThread(item.otherId, me.identity_mode);
+    if (!cid) {
+      // الـ RPC فشل — افتح الشات الموجود لو فيه (مش هنمنع فتح الشات)
+      if (item.conversationId) {
+        if (isDesktopWeb) setSelectedId(item.conversationId);
+        else router.push({ pathname: '/chat/[id]', params: { id: item.conversationId } });
+      }
+      return;
+    }
+    // الصف اتعمل له شات — حدّث الصف محليًا عشان التحديد يبان فورًا
+    setRows((prev) =>
+      (prev ?? []).map((r) =>
+        r.otherId === item.otherId ? { ...r, conversationId: cid } : r,
+      ),
+    );
+    if (isDesktopWeb) setSelectedId(cid);
+    else router.push({ pathname: '/chat/[id]', params: { id: cid } });
+  };
+
+  /** ديسكتوب: الشات المضمّن اتحلّ لشات تاني — ثبّت الدالة عشان
+   *  الشات ميعيدش التحميل مع كل رسم (load بيعتمد عليها). */
+  const onChatResolved = useCallback((id: string) => setSelectedId(id), []);
+
+  const removeRow = (item: ChatRow) => {
     // الصف اتشال (حذف/حظر) — فك قفل سحب التبويبات لو كان معلّق
     setTabSwipeLocked(false);
     setRows((prev) => {
-      const next = (prev ?? []).filter((r) => r.conversationId !== conversationId);
+      const next = (prev ?? []).filter((r) => chatRowKey(r) !== chatRowKey(item));
       // حدّث الكاش المحفوظ كمان عشان الصف ميرجعش من الكاش في الفتحة الجاية
       if (cacheKey) void writeTabCache(cacheKey, next);
       return next;
@@ -367,8 +483,13 @@ export default function Chats() {
         style: 'destructive',
         onPress: async () => {
           opts?.onDone?.();
-          if (await hideConversation(item.conversationId)) {
-            removeRow(item.conversationId);
+          if (item.conversationId) {
+            if (await hideConversation(item.conversationId)) {
+              removeRow(item);
+            }
+          } else {
+            // صف جديد لسه متعملش — مفيش شات يتخفى على السيرفر
+            removeRow(item);
           }
         },
       },
@@ -395,8 +516,8 @@ export default function Chats() {
         onPress: async () => {
           opts?.onDone?.();
           if (await blockUser(me.id, item.other!.id)) {
-            await hideConversation(item.conversationId);
-            removeRow(item.conversationId);
+            if (item.conversationId) await hideConversation(item.conversationId);
+            removeRow(item);
             appAlert(t('chats.blockedUser'));
           }
         },
@@ -405,21 +526,22 @@ export default function Chats() {
   };
 
   // بداية سحبة جديدة = حالة جديدة: تصفير أقصى مسافة + إلغاء علامة التأكيد.
-  const resetSwipeGesture = (conversationId: string, fromClosed: boolean) => {
-    const handle = swipeHandles.current.get(conversationId);
+  const resetSwipeGesture = (rowKey: string, fromClosed: boolean) => {
+    const handle = swipeHandles.current.get(rowKey);
     if (handle) handle.peakDrag.value = 0;
-    confirmShown.current.delete(conversationId);
-    openedFromClosed.current.set(conversationId, fromClosed);
+    confirmShown.current.delete(rowKey);
+    openedFromClosed.current.set(rowKey, fromClosed);
   };
 
-  const closeRow = (conversationId: string) => {
-    swipeHandles.current.get(conversationId)?.methods.close();
+  const closeRow = (rowKey: string) => {
+    swipeHandles.current.get(rowKey)?.methods.close();
   };
 
   const handleSwipeClose = (item: ChatRow) => {
-    confirmShown.current.delete(item.conversationId);
-    openedFromClosed.current.set(item.conversationId, false);
-    const handle = swipeHandles.current.get(item.conversationId);
+    const key = chatRowKey(item);
+    confirmShown.current.delete(key);
+    openedFromClosed.current.set(key, false);
+    const handle = swipeHandles.current.get(key);
     if (handle) handle.peakDrag.value = 0;
   };
 
@@ -433,13 +555,14 @@ export default function Chats() {
    * دي الدوسة على الزرار هي طريق التنفيذ.
    */
   const handleSwipeWillOpen = (item: ChatRow, direction: SwipeDirection) => {
-    if (!openedFromClosed.current.get(item.conversationId)) return;
-    if (confirmShown.current.get(item.conversationId)) return;
-    const peak = swipeHandles.current.get(item.conversationId)?.peakDrag.value ?? 0;
+    const key = chatRowKey(item);
+    if (!openedFromClosed.current.get(key)) return;
+    if (confirmShown.current.get(key)) return;
+    const peak = swipeHandles.current.get(key)?.peakDrag.value ?? 0;
     if (peak < FULL_SWIPE_THRESHOLD) return;
-    confirmShown.current.set(item.conversationId, true);
-    const clearFlag = () => confirmShown.current.delete(item.conversationId);
-    const cancel = () => closeRow(item.conversationId);
+    confirmShown.current.set(key, true);
+    const clearFlag = () => confirmShown.current.delete(key);
+    const cancel = () => closeRow(key);
     // اتجاه السحب بيتعكس مع الواجهة: يمين = حظر في الإنجليزي،
     // شمال = حظر في العربي (والعكس للحذف/الإخفاء)
     const isBlockDir = isRTL
@@ -456,10 +579,13 @@ export default function Chats() {
     item: ChatRow,
     flag: 'pinned_for' | 'muted_for',
   ) => {
+    // التثبيت/الكتم على شات موجود بس — صف جديد لسه متعملش
+    if (!item.conversationId) return;
+    const key = chatRowKey(item);
     if (await toggleConversationFlag(item.conversationId, flag)) {
       setRows((prev) => {
         const next = (prev ?? []).map((r) =>
-          r.conversationId === item.conversationId
+          chatRowKey(r) === key
             ? {
                 ...r,
                 pinned: flag === 'pinned_for' ? !r.pinned : r.pinned,
@@ -550,7 +676,7 @@ export default function Chats() {
       </View>
       <FlatList
         data={filtered}
-        keyExtractor={(r) => r.conversationId}
+        keyExtractor={(r) => chatRowKey(r)}
         refreshing={refreshing}
         onRefresh={onRefresh}
         // مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
@@ -575,11 +701,11 @@ export default function Chats() {
             overshootLeft={false}
             overshootRight={false}
             onSwipeableOpenStartDrag={() => {
-              resetSwipeGesture(item.conversationId, true);
+              resetSwipeGesture(chatRowKey(item), true);
               setTabSwipeLocked(true);
             }}
             onSwipeableCloseStartDrag={() => {
-              resetSwipeGesture(item.conversationId, false);
+              resetSwipeGesture(chatRowKey(item), false);
               setTabSwipeLocked(true);
             }}
             onSwipeableWillOpen={(direction) => handleSwipeWillOpen(item, direction)}
@@ -598,7 +724,7 @@ export default function Chats() {
                 colors={colors}
                 onPress={isRTL ? onHide : onBlock}
                 handles={swipeHandles}
-                mirror={getDragProgress(item.conversationId)}
+                mirror={getDragProgress(chatRowKey(item))}
               />
             )}
             renderRightActions={(progress, dragX, methods) => (
@@ -612,7 +738,7 @@ export default function Chats() {
                 colors={colors}
                 onPress={isRTL ? onBlock : onHide}
                 handles={swipeHandles}
-                mirror={getDragProgress(item.conversationId)}
+                mirror={getDragProgress(chatRowKey(item))}
               />
             )}>
       <Pressable
@@ -620,19 +746,15 @@ export default function Chats() {
           styles.row,
           // على الديسكتوب: الصف المختار باين، والـ hover بيفتّح الصف (ويب بس)
           isDesktopWeb && selectedId === item.conversationId && styles.rowSelected,
-          hoveredId === item.conversationId && Platform.OS === 'web' && styles.rowHover,
+          hoveredId === chatRowKey(item) && Platform.OS === 'web' && styles.rowHover,
           pressed && { opacity: 0.75 },
         ]}
-        onHoverIn={() => setHoveredId(item.conversationId)}
+        onHoverIn={() => setHoveredId(chatRowKey(item))}
         onHoverOut={() =>
-          setHoveredId((cur) => (cur === item.conversationId ? null : cur))
+          setHoveredId((cur) => (cur === chatRowKey(item) ? null : cur))
         }
         onLongPress={() => onRowLongPress(item)}
-        onPress={() => {
-          if (isDesktopWeb) setSelectedId(item.conversationId);
-          else
-            router.push({ pathname: '/chat/[id]', params: { id: item.conversationId } });
-        }}>
+        onPress={() => void openRow(item)}>
         {/* صف إزاز: البلور تحت والمحتوى فوقه — من غير elevation
             (الـ elevation مع خلفية شفافة بيرسم مستطيل معتم على أندرويد).
             زراير السحب اللي ورا الصف مخفية عند الراحة (opacity = progress)
@@ -671,7 +793,7 @@ export default function Chats() {
           </Text>
         </View>
         <Avatar uri={item.avatar} name={item.other?.shown_name} size={56} />
-        <RowChevron progress={getDragProgress(item.conversationId)} color={colors.muted} />
+        <RowChevron progress={getDragProgress(chatRowKey(item))} color={colors.muted} />
       </Pressable>
           </Swipeable>
         )}
@@ -693,6 +815,7 @@ export default function Chats() {
                 key={selectedId}
                 conversationId={selectedId}
                 onClose={() => setSelectedId(null)}
+                onConversationResolved={onChatResolved}
               />
             ) : (
               <View style={styles.emptyChat}>

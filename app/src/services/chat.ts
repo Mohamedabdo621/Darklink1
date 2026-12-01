@@ -14,6 +14,17 @@ export async function getOrCreateConversation(
   return data as string;
 }
 
+/** حلّ شات زوج حسب هوية الفاتح (صارم): مجهول → الشات المجهول
+ *  (بينشئ لو مش موجود)، عام → الشات العام الأصلي. بلا استثناء
+ *  للرسايل غير المقروءة — كل هوية ليها صندوق منفصل. يرجع null
+ *  لو فشل الـ RPC (والمتصل يفتح/يبعت في الشات المفتوح أصلًا). */
+export async function resolveIdentityThread(
+  otherId: string,
+  myScope: 'public' | 'anonymous',
+): Promise<string | null> {
+  return getOrCreateConversation(otherId, myScope);
+}
+
 export async function fetchConversations(myId: string): Promise<Conversation[]> {
   const { data, error } = await supabase
     .from('conversations')

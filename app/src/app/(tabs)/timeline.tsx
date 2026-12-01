@@ -31,6 +31,7 @@ import {
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
+import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fonts, radius, shadowGlow, spacing } from '../../theme';
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -136,9 +137,21 @@ export default function Timeline() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await loadTimeline(undefined, filter, activeTag, true);
-    if (filter === 'all' && !activeTag) await loadTrending(true);
-    setRefreshing(false);
+    try {
+      // مهلة قصوى: السهم ميفضلش معلق لو طلب شبكة وقف
+      await withTimeout(
+        (async () => {
+          await loadTimeline(undefined, filter, activeTag, true);
+          if (filter === 'all' && !activeTag) await loadTrending(true);
+        })(),
+        REFRESH_TIMEOUT_MS,
+        'refresh',
+      );
+    } catch {
+      // المهلة خلصت أو التحميل فشل — السهم يتطفى في finally
+    } finally {
+      setRefreshing(false);
+    }
   }, [loadTimeline, loadTrending, filter, activeTag]);
 
   const switchFilter = useCallback(

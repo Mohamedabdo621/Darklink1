@@ -26,6 +26,7 @@ import {
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
+import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -184,8 +185,14 @@ export default function WalletTab() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await load(0, true, true);
-    setRefreshing(false);
+    try {
+      // مهلة قصوى: السهم ميفضلش معلق لو طلب شبكة وقف
+      await withTimeout(load(0, true, true), REFRESH_TIMEOUT_MS, 'refresh');
+    } catch {
+      // المهلة خلصت أو التحميل فشل — السهم يتطفى في finally
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const [promoCode, setPromoCode] = useState('');
