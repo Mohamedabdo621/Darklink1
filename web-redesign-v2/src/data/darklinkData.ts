@@ -20,7 +20,7 @@ export const DARKLINK_LINKS = {
   supportEmail: 'Darklinksupport@gmail.com',
 } as const;
 
-export const LAUNCH_DATE_ISO = '2026-12-01T16:00:00+02:00';
+export const LAUNCH_DATE_ISO = '2026-12-01T12:00:00+02:00';
 
 export interface FeatureItem {
   id: 'chat' | 'gifts' | 'gems' | 'vip' | 'privacy' | 'community';
@@ -127,7 +127,7 @@ export const RELEASE_DETAILS = {
   date: '1 ديسمبر 2026',
   platform: 'أندرويد (APK)',
   size: '~141MB',
-  sha256: '11b7a724fc1a4d0849a6698d3847109a498d58f6615451f9451a3d8b93ed0edc',
+  sha256: 'f89647339b1793659a390d290d9dafe885310dbbcf7d1aa749aa6c68e1cc3697',
 };
 
 export const PRIVACY_CLAUSES = [
