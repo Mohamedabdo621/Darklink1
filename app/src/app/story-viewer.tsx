@@ -60,7 +60,7 @@ const STORY_MS = 5000;
 
 /** عارض قصص مستخدم واحد: تقدم تلقائي + تنقل باللمس */
 export default function StoryViewer() {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
@@ -383,7 +383,7 @@ export default function StoryViewer() {
           <Text style={styles.loading}>…</Text>
         )
       ) : (
-        <LinearGradient colors={[...gradients.button]} style={styles.textBox}>
+        <LinearGradient colors={resolved === 'classic' ? [...gradients.classicGold] : [...gradients.button]} style={styles.textBox}>
           <Text style={styles.storyText}>{current.body}</Text>
         </LinearGradient>
       )}

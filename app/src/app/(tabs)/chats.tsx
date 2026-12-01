@@ -769,7 +769,7 @@ export default function Chats() {
           <Text style={styles.time}>{item.time}</Text>
           {item.unread > 0 ? (
             <LinearGradient
-              colors={[...gradients.primary]}
+              colors={resolved === 'classic' ? [...gradients.classicGold] : [...gradients.primary]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.badge}>

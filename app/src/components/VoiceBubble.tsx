@@ -184,7 +184,9 @@ export default function VoiceBubble({
                     ? 'rgba(255,255,255,0.35)'
                     : resolved === 'light'
                       ? 'rgba(124,58,237,0.55)'
-                      : 'rgba(168,85,247,0.3)',
+                      : resolved === 'classic'
+                        ? 'rgba(201,162,39,0.45)'
+                        : 'rgba(168,85,247,0.3)',
             }}
           />
         ))}

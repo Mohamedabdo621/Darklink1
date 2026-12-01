@@ -28,7 +28,7 @@ export interface Profile {
   is_suspended: boolean;
   language: Language;
   /** تفضيل الثيم: light | dark | system — يُزامَن من ThemeContext (عمود اختياري) */
-  theme_preference?: 'light' | 'dark' | 'system' | null;
+  theme_preference?: 'light' | 'dark' | 'system' | 'classic' | null;
   /** معرّف الحساب العام: 14 رقم للعرض — الـ UUID الداخلي (id) ميتغيرش */
   public_id?: number | null;
   /** الكود العام للحساب: حرف-رقم (A-1…) — هو المعرّف الظاهر في الواجهة */

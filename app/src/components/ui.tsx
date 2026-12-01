@@ -22,6 +22,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
 import {
+  classicShadowGlow,
+  classicShadowGlowSoft,
+  classicTextGlow,
   fonts,
   gradients,
   lightShadowGlow,
@@ -71,7 +74,9 @@ export function Screen({
   return (
     <SafeAreaView style={[styles.screen, style]}>
       {/* الخلفية الموحّدة لكل التطبيق (فاتحة/غامقة حسب الثيم) — الصورة
-          نفسها فيها التوهّج والدوائر الخافتة، فمفيش أي طبقات فوقها. */}
+          نفسها فيها التوهّج والدوائر الخافتة، فمفيش أي طبقات فوقها.
+          الكلاسيك: لون سادة من غير أي صورة خلفية. */}
+      {resolved === 'classic' ? null : (
       <Image
         source={
           resolved === 'light'
@@ -98,6 +103,7 @@ export function Screen({
         ]}
         resizeMode="cover"
       />
+      )}
       <FadeIn>{children}</FadeIn>
     </SafeAreaView>
   );
@@ -109,10 +115,10 @@ export function Logo({ size = 40 }: { size?: number }) {
   return (
     <View style={{ alignItems: 'center' }}>
       <Text style={[styles.logo, { fontSize: size }]}>
-        DARK<Text style={[styles.logoAccent, resolved === 'light' ? lightTextGlow : textGlow]}>LINK</Text>
+        DARK<Text style={[styles.logoAccent, resolved === 'light' ? lightTextGlow : resolved === 'classic' ? classicTextGlow : textGlow]}>LINK</Text>
       </Text>
       <LinearGradient
-        colors={[...gradients.neon]}
+        colors={resolved === 'classic' ? [...gradients.classicGold] : [...gradients.neon]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 0 }}
         style={styles.logoLine}
@@ -132,7 +138,7 @@ export function GradientRing({
   const { colors, resolved } = useTheme();
   return (
     <LinearGradient
-      colors={[...gradients.rainbow]}
+      colors={resolved === 'classic' ? [...gradients.classicGold] : [...gradients.rainbow]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={{
@@ -142,7 +148,11 @@ export function GradientRing({
         padding: 3,
         alignItems: 'center',
         justifyContent: 'center',
-        ...(resolved === 'light' ? lightShadowGlow : shadowGlow),
+        ...(resolved === 'light'
+          ? lightShadowGlow
+          : resolved === 'classic'
+            ? classicShadowGlow
+            : shadowGlow),
       }}>
       <View
         style={{
@@ -237,7 +247,13 @@ export function NeonButton({
         disabled={off}
         style={{ opacity: hovered && Platform.OS === 'web' ? 0.92 : 1 }}>
         <LinearGradient
-          colors={variant === 'gold' ? [...gradients.gold] : [...gradients.button]}
+          colors={
+            resolved === 'classic'
+              ? [...gradients.classicGold]
+              : variant === 'gold'
+                ? [...gradients.gold]
+                : [...gradients.button]
+          }
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={[
@@ -245,10 +261,14 @@ export function NeonButton({
             variant === 'gold'
               ? resolved === 'light'
                 ? lightShadowGlowSoft
-                : shadowGlowSoft
+                : resolved === 'classic'
+                  ? classicShadowGlowSoft
+                  : shadowGlowSoft
               : resolved === 'light'
                 ? lightShadowGlow
-                : shadowGlow,
+                : resolved === 'classic'
+                  ? classicShadowGlow
+                  : shadowGlow,
           ]}>
           <LinearGradient
             colors={[...gradients.glassSheen]}

@@ -31,7 +31,7 @@ const TabButton = forwardRef<
   any,
   TabTriggerSlotProps & { icon: string; iconFocused: string; label: string }
 >(function TabButton({ icon, iconFocused, label, isFocused, ...props }, ref) {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <Pressable
@@ -44,7 +44,9 @@ const TabButton = forwardRef<
       style={styles.tab}>
       {isFocused ? (
         <LinearGradient
-          colors={[...gradients.primary]}
+          colors={
+            resolved === 'classic' ? [...gradients.classicGold] : [...gradients.primary]
+          }
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={styles.activeIcon}>
@@ -134,13 +136,15 @@ export default function TabsLayout() {
     return <Redirect href="/complete-profile" />;
   }
   return (
-    <View style={{ flex: 1 }}>
-      <Image
-        source={
-          resolved === 'light'
-            ? require('../../assets/chat-bg-light.jpg')
-            : require('../../assets/chat-bg-dark.jpg')
-        }
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      {/* الكلاسيك: لون سادة من غير أي صورة خلفية */}
+      {resolved === 'classic' ? null : (
+        <Image
+          source={
+            resolved === 'light'
+              ? require('../../assets/chat-bg-light.jpg')
+              : require('../../assets/chat-bg-dark.jpg')
+          }
         // زخرفية بس — مينفعش تاكل أي كليك (نفس سبب Screen: على الويب
         // هي position:fixed وبتغطي الشاشة كلها).
         pointerEvents="none"
@@ -158,7 +162,8 @@ export default function TabsLayout() {
             : null,
         ]}
         resizeMode="cover"
-      />
+        />
+      )}
       <Tabs>
         <TabSlot />
         {isDesktopWeb ? null : (

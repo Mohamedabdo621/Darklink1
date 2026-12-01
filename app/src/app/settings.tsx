@@ -380,6 +380,7 @@ export default function Settings() {
               ['system', t('settings.themeSystem')],
               ['light', t('settings.themeLight')],
               ['dark', t('settings.themeDark')],
+              ['classic', t('settings.themeClassic')],
             ] as [ThemeMode, string][]
           ).map(([m, label]) => (
             <TouchableOpacity key={m} onPress={() => void setMode(m)} style={styles.row}>

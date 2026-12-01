@@ -4,8 +4,8 @@
 // في الوضعين، والفاتح يستخدم بطاقات بيضاء بظل بنفسجي خفيف بدل التوهج.
 import type { TextStyle, ViewStyle } from 'react-native';
 
-export type ThemeMode = 'light' | 'dark' | 'system';
-export type ResolvedMode = 'light' | 'dark';
+export type ThemeMode = 'light' | 'dark' | 'system' | 'classic';
+export type ResolvedMode = 'light' | 'dark' | 'classic';
 
 export interface ThemePalette {
   bg: string;
@@ -118,6 +118,47 @@ export const lightColors: ThemePalette = {
   glowBottom: 'rgba(192,38,211,0.12)',
 };
 
+/** الوضع الكلاسيك الداكن: رمادي فحمي سادة + ذهبي مطفي، من غير نيون
+ *  ولا بنفسجي ولا زجاج ولا توهج ولا تدرجات ملوّنة — ستايل تقليدي مسطّح.
+ *  التباين: primary ذهبي غامق (#96781f) عشان النص الأبيض فوقه يقرأ
+ *  (4.2:1)، وprimaryBright الذهبي الفاتح للعناوين/الأيقونات على الغامق. */
+export const classicColors: ThemePalette = {
+  bg: '#191919',
+  bgDeep: '#121212',
+  surface: '#232323',
+  surfaceLight: '#2c2c2c',
+  // زجاج شبه مصمت — رمادي دافئ شفاف جدًا، من غير أي صبغة بنفسجي
+  glass: 'rgba(255, 255, 255, 0.05)',
+  glassStrong: 'rgba(255, 255, 255, 0.08)',
+  glassBorder: 'rgba(255, 255, 255, 0.10)',
+  glassBorderStrong: 'rgba(201, 162, 39, 0.35)',
+  card: '#262626',
+  stroke: 'rgba(201, 162, 39, 0.35)',
+  primary: '#96781f',
+  primaryBright: '#d4af37',
+  /** فقاعاتي المرسلة — ذهبي مطفي مريح للعين، نص أبيض فوقه 4.9:1 */
+  primaryCalm: '#8a6d2b',
+  accent: '#d4af37',
+  // نغمات مطفية دافئة بدل النيون: وردي مترّب / وردي باهت / طيني / ميرمية
+  magenta: '#b0787e',
+  pink: '#c08a80',
+  violet: '#97855f',
+  cyan: '#7a8a6d',
+  gold: '#d4af37',
+  text: '#f5f1e8',
+  muted: '#a8a29a',
+  faint: '#7d7871',
+  danger: '#e05252',
+  dangerSoft: 'rgba(224, 82, 82, 0.80)',
+  success: '#6fbf73',
+  white: '#ffffff',
+  tabBar: 'rgba(25, 25, 25, 0.92)',
+  // توهجات شبه معدومة — ذهبي خافت جدًا، من غير أي بنفسجي
+  glowTop: 'rgba(201,162,39,0.05)',
+  glowMid: 'rgba(201,162,39,0.03)',
+  glowBottom: 'rgba(201,162,39,0.04)',
+};
+
 /** اللوحة الافتراضية (الداكنة) — للتوافق مع أي كود لم يُهاجَر بعد */
 export const colors: ThemePalette = darkColors;
 
@@ -130,6 +171,8 @@ export const gradients = {
   // حلقة قوس قزح النيون (حول الصورة الرمزية — مثل المرجع)
   rainbow: ['#22d3ee', '#34d399', '#facc15', '#f472b6', '#a855f7', '#7c3aed'] as const,
   gold: ['#f59e0b', '#fbbf24', '#fde68a'] as const,
+  // ذهبي مطفي للثيم الكلاسيك (بدل التدرجات البنفسجي) — أزرار/شارات/لوجو
+  classicGold: ['#8a6d2b', '#96781f', '#c9a227'] as const,
   bgGlow: ['rgba(124,58,237,0.40)', 'rgba(3,0,20,0)'] as const,
   bgGlowPink: ['rgba(217,70,239,0.28)', 'rgba(3,0,20,0)'] as const,
   glassSheen: ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.02)'] as const,
@@ -192,6 +235,23 @@ export const lightShadowGlowGold: ViewStyle = {
   elevation: 4,
 };
 
+/** ظلال مسطّحة محايدة للثيم الكلاسيك — أسود عادي من غير أي توهج ملوّن */
+export const classicShadowGlow: ViewStyle = {
+  shadowColor: '#000000',
+  shadowOffset: { width: 0, height: 0 },
+  shadowOpacity: 0.4,
+  shadowRadius: 12,
+  elevation: 6,
+};
+
+export const classicShadowGlowSoft: ViewStyle = {
+  shadowColor: '#000000',
+  shadowOffset: { width: 0, height: 2 },
+  shadowOpacity: 0.3,
+  shadowRadius: 10,
+  elevation: 4,
+};
+
 // توهج نص نيون (للعناوين واللوجو)
 export const textGlow: TextStyle = {
   textShadowColor: 'rgba(232, 121, 249, 0.65)',
@@ -203,4 +263,11 @@ export const lightTextGlow: TextStyle = {
   textShadowColor: 'rgba(168, 85, 247, 0.30)',
   textShadowOffset: { width: 0, height: 0 },
   textShadowRadius: 8,
+};
+
+/** الكلاسيك: من غير أي توهج نص — حروف سادة على الخلفية */
+export const classicTextGlow: TextStyle = {
+  textShadowColor: 'rgba(0, 0, 0, 0)',
+  textShadowOffset: { width: 0, height: 0 },
+  textShadowRadius: 0,
 };

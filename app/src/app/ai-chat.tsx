@@ -154,7 +154,7 @@ function isolateLtrRuns(text: string): string {
 }
 
 export default function AiChat() {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile } = useAuth();
@@ -391,7 +391,7 @@ export default function AiChat() {
       if (item.role === 'user') {
         return (
           <View style={[styles.msgRow, styles.msgRowUser]}>
-            <LinearGradient colors={gradients.primary} style={styles.userBubble}>
+            <LinearGradient colors={resolved === 'classic' ? gradients.classicGold : gradients.primary} style={styles.userBubble}>
               <Text style={[styles.userText, rtl ? { textAlign: 'right', writingDirection: 'rtl' } : null]}>
                 {item.content}
               </Text>
@@ -426,7 +426,7 @@ export default function AiChat() {
         </View>
       );
     },
-    [styles, mdStyle, copyMessage, copiedId, t],
+    [styles, mdStyle, copyMessage, copiedId, t, resolved],
   );
 
   if (!profile) return <Screen>{null}</Screen>;
@@ -575,7 +575,7 @@ export default function AiChat() {
                 onPress={() => send()}
                 disabled={!input.trim() || sending}
                 style={{ opacity: !input.trim() || sending ? 0.45 : 1 }}>
-                <LinearGradient colors={gradients.primary} style={styles.sendBtn}>
+                <LinearGradient colors={resolved === 'classic' ? gradients.classicGold : gradients.primary} style={styles.sendBtn}>
                   <Ionicons name="send" size={20} color={colors.white} />
                 </LinearGradient>
               </TouchableOpacity>

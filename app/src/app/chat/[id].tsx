@@ -72,7 +72,7 @@ import {
   reportUser,
   unblockUser,
 } from '../../services/social';
-import { fonts, lightShadowGlowSoft, radius, shadowGlowSoft, spacing } from '../../theme';
+import { classicShadowGlowSoft, fonts, lightShadowGlowSoft, radius, shadowGlowSoft, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { loadChatWallpaper, type ChatWallpaper } from '../../contexts/ThemeContext';
@@ -220,7 +220,12 @@ export default function ChatScreen({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   /** توهج نيون خفيف (فاتح: ظل بنفسجي أهدى — الغامق: توهج كامل زي المرجع) */
   const glowSoft = useMemo(
-    () => (resolved === 'light' ? lightShadowGlowSoft : shadowGlowSoft),
+    () =>
+      resolved === 'light'
+        ? lightShadowGlowSoft
+        : resolved === 'classic'
+          ? classicShadowGlowSoft
+          : shadowGlowSoft,
     [resolved],
   );
   const { t, i18n } = useTranslation();
@@ -1784,17 +1789,20 @@ export default function ChatScreen({
   };
 
   // خلفية الشات حسب اختيار المستخدم (الإعدادات > خلفية الشات):
-  // 'none' = لون الخلفية السادة من غير صورة؛ غير كده صورة 1440×2560
+  // 'none' = لون الخلفية السادة من غير صورة؛ غير كده صورة 1440×2560.
+  // الكلاسيك: لون سادة دايمًا من غير أي صورة خلفية.
   const bgSource =
-    wallpaper === 'none'
+    resolved === 'classic'
       ? null
-      : wallpaper === 'light'
-        ? require('../../assets/chat-bg-light.jpg')
-        : wallpaper === 'dark'
-          ? require('../../assets/chat-bg-dark.jpg')
-          : resolved === 'light'
-            ? require('../../assets/chat-bg-light.jpg')
-            : require('../../assets/chat-bg-dark.jpg');
+      : wallpaper === 'none'
+        ? null
+        : wallpaper === 'light'
+          ? require('../../assets/chat-bg-light.jpg')
+          : wallpaper === 'dark'
+            ? require('../../assets/chat-bg-dark.jpg')
+            : resolved === 'light'
+              ? require('../../assets/chat-bg-light.jpg')
+              : require('../../assets/chat-bg-dark.jpg');
 
   return (
     <View style={[styles.root, Platform.OS === 'web' && { height: winH }]}>
@@ -1819,7 +1827,9 @@ export default function ChatScreen({
               backgroundColor:
                 resolved === 'light'
                   ? 'rgba(250, 247, 255, 0.45)'
-                  : 'rgba(3, 0, 20, 0.4)',
+                  : resolved === 'classic'
+                    ? 'rgba(18, 18, 18, 0.4)'
+                    : 'rgba(3, 0, 20, 0.4)',
             },
           ]}
         />
@@ -2594,7 +2604,12 @@ const MessageBubble = React.memo(function MessageBubble({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   /** توهج نيون خفيف حوالين الفقاعة (فاتح: ظل بنفسجي أهدى) */
   const glowSoft = useMemo(
-    () => (resolved === 'light' ? lightShadowGlowSoft : shadowGlowSoft),
+    () =>
+      resolved === 'light'
+        ? lightShadowGlowSoft
+        : resolved === 'classic'
+          ? classicShadowGlowSoft
+          : shadowGlowSoft,
     [resolved],
   );
   const { t } = useTranslation();

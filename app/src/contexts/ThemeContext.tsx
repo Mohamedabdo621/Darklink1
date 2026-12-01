@@ -15,6 +15,7 @@ import { Appearance, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import {
+  classicColors,
   darkColors,
   fonts,
   lightColors,
@@ -101,7 +102,7 @@ const Ctx = createContext<ThemeState>({
 export const useTheme = () => useContext(Ctx);
 
 function isThemeMode(v: string | null | undefined): v is ThemeMode {
-  return v === 'light' || v === 'dark' || v === 'system';
+  return v === 'light' || v === 'dark' || v === 'system' || v === 'classic';
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
@@ -218,7 +219,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // الألوان نفسها متغيرتش.
   const colors: ThemeColors = useMemo(() => {
     void fontScale;
-    return { ...(resolved === 'light' ? lightColors : darkColors) };
+    return {
+      ...(resolved === 'classic'
+        ? classicColors
+        : resolved === 'light'
+          ? lightColors
+          : darkColors),
+    };
   }, [resolved, fontScale]);
 
   const value = useMemo<ThemeState>(
