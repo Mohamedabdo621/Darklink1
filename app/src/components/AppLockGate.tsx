@@ -198,7 +198,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: spacing.md,
   },
   unlockBtnText: {
-    color: colors.white,
+    color: colors.onPrimary,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },

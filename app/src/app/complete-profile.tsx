@@ -459,7 +459,7 @@ export default function CompleteProfile() {
                       style={[styles.chip, active && styles.chipActive]}>
                       <Text
                         style={{
-                          color: active ? colors.white : colors.muted,
+                          color: active ? colors.onPrimary : colors.muted,
                           fontWeight: '700',
                         }}>
                         {t(`completeProfile.gender${g === 'male' ? 'Male' : g === 'female' ? 'Female' : 'PreferNot'}`)}
@@ -507,7 +507,7 @@ export default function CompleteProfile() {
                     style={[styles.chip, active && styles.chipActive]}>
                     <Text
                       style={{
-                        color: active ? colors.white : colors.muted,
+                        color: active ? colors.onPrimary : colors.muted,
                         fontWeight: '700',
                       }}>
                       {t(`interests.${k}`)}

@@ -614,7 +614,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     padding: spacing.xl,
   },
   storyText: {
-    color: colors.white,
+    color: colors.onPrimary,
     fontSize: fonts.sizes.xl,
     fontWeight: fonts.weights.bold,
     textAlign: 'center',

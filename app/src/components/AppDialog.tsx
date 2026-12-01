@@ -257,7 +257,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderColor: colors.stroke,
   },
   btnPrimaryText: {
-    color: colors.white,
+    color: colors.onPrimary,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },

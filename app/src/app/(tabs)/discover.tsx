@@ -169,7 +169,7 @@ export default function Discover() {
         <TouchableOpacity
           onPress={() => pickInterest(null)}
           style={[styles.filterChip, !interest && styles.filterChipActive]}>
-          <Text style={[styles.filterText, !interest && { color: colors.white }]}>
+          <Text style={[styles.filterText, !interest && { color: colors.onPrimary }]}>
             {t('interests.all')}
           </Text>
         </TouchableOpacity>
@@ -181,7 +181,7 @@ export default function Discover() {
             <Text
               style={[
                 styles.filterText,
-                interest === k && { color: colors.white },
+                interest === k && { color: colors.onPrimary },
               ]}>
               {t(`interests.${k}`)}
             </Text>

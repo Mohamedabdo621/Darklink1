@@ -72,7 +72,7 @@ import {
   reportUser,
   unblockUser,
 } from '../../services/social';
-import { classicShadowGlowSoft, fonts, lightShadowGlowSoft, radius, shadowGlowSoft, spacing } from '../../theme';
+import { classicShadowGlowSoft, fonts, gradients, lightShadowGlowSoft, radius, shadowGlowSoft, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { loadChatWallpaper, type ChatWallpaper } from '../../contexts/ThemeContext';
@@ -160,7 +160,7 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
       }}>
       <Text
         style={{
-          color: mine ? colors.white : colors.primaryBright,
+          color: mine ? colors.onPrimary : colors.primaryBright,
           fontSize: fonts.sizes.sm,
           fontWeight: '700',
         }}
@@ -169,7 +169,7 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
       </Text>
       <Text
         style={{
-          color: mine ? 'rgba(255,255,255,0.85)' : colors.text,
+          color: mine ? colors.onPrimary : colors.text,
           fontSize: fonts.sizes.sm,
         }}
         numberOfLines={2}>
@@ -1988,7 +1988,7 @@ export default function ChatScreen({
             <TouchableOpacity
               onPress={() => void stopAndSendRecording()}
               style={styles.tapSendBtn}>
-              <Ionicons name="send" size={22} color={colors.white} style={sendFlip} />
+              <Ionicons name="send" size={22} color={colors.onPrimary} style={sendFlip} />
             </TouchableOpacity>
           </View>
         </View>
@@ -2174,11 +2174,11 @@ export default function ChatScreen({
             </View>
             {editing ? (
               <TouchableOpacity onPress={saveEdit} style={styles.sendBtn}>
-                <Ionicons name="checkmark" size={20} color={colors.white} />
+                <Ionicons name="checkmark" size={20} color={colors.onPrimary} />
               </TouchableOpacity>
             ) : text.trim() ? (
               <TouchableOpacity onPress={onSendText} style={styles.sendBtn}>
-                <Ionicons name="send" size={18} color={colors.white} style={sendFlip} />
+                <Ionicons name="send" size={18} color={colors.onPrimary} style={sendFlip} />
               </TouchableOpacity>
             ) : (
               <View
@@ -2218,7 +2218,7 @@ export default function ChatScreen({
                     color={
                       phase === 'recording' || micPressed
                         ? colors.primaryBright
-                        : colors.white
+                        : colors.onPrimary
                     }
                   />
                 </View>
@@ -2714,7 +2714,7 @@ const MessageBubble = React.memo(function MessageBubble({
           <Text style={styles.deleted}>🚫 {t('chats.deleted')}</Text>
         ) : m.type === 'text' ? (
           <>
-            <Text style={[styles.msgText, mine && { color: colors.white }]}>{m.body}</Text>
+            <Text style={[styles.msgText, mine && { color: colors.onPrimary }]}>{m.body}</Text>
             {(() => {
               const url = extractUrl(m.body);
               return url ? <LinkPreview url={url} mine={mine} /> : null;
@@ -2734,15 +2734,15 @@ const MessageBubble = React.memo(function MessageBubble({
               {gift && giftImage(gift.asset) ? (
                 <Image source={giftImage(gift.asset)} style={styles.giftImg} />
               ) : (
-                <Ionicons name="gift-outline" size={40} color={colors.accent} />
+                <Ionicons name="gift-outline" size={40} color={mine ? colors.onPrimary : colors.accent} />
               )}
-              <Text style={[styles.msgText, mine && { color: colors.white }]}>
+              <Text style={[styles.msgText, mine && { color: colors.onPrimary }]}>
                 {gift ? t(`gifts.${gift.name_key}`) : t('chats.gift')}
               </Text>
             </View>
           </TouchableOpacity>
         ) : null}
-        <Text style={[styles.time, mine && { color: 'rgba(255,255,255,0.7)' }]}>
+        <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.7 }]}>
           {metaText}
         </Text>
         {reactionBadgeEl}
@@ -2841,7 +2841,7 @@ const MessageBubble = React.memo(function MessageBubble({
         {!mine ? <Avatar uri={avatarUri} name={avatarName} size={28} /> : null}
         {mine ? (
           <LinearGradient
-            colors={SENT_GRADIENT}
+            colors={resolved === 'classic' ? [...gradients.classicGold] : SENT_GRADIENT}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={bubbleStyle}>
@@ -2857,7 +2857,7 @@ const MessageBubble = React.memo(function MessageBubble({
 
 /** فقاعة رسالة معلّقة (أوفلاين): شفافة شوية، بعلامة ساعة، بتتبعت لما النت يرجع */
 const PendingBubble = React.memo(function PendingBubble({ item }: { item: OutboxItem }) {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const isMedia = item.type === 'image' || item.type === 'video';
@@ -2901,17 +2901,17 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
         opacity: 0.65,
       }}>
       <LinearGradient
-        colors={SENT_GRADIENT}
+        colors={resolved === 'classic' ? [...gradients.classicGold] : SENT_GRADIENT}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[styles.bubble, styles.bubbleMine]}>
         {isMedia ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ionicons name="image-outline" size={16} color={colors.white} />
-            <Text style={[styles.msgText, { color: colors.white }]}>{label}</Text>
+            <Ionicons name="image-outline" size={16} color={colors.onPrimary} />
+            <Text style={[styles.msgText, { color: colors.onPrimary }]}>{label}</Text>
           </View>
         ) : (
-          <Text style={[styles.msgText, { color: colors.white }]}>{label}</Text>
+          <Text style={[styles.msgText, { color: colors.onPrimary }]}>{label}</Text>
         )}
         <View
           style={{
@@ -2921,8 +2921,8 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
             gap: 3,
             marginTop: 3,
           }}>
-          <Ionicons name="time-outline" size={11} color="rgba(255,255,255,0.7)" />
-          <Text style={[styles.time, { color: 'rgba(255,255,255,0.7)', marginTop: 0 }]}>
+          <Ionicons name="time-outline" size={11} color={colors.onPrimary} />
+          <Text style={[styles.time, { color: colors.onPrimary, opacity: 0.7, marginTop: 0 }]}>
             {t('chat.sending')}
           </Text>
         </View>

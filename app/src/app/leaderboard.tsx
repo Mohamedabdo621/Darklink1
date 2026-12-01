@@ -63,7 +63,7 @@ export default function Leaderboard() {
             style={[styles.tabBtn, tab === k && styles.tabBtnActive]}
             onPress={() => setTab(k)}>
             <Text
-              style={[styles.tabText, tab === k && { color: colors.white }]}>
+              style={[styles.tabText, tab === k && { color: colors.onPrimary }]}>
               {t(`leaderboard.${k}`)}
             </Text>
           </TouchableOpacity>

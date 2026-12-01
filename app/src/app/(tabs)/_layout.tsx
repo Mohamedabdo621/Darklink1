@@ -50,7 +50,7 @@ const TabButton = forwardRef<
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={styles.activeIcon}>
-          <Ionicons name={iconFocused as never} size={22} color="#ffffff" />
+          <Ionicons name={iconFocused as never} size={22} color={colors.onPrimary} />
         </LinearGradient>
       ) : (
         <Ionicons name={icon as never} size={24} color={colors.muted} />

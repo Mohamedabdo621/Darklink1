@@ -63,7 +63,7 @@ export default function GiftsHistory() {
             key={k}
             onPress={() => setTab(k)}
             style={[styles.tab, tab === k && styles.tabActive]}>
-            <Text style={{ color: tab === k ? colors.white : colors.muted, fontWeight: '700' }}>
+            <Text style={{ color: tab === k ? colors.onPrimary : colors.muted, fontWeight: '700' }}>
               {k === 'sent' ? t('giftsHistory.sent') : t('giftsHistory.received')}
             </Text>
           </TouchableOpacity>

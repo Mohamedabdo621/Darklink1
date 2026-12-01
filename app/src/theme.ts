@@ -36,6 +36,9 @@ export interface ThemePalette {
   dangerSoft: string;
   success: string;
   white: string;
+  /** لون النص/الأيقونة اللي بيقعد فوق سطح ذهبي (primary) — أبيض في
+   *  الفاتح/الداكن، وغامق (#141414) في الكلاسيك عشان الذهبي الفاتح */
+  onPrimary: string;
   /** خلفية شريط التبويبات السفلي (شبه شفافة) */
   tabBar: string;
   /** توهجات خلفية الشاشة (الفقاعات الزخرفية) — بنفسجي/وردي بهوية التطبيق */
@@ -72,6 +75,7 @@ export const darkColors: ThemePalette = {
   dangerSoft: 'rgba(251, 77, 109, 0.80)',
   success: '#34d399',
   white: '#ffffff',
+  onPrimary: '#ffffff',
   tabBar: 'rgba(13, 2, 24, 0.88)',
   glowTop: 'rgba(124,58,237,0.28)',
   glowMid: 'rgba(34,211,238,0.10)',
@@ -110,6 +114,7 @@ export const lightColors: ThemePalette = {
   dangerSoft: 'rgba(225, 29, 72, 0.80)',
   success: '#059669',
   white: '#ffffff',
+  onPrimary: '#ffffff',
   tabBar: 'rgba(220, 217, 228, 0.92)',
   /** توهجات خلفية الشاشة — في الفاتح أخف بكتير من الغامق عشان الدواير
    *  الباستيل كانت بتعدّي على الكروت والنص وتضعّف التباين. */
@@ -118,26 +123,28 @@ export const lightColors: ThemePalette = {
   glowBottom: 'rgba(192,38,211,0.12)',
 };
 
-/** الوضع الكلاسيك الداكن: رمادي فحمي سادة + ذهبي مطفي، من غير نيون
- *  ولا بنفسجي ولا زجاج ولا توهج ولا تدرجات ملوّنة — ستايل تقليدي مسطّح.
- *  التباين: primary ذهبي غامق (#96781f) عشان النص الأبيض فوقه يقرأ
- *  (4.2:1)، وprimaryBright الذهبي الفاتح للعناوين/الأيقونات على الغامق. */
+/** الوضع الكلاسيك الداكن: أسود فاخر (#0B0B0B) + ذهبي لامع (#D4AF37) —
+ *  زي الصورة المرجعية بالظبط (موافقة أليكس 2026-12-01)، من غير نيون
+ *  ولا بنفسجي ولا توهج. النص اللي فوق الذهبي غامق (#141414) — تباينه
+ *  على #D4AF37 هو 8.76:1 (وعلى أفتح درجة تدرج 11.26:1)، فالذهبي مش
+ *  محتاج يتغمّق. faint اتفتّح لـ #98928a عشان النص الصغير يفضل
+ *  مقروء (5.9–6.4:1 على الأسطح الغامقة). */
 export const classicColors: ThemePalette = {
-  bg: '#191919',
-  bgDeep: '#121212',
-  surface: '#232323',
-  surfaceLight: '#2c2c2c',
+  bg: '#0B0B0B',
+  bgDeep: '#080808',
+  surface: '#141414',
+  surfaceLight: '#1c1c1c',
   // زجاج شبه مصمت — رمادي دافئ شفاف جدًا، من غير أي صبغة بنفسجي
-  glass: 'rgba(255, 255, 255, 0.05)',
-  glassStrong: 'rgba(255, 255, 255, 0.08)',
-  glassBorder: 'rgba(255, 255, 255, 0.10)',
+  glass: 'rgba(255, 255, 255, 0.04)',
+  glassStrong: 'rgba(255, 255, 255, 0.06)',
+  glassBorder: 'rgba(255, 255, 255, 0.08)',
   glassBorderStrong: 'rgba(201, 162, 39, 0.35)',
-  card: '#262626',
+  card: '#161616',
   stroke: 'rgba(201, 162, 39, 0.35)',
-  primary: '#96781f',
+  primary: '#D4AF37',
   primaryBright: '#d4af37',
-  /** فقاعاتي المرسلة — ذهبي مطفي مريح للعين، نص أبيض فوقه 4.9:1 */
-  primaryCalm: '#8a6d2b',
+  /** فقاعاتي المرسلة — ذهبي لامع زي الصورة، نص غامق فوقه 8.76:1 */
+  primaryCalm: '#D4AF37',
   accent: '#d4af37',
   // نغمات مطفية دافئة بدل النيون: وردي مترّب / وردي باهت / طيني / ميرمية
   magenta: '#b0787e',
@@ -147,12 +154,13 @@ export const classicColors: ThemePalette = {
   gold: '#d4af37',
   text: '#f5f1e8',
   muted: '#a8a29a',
-  faint: '#7d7871',
+  faint: '#98928a',
   danger: '#e05252',
   dangerSoft: 'rgba(224, 82, 82, 0.80)',
   success: '#6fbf73',
   white: '#ffffff',
-  tabBar: 'rgba(25, 25, 25, 0.92)',
+  onPrimary: '#141414',
+  tabBar: 'rgba(11, 11, 11, 0.92)',
   // توهجات شبه معدومة — ذهبي خافت جدًا، من غير أي بنفسجي
   glowTop: 'rgba(201,162,39,0.05)',
   glowMid: 'rgba(201,162,39,0.03)',
@@ -171,8 +179,9 @@ export const gradients = {
   // حلقة قوس قزح النيون (حول الصورة الرمزية — مثل المرجع)
   rainbow: ['#22d3ee', '#34d399', '#facc15', '#f472b6', '#a855f7', '#7c3aed'] as const,
   gold: ['#f59e0b', '#fbbf24', '#fde68a'] as const,
-  // ذهبي مطفي للثيم الكلاسيك (بدل التدرجات البنفسجي) — أزرار/شارات/لوجو
-  classicGold: ['#8a6d2b', '#96781f', '#c9a227'] as const,
+  // ذهبي لامع للثيم الكلاسيك (بدل التدرجات البنفسجي) — أزرار/شارات/لوجو
+  // وفقاعات مرسلة؛ النص الغامق فوق أفتح درجة (11.26:1) وأغمق درجة (5.36:1)
+  classicGold: ['#a8862e', '#d4af37', '#e8c85a'] as const,
   bgGlow: ['rgba(124,58,237,0.40)', 'rgba(3,0,20,0)'] as const,
   bgGlowPink: ['rgba(217,70,239,0.28)', 'rgba(3,0,20,0)'] as const,
   glassSheen: ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.02)'] as const,

@@ -196,7 +196,7 @@ export function NeonButton({
     Animated.spring(scale, { toValue: 1, useNativeDriver: true, speed: 60, bounciness: 6 }).start();
 
   const iconColor =
-    variant === 'ghost' ? colors.text : variant === 'danger' ? colors.danger : colors.white;
+    variant === 'ghost' ? colors.text : variant === 'danger' ? colors.danger : colors.onPrimary;
   // hover على الويب بس — onHoverIn/Out هما الطريقة المكتوبة في أنواع
   // RN 0.88 (حالة hovered مش موجودة في PressableStateCallbackType).
   const [hovered, setHovered] = useState(false);
@@ -214,7 +214,7 @@ export function NeonButton({
     </View>
   );
 
-  const content = loading ? <ActivityIndicator color={colors.white} /> : label;
+  const content = loading ? <ActivityIndicator color={colors.onPrimary} /> : label;
 
   if (variant === 'ghost' || variant === 'danger') {
     return (
@@ -416,7 +416,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderTopRightRadius: radius.md,
   },
   btnText: {
-    color: colors.white,
+    color: colors.onPrimary,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },

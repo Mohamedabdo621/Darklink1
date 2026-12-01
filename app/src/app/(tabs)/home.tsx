@@ -309,7 +309,7 @@ export default function Home() {
               <TouchableOpacity
                 style={styles.storyPlus}
                 onPress={() => router.push('/story-new')}>
-                <Text style={{ color: colors.white, fontSize: 13, fontWeight: '700' }}>
+                <Text style={{ color: colors.onPrimary, fontSize: 13, fontWeight: '700' }}>
                   +
                 </Text>
               </TouchableOpacity>

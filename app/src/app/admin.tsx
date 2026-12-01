@@ -199,11 +199,11 @@ export default function Admin() {
               <Ionicons
                 name={s.icon}
                 size={15}
-                color={section === s.key ? colors.white : colors.primaryBright}
+                color={section === s.key ? colors.onPrimary : colors.primaryBright}
               />
               <Text
                 style={{
-                  color: section === s.key ? colors.white : colors.text,
+                  color: section === s.key ? colors.onPrimary : colors.text,
                   fontWeight: '700',
                   fontSize: fonts.sizes.sm,
                 }}>
@@ -269,7 +269,7 @@ export default function Admin() {
                   style={[styles.chip, orderStatus === st && styles.chipActive]}>
                   <Text
                     style={{
-                      color: orderStatus === st ? colors.white : colors.text,
+                      color: orderStatus === st ? colors.onPrimary : colors.text,
                       fontSize: fonts.sizes.sm,
                       fontWeight: '700',
                     }}>
@@ -375,7 +375,7 @@ export default function Admin() {
                       )
                     }>
                     <View style={styles.smallBtnContent}>
-                      <Ionicons name="diamond-outline" size={15} color={colors.white} />
+                      <Ionicons name="diamond-outline" size={15} color={colors.onPrimary} />
                       <Text style={styles.smallBtnText}>{t('admin.grant')}</Text>
                     </View>
                   </TouchableOpacity>
@@ -508,14 +508,14 @@ export default function Admin() {
                       <Ionicons
                         name="diamond-outline"
                         size={15}
-                        color={pKind === k ? colors.white : colors.primaryBright}
+                        color={pKind === k ? colors.onPrimary : colors.primaryBright}
                       />
                     ) : (
                       <Text style={{ fontSize: 14 }}>👑</Text>
                     )}
                     <Text
                       style={{
-                        color: pKind === k ? colors.white : colors.text,
+                        color: pKind === k ? colors.onPrimary : colors.text,
                         fontWeight: '700',
                         fontSize: fonts.sizes.sm,
                       }}>
@@ -756,12 +756,12 @@ export default function Admin() {
                 <TouchableOpacity
                   onPress={() => setAiKbForm((f) => ({ ...f, lang: 'ar' }))}
                   style={[styles.chip, aiKbForm.lang === 'ar' && styles.chipActive]}>
-                  <Text style={{ color: aiKbForm.lang === 'ar' ? colors.white : colors.text, fontWeight: '700' }}>عربي</Text>
+                  <Text style={{ color: aiKbForm.lang === 'ar' ? colors.onPrimary : colors.text, fontWeight: '700' }}>عربي</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => setAiKbForm((f) => ({ ...f, lang: 'en' }))}
                   style={[styles.chip, aiKbForm.lang === 'en' && styles.chipActive]}>
-                  <Text style={{ color: aiKbForm.lang === 'en' ? colors.white : colors.text, fontWeight: '700' }}>English</Text>
+                  <Text style={{ color: aiKbForm.lang === 'en' ? colors.onPrimary : colors.text, fontWeight: '700' }}>English</Text>
                 </TouchableOpacity>
                 <View style={{ flex: 1 }} />
                 <Text style={{ color: colors.text }}>مفعّل</Text>
@@ -938,7 +938,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     gap: 5,
   },
-  smallBtnText: { color: colors.white, fontWeight: '700', fontSize: fonts.sizes.sm },
+  smallBtnText: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.sm },
   input: {
     backgroundColor: colors.card,
     borderWidth: 1,

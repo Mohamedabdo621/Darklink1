@@ -219,12 +219,12 @@ function EditProfileForm({ profile }: { profile: Profile }) {
                   key={m}
                   onPress={() => setPrivacy('identity_mode', m)}
                   style={[styles.modeChip, active && styles.modeChipActive]}>
-                  <Text style={{ color: active ? colors.white : colors.muted, fontWeight: '700' }}>
+                  <Text style={{ color: active ? colors.onPrimary : colors.muted, fontWeight: '700' }}>
                     {m === 'anonymous' ? `🕶 ${t('common.anonymous')}` : `🌐 ${t('common.public')}`}
                   </Text>
                   <Text
                     style={{
-                      color: active ? colors.white : colors.faint,
+                      color: active ? colors.onPrimary : colors.faint,
                       fontSize: fonts.sizes.xs,
                       textAlign: 'center',
                     }}>
@@ -291,7 +291,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
                   ]}>
                   <Text
                     style={{
-                      color: active ? colors.white : colors.muted,
+                      color: active ? colors.onPrimary : colors.muted,
                       fontSize: fonts.sizes.sm,
                       fontWeight: fonts.weights.medium,
                     }}>

@@ -218,7 +218,7 @@ export default function Timeline() {
               style={styles.tagChip}
               onPress={() => switchFilter('all')}>
               <Text style={styles.tagChipText}>#{activeTag}</Text>
-              <Ionicons name="close" size={16} color={colors.white} />
+              <Ionicons name="close" size={16} color={colors.onPrimary} />
             </TouchableOpacity>
           ) : (
             <ScrollView
@@ -335,7 +335,7 @@ export default function Timeline() {
               } as unknown as ViewStyle),
           ]}
           hitSlop={8}>
-          <Ionicons name="add" size={28} color={colors.white} />
+          <Ionicons name="add" size={28} color={colors.onPrimary} />
         </TouchableOpacity>
       </Screen>
     </TabSwipe>
@@ -362,7 +362,7 @@ const makeStyles = (colors: ThemeColors) =>
     },
     tabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
     tabText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
-    tabTextOn: { color: colors.white },
+    tabTextOn: { color: colors.onPrimary },
     tagChip: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -374,7 +374,7 @@ const makeStyles = (colors: ThemeColors) =>
       paddingVertical: spacing.sm,
       marginBottom: spacing.md,
     },
-    tagChipText: { color: colors.white, fontWeight: '700' },
+    tagChipText: { color: colors.onPrimary, fontWeight: '700' },
     trendBox: { marginBottom: spacing.md },
     trendTitle: {
       color: colors.text,

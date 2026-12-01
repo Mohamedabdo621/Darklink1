@@ -248,7 +248,7 @@ export default function WalletTab() {
         <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.md }}>
           <TouchableOpacity style={styles.actionBtn} onPress={() => router.push('/store')}>
             <View style={styles.btnContent}>
-              <GlassIconChip name="cart-outline" size={14} color={colors.white} />
+              <GlassIconChip name="cart-outline" size={14} color={colors.onPrimary} />
               <Text style={styles.actionText}>{t('wallet.buyGems')}</Text>
             </View>
           </TouchableOpacity>
@@ -256,7 +256,7 @@ export default function WalletTab() {
             style={styles.actionBtn}
             onPress={() => router.push('/gifts-history')}>
             <View style={styles.btnContent}>
-              <GlassIconChip name="gift-outline" size={14} color={colors.white} />
+              <GlassIconChip name="gift-outline" size={14} color={colors.onPrimary} />
               <Text style={styles.actionText}>{t('wallet.giftsHistory')}</Text>
             </View>
           </TouchableOpacity>
@@ -266,7 +266,7 @@ export default function WalletTab() {
           onPress={() => router.push('/my-orders')}>
           <View style={styles.btnContent}>
             <GlassIconChip name="receipt-outline" size={14} color={colors.white} />
-            <Text style={styles.actionText}>{t('wallet.myOrders')}</Text>
+            <Text style={[styles.actionText, { color: colors.white }]}>{t('wallet.myOrders')}</Text>
           </View>
         </TouchableOpacity>
       </GlowCard>
@@ -350,7 +350,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 10,
     alignItems: 'center',
   },
-  actionText: { color: colors.white, fontWeight: '700', fontSize: fonts.sizes.sm },
+  actionText: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.sm },
   /** صف محتوى الزر: أيقونة + نص */
   btnContent: {
     flexDirection: 'row',

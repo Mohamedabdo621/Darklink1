@@ -26,12 +26,12 @@ import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { ACHIEVEMENT_KEYS, fetchMyAchievements } from '../../services/features';
 import { avatarSignedUrl } from '../../services/profile';
-import { fonts, radius, spacing } from '../../theme';
+import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
 export default function ProfileTab() {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile } = useAuth();
@@ -368,7 +368,7 @@ export default function ProfileTab() {
           {firstLoaded && refCode ? (
             <View style={{ marginTop: spacing.md }}>
               <LinearGradient
-                colors={['#7c3aed', '#a855f7', '#d946ef']}
+                colors={resolved === 'classic' ? [...gradients.classicGold] : ['#7c3aed', '#a855f7', '#d946ef']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.poster}>
@@ -586,20 +586,20 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: 6,
   },
   posterLogo: {
-    color: colors.white,
+    color: colors.onPrimary,
     fontSize: fonts.sizes.xxl,
     fontWeight: fonts.weights.black,
     letterSpacing: 3,
   },
-  posterTag: { color: colors.white, fontSize: fonts.sizes.md, fontWeight: '700' },
+  posterTag: { color: colors.onPrimary, fontSize: fonts.sizes.md, fontWeight: '700' },
   posterCode: {
-    color: colors.white,
+    color: colors.onPrimary,
     fontSize: fonts.sizes.hero,
     fontWeight: fonts.weights.black,
     letterSpacing: 2,
     marginTop: spacing.sm,
   },
-  posterLink: { color: 'rgba(255,255,255,0.85)', fontSize: fonts.sizes.xs },
+  posterLink: { color: colors.onPrimary, opacity: 0.85, fontSize: fonts.sizes.xs },
   posterName: {
     color: 'rgba(255,255,255,0.9)',
     fontSize: fonts.sizes.sm,

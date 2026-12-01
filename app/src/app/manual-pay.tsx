@@ -157,7 +157,7 @@ export default function ManualPay() {
                     ]}>
                     <Text
                       style={{
-                        color: method === m ? colors.white : colors.text,
+                        color: method === m ? colors.onPrimary : colors.text,
                         fontWeight: '700',
                       }}>
                       {m === 'vodafone' ? '🔴' : '🟢'} {t(`store.${m}`)}

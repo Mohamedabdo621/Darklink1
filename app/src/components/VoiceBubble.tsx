@@ -162,9 +162,9 @@ export default function VoiceBubble({
         disabled={preparing}
         style={[styles.playBtn, mine && styles.playBtnMine]}>
         {preparing ? (
-          <ActivityIndicator size="small" color={colors.white} />
+          <ActivityIndicator size="small" color={colors.onPrimary} />
         ) : (
-          <Ionicons name={playback.playing ? 'pause' : 'play'} size={16} color={colors.white} />
+          <Ionicons name={playback.playing ? 'pause' : 'play'} size={16} color={colors.onPrimary} />
         )}
       </TouchableOpacity>
       <View style={styles.bars}>
@@ -178,7 +178,7 @@ export default function VoiceBubble({
               backgroundColor:
                 i / bars.length <= progress
                   ? mine
-                    ? colors.white
+                    ? colors.onPrimary
                     : colors.accent
                   : mine
                     ? 'rgba(255,255,255,0.35)'
@@ -191,11 +191,11 @@ export default function VoiceBubble({
           />
         ))}
       </View>
-      <Text style={[styles.time, mine && { color: colors.white }]}>
+      <Text style={[styles.time, mine && { color: colors.onPrimary }]}>
         {fmt(playback.playing || playback.currentTime > 0 ? playback.currentTime : duration)}
       </Text>
       <TouchableOpacity onPress={cycleSpeed} style={styles.speedBtn}>
-        <Text style={[styles.speedText, mine && { color: colors.white }]}>
+        <Text style={[styles.speedText, mine && { color: colors.onPrimary }]}>
           {SPEEDS[speedIdx]}x
         </Text>
       </TouchableOpacity>

@@ -170,9 +170,9 @@ function SwipeAction({
         <Ionicons
           name={isHide ? 'trash-outline' : 'ban-outline'}
           size={22}
-          color={colors.white}
+          color={isHide ? colors.white : colors.onPrimary}
         />
-        <Text style={styles.actionLabel}>
+        <Text style={[styles.actionLabel, !isHide && { color: colors.onPrimary }]}>
           {isHide ? t('chats.hide') : t('userProfile.block')}
         </Text>
       </TouchableOpacity>
@@ -979,5 +979,5 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 5,
   },
-  badgeText: { color: colors.white, fontSize: fonts.sizes.xs, fontWeight: '700' },
+  badgeText: { color: colors.onPrimary, fontSize: fonts.sizes.xs, fontWeight: '700' },
 });

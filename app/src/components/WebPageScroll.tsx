@@ -165,7 +165,7 @@ export function WebScrollToTop() {
       }}
       style={btnStyle}
       accessibilityRole="button">
-      <Ionicons name="arrow-up" size={22} color="#fff" />
+      <Ionicons name="arrow-up" size={22} color={colors.onPrimary} />
     </Pressable>
   );
 }

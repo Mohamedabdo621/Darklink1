@@ -576,7 +576,7 @@ export default function AiChat() {
                 disabled={!input.trim() || sending}
                 style={{ opacity: !input.trim() || sending ? 0.45 : 1 }}>
                 <LinearGradient colors={resolved === 'classic' ? gradients.classicGold : gradients.primary} style={styles.sendBtn}>
-                  <Ionicons name="send" size={20} color={colors.white} />
+                  <Ionicons name="send" size={20} color={colors.onPrimary} />
                 </LinearGradient>
               </TouchableOpacity>
             </View>
@@ -684,8 +684,8 @@ const makeStyles = (colors: ThemeColors) =>
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
     },
-    userText: { color: colors.white, fontSize: fonts.sizes.md, lineHeight: 22 },
-    userTime: { color: 'rgba(255,255,255,0.75)', fontSize: fonts.sizes.xs, marginTop: 4, textAlign: I18nManager.isRTL ? 'left' : 'right' },
+    userText: { color: colors.onPrimary, fontSize: fonts.sizes.md, lineHeight: 22 },
+    userTime: { color: colors.onPrimary, opacity: 0.75, fontSize: fonts.sizes.xs, marginTop: 4, textAlign: I18nManager.isRTL ? 'left' : 'right' },
     aiMiniAvatar: { width: 30, height: 30, marginEnd: spacing.sm },
     thinkingGif: { width: 56, height: 56 },
     aiBubble: {
