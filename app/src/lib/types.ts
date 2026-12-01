@@ -26,6 +26,12 @@ export interface Profile {
   vip_tier: 'silver' | 'gold' | null;
   is_admin: boolean;
   is_suspended: boolean;
+  /** سبب الإيقاف — يظهر في شاشة "حسابك موقوف" (عمود اختياري) */
+  suspension_reason?: string | null;
+  /** نهاية الإيقاف المؤقت — null تعني دائم (عمود اختياري) */
+  suspension_expires_at?: string | null;
+  /** أنواع الإشعارات المعطّلة من الإعدادات — يحترمها push-send (عمود اختياري) */
+  notif_disabled?: string[];
   language: Language;
   /** تفضيل الثيم: light | dark | system — يُزامَن من ThemeContext (عمود اختياري) */
   theme_preference?: 'light' | 'dark' | 'system' | 'classic' | null;
@@ -184,6 +190,10 @@ export interface Message {
   is_deleted: boolean;
   read_at: string | null;
   reply_to_id: string | null;
+  /** رسالة مثبّتة في الشات (عمود اختياري) */
+  is_pinned?: boolean;
+  /** عينات سعة الصوت وقت التسجيل (موجة الفويس) — null للقديم وغير الصوتي */
+  waveform?: number[] | null;
   /** الستوري اللي الرد ده عليها (رد ستوري) — null للرسايل العادية */
   story_id?: string | null;
   /** وقت آخر تعديل — null لو لم تُعدَّل (عمود اختياري حتى تطبيق الـ migration) */
@@ -195,7 +205,8 @@ export interface Message {
 
 export type NotificationType =
   | 'new_message' | 'voice_note' | 'gift_received' | 'purchase_success'
-  | 'account' | 'security' | 'app_update';
+  | 'account' | 'security' | 'app_update'
+  | 'post_like' | 'post_comment';
 
 export interface AppNotification {
   id: string;

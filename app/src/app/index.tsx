@@ -11,7 +11,7 @@ const ONBOARDING_KEY = 'darklink.onboardingSeen';
 
 export default function Index() {
   const { colors } = useTheme();
-  const { session, profile, loading, profileError, refreshProfile, signOut } =
+  const { session, profile, loading, profileError, suspended, refreshProfile, signOut } =
     useAuth();
   const [seen, setSeen] = useState<boolean | null>(null);
   // تاريخ الميلاد المحفوظ محليًا من آخر جلب ناجح — احتياطي للبوابة:
@@ -53,6 +53,8 @@ export default function Index() {
   }
 
   if (!seen) return <Redirect href="/onboarding" />;
+  // حساب موقوف من الإدارة — شاشة الإيقاف (قبل بوابة إكمال البيانات)
+  if (session && suspended) return <Redirect href="/suspended" />;
   // الجلب فشل (شبكة/قاعدة) — شاشة إعادة محاولة، مش تحويل لصفحة إكمال
   // البيانات (التحويل ده كان بيعمل لوب لما الجلب يفشل).
   if (session && profileError) {

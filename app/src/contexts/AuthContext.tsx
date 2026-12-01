@@ -43,6 +43,8 @@ interface AuthState {
   loading: boolean;
   /** آخر جلب للملف فشل (شبكة/قاعدة) — غير "مفيش ملف أصلًا" */
   profileError: boolean;
+  /** حساب موقوف من الإدارة — يُعرض بدل الطرد الصامت (شاشة /suspended) */
+  suspended: { reason: string | null; expiresAt: string | null } | null;
   /** بترجع true لو الجلب نجح — عشان المتصل مينتقلش غير بعد نجاح التحديث */
   refreshProfile: () => Promise<boolean>;
   signOut: () => Promise<void>;
@@ -53,6 +55,7 @@ const Ctx = createContext<AuthState>({
   profile: null,
   loading: true,
   profileError: false,
+  suspended: null,
   refreshProfile: async () => false,
   signOut: async () => {},
 });
@@ -64,12 +67,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [profileError, setProfileError] = useState(false);
+  const [suspended, setSuspended] = useState<AuthState['suspended']>(null);
   const userIdRef = useRef<string | null>(null);
+
+  /** تطبيق ملف مجلوب: الموقوف يتحوّل لحالة suspended (من غير طرد —
+   *  الجلسة بتفضل عشان يقدر يستأنف من شاشة الدعم)، والسليم بيتخزّن. */
+  const applyProfile = useCallback((p: Profile | null) => {
+    if (p?.is_suspended) {
+      setSuspended({
+        reason: p.suspension_reason ?? null,
+        expiresAt: p.suspension_expires_at ?? null,
+      });
+      setProfile(null);
+      void cacheProfile(null);
+      return;
+    }
+    setSuspended(null);
+    setProfile(p);
+    // احفظ آخر نسخة ناجحة — احتياطي لبوابة إكمال البيانات.
+    void cacheProfile(p);
+  }, []);
 
   const loadProfile = useCallback(async (userId: string | null) => {
     userIdRef.current = userId;
     if (!userId) {
       setProfile(null);
+      setSuspended(null);
       setProfileError(false);
       void cacheProfile(null);
       return;
@@ -80,17 +103,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setProfile(null);
       return;
     }
-    if (p?.is_suspended) {
-      // حساب موقوف من الإدارة — تسجيل خروج فوري
-      await supabase.auth.signOut();
-      setProfile(null);
-      return;
-    }
-    setProfile(p);
-    // احفظ آخر نسخة ناجحة — احتياطي لبوابة إكمال البيانات.
-    void cacheProfile(p);
-    registerPushToken(userId);
-  }, []);
+    applyProfile(p);
+    if (p && !p.is_suspended) registerPushToken(userId);
+  }, [applyProfile]);
 
   useEffect(() => {
     let mounted = true;
@@ -116,10 +131,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { profile: p, error } = await fetchMyProfileResult(userIdRef.current);
     setProfileError(error);
     if (error) return false;
-    setProfile(p);
-    void cacheProfile(p);
+    applyProfile(p);
     return true;
-  }, []);
+  }, [applyProfile]);
 
   // نبض الحضور: تحديث آخر ظهور دوريًا أثناء استخدام التطبيق
   useEffect(() => {
@@ -141,13 +155,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (userIdRef.current) await unregisterPushToken(userIdRef.current);
     await supabase.auth.signOut();
     setProfile(null);
+    setSuspended(null);
     setSession(null);
     void cacheProfile(null);
   }, []);
 
   return (
     <Ctx.Provider
-      value={{ session, profile, loading, profileError, refreshProfile, signOut }}>
+      value={{ session, profile, loading, profileError, suspended, refreshProfile, signOut }}>
       {children}
     </Ctx.Provider>
   );

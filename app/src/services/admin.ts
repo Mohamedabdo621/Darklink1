@@ -86,12 +86,67 @@ export async function grantGems(userId: string, amount: number): Promise<boolean
 export async function setSuspended(
   userId: string,
   suspended: boolean,
+  reason?: string | null,
+  expiresAt?: string | null,
 ): Promise<boolean> {
   const { error } = await supabase.rpc('admin_set_suspended', {
     p_user: userId,
     p_suspended: suspended,
+    p_reason: suspended ? (reason ?? null) : null,
+    p_expires_at: suspended ? (expiresAt ?? null) : null,
   });
   return !error;
+}
+
+export interface AdminTicket {
+  id: string;
+  user_id: string;
+  category: string;
+  body: string;
+  status: string;
+  admin_reply: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function fetchAdminTickets(
+  status?: 'open' | 'answered' | 'closed',
+): Promise<AdminTicket[]> {
+  const { data, error } = await supabase.rpc('admin_list_tickets', {
+    p_status: status ?? null,
+    p_limit: 50,
+  });
+  if (error || !data) return [];
+  return data as AdminTicket[];
+}
+
+export async function replyAdminTicket(
+  ticketId: string,
+  reply: string,
+): Promise<boolean> {
+  const { error } = await supabase.rpc('admin_reply_ticket', {
+    p_ticket: ticketId,
+    p_reply: reply,
+  });
+  return !error;
+}
+
+export interface AdminAction {
+  id: string;
+  admin_id: string;
+  target_user_id: string | null;
+  action: string;
+  reason: string | null;
+  details: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export async function fetchAdminActions(): Promise<AdminAction[]> {
+  const { data, error } = await supabase.rpc('admin_list_actions', {
+    p_limit: 50,
+  });
+  if (error || !data) return [];
+  return data as AdminAction[];
 }
 
 export interface AdminReport {

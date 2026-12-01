@@ -21,6 +21,8 @@ const ICONS: Record<AppNotification['type'], GlassIconName> = {
   account: 'person-outline',
   security: 'shield-outline',
   app_update: 'sparkles-outline',
+  post_like: 'heart-outline',
+  post_comment: 'chatbox-outline',
 };
 
 /** صف إشعار واحد — مكون مستقل عشان يترسم في الـ FlatList (موبايل)

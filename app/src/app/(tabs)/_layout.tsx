@@ -69,7 +69,7 @@ const TabButton = forwardRef<
 export default function TabsLayout() {
   const { colors, resolved } = useTheme();
   const { t } = useTranslation();
-  const { session, profile, loading, profileError, refreshProfile, signOut } =
+  const { session, profile, loading, profileError, suspended, refreshProfile, signOut } =
     useAuth();
   // على الديسكتوب الشريط الجانبي (WebShell) بيحل محل شريط التبويبات
   // السفلي — فالشريط السفلي بيختفي على الويب العريض بس.
@@ -128,6 +128,10 @@ export default function TabsLayout() {
         </Pressable>
       </View>
     );
+  }
+  // حساب موقوف من الإدارة — شاشة الإيقاف (قبل بوابة إكمال البيانات)
+  if (!loading && session && suspended) {
+    return <Redirect href="/suspended" />;
   }
   // ملفه ناقص تاريخ الميلاد → صفحة إكمال البيانات (بتغطي كمان الدخول من لينك تأكيد الإيميل)
   // — بس لما الجلب يكون نجح (profile موجود من غير birthdate، أو مفيش صف من غير خطأ)،

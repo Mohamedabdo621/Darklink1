@@ -19,6 +19,7 @@ import {
   awardContest,
   createPromo,
   deleteAdminAiKb,
+  fetchAdminActions,
   fetchAdminAiKb,
   fetchAdminAiStats,
   fetchAdminConfig,
@@ -28,8 +29,10 @@ import {
   fetchAdminReferrals,
   fetchAdminReports,
   fetchAdminStats,
+  fetchAdminTickets,
   grantGems,
   proofSignedUrl,
+  replyAdminTicket,
   reviewPayment,
   searchAdminUsers,
   setAdminConfig,
@@ -37,9 +40,11 @@ import {
   setReportStatus,
   setSuspended,
   upsertAdminAiKb,
+  type AdminAction,
   type AdminAiStats,
   type AdminReport,
   type AdminStats,
+  type AdminTicket,
   type AdminUser,
   type AiKbRow,
   type PaymentOrder,
@@ -52,7 +57,7 @@ import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
-type Section = 'overview' | 'orders' | 'users' | 'reports' | 'referrals' | 'postReports' | 'promos' | 'settings' | 'errors' | 'ai';
+type Section = 'overview' | 'orders' | 'users' | 'reports' | 'referrals' | 'postReports' | 'promos' | 'settings' | 'errors' | 'ai' | 'tickets' | 'actions';
 
 const CONFIG_FIELDS: { key: string; labelKey: string; numeric?: boolean }[] = [
   { key: 'vodafone_cash_number', labelKey: 'admin.cfgVodafone' },
@@ -104,6 +109,11 @@ export default function Admin() {
   // Darklink AI
   const [aiStats, setAiStats] = useState<AdminAiStats | null>(null);
   const [aiKb, setAiKb] = useState<AiKbRow[]>([]);
+  // تذاكر الدعم + سجل إجراءات الإدارة
+  const [tickets, setTickets] = useState<AdminTicket[]>([]);
+  const [ticketFilter, setTicketFilter] = useState<'open' | 'answered' | 'closed' | 'all'>('open');
+  const [ticketReplies, setTicketReplies] = useState<Record<string, string>>({});
+  const [actions, setActions] = useState<AdminAction[]>([]);
   const [aiKbForm, setAiKbForm] = useState({
     id: '',
     topic: '',
@@ -144,8 +154,14 @@ export default function Admin() {
         setAiKb(await fetchAdminAiKb());
         setConfig(await fetchAdminConfig());
       }
+      if (s === 'tickets') {
+        setTickets(
+          await fetchAdminTickets(ticketFilter === 'all' ? undefined : ticketFilter),
+        );
+      }
+      if (s === 'actions') setActions(await fetchAdminActions());
     },
-    [orderStatus, query],
+    [orderStatus, query, ticketFilter],
   );
 
   useEffect(() => {
@@ -171,12 +187,14 @@ export default function Admin() {
     { key: 'orders', label: t('admin.orders'), icon: 'card-outline' },
     { key: 'users', label: t('admin.users'), icon: 'people-outline' },
     { key: 'reports', label: t('admin.reports'), icon: 'warning-outline' },
+    { key: 'tickets', label: t('admin.tickets'), icon: 'chatbox-ellipses-outline' },
     { key: 'referrals', label: t('admin.referrals'), icon: 'gift-outline' },
     { key: 'postReports', label: t('admin.postReports'), icon: 'document-text-outline' },
     { key: 'promos', label: t('admin.promos'), icon: 'ticket-outline' },
     { key: 'settings', label: t('admin.settings'), icon: 'settings-outline' },
     { key: 'ai', label: 'Darklink AI', icon: 'sparkles-outline' },
     { key: 'errors', label: 'سجل الأخطاء', icon: 'bug-outline' },
+    { key: 'actions', label: t('admin.actions'), icon: 'list-outline' },
   ];
 
   return (
@@ -384,9 +402,54 @@ export default function Admin() {
                       styles.smallBtn,
                       { backgroundColor: u.is_suspended ? colors.success : colors.danger },
                     ]}
-                    onPress={async () => {
-                      const ok = await setSuspended(u.id, !u.is_suspended);
-                      if (ok) loadSection('users');
+                    onPress={() => {
+                      if (u.is_suspended) {
+                        void (async () => {
+                          const ok = await setSuspended(u.id, false);
+                          if (ok) loadSection('users');
+                        })();
+                        return;
+                      }
+                      const doSuspend = (reason: string, days: number | null) => {
+                        const expires = days
+                          ? new Date(Date.now() + days * 86400000).toISOString()
+                          : null;
+                        void (async () => {
+                          const ok = await setSuspended(
+                            u.id,
+                            true,
+                            reason.trim() || null,
+                            expires,
+                          );
+                          if (ok) loadSection('users');
+                        })();
+                      };
+                      appPrompt(
+                        t('admin.suspendReason'),
+                        t('admin.suspendPromptReason'),
+                        t('admin.suspend'),
+                        (reason) => {
+                          appAlert(t('admin.suspendDuration'), undefined, [
+                            {
+                              text: t('admin.durationDay'),
+                              onPress: () => doSuspend(reason, 1),
+                            },
+                            {
+                              text: t('admin.durationWeek'),
+                              onPress: () => doSuspend(reason, 7),
+                            },
+                            {
+                              text: t('admin.durationMonth'),
+                              onPress: () => doSuspend(reason, 30),
+                            },
+                            {
+                              text: t('admin.durationPermanent'),
+                              onPress: () => doSuspend(reason, null),
+                            },
+                            { text: t('common.cancel'), style: 'cancel' },
+                          ]);
+                        },
+                      );
                     }}>
                     <Text style={styles.smallBtnText}>
                       {u.is_suspended ? t('admin.unsuspend') : t('admin.suspend')}
@@ -427,6 +490,152 @@ export default function Admin() {
                     <Text style={styles.smallBtnText}>{t('admin.markActioned')}</Text>
                   </TouchableOpacity>
                 </View>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {section === 'tickets' ? (
+          <View>
+            <View
+              style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md }}>
+              {(['open', 'answered', 'closed', 'all'] as const).map((f) => (
+                <TouchableOpacity
+                  key={f}
+                  style={[styles.chip, ticketFilter === f && styles.chipActive]}
+                  onPress={() => {
+                    setTicketFilter(f);
+                    void (async () => {
+                      setTickets(
+                        await fetchAdminTickets(
+                          f === 'all' ? undefined : f,
+                        ),
+                      );
+                    })();
+                  }}>
+                  <Text
+                    style={{
+                      color:
+                        ticketFilter === f ? colors.onPrimary : colors.text,
+                    }}>
+                    {f === 'all'
+                      ? t('admin.all')
+                      : t(
+                          `support.status${
+                            f === 'open'
+                              ? 'Open'
+                              : f === 'answered'
+                                ? 'Answered'
+                                : 'Closed'
+                          }` as const,
+                        )}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            {tickets.length === 0 ? (
+              <Text style={styles.empty}>{t('admin.noTickets')}</Text>
+            ) : null}
+            {tickets.map((tk) => (
+              <View key={tk.id} style={styles.card}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
+                  {t(
+                    `support.cat${
+                      tk.category === 'technical'
+                        ? 'Technical'
+                        : tk.category === 'report'
+                          ? 'Report'
+                          : tk.category === 'ban_appeal'
+                            ? 'BanAppeal'
+                            : tk.category === 'suggestion'
+                              ? 'Suggestion'
+                              : 'Other'
+                    }` as const,
+                  )}
+                  {' — '}
+                  {t(
+                    `support.status${
+                      tk.status === 'open'
+                        ? 'Open'
+                        : tk.status === 'answered'
+                          ? 'Answered'
+                          : 'Closed'
+                    }` as const,
+                  )}
+                </Text>
+                <Text style={styles.meta}>
+                  {t('admin.ticketUser')}: {tk.user_id.slice(0, 8)}… •{' '}
+                  {new Date(tk.created_at).toLocaleString()}
+                </Text>
+                <Text style={{ color: colors.text }}>{tk.body}</Text>
+                {tk.admin_reply ? (
+                  <Text style={{ color: colors.muted, marginTop: spacing.sm }}>
+                    {t('support.adminReply')}: {tk.admin_reply}
+                  </Text>
+                ) : null}
+                {tk.status !== 'closed' ? (
+                  <View>
+                    <TextInput
+                      style={[styles.input, { marginTop: spacing.sm }]}
+                      value={ticketReplies[tk.id] ?? ''}
+                      onChangeText={(v) =>
+                        setTicketReplies((prev) => ({ ...prev, [tk.id]: v }))
+                      }
+                      placeholder={t('admin.replyPlaceholder')}
+                      placeholderTextColor={colors.faint}
+                      multiline
+                    />
+                    <View style={{ marginTop: spacing.sm }}>
+                      <NeonButton
+                        title={t('admin.reply')}
+                        onPress={() =>
+                          void (async () => {
+                            const reply = (ticketReplies[tk.id] ?? '').trim();
+                            if (!reply) return;
+                            const ok = await replyAdminTicket(tk.id, reply);
+                            if (ok) {
+                              setTicketReplies((prev) => ({
+                                ...prev,
+                                [tk.id]: '',
+                              }));
+                              loadSection('tickets');
+                            }
+                          })()
+                        }
+                      />
+                    </View>
+                  </View>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {section === 'actions' ? (
+          <View>
+            {actions.length === 0 ? (
+              <Text style={styles.empty}>{t('admin.noActions')}</Text>
+            ) : null}
+            {actions.map((a) => (
+              <View key={a.id} style={styles.card}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
+                  {a.action === 'suspend'
+                    ? t('admin.actionSuspend')
+                    : a.action === 'unsuspend'
+                      ? t('admin.actionUnsuspend')
+                      : a.action === 'ticket_reply'
+                        ? t('admin.actionTicketReply')
+                        : a.action}
+                </Text>
+                <Text style={styles.meta}>
+                  {a.target_user_id
+                    ? `${t('admin.ticketUser')}: ${a.target_user_id.slice(0, 8)}… • `
+                    : ''}
+                  {new Date(a.created_at).toLocaleString()}
+                </Text>
+                {a.reason ? (
+                  <Text style={{ color: colors.text }}>{a.reason}</Text>
+                ) : null}
               </View>
             ))}
           </View>
