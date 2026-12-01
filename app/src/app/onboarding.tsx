@@ -38,6 +38,8 @@ export default function Onboarding() {
     { icon: 'moon-outline', title: t('onboarding.slide1Title'), body: t('onboarding.slide1Body') },
     { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
     { icon: 'gift-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
+    { icon: 'people-outline', title: t('onboarding.slide4Title'), body: t('onboarding.slide4Body') },
+    { icon: 'shield-checkmark-outline', title: t('onboarding.slide5Title'), body: t('onboarding.slide5Body') },
   ];
 
   const pickLanguage = async (lang: Language) => {
