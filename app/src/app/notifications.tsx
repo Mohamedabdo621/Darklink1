@@ -63,6 +63,10 @@ export default function Notifications() {
   const { t } = useTranslation();
   const { profile: me } = useAuth();
   const [items, setItems] = React.useState<AppNotification[]>([]);
+  // محادثات مجهولة من الصفوف المعروضة — لعلامة 🕶 في قايمة الإشعارات
+  const [anonConvs, setAnonConvs] = React.useState<ReadonlySet<string>>(
+    new Set(),
+  );
 
   const load = useCallback(async () => {
     if (!me) return;
@@ -99,6 +103,41 @@ export default function Notifications() {
       if (me) markAllNotificationsRead(me.id);
     };
   }, [me]);
+
+  // علامة 🕶 للشات المجهول في قايمة الإشعارات (اختيار أليكس 2026-12-01):
+  // نطاق كل محادثة بيتجاب مرة واحدة للصفوف المعروضة.
+  useEffect(() => {
+    const ids = Array.from(
+      new Set(
+        items
+          .filter(
+            (n) =>
+              n.type === 'new_message' ||
+              n.type === 'voice_note' ||
+              n.type === 'gift_received',
+          )
+          .map((n) => n.payload.conversation_id)
+          .filter((cid): cid is string => typeof cid === 'string'),
+      ),
+    );
+    if (ids.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase
+        .from('conversations')
+        .select('id, scope')
+        .in('id', ids);
+      if (cancelled) return;
+      setAnonConvs(
+        new Set(
+          (data ?? []).filter((c) => c.scope === 'anonymous').map((c) => c.id),
+        ),
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [items]);
 
   const textFor = (n: AppNotification): string => {
     // إشعارات الحساب بأنواع فرعية (دفع/تبادل/دعوات/مسابقة/إدارة)
@@ -173,6 +212,15 @@ export default function Notifications() {
     }
   };
 
+  // نفس نص الإشعار، مسبوقًا بـ 🕶 لو الرسالة من شات مجهول.
+  const textWithMark = (n: AppNotification): string => {
+    const cid = n.payload.conversation_id;
+    const text = textFor(n);
+    return typeof cid === 'string' && anonConvs.has(cid)
+      ? `🕶 ${text}`
+      : text;
+  };
+
   const open = (n: AppNotification) => {
     const cid = n.payload.conversation_id;
     if ((n.type === 'new_message' || n.type === 'voice_note') && typeof cid === 'string') {
@@ -229,7 +277,7 @@ export default function Notifications() {
               key={item.id}
               item={item}
               onOpen={open}
-              text={textFor(item)}
+              text={textWithMark(item)}
             />
           ))}
           {items.length === 0 ? (
@@ -244,7 +292,7 @@ export default function Notifications() {
           <Text style={styles.empty}>{t('notifications.empty')}</Text>
         )}
         renderItem={({ item }) => (
-          <NotificationRow item={item} onOpen={open} text={textFor(item)} />
+          <NotificationRow item={item} onOpen={open} text={textWithMark(item)} />
         )}
       />
       )}

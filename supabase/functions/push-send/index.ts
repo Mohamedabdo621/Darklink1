@@ -16,6 +16,7 @@ const json = (body: unknown, status = 200) =>
 interface ProfileRow {
   identity_mode: string;
   share_info: boolean;
+  share_photo: boolean;
   display_name: string | null;
   anonymous_alias: string;
   language: string;
@@ -71,13 +72,16 @@ Deno.serve(async (req) => {
   const payload = (notif.payload ?? {}) as Record<string, unknown>;
   let senderName = "";
   let avatarImage: string | undefined;
+  // نطاق المحادثة (عام/مجهول) — يحدد الاسم المعروض وعلامة 🕶 في العنوان
+  // وما إذا كانت صورة المرسل تُرفق أصلًا.
+  let convScope = "public";
   const senderId = (payload.sender_id ?? payload.from_user_id) as
     | string
     | undefined;
   if (senderId) {
     const { data: sender } = await admin
       .from("profiles")
-      .select("identity_mode, share_info, display_name, anonymous_alias, language, avatar_url")
+      .select("identity_mode, share_info, share_photo, display_name, anonymous_alias, language, avatar_url")
       .eq("id", senderId)
       .single();
     if (sender) {
@@ -88,16 +92,24 @@ Deno.serve(async (req) => {
           .select("scope")
           .eq("id", convId0)
           .single();
-        senderName = conv?.scope === "anonymous"
-          ? sender.anonymous_alias
-          : shownName(sender as ProfileRow);
+        convScope = conv?.scope === "anonymous" ? "anonymous" : "public";
+        senderName =
+          convScope === "anonymous"
+            ? sender.anonymous_alias
+            : shownName(sender as ProfileRow);
       } else {
         senderName = shownName(sender as ProfileRow);
       }
       // صورة المرسل كأيقونة كبيرة في الإشعار: رابط موقّع 1 ساعة من
       // حاوية avatars الخاصة (service_role يتجاوز RLS). عند الفشل أو
       // غياب الصورة لا نرسل صورة فينطبق الأيقونة الاحتياطية.
-      const avatarPath = (sender as ProfileRow).avatar_url;
+      // لا تُرفق الصورة أبدًا في الشات المجهول، ولا لو المرسل مخفي
+      // صورته (share_photo=false) — وإلا الإشعار نفسه يكشف هويته.
+      const avatarPath =
+        convScope === "anonymous" ||
+        (sender as ProfileRow).share_photo === false
+          ? null
+          : (sender as ProfileRow).avatar_url;
       if (avatarPath) {
         if (avatarPath.startsWith("http")) {
           avatarImage = avatarPath;
@@ -127,8 +139,14 @@ Deno.serve(async (req) => {
       fallback: ["DARKLINK", "You have a new notification"],
     },
   }[lang];
-  const [title, body0] =
+  const [title0, body0] =
     (L as Record<string, string[]>)[notif.type] ?? L.fallback;
+  // علامة الهوية في العنوان (اختيار أليكس 2026-12-01): الشات المجهول
+  // عنوانه 🕶، والعام يفضل زي ما هو.
+  let title = title0;
+  if (convScope === "anonymous" && title0.includes(" ")) {
+    title = "🕶 " + title0.slice(title0.indexOf(" ") + 1);
+  }
   let body = body0;
 
   // رسالة نصية جديدة: نعرض نص الرسالة نفسه في الإشعار
