@@ -217,6 +217,12 @@ export default function Chats() {
   const lastLoadRef = useRef(0);
   const loadingRef = useRef(false);
   const networkLoadedRef = useRef(false);
+  /** مرآة الصفوف الحالية — تحديث الرقم بيقراها من غير ما يغيّر
+   *  هوية الكولباك ويعيد تشغيل تأثير التركيز. */
+  const rowsRef = useRef<ChatRow[] | null>(null);
+  useEffect(() => {
+    rowsRef.current = rows;
+  }, [rows]);
   // الكاش مربوط بالهوية: تبديل الهوية يغيّر الشات الظاهر (صف واحد لكل
   // زوج) فكاش الهوية التانية مينفعش يظهر هنا ولو لحظة.
   const cacheKey = me ? `tabcache:chats:${me.id}:${me.identity_mode}` : null;
@@ -281,6 +287,42 @@ export default function Chats() {
     },
     [t],
   );
+
+  /** تحديث أرقام الرسايل اللي متقريتش بس — من غير ما يعيد تحميل
+   *  البروفايلات والصور وآخر رسالة (الكاش لسه بيخدم غرضه: فتحة سريعة).
+   *  ده اللي بيخفي الرقم لما ترجع من شات قريته والكاش لسه طازج. */
+  const refreshUnreadCounts = useCallback(async () => {
+    const current = rowsRef.current;
+    if (!me || !current || current.length === 0) return;
+    try {
+      const counts = await Promise.all(
+        current.map((r) =>
+          r.conversationId
+            ? withTimeout(
+                fetchUnreadCount(r.conversationId, me.id),
+                ROW_FETCH_TIMEOUT_MS,
+                'unread',
+              ).catch(() => r.unread)
+            : Promise.resolve(r.unread),
+        ),
+      );
+      setRows((prev) => {
+        if (!prev) return prev;
+        let changed = false;
+        const next = prev.map((r, i) => {
+          const c = counts[i] ?? r.unread;
+          if (c !== r.unread) {
+            changed = true;
+            return { ...r, unread: c };
+          }
+          return r;
+        });
+        return changed ? next : prev;
+      });
+    } catch {
+      // فشل التحديث — الصفوف القديمة بتفضل زي ما هي
+    }
+  }, [me]);
 
   const load = useCallback(async (force = false) => {
     if (!me) return;
@@ -393,7 +435,10 @@ export default function Chats() {
   useFocusEffect(
     useCallback(() => {
       load();
-    }, [load]),
+      // الرقم بيتحدث حتى لو القايمة نفسها جاية من الكاش (60 ثانية):
+      // القراية حصلت من جوه الشات والكاش لسه فيه الرقم القديم.
+      void refreshUnreadCounts();
+    }, [load, refreshUnreadCounts]),
   );
 
   useEffect(() => {

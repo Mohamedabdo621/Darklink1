@@ -108,6 +108,32 @@ async function handleNotificationReply(
   return true;
 }
 
+/** قفل إشعارات محادثة معينة من الستارة لما الشات بتاعها يتفتح ويتقرا.
+ *  بيمسح إشعارات المحادثة دي بس (data.conversation_id) — إشعارات
+ *  الشاتات التانية بتفضل زي ما هي. الفشل هنا مش لازم يكسر أي حاجة:
+ *  الشات بيفتح عادي حتى لو الإشعار فضل في الستارة. */
+export async function dismissNotificationsForConversation(
+  conversationId: string,
+): Promise<void> {
+  try {
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    for (const n of presented) {
+      const data = n.request.content.data as {
+        conversation_id?: string | null;
+      };
+      if (data?.conversation_id === conversationId) {
+        try {
+          await Notifications.dismissNotificationAsync(n.request.identifier);
+        } catch {
+          // تجاهل — إشعار واحد فشل قفله مش لازم يكسر الباقي
+        }
+      }
+    }
+  } catch {
+    // فشل جلب الإشعارات المعروضة — الشات يفتح عادي
+  }
+}
+
 /** إعداد سلوك الإشعارات أثناء فتح التطبيق + التنقل عند الضغط عليها */
 export function setupNotificationHandler() {
   try {

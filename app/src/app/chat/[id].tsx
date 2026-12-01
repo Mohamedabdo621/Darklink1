@@ -65,6 +65,7 @@ import {
   toggleReaction,
   uploadChatFile,
 } from '../../services/chat';
+import { dismissNotificationsForConversation } from '../../services/push';
 import { avatarSignedUrl } from '../../services/profile';
 import { storySignedUrl } from '../../services/features';
 import {
@@ -849,6 +850,9 @@ export default function ChatScreen({
     void loadPinned();
     setReactions(await fetchReactions(visible.map((m) => m.id), me.id));
     await markConversationRead(conversationId);
+    // الشات اتفتح واتقرا — اقفل إشعارات المحادثة دي من الستارة
+    // (fire-and-forget: الفشل هنا مش لازم يوقف أي حاجة).
+    void dismissNotificationsForConversation(conversationId);
   }, [conversationId, me, loadGiftInfo, loadStoryInfo, loadPinned, via, conversationIdProp, onConversationResolved]);
 
   // v1.6.0 — استرجاع المسودة + الرسائل المعلقة + وضع توفير البيانات

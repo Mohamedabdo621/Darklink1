@@ -587,14 +587,6 @@ export default function Settings() {
               </Text>
             </View>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={() => router.push('/legal')}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <GlassIconChip name="document-text-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                {t('settings.legal')}
-              </Text>
-            </View>
-          </TouchableOpacity>
           <TouchableOpacity
             style={styles.row}
             onPress={() => router.push('/trust-center')}>
