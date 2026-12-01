@@ -327,7 +327,7 @@ export default function StoryViewer() {
       appAlert(t('common.error'), t('common.error'));
       return;
     }
-    const sent = await sendTextMessage(convId, me.id, `📩 رد على قصتك: ${body}`);
+    const sent = await sendTextMessage(convId, me.id, `📩 رد على قصتك: ${body}`, null, current.id);
     if (sent) {
       setCommentText('');
       appAlert('✓', 'تم إرسال الرد برسالة خاصة');

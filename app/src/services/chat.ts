@@ -1,6 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
-import type { Conversation, Message, ReplyPreview } from '../lib/types';
+import type { Conversation, Message, ReplyPreview, Story } from '../lib/types';
 
 export async function getOrCreateConversation(
   otherId: string,
@@ -164,6 +164,26 @@ export async function fetchReplyPreview(id: string): Promise<ReplyPreview | null
   return map.get(id) ?? null;
 }
 
+/** جلب الستوريهات الأصلية لردود الستوري دفعة واحدة — null للّي اتمسحت
+ *  (عشان المعاينة المصغّرة تعرف تفرّق بين "لسه متجابتش" و"مش موجودة"). */
+export async function fetchStoryPreviews(ids: string[]): Promise<Map<string, Story | null>> {
+  const map = new Map<string, Story | null>();
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (!unique.length) return map;
+  const { data } = await supabase
+    .from('stories')
+    .select('id, user_id, type, body, media_path, expires_at')
+    .in('id', unique);
+  for (const row of (data ?? []) as Story[]) {
+    // الانتهاء بيتحسب هنا (طبقة الخدمة) مش في الـ render — عشان
+    // Date.now() في الـ render بيكسر قاعدة purity بتاعة React.
+    row.expired = Date.now() > new Date(row.expires_at).getTime();
+    map.set(row.id, row);
+  }
+  for (const id of unique) if (!map.has(id)) map.set(id, null);
+  return map;
+}
+
 export async function fetchMessages(conversationId: string): Promise<Message[]> {
   const { data, error } = await supabase
     .from('messages')
@@ -264,11 +284,14 @@ export function sendTextMessage(
   senderId: string,
   body: string,
   replyToId?: string | null,
+  /** الستوري اللي الرد ده عليها (رد ستوري من story-viewer) */
+  storyId?: string | null,
 ) {
   return insertMessage(conversationId, senderId, {
     type: 'text',
     body: body.trim(),
     reply_to_id: replyToId ?? null,
+    story_id: storyId ?? null,
   });
 }
 

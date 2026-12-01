@@ -29,7 +29,7 @@ import { formatTimeAr } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { giftImage } from '../../lib/giftAssets';
 import { supabase } from '../../lib/supabase';
-import type { Message, PublicProfile, ReplyPreview } from '../../lib/types';
+import type { Message, PublicProfile, ReplyPreview, Story } from '../../lib/types';
 import { shownNameOf } from '../../lib/types';
 import {
   enqueueOutbox,
@@ -49,6 +49,7 @@ import {
   fetchMessagesBefore,
   fetchReactions,
   fetchReplyPreview,
+  fetchStoryPreviews,
   getLastChatSendError,
   hideMessageForMe,
   markConversationRead,
@@ -65,6 +66,7 @@ import {
   uploadChatFile,
 } from '../../services/chat';
 import { avatarSignedUrl } from '../../services/profile';
+import { storySignedUrl } from '../../services/features';
 import {
   blockUser,
   fetchPublicProfile,
@@ -242,6 +244,9 @@ export default function ChatScreen({
   const [attachOpen, setAttachOpen] = useState(false);
   const [otherId, setOtherId] = useState<string | null>(null);
   const [giftMap, setGiftMap] = useState<Record<string, GiftInfo>>({});
+  /** الستوريهات الأصلية لردود الستوري — null للّي اتمسحت، وغياب
+   *  المفتاح يعني لسه متجابتش (عشان المعاينة متظهرش "انتهت" بالغلط). */
+  const [storyMap, setStoryMap] = useState<Record<string, Story | null>>({});
   const [animGift, setAnimGift] = useState<{ nameKey: string; title: string } | null>(null);
   const [text, setText] = useState('');
   const [blockedByMe, setBlockedByMe] = useState(false);
@@ -742,6 +747,15 @@ export default function ChatScreen({
     return map;
   }, []);
 
+  /** معاينات الستوريهات الأصلية لردود الستوري — نفس نمط loadGiftInfo:
+   *  جلبة واحدة لكل story_id، وبتتخزّن في storyMap (مبتتجابش مع كل render). */
+  const loadStoryInfo = useCallback(async (msgs: Message[]) => {
+    const ids = msgs.map((m) => m.story_id).filter(Boolean) as string[];
+    if (!ids.length) return;
+    const map = await fetchStoryPreviews(ids);
+    setStoryMap((prev) => ({ ...prev, ...Object.fromEntries(map) }));
+  }, []);
+
   const load = useCallback(async () => {
     if (!conversationId || !me) return;
     const { data: conv } = await supabase
@@ -781,9 +795,10 @@ export default function ChatScreen({
     const visible = msgs.filter((m) => !hidden.has(m.id));
     setMessages(visible);
     loadGiftInfo(visible);
+    loadStoryInfo(visible);
     setReactions(await fetchReactions(visible.map((m) => m.id), me.id));
     await markConversationRead(conversationId);
-  }, [conversationId, me, loadGiftInfo, via, conversationIdProp, onConversationResolved]);
+  }, [conversationId, me, loadGiftInfo, loadStoryInfo, via, conversationIdProp, onConversationResolved]);
 
   // v1.6.0 — استرجاع المسودة + الرسائل المعلقة + وضع توفير البيانات
   useEffect(() => {
@@ -947,6 +962,7 @@ export default function ChatScreen({
                 }
               }
             });
+            loadStoryInfo([row]);
             if (row.sender_id !== me.id) {
               markConversationRead(conversationId);
               // ردّ فعلًا: الطرف التاني بطل يكتب
@@ -984,7 +1000,7 @@ export default function ChatScreen({
       supabase.removeChannel(rChannel);
       channelRef.current = null;
     };
-  }, [conversationId, me, loadGiftInfo, t]);
+  }, [conversationId, me, loadGiftInfo, loadStoryInfo, t]);
 
   // ---------- دوال ثابتة (useCallback/useMemo) قبل الإرجاع المبكر —
   // عشان الكتابة ما تعيدش رسم كل فقاعة: صفوف القائمة memo والـ props
@@ -1196,6 +1212,7 @@ export default function ChatScreen({
           avatarUri={!mine ? otherAvatar : undefined}
           avatarName={!mine ? (otherScopedName || undefined) : undefined}
           gift={item.gift_send_id ? giftMap[item.gift_send_id] : undefined}
+          story={item.story_id ? storyMap[item.story_id] : undefined}
           replyName={item.reply_preview ? nameFor(item.reply_preview.sender_id) : undefined}
           replySnippet={item.reply_preview ? snippetFor(item.reply_preview) : undefined}
           reactions={reactions[item.id] ?? EMPTY_REACTIONS}
@@ -1268,6 +1285,7 @@ export default function ChatScreen({
       listData,
       reactions,
       giftMap,
+      storyMap,
       dataSaver,
       loadedIds,
       me,
@@ -2561,6 +2579,7 @@ const MessageBubble = React.memo(function MessageBubble({
   avatarUri,
   avatarName,
   gift,
+  story,
   replyName,
   replySnippet,
   reactions,
@@ -2581,6 +2600,8 @@ const MessageBubble = React.memo(function MessageBubble({
   avatarUri?: string | null;
   avatarName?: string;
   gift?: GiftInfo;
+  /** الستوري الأصلية لرد الستوري — undefined لسه متجابتش، null اتمسحت */
+  story?: Story | null;
   replyName?: string;
   replySnippet?: string;
   reactions: { emoji: string; count: number; mine: boolean }[];
@@ -2647,6 +2668,20 @@ const MessageBubble = React.memo(function MessageBubble({
     };
   }, [m.type, m.thumbnail_path]);
 
+  /** رابط صورة الستوري الأصلية لرد الستوري (صورة بس) */
+  const [storyThumbUrl, setStoryThumbUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (story?.type === 'image' && story.media_path) {
+      storySignedUrl(story.media_path).then((u) => {
+        if (live) setStoryThumbUrl(u);
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [story?.type, story?.media_path]);
+
   const time = formatTimeAr(m.created_at);
 
   /** إيموجي بس من غير كلام ولا رد — من غير فقاعة (زي واتساب) */
@@ -2675,6 +2710,61 @@ const MessageBubble = React.memo(function MessageBubble({
           {replySnippet ?? ''}
         </Text>
       </TouchableOpacity>
+    ) : null;
+  /** معاينة مصغّرة للستوري الأصلية فوق رد الستوري — الضغطة بتفتح
+   *  الستوري؛ المنتهية (24 ساعة) أو الممسوحة بتعرض "القصة دي انتهت".
+   *  story === undefined يعني لسه متجابتش (متظهرش حاجة لحد ما توصل). */
+  const storyExpired = story?.expired ?? false;
+  const onStoryPress = () => {
+    if (!story || storyExpired) {
+      appAlert('القصة دي انتهت', 'الستوري دي خلصت مدتها أو اتمسحت');
+      return;
+    }
+    router.push({
+      pathname: '/story-viewer',
+      params: { userId: story.user_id, storyId: story.id },
+    });
+  };
+  const storyStrip =
+    !m.is_deleted && m.story_id ? (
+      story === undefined ? null : story === null || storyExpired ? (
+        <TouchableOpacity
+          style={styles.storyStrip}
+          activeOpacity={0.7}
+          onPress={onStoryPress}
+          onLongPress={() => onLongPress(m)}>
+          <Ionicons name="time-outline" size={16} color={colors.muted} />
+          <Text style={styles.storyStripExpired}>القصة دي انتهت</Text>
+        </TouchableOpacity>
+      ) : (
+        <TouchableOpacity
+          style={styles.storyStrip}
+          activeOpacity={0.7}
+          onPress={onStoryPress}
+          onLongPress={() => onLongPress(m)}>
+          {story.type === 'image' ? (
+            storyThumbUrl ? (
+              <Image source={{ uri: storyThumbUrl }} style={styles.storyThumb} resizeMode="cover" />
+            ) : (
+              <View style={[styles.storyThumb, styles.storyThumbPlaceholder]}>
+                <Ionicons name="image-outline" size={18} color={colors.muted} />
+              </View>
+            )
+          ) : (
+            <View style={[styles.storyThumb, styles.storyThumbPlaceholder]}>
+              <Ionicons name="document-text-outline" size={18} color={colors.accent} />
+            </View>
+          )}
+          <View style={{ flex: 1 }}>
+            <Text style={styles.storyStripLabel}>📩 رد على قصة</Text>
+            {story.type === 'text' && story.body ? (
+              <Text style={styles.storyStripText} numberOfLines={1}>
+                {story.body}
+              </Text>
+            ) : null}
+          </View>
+        </TouchableOpacity>
+      )
     ) : null;
   /** التفاعلات: شارة عائمة صغيرة فوق زاوية الرسالة السفلية —
       مش صف تحت المحتوى (فالرسالة ما بتكبرش لما يتضاف تفاعل).
@@ -2710,6 +2800,7 @@ const MessageBubble = React.memo(function MessageBubble({
   const bubbleInner = (
     <>
         {quoteStrip}
+        {storyStrip}
         {m.is_deleted ? (
           <Text style={styles.deleted}>🚫 {t('chats.deleted')}</Text>
         ) : m.type === 'text' ? (
@@ -3077,6 +3168,32 @@ const makeStyles = (colors: ThemeColors) => {
     fontWeight: fonts.weights.bold,
   },
   quoteText: { color: colors.white, fontSize: fonts.sizes.xs, marginTop: 1 },
+  /** معاينة رد الستوري المصغّرة فوق نص الرسالة */
+  storyStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderStartWidth: 3,
+    borderStartColor: colors.accent,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 5,
+    marginBottom: 5,
+  },
+  storyThumb: { width: 40, height: 40, borderRadius: radius.sm },
+  storyThumbPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceLight,
+  },
+  storyStripLabel: {
+    color: colors.accent,
+    fontSize: fonts.sizes.xs,
+    fontWeight: fonts.weights.bold,
+  },
+  storyStripText: { color: colors.white, fontSize: fonts.sizes.xs, marginTop: 1 },
+  storyStripExpired: { color: colors.muted, fontSize: fonts.sizes.xs },
   bubble: {
     borderRadius: radius.lg,
     paddingHorizontal: spacing.md,

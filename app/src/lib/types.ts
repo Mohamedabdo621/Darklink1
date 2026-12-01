@@ -155,6 +155,8 @@ export interface Story {
   media_path: string | null;
   created_at: string;
   expires_at: string;
+  /** تُملأ من العميل بعد الجلب — الستوري خلصت مدتها (24 ساعة) ولا لأ */
+  expired?: boolean;
 }
 
 export type MessageType = 'text' | 'image' | 'video' | 'file' | 'voice' | 'gift';
@@ -182,6 +184,8 @@ export interface Message {
   is_deleted: boolean;
   read_at: string | null;
   reply_to_id: string | null;
+  /** الستوري اللي الرد ده عليها (رد ستوري) — null للرسايل العادية */
+  story_id?: string | null;
   /** وقت آخر تعديل — null لو لم تُعدَّل (عمود اختياري حتى تطبيق الـ migration) */
   edited_at?: string | null;
   created_at: string;
