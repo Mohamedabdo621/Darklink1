@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Animated, FlatList, I18nManager, Image, Keyboard, Linking, Modal, Platform, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, FlatList, I18nManager, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
@@ -258,6 +258,14 @@ export default function ChatScreen({
     Record<string, { emoji: string; count: number; mine: boolean }[]>
   >({});
   const [actionMsg, setActionMsg] = useState<Message | null>(null);
+  /** الرسايل المثبتة في المحادثة دي (أحدث 5) — بتتجاب عند الفتح +
+   *  بتتحدّث متفائلًا عند التثبيت/إلغاء التثبيت؛ الريلتايم بيحدّث
+   *  messages فالبار المشتق بيوصله التغيير من الطرف التاني برضه */
+  const [pinnedList, setPinnedList] = useState<Message[]>([]);
+  /** بحث داخل الشات: بيطابق الرسايل النصية المحمّلة في النافذة */
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchIdx, setSearchIdx] = useState(0);
   /** رسالة بانتظار اختيار نوع الحذف (لدي / للجميع) */
   const [deleteMsg, setDeleteMsg] = useState<Message | null>(null);
   /** IDs الرسايل اللي خفيتها لنفسي ("الحذف لدي") — بتتستبعد من العرض */
@@ -475,6 +483,7 @@ export default function ChatScreen({
     // الـ prepared instance اتستهلك — لازم تجهيز جديد بعد الإيقاف
     recPreparedRef.current = false;
     recStartedRef.current = true;
+    recWaveRef.current = [];
     setRecPaused(false);
     // ضغطة سريعة كانت مستنية التجهيز → افتح واجهة النقرة بدل شريط الضغط
     setPhase(recTapPendingRef.current ? 'tap' : 'recording');
@@ -482,7 +491,7 @@ export default function ChatScreen({
   };
 
   /** إرسال فويس — أوفلاين بيتخزن في القائمة ويترفع لما النت يرجع */
-  const sendRecording = async (uri: string, dur: number) => {
+  const sendRecording = async (uri: string, dur: number, waveform?: number[] | null) => {
     if (!me || !conversationId) return;
     const replyId = replyTo?.id ?? null;
     const targetId = await resolveSendTarget();
@@ -494,6 +503,7 @@ export default function ChatScreen({
         localUri: uri,
         bucket: 'voice-notes',
         durationSec: dur,
+        waveform: waveform ?? null,
         replyToId: replyId,
       });
       setPending((prev) => [item, ...prev]);
@@ -516,6 +526,7 @@ export default function ChatScreen({
         path,
         dur,
         replyId,
+        waveform ?? null,
       );
       if (m) {
         setMessages((prev) => [attachReply(m), ...prev]);
@@ -562,7 +573,20 @@ export default function ChatScreen({
       return;
     }
     const dur = Math.max(1, Math.round(recState.durationMillis / 1000));
-    await sendRecording(uri, dur);
+    // موجة حقيقية من عينات الـ metering (500ms): طبّع dB (-60..0)
+    // لـ 0..1 واضغط لـ ≤40 عمود — لو مفيش عينات (مثلًا ويب) null
+    // والفقاعة بترجع للموجة الاصطناعية
+    const samples = recWaveRef.current;
+    let waveform: number[] | null = null;
+    if (samples.length > 0) {
+      const step = Math.max(1, Math.floor(samples.length / 40));
+      waveform = [];
+      for (let i = 0; i < samples.length; i += step) {
+        const v = (samples[i] + 60) / 60;
+        waveform.push(Math.min(1, Math.max(0.05, v)));
+      }
+    }
+    await sendRecording(uri, dur, waveform);
   };
 
   const cancelRecording = async () => {
@@ -629,6 +653,18 @@ export default function ChatScreen({
       setRecDisplayMs(recState.durationMillis);
     }
   }, [phase, recState.durationMillis]);
+
+  /** عينات الموجة الصوتية الحقيقية: metering بيتحدث كل 500ms أثناء
+   *  التسجيل (dB، عادة -60..0) — بنجمّعها في ref (مش state عشان
+   *  كل عينة ما تعيدش رسم الشاشة)، وبتتطبّع وتتضغط لـ ≤40 عند الإرسال */
+  const recWaveRef = useRef<number[]>([]);
+  useEffect(() => {
+    if (phase !== 'recording' && phase !== 'tap') return;
+    if (recPaused) return;
+    const m = recState.metering;
+    if (m === undefined || m === null) return;
+    recWaveRef.current.push(m);
+  }, [phase, recPaused, recState.metering]);
 
   /** أيقونة الإرسال (طيارة ورق) بتتعكس في العربي زي واتساب */
   const sendFlip: { transform: [{ scaleX: number }] } = {
@@ -756,6 +792,20 @@ export default function ChatScreen({
     setStoryMap((prev) => ({ ...prev, ...Object.fromEntries(map) }));
   }, []);
 
+  /** جلب الرسايل المثبتة (حتى الأقدم من نافذة الـ 100) — فوق الـ load
+   *  عشان الـ effect بتاع التحميل بيستدعيها */
+  const loadPinned = useCallback(async () => {
+    if (!conversationId) return;
+    const { data } = await supabase
+      .from('messages')
+      .select('*')
+      .eq('conversation_id', conversationId)
+      .eq('is_pinned', true)
+      .order('created_at', { ascending: false })
+      .limit(5);
+    if (data) setPinnedList(data as Message[]);
+  }, [conversationId]);
+
   const load = useCallback(async () => {
     if (!conversationId || !me) return;
     const { data: conv } = await supabase
@@ -796,9 +846,10 @@ export default function ChatScreen({
     setMessages(visible);
     loadGiftInfo(visible);
     loadStoryInfo(visible);
+    void loadPinned();
     setReactions(await fetchReactions(visible.map((m) => m.id), me.id));
     await markConversationRead(conversationId);
-  }, [conversationId, me, loadGiftInfo, loadStoryInfo, via, conversationIdProp, onConversationResolved]);
+  }, [conversationId, me, loadGiftInfo, loadStoryInfo, loadPinned, via, conversationIdProp, onConversationResolved]);
 
   // v1.6.0 — استرجاع المسودة + الرسائل المعلقة + وضع توفير البيانات
   useEffect(() => {
@@ -1100,6 +1151,32 @@ export default function ChatScreen({
     setTimeout(() => inputRef.current?.focus(), 60);
   }, []);
 
+  /** تثبيت/إلغاء تثبيت رسالة — RPC هو المسار الوحيد لأن تريجر
+   *  guard_message_update بيمنع التعديل المباشر على رسايل الغير */
+  const togglePin = useCallback(
+    async (m: Message) => {
+      const next = !m.is_pinned;
+      const { error } = await supabase.rpc('set_message_pinned', {
+        p_message: m.id,
+        p_pinned: next,
+      });
+      if (error) {
+        appAlert(t('common.error'), t('common.error'));
+        return;
+      }
+      // تحديث متفائل — الريلتايم (UPDATE) هيأكّده للطرفين
+      setMessages((prev) =>
+        prev.map((x) => (x.id === m.id ? { ...x, is_pinned: next } : x)),
+      );
+      setPinnedList((prev) =>
+        next
+          ? [m, ...prev.filter((x) => x.id !== m.id)].slice(0, 5)
+          : prev.filter((x) => x.id !== m.id),
+      );
+    },
+    [t],
+  );
+
   const onLongPress = useCallback((m: Message) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setActionMsg(m);
@@ -1186,6 +1263,40 @@ export default function ChatScreen({
       listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.5 });
     },
     [pending, messages, conversationId, t],
+  );
+
+  /** شريط الرسايل المثبتة: دمج المثبتات المجلبة عند الفتح مع المثبتات
+   *  في النافذة المحمّلة — إلغاء التثبيت (من أي طرف) بيشيل من البار
+   *  لأن messages بتتحدّث بالريلتايم */
+  const pinnedBar = useMemo(() => {
+    const map = new Map<string, Message>();
+    for (const m of pinnedList) map.set(m.id, m);
+    for (const m of messages) {
+      if (m.is_pinned) map.set(m.id, m);
+      else map.delete(m.id);
+    }
+    return [...map.values()]
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .slice(0, 5);
+  }, [pinnedList, messages]);
+
+  /** نتائج البحث في الرسايل النصية المحمّلة — الأقدم أولًا */
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return messages
+      .filter((m) => m.type === 'text' && !m.is_deleted && (m.body ?? '').toLowerCase().includes(q))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  }, [searchQuery, messages]);
+
+  const goToSearchMatch = useCallback(
+    (idx: number) => {
+      if (!searchMatches.length) return;
+      const n = ((idx % searchMatches.length) + searchMatches.length) % searchMatches.length;
+      setSearchIdx(n);
+      void jumpToMessage(searchMatches[n].id);
+    },
+    [searchMatches, jumpToMessage],
   );
 
   /** صف القائمة — ثابت الهوية إلا لما تتغير بياناته (عشان memo الفقاعات
@@ -1900,6 +2011,15 @@ export default function ChatScreen({
           </View>
         </TouchableOpacity>
         <GlassIconButton
+          name="search-outline"
+          size={20}
+          circular
+          onPress={() => {
+            setSearchOpen((v) => !v);
+            if (searchOpen) setSearchQuery('');
+          }}
+        />
+        <GlassIconButton
           name="gift-outline"
           size={20}
           circular
@@ -1915,6 +2035,62 @@ export default function ChatScreen({
           onPress={() => setMenuOpen(true)}
         />
       </View>
+
+      {/* بحث داخل الشات + شريط الرسايل المثبتة */}
+      {searchOpen ? (
+        <View style={styles.searchRow}>
+          <TextInput
+            style={styles.searchInput}
+            value={searchQuery}
+            onChangeText={(q) => {
+              setSearchQuery(q);
+              setSearchIdx(0);
+            }}
+            placeholder={t('chat.searchPlaceholder')}
+            placeholderTextColor={colors.faint}
+            autoFocus
+          />
+          {searchQuery.trim() ? (
+            <Text style={styles.searchCount}>
+              {searchMatches.length
+                ? `${searchIdx + 1}/${searchMatches.length}`
+                : t('chat.noResults')}
+            </Text>
+          ) : null}
+          <TouchableOpacity
+            onPress={() => goToSearchMatch(searchIdx - 1)}
+            disabled={!searchMatches.length}
+            hitSlop={8}>
+            <Ionicons name="chevron-up" size={22} color={colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => goToSearchMatch(searchIdx + 1)}
+            disabled={!searchMatches.length}
+            hitSlop={8}>
+            <Ionicons name="chevron-down" size={22} color={colors.text} />
+          </TouchableOpacity>
+        </View>
+      ) : null}
+      {pinnedBar.length > 0 ? (
+        <View style={styles.pinnedBar}>
+          <Ionicons name="pin" size={16} color={colors.accent} />
+          <Text style={styles.pinnedBarTitle}>
+            {t('chat.pinnedMessages')} ({pinnedBar.length})
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
+            {pinnedBar.map((m) => (
+              <TouchableOpacity
+                key={m.id}
+                onPress={() => void jumpToMessage(m.id)}
+                style={styles.pinnedChip}>
+                <Text numberOfLines={1} style={styles.pinnedChipText}>
+                  {m.type === 'text' && m.body ? m.body : `📎 ${m.type}`}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
 
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       {/* الرسائل */}
@@ -2283,6 +2459,19 @@ export default function ChatScreen({
                 }}>
                 <GlassIconChip name="return-up-back-outline" />
                 <Text style={styles.sheetRowText}>{t('chat.reply')}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {actionMsg && !actionMsg.is_deleted ? (
+              <TouchableOpacity
+                style={styles.sheetRow}
+                onPress={() => {
+                  void togglePin(actionMsg);
+                  setActionMsg(null);
+                }}>
+                <GlassIconChip name="pin-outline" />
+                <Text style={styles.sheetRowText}>
+                  {actionMsg.is_pinned ? t('chat.unpinMessage') : t('chat.pinMessage')}
+                </Text>
               </TouchableOpacity>
             ) : null}
             {actionMsg &&
@@ -2816,6 +3005,7 @@ const MessageBubble = React.memo(function MessageBubble({
             messageId={m.id}
             mediaPath={m.media_path}
             durationSec={m.voice_duration}
+            waveform={m.waveform}
             mine={mine}
             queue={voiceQueue}
           />
@@ -3045,6 +3235,52 @@ const makeStyles = (colors: ThemeColors) => {
     overflow: 'hidden',
   },
   backBtn: { paddingHorizontal: 6, paddingVertical: 2 },
+  /** بحث داخل الشات: صف تحت الترويسة فيه حقل + عدّاد + أسهم تنقّل */
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.md,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+    borderRadius: radius.md,
+    backgroundColor: colors.card,
+  },
+  searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md },
+  searchCount: { color: colors.muted, fontSize: fonts.sizes.sm },
+  /** شريط الرسايل المثبتة: تحت الترويسة — شرايح قابلة للسكرول،
+   *  الضغطة بتنطّ للرسالة الأصلية */
+  pinnedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.md,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+    borderRadius: radius.md,
+    backgroundColor: colors.card,
+  },
+  pinnedBarTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.sm,
+    fontWeight: fonts.weights.bold,
+  },
+  pinnedChip: {
+    borderWidth: 1,
+    borderColor: colors.stroke,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    marginEnd: spacing.sm,
+    maxWidth: 180,
+  },
+  pinnedChipText: { color: colors.muted, fontSize: fonts.sizes.sm },
   headerAvatar: { width: 38, height: 38, borderRadius: 19 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,

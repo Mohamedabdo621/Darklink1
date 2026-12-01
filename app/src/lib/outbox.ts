@@ -35,6 +35,8 @@ export interface OutboxItem {
   contentType?: string;
   bucket?: 'chat-media' | 'voice-notes';
   durationSec?: number;
+  /** موجة صوتية حقيقية للفويس (عينات 0..1) — بتتبعت مع الفلاش */
+  waveform?: number[] | null;
   replyToId?: string | null;
   createdAt: number;
   attempts: number;
@@ -248,6 +250,7 @@ async function sendOutboxItem(item: OutboxItem): Promise<Message | null> {
         path,
         item.durationSec ?? 0,
         item.replyToId,
+        item.waveform ?? null,
       );
       if (!msg) await deleteChatFile('voice-notes', path);
       return msg;

@@ -36,6 +36,7 @@ export default function VoiceBubble({
   messageId,
   mediaPath,
   durationSec,
+  waveform,
   mine,
   bucket = 'voice-notes',
   queue,
@@ -43,6 +44,9 @@ export default function VoiceBubble({
   messageId: string;
   mediaPath: string | null;
   durationSec: number | null;
+  /** موجة حقيقية من وقت التسجيل (عينات 0..1) — لو غايبة (رسايل
+   *  قديمة) بنرجع للموجة الاصطناعية من المدة */
+  waveform?: number[] | null;
   mine: boolean;
   bucket?: 'voice-notes' | 'post-media';
   queue?: string[];
@@ -134,13 +138,18 @@ export default function VoiceBubble({
   const duration = playback.duration || durationSec || 0;
   const progress = duration > 0 ? Math.min(1, playback.currentTime / duration) : 0;
 
+  /** الموجة: حقيقية لو الرسالة شايلة عينات من وقت التسجيل (نفس
+   *  مقياس الارتفاع 4..18 بتاع الاصطناعية)، وإلا اصطناعية من المدة */
   const bars = useMemo(() => {
+    if (waveform && waveform.length > 0) {
+      return waveform.slice(0, 40).map((v) => 4 + Math.min(1, Math.max(0, v)) * 14);
+    }
     const seed = (durationSec ?? 7) * 13;
     return Array.from({ length: 20 }, (_, i) => {
       const v = Math.abs(Math.sin(seed + i * 1.7)) * 14 + 4;
       return v;
     });
-  }, [durationSec]);
+  }, [waveform, durationSec]);
 
   const toggle = () => {
     if (!uri || preparing) return;

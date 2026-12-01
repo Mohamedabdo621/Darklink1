@@ -56,10 +56,19 @@ Deno.serve(async (req) => {
   // لغة المستلم + توكنات أجهزته
   const { data: recipient } = await admin
     .from("profiles")
-    .select("language")
+    .select("language, notif_disabled")
     .eq("id", notif.user_id)
     .single();
   const lang = recipient?.language === "en" ? "en" : "ar";
+
+  // تفضيلات الإشعارات: لو المستلم عطّل نوع الإشعار ده من الإعدادات،
+  // منبعتش Push (صف الإشعار نفسه في notifications بيتسجّل عادي —
+  // الإشعار داخل التطبيق يفضل يظهر).
+  const disabled =
+    (recipient as { notif_disabled?: string[] } | null)?.notif_disabled ?? [];
+  if (disabled.includes(notif.type)) {
+    return json({ ok: true, skipped: "type disabled by user" });
+  }
 
   const { data: tokens } = await admin
     .from("push_tokens")
@@ -128,6 +137,8 @@ Deno.serve(async (req) => {
       new_message: ["💬 رسالة جديدة", senderName ? `${senderName} أرسل لك رسالة` : "وصلتك رسالة جديدة"],
       voice_note: ["🎤 رسالة صوتية", senderName ? `${senderName} أرسل لك رسالة صوتية` : "وصلتك رسالة صوتية"],
       gift_received: ["🎁 هدية جديدة", senderName ? `${senderName} أرسل لك هدية` : "وصلتك هدية جديدة"],
+      post_like: ["❤️ إعجاب جديد", senderName ? `${senderName} أعجب بمنشورك` : "أعجب أحدهم بمنشورك"],
+      post_comment: ["💬 تعليق جديد", senderName ? `${senderName} علّق على منشورك` : "علّق أحدهم على منشورك"],
       purchase_success: ["💎 تم الشراء", "تمت إضافة الجواهر إلى محفظتك"],
       fallback: ["DARKLINK", "عندك إشعار جديد"],
     },
@@ -135,6 +146,8 @@ Deno.serve(async (req) => {
       new_message: ["💬 New message", senderName ? `${senderName} sent you a message` : "You have a new message"],
       voice_note: ["🎤 Voice note", senderName ? `${senderName} sent you a voice note` : "You have a new voice note"],
       gift_received: ["🎁 New gift", senderName ? `${senderName} sent you a gift` : "You received a gift"],
+      post_like: ["❤️ New like", senderName ? `${senderName} liked your post` : "Someone liked your post"],
+      post_comment: ["💬 New comment", senderName ? `${senderName} commented on your post` : "Someone commented on your post"],
       purchase_success: ["💎 Purchase complete", "Gems were added to your wallet"],
       fallback: ["DARKLINK", "You have a new notification"],
     },

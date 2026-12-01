@@ -355,11 +355,15 @@ export function sendVoiceMessage(
   mediaPath: string,
   durationSec: number,
   replyToId?: string | null,
+  /** موجة صوتية حقيقية (عينات dB مطبّعة 0..1، ≤40) — null = موجة
+   *  اصطناعية عند العرض (رسايل قديمة أو أوفلاين من غير عينات) */
+  waveform?: number[] | null,
 ) {
   return insertMessage(conversationId, senderId, {
     type: 'voice',
     media_path: mediaPath,
     voice_duration: durationSec,
+    waveform: waveform ?? null,
     reply_to_id: replyToId ?? null,
   });
 }

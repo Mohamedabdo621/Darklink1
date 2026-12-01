@@ -45,16 +45,17 @@ import type { Language, NotificationType } from '../lib/types';
 import type { ThemeColors, ThemeMode } from '../theme';
 import { fonts, spacing } from '../theme';
 
-/** تفضيلات الإشعارات لكل نوع — محفوظة محليًا (AsyncStorage) من غير
- *  عمود في القاعدة. القايمة هنا هي أنواع الإشعارات في التطبيق
- *  (lib/types.ts: NotificationType). ملحوظة: التخزين هنا هو نصف
- *  الشغل — منع الإرسال نفسه من الخادم / إخفاؤه من المعالج محتاج
- *  تعديل في services/push.ts (برّه نطاق الملف ده). */
+/** تفضيلات الإشعارات لكل نوع — محفوظة محليًا (AsyncStorage) ومتزامنة
+ *  مع profiles.notif_disabled على الخادم (الخادم هو المرجع: push-send
+ *  بيتخطى الأنواع المعطّلة قبل الإرسال). القايمة هنا هي أنواع
+ *  الإشعارات في التطبيق (lib/types.ts: NotificationType). */
 const NOTIF_PREFS_KEY = 'darklink:notif-prefs';
 const NOTIF_TYPES: { key: NotificationType; label: string; desc: string }[] = [
   { key: 'new_message', label: 'رسائل جديدة', desc: 'لما حد يبعتلك رسالة' },
   { key: 'voice_note', label: 'رسائل صوتية', desc: 'فويس نوت جديد' },
   { key: 'gift_received', label: 'هدايا مستلمة', desc: 'لما حد يبعتلك هدية' },
+  { key: 'post_like', label: 'إعجابات المنشورات', desc: 'لما حد يعجبه منشورك' },
+  { key: 'post_comment', label: 'تعليقات المنشورات', desc: 'لما حد يعلّق على منشورك' },
   { key: 'purchase_success', label: 'نجاح الشراء', desc: 'تأكيد شراء الجواهر' },
   { key: 'account', label: 'الحساب', desc: 'إشعارات تخص حسابك' },
   { key: 'security', label: 'الأمان', desc: 'تنبيهات أمان مهمة' },
@@ -153,6 +154,23 @@ export default function Settings() {
     })();
   }, []);
 
+  // تفضيلات الإشعارات من الخادم (profiles.notif_disabled) — هي المرجع
+  // وتتفوق على المحلي: لو نوع معطّل على الخادم، يتقفل هنا حتى لو
+  // المحلي كان شغّاله (مثلًا بعد تغيير من جهاز تاني).
+  React.useEffect(() => {
+    const disabled = profile?.notif_disabled ?? [];
+    if (!disabled.length) return;
+    // مزامنة تفضيلات الخادم إلى الحالة المحلية عند الفتح
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNotifPrefs((prev) => {
+      const next = { ...prev };
+      for (const k of disabled) {
+        if (k in next) next[k as NotificationType] = false;
+      }
+      return next;
+    });
+  }, [profile?.notif_disabled]);
+
   /** مسح الكاش: بيمسح بس محتويات مجلد الكاش بتاع expo-file-system
    *  (Paths.cache) — نسخ وسائط منزّلة وملفات مؤقتة. مبيقربش من:
    *  المسودات (darklink:draft:*)، قائمة انتظار الرسايل (outbox)،
@@ -183,13 +201,24 @@ export default function Settings() {
   const onToggleNotif = async (key: NotificationType, v: boolean) => {
     const next = { ...notifPrefs, [key]: v };
     setNotifPrefs(next);
+    const disabled = Object.entries(next)
+      .filter(([, on]) => !on)
+      .map(([k]) => k);
     try {
-      const disabled = Object.entries(next)
-        .filter(([, on]) => !on)
-        .map(([k]) => k);
       await AsyncStorage.setItem(NOTIF_PREFS_KEY, JSON.stringify(disabled));
     } catch {
       // تجاهل
+    }
+    // مزامنة مع الخادم — push-send بيحترمها قبل الإرسال
+    if (profile?.id) {
+      try {
+        await supabase
+          .from('profiles')
+          .update({ notif_disabled: disabled })
+          .eq('id', profile.id);
+      } catch {
+        // تجاهل — المحلي بيضل، والخادم بيتزامن في الفتحة الجاية
+      }
     }
   };
 
