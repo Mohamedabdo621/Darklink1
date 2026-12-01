@@ -352,10 +352,8 @@ export default function Settings() {
   };
 
   return (
-    <Screen>
+    <Screen title={t('settings.title')}>
       <WebPageScroll showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>{t('settings.title')}</Text>
-
         <Text style={styles.section}>{t('settings.language')}</Text>
         <GlowCard>
           {(['ar', 'en'] as Language[]).map((l) => (
@@ -565,6 +563,24 @@ export default function Settings() {
               <GlassIconChip name="document-text-outline" size={14} />
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                 {t('settings.legal')}
+              </Text>
+            </View>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => router.push('/trust-center')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <GlassIconChip name="shield-checkmark-outline" size={14} />
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                {t('settings.trustCenter')}
+              </Text>
+            </View>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.row} onPress={() => router.push('/support')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <GlassIconChip name="chatbox-ellipses-outline" size={14} />
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                {t('settings.support')}
               </Text>
             </View>
           </TouchableOpacity>

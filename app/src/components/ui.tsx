@@ -20,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
 import { useTheme } from '../contexts/ThemeContext';
 import {
   classicShadowGlow,
@@ -55,12 +56,17 @@ function FadeIn({ children, style }: { children: React.ReactNode; style?: ViewSt
   );
 }
 
+/** الشاشة الموحّدة: خلفية + دخول متدرّج. `title` اختياري — لو اتمرّر
+ *  بيظهر شريط علوي فيه زر رجوع + العنوان (للصفحات اللي برّه التبويبات
+ *  زي الإعدادات والمتجر وبروفايل المستخدم — كانت بلا رجوع ولا شريط). */
 export function Screen({
   children,
   style,
+  title,
 }: {
   children: React.ReactNode;
   style?: ViewStyle;
+  title?: string;
 }) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -104,7 +110,27 @@ export function Screen({
         resizeMode="cover"
       />
       )}
-      <FadeIn>{children}</FadeIn>
+      <FadeIn>
+        {title ? (
+          <View style={styles.header}>
+            <Pressable
+              onPress={() => router.back()}
+              hitSlop={12}
+              style={styles.backBtn}
+              accessibilityLabel="back">
+              <Ionicons
+                name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'}
+                size={26}
+                color={colors.text}
+              />
+            </Pressable>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              {title}
+            </Text>
+          </View>
+        ) : null}
+        {children}
+      </FadeIn>
     </SafeAreaView>
   );
 }
@@ -384,6 +410,30 @@ const makeStyles = (colors: ThemeColors) => {
   const rtl = I18nManager.isRTL;
   return StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg, paddingHorizontal: spacing.lg },
+  /** شريط علوي (زر رجوع + عنوان) — بيظهر بس لما Screen يتستدعى بـ title */
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.md,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+  },
+  headerTitle: {
+    flex: 1,
+    color: colors.text,
+    fontSize: fonts.sizes.lg,
+    fontWeight: fonts.weights.bold,
+  },
   logo: {
     color: colors.text,
     fontWeight: fonts.weights.black,
