@@ -14,6 +14,7 @@ import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
+import { useUnreadChatsTotal } from '../../lib/useUnreadChatsTotal';
 import type { ThemeColors } from '../../theme';
 // شريط تبويبات سفلي زجاجي بأيقونات خطية متوهجة (ستايل Muse)
 // (مبني على Tabs المدمج في expo-router/ui — بديل material-top-tabs الذي كان
@@ -29,8 +30,8 @@ const TABS = [
 
 const TabButton = forwardRef<
   any,
-  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string }
->(function TabButton({ icon, iconFocused, label, isFocused, ...props }, ref) {
+  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number }
+>(function TabButton({ icon, iconFocused, label, badge, isFocused, ...props }, ref) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -42,19 +43,26 @@ const TabButton = forwardRef<
         props.onPress?.(e);
       }}
       style={styles.tab}>
-      {isFocused ? (
-        <LinearGradient
-          colors={
-            resolved === 'classic' ? [...gradients.classicGold] : [...gradients.primary]
-          }
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.activeIcon}>
-          <Ionicons name={iconFocused as never} size={22} color={colors.onPrimary} />
-        </LinearGradient>
-      ) : (
-        <Ionicons name={icon as never} size={24} color={colors.muted} />
-      )}
+      <View style={styles.iconWrap}>
+        {isFocused ? (
+          <LinearGradient
+            colors={
+              resolved === 'classic' ? [...gradients.classicGold] : [...gradients.primary]
+            }
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.activeIcon}>
+            <Ionicons name={iconFocused as never} size={22} color={colors.onPrimary} />
+          </LinearGradient>
+        ) : (
+          <Ionicons name={icon as never} size={24} color={colors.muted} />
+        )}
+        {badge != null && badge > 0 ? (
+          <View style={styles.badge}>
+            <Text style={styles.badgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
+          </View>
+        ) : null}
+      </View>
       <Text
         style={[
           styles.label,
@@ -71,6 +79,9 @@ export default function TabsLayout() {
   const { t } = useTranslation();
   const { session, profile, loading, profileError, suspended, refreshProfile, signOut } =
     useAuth();
+  // شارة عدد الرسايل غير المقروءة على تبويب المحادثات — بتظهر وانت في
+  // أي تبويب تاني، وبتختفي لما مفيش رسايل متقريتش.
+  const unreadChats = useUnreadChatsTotal();
   // على الديسكتوب الشريط الجانبي (WebShell) بيحل محل شريط التبويبات
   // السفلي — فالشريط السفلي بيختفي على الويب العريض بس.
   const isDesktopWeb = useIsDesktopWeb();
@@ -182,6 +193,7 @@ export default function TabsLayout() {
                   icon={tab.icon}
                   iconFocused={tab.iconFocused}
                   label={t(tab.labelKey)}
+                  badge={tab.name === 'chats' ? unreadChats : 0}
                 />
               </TabTrigger>
             ))}
@@ -227,6 +239,26 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
       : {}),
   },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  iconWrap: { position: 'relative' },
+  // شارة عدد الرسايل غير المقروءة على أيقونة المحادثات — نص أبيض على
+  // بنفسجي التطبيق (ذهبي + نص غامق في الثيم الكلاسيك)، بحد من لون
+  // الشريط عشان يبان على الزجاج في كل الثيمات.
+  badge: {
+    position: 'absolute',
+    top: -6,
+    right: -10,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: colors.primary,
+    borderWidth: 1.5,
+    borderColor: colors.tabBar,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
+  badgeText: { color: colors.onPrimary, fontSize: 10, fontWeight: fonts.weights.bold },
   label: { fontSize: fonts.sizes.xs, fontWeight: fonts.weights.medium },
   // الأيقونة النشطة: كبسولة بتدرج السلسلة البنفسجي + توهج — هوية التطبيق
   activeIcon: {
