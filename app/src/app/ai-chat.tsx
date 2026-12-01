@@ -228,14 +228,26 @@ export default function AiChat() {
   const loadRemaining = useCallback(async () => {
     if (!profile) return;
     const today = new Date().toISOString().slice(0, 10);
-    const { data } = await supabase
-      .from('ai_usage_daily')
-      .select('message_count')
-      .eq('user_id', profile.id)
-      .eq('usage_date', today)
-      .maybeSingle();
-    const used = (data as { message_count?: number } | null)?.message_count ?? 0;
-    setRemaining(Math.max(0, DEFAULT_DAILY_LIMIT - used));
+    // الحد الحقيقي من app_config عبر public_app_info (نفس نمط
+    // updateCheck) — مش الرقم الثابت؛ لو الجلب فشل نقع على الافتراضي.
+    const [usageRes, cfgRes] = await Promise.all([
+      supabase
+        .from('ai_usage_daily')
+        .select('message_count')
+        .eq('user_id', profile.id)
+        .eq('usage_date', today)
+        .maybeSingle(),
+      supabase.rpc('public_app_info'),
+    ]);
+    const used =
+      (usageRes.data as { message_count?: number } | null)?.message_count ?? 0;
+    let limit = DEFAULT_DAILY_LIMIT;
+    const raw = (
+      cfgRes.data as { ai_daily_limit_per_user?: string } | null
+    )?.ai_daily_limit_per_user;
+    const parsed = parseInt(String(raw ?? ''), 10);
+    if (Number.isFinite(parsed) && parsed > 0) limit = Math.min(parsed, 1000);
+    setRemaining(Math.max(0, limit - used));
   }, [profile]);
 
   const loadMessages = useCallback(async (convId: string) => {
