@@ -88,6 +88,15 @@ async function handleNotificationReply(
       const me = session?.user?.id;
       if (me) {
         await sendTextMessage(data.conversation_id, me, replyText);
+        // الرد اتبعت — نقفل الإشعار من الستارة عشان السبينر يوقف
+        // (فشل القفل نفسه مش لازم يكسر حاجة: الرد اتبعت خلاص).
+        try {
+          await Notifications.dismissNotificationAsync(
+            response.notification.request.identifier,
+          );
+        } catch {
+          // تجاهل — الإشعار هيفضل ظاهر بس الرد وصل
+        }
         return true;
       }
     } catch {
