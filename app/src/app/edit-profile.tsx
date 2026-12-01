@@ -6,7 +6,7 @@ import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, NeonButton, NeonInput, Screen, ToggleRow } from '../components/ui';
+import { GlowCard, NeonButton, NeonInput, Screen, Skeleton, ToggleRow } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
 import { useAuth } from '../contexts/AuthContext';
@@ -27,7 +27,17 @@ const USERNAME_RE = /^[a-z0-9_.]{3,24}$/;
 
 export default function EditProfile() {
   const { profile } = useAuth();
-  if (!profile) return <Screen>{null}</Screen>;
+  if (!profile)
+    return (
+      <Screen>
+        <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
+          <Skeleton circle height={96} width={96} />
+        </View>
+        <Skeleton height={52} style={{ marginTop: spacing.lg }} />
+        <Skeleton height={52} style={{ marginTop: spacing.md }} />
+        <Skeleton height={120} style={{ marginTop: spacing.md }} />
+      </Screen>
+    );
   return <EditProfileForm key={profile.id} profile={profile} />;
 }
 
@@ -145,10 +155,8 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   };
 
   return (
-    <Screen>
+    <Screen title={t('editProfile.title')}>
       <KeyboardAwareScrollView bottomOffset={24} showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>{t('editProfile.title')}</Text>
-
         <View style={{ alignItems: 'center', marginBottom: spacing.lg }}>
           <TouchableOpacity onPress={pickPhoto}>
             <Avatar

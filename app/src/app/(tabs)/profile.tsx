@@ -446,8 +446,9 @@ export default function ProfileTab() {
           />
         </View>
         {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
-            المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
-        <View style={{ height: Platform.OS === 'web' ? 86 : 0 }} />
+            المحتوى، ومن غيرها آخر العناصر بتقعد تحته (الشريط 62px +
+            مسافة 8px أسفله). */}
+        <View style={{ height: Platform.OS === 'web' ? 100 : 0 }} />
       </WebPageScroll>
     </Screen>
     </TabSwipe>

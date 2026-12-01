@@ -76,7 +76,9 @@ export const darkColors: ThemePalette = {
   success: '#34d399',
   white: '#ffffff',
   onPrimary: '#ffffff',
-  tabBar: 'rgba(13, 2, 24, 0.88)',
+  /** الشريط السفلي معتم تمامًا — الشفاف كان بيخلّي المحتوى اللي بيسكرول
+   *  تحته (زي بوستر الدعوة) يبان من وراه ويضعّف وضوح الأيقونات والنص */
+  tabBar: '#0d0218',
   glowTop: 'rgba(124,58,237,0.28)',
   glowMid: 'rgba(34,211,238,0.10)',
   glowBottom: 'rgba(217,70,239,0.18)',
@@ -115,7 +117,7 @@ export const lightColors: ThemePalette = {
   success: '#059669',
   white: '#ffffff',
   onPrimary: '#ffffff',
-  tabBar: 'rgba(220, 217, 228, 0.92)',
+  tabBar: '#dcd9e4',
   /** توهجات خلفية الشاشة — في الفاتح أخف بكتير من الغامق عشان الدواير
    *  الباستيل كانت بتعدّي على الكروت والنص وتضعّف التباين. */
   glowTop: 'rgba(124,58,237,0.15)',
@@ -160,7 +162,7 @@ export const classicColors: ThemePalette = {
   success: '#6fbf73',
   white: '#ffffff',
   onPrimary: '#141414',
-  tabBar: 'rgba(11, 11, 11, 0.92)',
+  tabBar: '#0b0b0b',
   // توهجات شبه معدومة — ذهبي خافت جدًا، من غير أي بنفسجي
   glowTop: 'rgba(201,162,39,0.05)',
   glowMid: 'rgba(201,162,39,0.03)',

@@ -6,7 +6,7 @@ import { supabase } from '../lib/supabase';
 import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { WebPageScroll } from '../components/WebPageScroll';
-import { GlowCard, NeonButton, Screen } from '../components/ui';
+import { GlowCard, NeonButton, Screen, Skeleton } from '../components/ui';
 import GiftAnimation from '../components/GiftAnimation';
 import { useAuth } from '../contexts/AuthContext';
 import { giftEmoji, giftImage } from '../lib/giftAssets';
@@ -103,7 +103,14 @@ export default function Store() {
     }, [load]),
   );
 
-  if (!me) return <Screen>{null}</Screen>;
+  if (!me)
+    return (
+      <Screen>
+        <Skeleton height={28} width="45%" style={{ marginTop: spacing.md }} />
+        <Skeleton height={110} style={{ marginTop: spacing.lg }} />
+        <Skeleton height={110} style={{ marginTop: spacing.md }} />
+      </Screen>
+    );
 
   // الشراء يدوي فقط حالياً: زر "شراء" يفتح شاشة التحويل اليدوي
   // (فودافون/اتصالات كاش) — لا جواهر فورية. الشراء عبر Google Play
@@ -160,9 +167,8 @@ export default function Store() {
   };
 
   return (
-    <Screen>
+    <Screen title={t('store.title')}>
       <WebPageScroll showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>{t('store.title')}</Text>
         <Text style={{ color: colors.muted, marginBottom: spacing.md }}>
           💎 {balance} {t('common.gems')}
         </Text>

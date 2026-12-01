@@ -5,7 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 import { appAlert, appPrompt } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Chip, GlowCard, NeonButton, Screen } from '../../components/ui';
+import { Chip, GlowCard, NeonButton, Screen, Skeleton } from '../../components/ui';
 import { GlassIconChip } from '../../components/GlassIconButton';
 import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
@@ -85,15 +85,33 @@ export default function UserProfile() {
     load();
   }, [load]);
 
-  if (!me) return <Screen>{null}</Screen>;
-  if (loaded && !user) {
+  if (!me)
     return (
       <Screen>
+        <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
+          <Skeleton circle height={104} width={104} />
+        </View>
+        <Skeleton height={24} width="50%" style={{ marginTop: spacing.md, alignSelf: 'center' }} />
+        <Skeleton height={90} style={{ marginTop: spacing.lg }} />
+      </Screen>
+    );
+  if (loaded && !user) {
+    return (
+      <Screen title={t('userProfile.title')}>
         <Text style={styles.notFound}>{t('userProfile.notFound')}</Text>
       </Screen>
     );
   }
-  if (!user) return <Screen>{null}</Screen>;
+  if (!user)
+    return (
+      <Screen>
+        <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
+          <Skeleton circle height={104} width={104} />
+        </View>
+        <Skeleton height={24} width="50%" style={{ marginTop: spacing.md, alignSelf: 'center' }} />
+        <Skeleton height={90} style={{ marginTop: spacing.lg }} />
+      </Screen>
+    );
 
   // الملف المجهول (مش أنا): الزاير يشوف الاسم المستعار بس — الصورة
   // واليوزر والبايو والاهتمامات والمتابَعين وآخر ظهور والمستوى وVIP
@@ -133,7 +151,7 @@ export default function UserProfile() {
   };
 
   return (
-    <Screen>
+    <Screen title={user.shown_name}>
       <ScrollView showsVerticalScrollIndicator={false}>
         <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
           <TouchableOpacity

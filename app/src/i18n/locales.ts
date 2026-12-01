@@ -252,6 +252,7 @@ export const ar = {
     endOfResults: 'وصلت للنهاية',
   },
   userProfile: {
+    title: 'الملف الشخصي',
     block: 'حظر',
     unblock: 'إلغاء الحظر',
     report: 'إبلاغ',
@@ -1040,6 +1041,7 @@ export const en: typeof ar = {
     endOfResults: 'You reached the end',
   },
   userProfile: {
+    title: 'Profile',
     block: 'Block',
     unblock: 'Unblock',
     report: 'Report',

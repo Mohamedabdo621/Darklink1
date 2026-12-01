@@ -196,6 +196,47 @@ export function GradientRing({
   );
 }
 
+/** هيكل تحميل (skeleton): مستطيل نابض بدل الشاشة الفارغة أثناء
+ *  تحميل البيانات — بلا مكتبات جديدة (Animated مدمجة). */
+export function Skeleton({
+  width,
+  height,
+  circle,
+  style,
+}: {
+  width?: number | string;
+  height: number;
+  circle?: boolean;
+  style?: ViewStyle;
+}) {
+  const { colors } = useTheme();
+  const [opacity] = useState(() => new Animated.Value(0.35));
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, { toValue: 0.7, duration: 700, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 0.35, duration: 700, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [opacity]);
+  return (
+    <Animated.View
+      style={[
+        {
+          width: width ?? '100%',
+          height,
+          borderRadius: circle ? height / 2 : radius.md,
+          backgroundColor: colors.card,
+          opacity,
+        },
+        style,
+      ]}
+    />
+  );
+}
+
 export function NeonButton({
   title,
   onPress,
