@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
-import { Chip, GlowCard, Logo, NeonButton, Screen } from '../../components/ui';
+import { GlowCard, Logo, NeonButton, Screen } from '../../components/ui';
 import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import PostCard from '../../components/PostCard';
@@ -14,11 +13,10 @@ import {
   useWebWindowScrollEndReached,
 } from '../../components/WebPageScroll';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
-import { fetchTimeline } from '../../services/timeline';
+import { fetchTimeline, fetchTrending, type TimelineFilter } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
-import { supabase } from '../../lib/supabase';
-import { shownNameOf, type Post, type PublicProfile, type Story, type Wallet } from '../../lib/types';
+import { shownNameOf, type Post, type PublicProfile, type Story, type TrendingPost } from '../../lib/types';
 import {
   checkAchievements,
   claimDailyReward,
@@ -35,10 +33,12 @@ import {
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
-import { fonts, radius, spacing, textGlow } from '../../theme';
+import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
+import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
+
 interface StoryGroup {
   userId: string;
   user: PublicProfile | null;
@@ -47,13 +47,21 @@ interface StoryGroup {
   mine: boolean;
 }
 
+// فلاتر الفيد (كانت في شاشة المجتمع — اتدمجت هنا في إعادة تصميم 2026-12-04)
+const FEED_TABS: { key: TimelineFilter; label: string }[] = [
+  { key: 'all', label: 'timeline.filterAll' },
+  { key: 'friends', label: 'timeline.filterFriends' },
+  { key: 'trending', label: 'timeline.filterTrending' },
+  { key: 'saved', label: 'timeline.filterSaved' },
+];
+
 export default function Home() {
   const { colors } = useTheme();
   const isDesktopWeb = useIsDesktopWeb();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile } = useAuth();
-  const [wallet, setWallet] = useState<Wallet | null>(null);
+  const params = useLocalSearchParams<{ tag?: string }>();
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [daily, setDaily] = useState<DailyStatus | null>(null);
@@ -66,19 +74,19 @@ export default function Home() {
   /** كاش أولي + خنق إعادة الجلب: آخر تحميل ناجح من الشبكة (أو من الكاش
    *  المحفوظ) — الجلب من الشبكة مبيتكررش قبل 60 ثانية إلا بتحديث
    *  مقصود (سحب/مطالبة/إعادة محاولة). loadingRef بيمنع تحميلين
-   *  متزامنين لما تأثير التركيب والتركيز يضربوا مع بعض عند الفتح. */
+   *  متزامنين لما تأثير التركيب والتركيز يضرب هو كمان عند التركيب. */
   const lastLoadRef = useRef(0);
   const loadingRef = useRef(false);
   const networkLoadedRef = useRef(false);
 
   type HomeCache = {
-    wallet: Wallet | null;
     avatar: string | null;
     unreadNotifs: number;
     daily: DailyStatus | null;
     storyGroups: StoryGroup[];
   };
   const cacheKey = profile ? `tabcache:home:${profile.id}` : null;
+  const feedCacheKey = profile ? `tabcache:home-feed:${profile.id}` : null;
 
   // استرجاع الكاش عند توفّر البروفايل: البيانات المحفوظة بتظهر فورًا
   // (من غير هياكل) والتحديث بييجي في الخلفية من load(). الحارس بيمنع
@@ -88,7 +96,6 @@ export default function Home() {
     let live = true;
     readTabCache<HomeCache>(cacheKey).then((c) => {
       if (!live || !c || networkLoadedRef.current) return;
-      setWallet(c.data.wallet);
       setAvatar(c.data.avatar);
       setUnreadNotifs(c.data.unreadNotifs);
       setDaily(c.data.daily);
@@ -107,13 +114,6 @@ export default function Home() {
     if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
     loadingRef.current = true;
     try {
-    const { data } = await supabase
-      .from('wallets')
-      .select('*')
-      .eq('user_id', profile.id)
-      .single();
-    const walletData = (data as Wallet | null) ?? null;
-    if (walletData) setWallet(walletData);
     const avatarUrl = await avatarSignedUrl(profile.avatar_url);
     setAvatar(avatarUrl);
     const unread = await fetchUnreadNotifications(profile.id);
@@ -156,7 +156,6 @@ export default function Home() {
     networkLoadedRef.current = true;
     if (cacheKey) {
       await writeTabCache(cacheKey, {
-        wallet: walletData,
         avatar: avatarUrl,
         unreadNotifs: unread,
         daily: dailyStatus,
@@ -195,38 +194,142 @@ export default function Home() {
     }, [load]),
   );
 
-  // فيد المجتمع على الرئيسية — ويب بس: الرئيسية بقت صفحة طويلة واحدة
-  // (تحية → مكافأة يومية → اختصارات → الذكاء الاصطناعي → منشورات
-  // المجتمع) بتحميل لا نهائي على سكرول الصفحة. على الموبايل مفيش أي
-  // تغيير: المنشورات بتفضل في شاشة «المجتمع» بس.
-  const [feedPosts, setFeedPosts] = useState<Post[]>([]);
+  // ---------- الفيد المدمج (كان شاشة المجتمع) ----------
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [trending, setTrending] = useState<TrendingPost[]>([]);
+  const [filter, setFilter] = useState<TimelineFilter>('all');
+  const [activeTag, setActiveTag] = useState<string | null>(null);
   const [feedBusy, setFeedBusy] = useState(false);
   const [feedDone, setFeedDone] = useState(false);
   const [feedLoaded, setFeedLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const feedLoadingRef = useRef(false);
-  const loadFeed = useCallback(async (before?: string) => {
-    if (feedLoadingRef.current) return;
-    feedLoadingRef.current = true;
-    setFeedBusy(true);
-    try {
-      const rows = await fetchTimeline(before, 'all', null);
-      if (rows.length < 20) setFeedDone(true);
-      setFeedPosts((prev) => (before ? [...prev, ...rows] : rows));
-      setFeedLoaded(true);
-    } finally {
-      setFeedBusy(false);
-      feedLoadingRef.current = false;
-    }
-  }, []);
+  const feedNetworkLoadedRef = useRef(false);
+  const feedLastLoadRef = useRef(0);
+
+  type FeedCache = { posts: Post[]; trending: TrendingPost[] };
+  const saveFeedCache = useCallback(
+    async (patch: Partial<FeedCache>) => {
+      if (!feedCacheKey) return;
+      const prev = await readTabCache<FeedCache>(feedCacheKey);
+      await writeTabCache(feedCacheKey, {
+        posts: prev?.data.posts ?? [],
+        trending: prev?.data.trending ?? [],
+        ...patch,
+      });
+    },
+    [feedCacheKey],
+  );
+
   useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    void loadFeed();
-  }, [loadFeed]);
+    if (!profile || !feedCacheKey) return;
+    let live = true;
+    readTabCache<FeedCache>(feedCacheKey).then((c) => {
+      if (!live || !c || feedNetworkLoadedRef.current) return;
+      setPosts(c.data.posts);
+      setTrending(c.data.trending);
+      feedLastLoadRef.current = c.savedAt;
+      setFeedLoaded(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [profile, feedCacheKey]);
+
+  const loadFeed = useCallback(
+    async (before?: string, f: TimelineFilter = filter, tag: string | null = activeTag, force = false) => {
+      const isDefault = !before && f === 'all' && !tag;
+      if (isDefault) {
+        if (feedLoadingRef.current) return;
+        if (!force && isCacheFresh(feedLastLoadRef.current, TAB_CACHE_TTL_MS)) return;
+        feedLoadingRef.current = true;
+      }
+      try {
+        setFeedBusy(true);
+        const rows = await fetchTimeline(before, f, tag);
+        setFeedBusy(false);
+        if (!before) setFeedLoaded(true);
+        if (rows.length < 20) setFeedDone(true);
+        if (before) {
+          setPosts((prev) => [...prev, ...rows]);
+        } else {
+          setPosts(rows);
+          setFeedDone(rows.length < 20);
+        }
+        if (isDefault) {
+          feedLastLoadRef.current = Date.now();
+          feedNetworkLoadedRef.current = true;
+          await saveFeedCache({ posts: rows });
+        }
+      } finally {
+        if (isDefault) feedLoadingRef.current = false;
+      }
+    },
+    [filter, activeTag, saveFeedCache],
+  );
+
+  const loadTrending = useCallback(async (force = false) => {
+    if (!force && isCacheFresh(feedLastLoadRef.current, TAB_CACHE_TTL_MS)) return;
+    const rows = await fetchTrending();
+    setTrending(rows);
+    await saveFeedCache({ trending: rows });
+  }, [saveFeedCache]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await withTimeout(
+        (async () => {
+          await loadFeed(undefined, filter, activeTag, true);
+          if (filter === 'all' && !activeTag) await loadTrending(true);
+        })(),
+        REFRESH_TIMEOUT_MS,
+        'refresh',
+      );
+    } catch {
+      // المهلة خلصت أو التحميل فشل — السهم يتطفى في finally
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadFeed, loadTrending, filter, activeTag]);
+
+  const switchFilter = useCallback(
+    (f: TimelineFilter) => {
+      setActiveTag(null);
+      setFilter(f);
+      setPosts([]);
+      setFeedDone(false);
+      void loadFeed(undefined, f, null, true);
+    },
+    [loadFeed],
+  );
+
+  // فتح من هاشتاج # في بوست — فلترة بالتاج
+  useEffect(() => {
+    if (params.tag) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setActiveTag(params.tag);
+      setFilter('tag');
+      setPosts([]);
+      setFeedDone(false);
+      void loadFeed(undefined, 'tag', params.tag, true);
+    }
+  }, [params.tag, loadFeed]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadFeed();
+      if (filter === 'all' && !activeTag) loadTrending();
+    }, [loadFeed, loadTrending, filter, activeTag]),
+  );
+
+  // تحميل لا نهائي على سكرول الصفحة — ويب بس (زرار «تحميل المزيد» اللي
+  // تحت لسه موجود كبديل). على الموبايل مفيش أي تغيير.
   useWebWindowScrollEndReached(
     useCallback(() => {
-      if (feedDone || feedBusy || feedPosts.length === 0) return;
-      void loadFeed(feedPosts[feedPosts.length - 1]?.created_at);
-    }, [feedDone, feedBusy, feedPosts, loadFeed]),
+      if (feedDone || feedBusy || posts.length === 0) return;
+      void loadFeed(posts[posts.length - 1]?.created_at);
+    }, [feedDone, feedBusy, posts, loadFeed]),
     Platform.OS === 'web',
   );
 
@@ -239,7 +342,11 @@ export default function Home() {
   return (
     <TabSwipe current="home">
       <Screen>
-      <WebPageScroll showsVerticalScrollIndicator={false}>
+      <WebPageScroll
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }>
         <View
           style={[
             styles.header,
@@ -337,59 +444,13 @@ export default function Home() {
         </ScrollView>
         )}
 
-        <GlowCard style={styles.identityCard}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-            <Avatar uri={avatar} name={name} size={68} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-                {t('home.welcome')}
-              </Text>
-              <Text style={styles.name}>{name}</Text>
-              <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
-                @{profile.anonymous_alias}
-              </Text>
-            </View>
-            <View style={{ gap: 6, alignItems: 'flex-end' }}>
-              <Chip
-                label={
-                  profile.identity_mode === 'anonymous'
-                    ? `🕶 ${t('common.anonymous')}`
-                    : `🌐 ${t('common.public')}`
-                }
-              />
-              {profile.is_vip ? <Chip label="👑 VIP" gold /> : null}
-            </View>
-          </View>
-        </GlowCard>
-
-        <GlowCard style={styles.walletCard}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ionicons name="diamond" size={15} color={colors.accent} />
-            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-              {t('home.balance')}
-            </Text>
-          </View>
-          {!firstLoaded ? (
-            <Skeleton width="45%" height={34} borderRadius={8} style={{ marginTop: 8 }} />
-          ) : (
-            <Text style={styles.balance}>
-              {wallet?.balance ?? 0}{' '}
-              <Text style={{ fontSize: fonts.sizes.md, color: colors.accent }}>
-                {t('common.gems')}
-              </Text>
-            </Text>
-          )}
-        </GlowCard>
-
         {/* المكافأة اليومية — تحذير: daily بيبدأ null، والنص القديم كان
             بيعتبر أي قيمة غير claimable = "استلمت ✓"، فأثناء التحميل
             أو لو الـ RPC فشل كانت البطاقة بتقول "استلمت" من غير ما
-            يتستلم حاجة (ده سبب اختلاف الفاتح/الغامق: لقطة قبل وبعد
-            اكتمال الجلب، مش بيانات مختلفة حسب الثيم — الـ RPC خادمي
-            وملوش أي علاقة بالثيم). دلوقتي: هيكل أثناء التحميل، ولو
-            الجلب فشل بعد التحميل بتظهر "تعذّر التحميل" مع إعادة محاولة،
-            ومفيش حكم "استلمت" إلا لما daily_status يرجع claimable=false. */}
-        <GlowCard style={styles.walletCard}>
+            يتستلم حاجة. دلوقتي: هيكل أثناء التحميل، ولو الجلب فشل بعد
+            التحميل بتظهر "تعذّر التحميل" مع إعادة محاولة، ومفيش حكم
+            "استلمت" إلا لما daily_status يرجع claimable=false. */}
+        <GlowCard style={styles.dailyCard}>
           {!firstLoaded ? (
             <View style={{ gap: 10 }}>
               <Skeleton width="60%" height={16} borderRadius={8} />
@@ -441,116 +502,108 @@ export default function Home() {
           )}
         </GlowCard>
 
-        <Text style={styles.sectionTitle}>{t('home.shortcuts')}</Text>
-        <View style={styles.grid}>
-          <Shortcut
-            icon="compass"
-            label={t('tabs.discover')}
-            onPress={() => router.push('/(tabs)/discover')}
-          />
-          <Shortcut
-            icon="chatbubbles"
-            label={t('tabs.chats')}
-            onPress={() => router.push('/(tabs)/chats')}
-          />
-          <Shortcut
-            icon="pencil"
-            label={t('home.editProfile')}
-            onPress={() => router.push('/edit-profile')}
-          />
-          <Shortcut
-            icon="settings"
-            label={t('home.settings')}
-            onPress={() => router.push('/settings')}
-          />
-          <Shortcut
-            icon="person"
-            label={t('tabs.profile')}
-            onPress={() => router.push('/(tabs)/profile')}
-          />
-          <Shortcut
-            icon="trophy"
-            label={t('home.leaderboard')}
-            onPress={() => router.push('/leaderboard')}
-          />
-          <Shortcut
-            icon="sparkles"
-            label={t('ai.title')}
-            onPress={() => router.push('/ai-chat')}
-          />
-        </View>
-        {Platform.OS === 'web' ? (
-          <View style={{ marginTop: spacing.xl }}>
-            <Text style={styles.sectionTitle}>{t('timeline.title')}</Text>
-            {!feedLoaded ? (
-              <>
-                <SkeletonPost />
-                <SkeletonPost />
-              </>
-            ) : (
-              feedPosts.map((post) => (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  currentUserId={profile.id}
-                  isAdmin={profile.is_admin}
-                  onChanged={(updated) =>
-                    setFeedPosts((prev) =>
-                      prev.map((p) => (p.id === updated.id ? updated : p)),
-                    )
-                  }
-                  onDeleted={(deletedId) =>
-                    setFeedPosts((prev) =>
-                      prev.filter((p) => p.id !== deletedId),
-                    )
-                  }
-                  onOpenComments={(p) =>
-                    router.push({
-                      pathname: '/post/[id]',
-                      params: { id: p.id },
-                    })
-                  }
-                />
-              ))
-            )}
-            {feedBusy && feedLoaded ? <SkeletonPost /> : null}
+        {/* فلاتر الفيد */}
+        {activeTag ? (
+          <TouchableOpacity
+            style={styles.tagChip}
+            onPress={() => switchFilter('all')}>
+            <Text style={styles.tagChipText}>#{activeTag}</Text>
+            <Ionicons name="close" size={16} color={colors.onPrimary} />
+          </TouchableOpacity>
+        ) : (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.tabsRow}>
+            {FEED_TABS.map((tab) => (
+              <TouchableOpacity
+                key={tab.key}
+                onPress={() => switchFilter(tab.key)}
+                style={[styles.tab, filter === tab.key && styles.tabOn]}>
+                <Text style={[styles.tabText, filter === tab.key && styles.tabTextOn]}>
+                  {t(tab.label)}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        )}
+
+        {/* شريط الرائج اليوم — بس في فلتر الكل من غير تاج */}
+        {filter === 'all' && !activeTag && trending.length > 0 ? (
+          <View style={styles.trendBox}>
+            <Text style={styles.trendTitle}>🔥 {t('timeline.trendingToday')}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              {trending.map((p) => (
+                <TouchableOpacity
+                  key={p.id}
+                  style={styles.trendCard}
+                  onPress={() =>
+                    router.push({ pathname: '/post/[id]', params: { id: p.id } })
+                  }>
+                  <Text style={styles.trendName} numberOfLines={1}>
+                    {p.shown_name}
+                  </Text>
+                  <Text style={styles.trendBody} numberOfLines={2}>
+                    {p.body}
+                  </Text>
+                  <Text style={styles.trendLikes}>❤️ {p.likes_count}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
           </View>
         ) : null}
+
+        {/* حالات الفراغ: هياكل أثناء التحميل (مش صفحة فاضية تبان فاضية)،
+            ونص "مفيش بوستات" بس بعد ما الجلب يرجع فاضي فعلًا. */}
+        {!feedLoaded || (feedBusy && posts.length === 0) ? (
+          <View style={{ marginTop: spacing.md }}>
+            <SkeletonPost />
+            <SkeletonPost />
+            <SkeletonPost />
+          </View>
+        ) : null}
+        {posts.length === 0 && feedLoaded && !feedBusy ? (
+          <Text style={{ color: colors.muted, marginBottom: spacing.lg }}>
+            {filter === 'friends'
+              ? t('timeline.noFriendsPosts')
+              : filter === 'saved'
+                ? t('timeline.noSavedPosts')
+                : t('timeline.noPosts')}
+          </Text>
+        ) : null}
+        {posts.map((p) => (
+          <PostCard
+            key={p.id}
+            post={p}
+            currentUserId={profile.id}
+            isAdmin={profile.is_admin}
+            onChanged={(np) =>
+              setPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)))
+            }
+            onDeleted={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))}
+            onOpenComments={(pp) =>
+              router.push({ pathname: '/post/[id]', params: { id: pp.id } })
+            }
+          />
+        ))}
+        {!feedDone && posts.length > 0 ? (
+          <View style={{ marginBottom: spacing.xl }}>
+            <NeonButton
+              title={t('common.loading')}
+              variant="ghost"
+              loading={feedBusy}
+              onPress={() => loadFeed(posts[posts.length - 1]?.created_at)}
+            />
+          </View>
+        ) : (
+          <View style={{ height: spacing.xxl }} />
+        )}
         {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
             المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
         <View style={{ height: Platform.OS === 'web' ? 86 : 0 }} />
       </WebPageScroll>
     </Screen>
     </TabSwipe>
-  );
-}
-
-function Shortcut({
-  icon,
-  label,
-  onPress,
-}: {
-  icon: string;
-  label: string;
-  onPress: () => void;
-}) {
-  const { colors, resolved } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  // بلاطة زجاجية واحدة (نفس نظام GlowCard): BlurView فوق خلفية شفافة،
-  // من غير أي ظل/elevation — الـ elevation مع خلفية شفافة على أندرويد
-  // كان بيرسم مستطيل صلب (مربعات بيضاء في الفاتح / غامقة في الداكن).
-  return (
-    <TouchableOpacity onPress={onPress} style={styles.shortcut}>
-      <BlurView
-        intensity={resolved === 'light' ? 20 : 32}
-        tint={resolved === 'light' ? 'light' : 'dark'}
-        style={StyleSheet.absoluteFill}
-      />
-      <View style={styles.shortcutContent}>
-        <Ionicons name={icon as never} size={28} color={colors.primaryBright} />
-        <Text style={styles.shortcutLabel}>{label}</Text>
-      </View>
-    </TouchableOpacity>
   );
 }
 
@@ -595,44 +648,49 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: 5,
     textAlign: 'center',
   },
-  identityCard: { marginBottom: spacing.md },
-  avatar: { width: 56, height: 56, borderRadius: 28 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
-  },
-  name: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
-  walletCard: { marginBottom: spacing.lg },
-  balance: {
-    color: colors.text,
-    fontSize: fonts.sizes.hero,
-    fontWeight: fonts.weights.black,
-    marginTop: 4,
-    ...textGlow,
-  },
-  sectionTitle: {
-    color: colors.text,
-    fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
-    marginBottom: spacing.md,
-  },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  shortcut: {
-    width: '30%',
-    backgroundColor: colors.glass,
+  dailyCard: { marginBottom: spacing.lg },
+  tabsRow: { gap: spacing.sm, paddingBottom: spacing.md },
+  tab: {
     borderWidth: 1,
     borderColor: colors.glassBorder,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.lg,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.glass,
     overflow: 'hidden',
   },
-  shortcutContent: {
-    position: 'relative',
+  tabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  tabText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  tabTextOn: { color: colors.onPrimary },
+  tagChip: {
+    flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'flex-start',
     gap: spacing.sm,
+    backgroundColor: colors.primary,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    marginBottom: spacing.md,
   },
-  shortcutLabel: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
+  tagChipText: { color: colors.onPrimary, fontWeight: '700' },
+  trendBox: { marginBottom: spacing.md },
+  trendTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+    marginBottom: spacing.sm,
+  },
+  trendCard: {
+    width: 220,
+    marginEnd: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+  },
+  trendName: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
+  trendBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 19, marginTop: 4 },
+  trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 6, fontWeight: '700' },
 });

@@ -13,7 +13,6 @@ import { useTranslation } from 'react-i18next';
 import { GlowCard, Screen } from '../../components/ui';
 import { Skeleton, SkeletonChatRow } from '../../components/Skeleton';
 import { GlassIconChip, type GlassIconName } from '../../components/GlassIconButton';
-import { TabSwipe } from '../../components/TabSwipe';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
@@ -225,8 +224,9 @@ export default function WalletTab() {
     Platform.OS === 'web',
   );
 
+  // المحفظة بقت شاشة مستقلة (بتتفتح من البروفايل) مش تبويب —
+  // فمفيش سحب بين التبويبات هنا.
   return (
-    <TabSwipe current="wallet">
       <Screen>
       <Text style={styles.title}>{t('wallet.title')}</Text>
 
@@ -325,7 +325,6 @@ export default function WalletTab() {
       />
       )}
     </Screen>
-    </TabSwipe>
   );
 }
 

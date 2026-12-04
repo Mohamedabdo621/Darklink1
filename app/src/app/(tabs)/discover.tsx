@@ -1,25 +1,29 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
+import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Chip, NeonInput, Screen } from '../../components/ui';
+import { Chip, Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { TabSwipe } from '../../components/TabSwipe';
 import { Skeleton } from '../../components/Skeleton';
-import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
+import { WebPageScroll } from '../../components/WebPageScroll';
 import { INTEREST_KEYS } from '../../lib/interests';
-import type { PublicProfile } from '../../lib/types';
+import type { Post, PublicProfile, TrendingPost } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchDiscover, fetchPublicProfile, isPublicCode } from '../../services/social';
+import { fetchTimeline, fetchTrending, postMediaUrl } from '../../services/timeline';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
@@ -34,6 +38,9 @@ import type { ThemeColors } from '../../theme';
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// شاشة البحث — إعادة تصميم 2026-12-04 (كانت "اكتشف"):
+// شريط بحث حبة + فلتر، جريد "المميز" بصور بس، وقسم "الرائج"
+// بكروت صور كبيرة. مفيش لايف ولا فيديو: البوستات صور/نص/فويس بس.
 export default function Discover() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -54,6 +61,17 @@ export default function Discover() {
   const loadingRef = useRef(false);
   const networkLoadedRef = useRef(false);
   const CACHE_KEY = 'tabcache:discover';
+
+  // المميز + الرائج — صور بس (من غير لايف/فيديو)
+  const [featured, setFeatured] = useState<Post[]>([]);
+  const [trending, setTrending] = useState<TrendingPost[]>([]);
+  const [featuredLoaded, setFeaturedLoaded] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+  const featuredLoadRef = useRef(0);
+
+  // البحث أو فلتر الاهتمامات شغال؟ — ساعتها بنعرض نتائج الأشخاص
+  // بدل أقسام المميز/الرائج.
+  const searching = search.trim() !== '' || interest !== null;
 
   // استرجاع الكاش: البطاقات المحفوظة بتظهر فورًا من غير هياكل.
   useEffect(() => {
@@ -95,6 +113,19 @@ export default function Discover() {
     }
   }, []);
 
+  const loadFeatured = useCallback(async (force = false) => {
+    if (!force && Date.now() - featuredLoadRef.current < TAB_CACHE_TTL_MS) return;
+    featuredLoadRef.current = Date.now();
+    const [all, trend] = await Promise.all([
+      fetchTimeline(undefined, 'all', null),
+      fetchTrending(),
+    ]);
+    // المميز: بوستات بصور بس (أول 6) — من غير فيديو
+    setFeatured(all.filter((p) => p.media_type === 'image' && p.media_path).slice(0, 6));
+    setTrending(trend);
+    setFeaturedLoaded(true);
+  }, []);
+
   const pickInterest = (k: string | null) => {
     setInterest(k);
     interestRef.current = k;
@@ -104,7 +135,14 @@ export default function Discover() {
   useEffect(() => {
     // تحميل أول صفحة عند فتح الشاشة (نمط جلب بيانات قياسي)
     load(0, '', true);
-  }, [load]);
+    void loadFeatured();
+  }, [load, loadFeatured]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadFeatured();
+    }, [loadFeatured]),
+  );
 
   const onSearch = (v: string) => {
     setSearch(v);
@@ -127,7 +165,14 @@ export default function Discover() {
     setRefreshing(true);
     try {
       // مهلة قصوى: السهم ميفضلش معلق لو طلب شبكة وقف
-      await withTimeout(load(0, search, true, true), REFRESH_TIMEOUT_MS, 'refresh');
+      await withTimeout(
+        (async () => {
+          await load(0, search, true, true);
+          await loadFeatured(true);
+        })(),
+        REFRESH_TIMEOUT_MS,
+        'refresh',
+      );
     } catch {
       // المهلة خلصت أو التحميل فشل — السهم يتطفى في finally
     } finally {
@@ -135,112 +180,143 @@ export default function Discover() {
     }
   };
 
-  // تحميل لا نهائي على سكرول الصفحة — ويب بس (بديل onEndReached بتاع
-  // الـ FlatList). على الموبايل مفيش أي تغيير.
-  useWebWindowScrollEndReached(
-    useCallback(() => {
-      if (loading || ended) return;
-      load(page + 1, search, false);
-    }, [loading, ended, page, search, load]),
-    Platform.OS === 'web',
-  );
-
   return (
     <TabSwipe current="discover">
       <Screen>
-      <Text style={styles.title}>{t('discover.title')}</Text>
-      <NeonInput
-        value={search}
-        onChangeText={onSearch}
-        placeholder={t('discover.searchPlaceholder')}
-        autoCapitalize="none"
-      />
-      {/* صف التصنيفات: سكرول أفقي بحشوة نهاية عشان آخر شريحة (أفلام)
-          متتقصّش، ومؤشر سكرول ظاهر عشان يبان إن الصف بيتحرك. */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator
-        style={{ marginBottom: spacing.md, flexGrow: 0 }}
-        contentContainerStyle={{
-          gap: spacing.sm,
-          paddingStart: 2,
-          paddingEnd: spacing.xl,
-        }}>
-        <TouchableOpacity
-          onPress={() => pickInterest(null)}
-          style={[styles.filterChip, !interest && styles.filterChipActive]}>
-          <Text style={[styles.filterText, !interest && { color: colors.onPrimary }]}>
-            {t('interests.all')}
-          </Text>
-        </TouchableOpacity>
-        {INTEREST_KEYS.map((k) => (
-          <TouchableOpacity
-            key={k}
-            onPress={() => pickInterest(interest === k ? null : k)}
-            style={[styles.filterChip, interest === k && styles.filterChipActive]}>
-            <Text
-              style={[
-                styles.filterText,
-                interest === k && { color: colors.onPrimary },
-              ]}>
-              {t(`interests.${k}`)}
-            </Text>
+      <WebPageScroll
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }>
+        {/* هيدر موحّد: أيقونة شمال، العنوان في النص، الجرس يمين */}
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.push('/settings')} hitSlop={8}>
+            <Ionicons name="menu-outline" size={26} color={colors.text} />
           </TouchableOpacity>
-        ))}
-      </ScrollView>
-      {Platform.OS === 'web' ? (
-        <View style={styles.webGrid}>
-          {items.map((item) => (
-            <View key={item.id} style={styles.webGridCell}>
-              <DiscoverCard item={item} />
-            </View>
-          ))}
-          {loading && items.length === 0 ? <DiscoverSkeletons /> : null}
-          {loading && items.length > 0 ? (
-            <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
-          ) : null}
-          {ended && items.length > 0 ? (
-            <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
-          ) : null}
-          {items.length === 0 && !loading ? (
-            <Text style={styles.empty}>{t('discover.noResults')}</Text>
-          ) : null}
+          <Text style={styles.title}>{t('tabs.search')}</Text>
+          <TouchableOpacity onPress={() => router.push('/notifications')} hitSlop={8}>
+            <Ionicons name="notifications-outline" size={26} color={colors.text} />
+          </TouchableOpacity>
         </View>
-      ) : (
-      <FlatList
-        data={items}
-        keyExtractor={(item) => item.id}
-        numColumns={2}
-        columnWrapperStyle={{ gap: spacing.md }}
-        contentContainerStyle={{
-          gap: spacing.md,
-          paddingBottom: spacing.xl,
-        }}
-        refreshing={refreshing}
-        onRefresh={onRefresh}
-        onEndReached={() => {
-          if (!loading && !ended) load(page + 1, search, false);
-        }}
-        onEndReachedThreshold={0.4}
-        ListEmptyComponent={() =>
-          loading ? (
-            // هياكل بطاقات اكتشاف (عمودين زي البطاقات) بدل صفحة فاضية
-            // + سبينر تحت أثناء التحميل الأول
-            <DiscoverSkeletons />
-          ) : (
-            <Text style={styles.empty}>{t('discover.noResults')}</Text>
-          )
-        }
-        ListFooterComponent={() =>
-          loading && items.length > 0 ? (
-            <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
-          ) : ended && items.length > 0 ? (
-            <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
-          ) : null
-        }
-        renderItem={({ item }) => <DiscoverCard item={item} />}
-      />
-      )}
+
+        {/* شريط بحث حبة + زرار فلتر */}
+        <View style={styles.searchPill}>
+          <Ionicons name="search-outline" size={20} color={colors.muted} />
+          <TextInput
+            value={search}
+            onChangeText={onSearch}
+            placeholder={t('discover.searchPlaceholder')}
+            placeholderTextColor={colors.faint}
+            autoCapitalize="none"
+            style={styles.searchInput}
+          />
+          <TouchableOpacity
+            onPress={() => setShowFilters((v) => !v)}
+            hitSlop={8}
+            style={[styles.filterBtn, showFilters && styles.filterBtnOn]}>
+            <Ionicons
+              name="options-outline"
+              size={20}
+              color={showFilters ? colors.onPrimary : colors.muted}
+            />
+          </TouchableOpacity>
+        </View>
+
+        {/* صف التصنيفات: بيظهر لما تدوس زرار الفلتر */}
+        {showFilters ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator
+            style={{ marginBottom: spacing.md, flexGrow: 0 }}
+            contentContainerStyle={{
+              gap: spacing.sm,
+              paddingStart: 2,
+              paddingEnd: spacing.xl,
+            }}>
+            <TouchableOpacity
+              onPress={() => pickInterest(null)}
+              style={[styles.filterChip, !interest && styles.filterChipActive]}>
+              <Text style={[styles.filterText, !interest && { color: colors.onPrimary }]}>
+                {t('interests.all')}
+              </Text>
+            </TouchableOpacity>
+            {INTEREST_KEYS.map((k) => (
+              <TouchableOpacity
+                key={k}
+                onPress={() => pickInterest(interest === k ? null : k)}
+                style={[styles.filterChip, interest === k && styles.filterChipActive]}>
+                <Text
+                  style={[
+                    styles.filterText,
+                    interest === k && { color: colors.onPrimary },
+                  ]}>
+                  {t(`interests.${k}`)}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        ) : null}
+
+        {searching ? (
+          /* نتائج البحث: أشخاص */
+          <View>
+            <Text style={styles.sectionTitle}>{t('discover.people')}</Text>
+            {loading && items.length === 0 ? <DiscoverSkeletons /> : null}
+            <View style={styles.webGrid}>
+              {items.map((item) => (
+                <View key={item.id} style={styles.webGridCell}>
+                  <DiscoverCard item={item} />
+                </View>
+              ))}
+            </View>
+            {loading && items.length > 0 ? (
+              <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
+            ) : null}
+            {items.length === 0 && !loading ? (
+              <Text style={styles.empty}>{t('discover.noResults')}</Text>
+            ) : null}
+            {!ended && items.length > 0 ? (
+              <TouchableOpacity
+                style={styles.moreBtn}
+                onPress={() => load(page + 1, search, false)}>
+                <Text style={styles.moreBtnText}>{t('common.loading')}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : (
+          /* الوضع الافتراضي: المميز + الرائج — صور بس */
+          <View>
+            <Text style={styles.sectionTitle}>{t('discover.featured')}</Text>
+            {!featuredLoaded ? (
+              <DiscoverSkeletons />
+            ) : featured.length === 0 ? (
+              <Text style={styles.empty}>{t('discover.noFeatured')}</Text>
+            ) : (
+              <View style={styles.webGrid}>
+                {featured.map((p) => (
+                  <View key={p.id} style={styles.webGridCell}>
+                    <FeaturedCard post={p} />
+                  </View>
+                ))}
+              </View>
+            )}
+
+            <Text style={[styles.sectionTitle, { marginTop: spacing.lg }]}>
+              {t('discover.trending')}
+            </Text>
+            {!featuredLoaded ? (
+              <DiscoverSkeletons />
+            ) : trending.length === 0 ? (
+              <Text style={styles.empty}>{t('discover.noTrending')}</Text>
+            ) : (
+              trending.map((p) => <TrendingCard key={p.id} post={p} />)
+            )}
+          </View>
+        )}
+        {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
+            المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
+        <View style={{ height: Platform.OS === 'web' ? 100 : spacing.xl }} />
+      </WebPageScroll>
     </Screen>
     </TabSwipe>
   );
@@ -308,7 +384,131 @@ function DiscoverCard({ item }: { item: PublicProfile }) {
   );
 }
 
+/** كارت صورة مميزة: صورة مربعة بزوايا كبيرة + عدد اللايكات تحتها */
+function FeaturedCard({ post }: { post: Post }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    postMediaUrl(post.media_path).then((u) => {
+      if (live) setUrl(u);
+    });
+    return () => {
+      live = false;
+    };
+  }, [post.media_path]);
+  return (
+    <TouchableOpacity
+      style={styles.featuredCard}
+      onPress={() => router.push({ pathname: '/post/[id]', params: { id: post.id } })}>
+      {url ? (
+        <Image
+          source={{ uri: url }}
+          style={styles.featuredImg}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          recyclingKey={url}
+        />
+      ) : (
+        <View style={[styles.featuredImg, { backgroundColor: colors.surfaceLight }]} />
+      )}
+      <View style={styles.featuredMeta}>
+        <Text style={styles.featuredName} numberOfLines={1}>
+          {post.shown_name}
+        </Text>
+        <Text style={styles.featuredLikes}>❤️ {post.likes_count}</Text>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+/** كارت رائج كبير: صورة مالية الكارت + اسم الكاتب فوقها */
+function TrendingCard({ post }: { post: TrendingPost }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [url, setUrl] = useState<string | null>(null);
+  const hasImage = post.media_type === 'image' && post.media_path;
+  useEffect(() => {
+    if (!hasImage) return;
+    let live = true;
+    postMediaUrl(post.media_path).then((u) => {
+      if (live) setUrl(u);
+    });
+    return () => {
+      live = false;
+    };
+  }, [hasImage, post.media_path]);
+  return (
+    <TouchableOpacity
+      style={styles.trendCard}
+      onPress={() => router.push({ pathname: '/post/[id]', params: { id: post.id } })}>
+      {url ? (
+        <Image
+          source={{ uri: url }}
+          style={styles.trendImg}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          recyclingKey={url}
+        />
+      ) : (
+        <View style={[styles.trendImg, { backgroundColor: colors.surfaceLight }]} />
+      )}
+      <View style={styles.trendOverlay}>
+        <Text style={styles.trendName} numberOfLines={1}>
+          {post.shown_name}
+          {post.is_vip ? ' 👑' : ''}
+        </Text>
+        {post.body ? (
+          <Text style={styles.trendBody} numberOfLines={2}>
+            {post.body}
+          </Text>
+        ) : null}
+        <Text style={styles.trendLikes}>❤️ {post.likes_count} • 💬 {post.comments_count}</Text>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginVertical: spacing.md,
+  },
+  title: {
+    color: colors.text,
+    fontSize: fonts.sizes.xl,
+    fontWeight: fonts.weights.bold,
+  },
+  sectionTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.lg,
+    fontWeight: fonts.weights.bold,
+    marginBottom: spacing.md,
+  },
+  searchPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.md,
+    height: 48,
+    marginBottom: spacing.md,
+  },
+  searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md, height: '100%' },
+  filterBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterBtnOn: { backgroundColor: colors.primary },
   filterChip: {
     borderWidth: 1,
     borderColor: colors.stroke,
@@ -319,26 +519,23 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   filterChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
-  title: {
-    color: colors.text,
-    fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
-    marginVertical: spacing.md,
-  },
   empty: {
     color: colors.muted,
     textAlign: 'center',
     marginTop: spacing.xl,
     fontSize: fonts.sizes.md,
   },
-  // شبكة الويب: نفس عمودين الـ FlatList بس كـ View عادية في تدفق
-  // المستند، فالصفحة نفسها بتسكرول (WebPageScroll). الخلية 47% زي
-  // بطاقات المتجر — عشان الـ gap ميفضلش عمود تاني على السطر.
+  moreBtn: {
+    alignItems: 'center',
+    paddingVertical: spacing.md,
+    marginTop: spacing.sm,
+  },
+  moreBtnText: { color: colors.primaryBright, fontSize: fonts.sizes.md, fontWeight: '700' },
   webGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.md,
-    paddingBottom: 96,
+    paddingBottom: spacing.sm,
   },
   webGridCell: {
     width: '47%',
@@ -353,12 +550,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  cardAvatar: { width: 72, height: 72, borderRadius: 36 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   cardName: {
     color: colors.text,
     fontSize: fonts.sizes.md,
@@ -366,4 +557,38 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: 'center',
   },
   cardBio: { color: colors.muted, fontSize: fonts.sizes.xs, textAlign: 'center' },
+  featuredCard: {
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+  },
+  featuredImg: { width: '100%', aspectRatio: 1, backgroundColor: colors.surfaceLight },
+  featuredMeta: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm,
+    gap: spacing.sm,
+  },
+  featuredName: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700', flex: 1 },
+  featuredLikes: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  trendCard: {
+    borderRadius: radius.xl,
+    overflow: 'hidden',
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+    marginBottom: spacing.md,
+  },
+  trendImg: { width: '100%', height: 260, backgroundColor: colors.surfaceLight },
+  trendOverlay: {
+    padding: spacing.md,
+    gap: 4,
+  },
+  trendName: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '700' },
+  trendBody: { color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 19 },
+  trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
 });

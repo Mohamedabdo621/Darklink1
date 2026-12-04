@@ -21,10 +21,12 @@ import {
   fetchPublicProfile,
   fetchReceivedGifts,
   isBlockedByMe,
+  isFollowing,
   reportUser,
   unblockUser,
   type ReceivedGiftSummary,
 } from '../../services/social';
+import { toggleFollow } from '../../services/timeline';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -41,6 +43,7 @@ export default function UserProfile() {
   const [blocked, setBlocked] = useState(false);
   const [seenText, setSeenText] = useState<string | null>(null);
   const [level, setLevel] = useState<number | null>(null);
+  const [following, setFollowing] = useState<boolean | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
@@ -65,6 +68,8 @@ export default function UserProfile() {
     setUser(u);
     setGifts(g);
     setBlocked(b);
+    // حالة المتابعة (من غير هجرة — قراءة مباشرة من follows)
+    setFollowing(me.id === u.id ? null : await isFollowing(me.id, u.id));
     setLevel(anonView ? null : await fetchUserLevel(u.id));
     setAvatar(anonView ? null : await avatarSignedUrl(u.avatar_url));
     recordProfileVisit(u.id);
@@ -118,6 +123,26 @@ export default function UserProfile() {
   // والهدايا كلها مخفية عشان محدش يعرف مين ده. أنا بشوف ملفي كامل عادي.
   const anonView = me.id !== user.id && user.identity_mode === 'anonymous';
 
+  const doFollow = async () => {
+    if (!user) return;
+    const res = await toggleFollow(user.id);
+    if (res.ok && res.following !== undefined) {
+      setFollowing(res.following);
+      // عدّاد المتابعين بيتحدّث محليًا من غير إعادة جلب
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              followers_count: Math.max(
+                0,
+                (prev.followers_count ?? 0) + (res.following ? 1 : -1),
+              ),
+            }
+          : prev,
+      );
+    }
+  };
+
   const startChat = async () => {
     const cid = await getOrCreateConversation(user.id, me.identity_mode);
     if (!cid) {
@@ -164,7 +189,7 @@ export default function UserProfile() {
                 });
               }
             }}>
-            <Avatar uri={avatar} name={user.shown_name} size={104} />
+            <Avatar uri={avatar} name={user.shown_name} size={120} />
           </TouchableOpacity>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md }}>
             <Text style={[styles.name, { marginTop: 0 }]}>{user.shown_name}</Text>
@@ -217,6 +242,12 @@ export default function UserProfile() {
               </Text>
               <Text style={styles.followLabel}>يتابع</Text>
             </TouchableOpacity>
+            <View style={styles.followStat}>
+              <Text style={styles.followNum}>
+                {gifts.reduce((a, g) => a + g.total, 0)}
+              </Text>
+              <Text style={styles.followLabel}>{t('profile.gifts')}</Text>
+            </View>
           </View>
           ) : null}
           {!anonView && seenText ? (
@@ -300,12 +331,34 @@ export default function UserProfile() {
         </>
         ) : null}
 
-        <View style={{ gap: spacing.md, marginTop: spacing.xl }}>
-          <NeonButton
-            title={t('profile.sendMessage')}
-            icon="chatbubble-outline"
-            onPress={startChat}
-          />
+        {/* متابعة + رسالة جنب بعض — زي الصورة المرجعية.
+            المتابعة مسموحة حتى للملف المجهول (مبتكشفش هويته)؛
+            عدّادات المتابعة نفسها مخفية للمجهول زي ما هي. */}
+        {me.id !== user.id ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              gap: spacing.md,
+              marginTop: spacing.xl,
+            }}>
+            <View style={{ flex: 1 }}>
+              <NeonButton
+                title={following ? `✓ ${t('timeline.following')}` : t('timeline.follow')}
+                icon={following ? 'checkmark-outline' : 'person-add-outline'}
+                onPress={() => void doFollow()}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <NeonButton
+                title={t('profile.sendMessage')}
+                icon="chatbubble-outline"
+                variant="ghost"
+                onPress={startChat}
+              />
+            </View>
+          </View>
+        ) : null}
+        <View style={{ gap: spacing.md, marginTop: spacing.md }}>
           <NeonButton
             title={t('profile.sendGift')}
             icon="gift-outline"

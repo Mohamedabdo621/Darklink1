@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import type { TFunction } from 'i18next';
@@ -77,7 +78,7 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
               key={i}
               style={{ color: colors.primaryBright, fontWeight: '700' }}
               onPress={() =>
-                router.push({ pathname: '/(tabs)/timeline', params: { tag: part.slice(1) } })
+                router.push({ pathname: '/(tabs)/home', params: { tag: part.slice(1) } })
               }>
               {part}
             </Text>
@@ -355,6 +356,12 @@ export default function PostCard({
 
   const totalVotes = (votes ?? []).reduce((a, b) => a + b, 0);
 
+  // كارت بصري كبير (إعادة تصميم 2026-12-04): البوست اللي فيه صورة
+  // (أو فيديو قديم — التشغيل بس، مفيش نشر فيديو جديد) بيترسم
+  // بصورة مالية الكارت + الكاتب فوقها + شريط لايك/تعليق/إعادة
+  // نشر/مشاركة عمودي على اليمين. النص والصوت والاستطلاع زي ما هم.
+  const mediaFirst = !!mediaUrl && (post.media_type === 'image' || post.media_type === 'video');
+
   return (
     <Animated.View
       style={{
@@ -363,6 +370,7 @@ export default function PostCard({
       }}>
       {/* بلور أقوى من المعتاد عشان الكارت يبان مميز عن الخلفية وباقي الإزاز */}
       <GlowCard strong style={styles.card}>
+        {!mediaFirst ? (
         <View style={styles.header}>
           <TouchableOpacity
             onPress={() =>
@@ -405,6 +413,7 @@ export default function PostCard({
             <Ionicons name="ellipsis-horizontal" size={22} color={colors.muted} />
           </TouchableOpacity>
         </View>
+        ) : null}
 
         {editing ? (
           <View>
@@ -424,23 +433,83 @@ export default function PostCard({
           </View>
         ) : (
           <TouchableOpacity activeOpacity={1} onPress={onTap}>
-            {post.body ? <RichBody text={post.body} style={styles.body} /> : null}
-            {mediaUrl && post.media_type === 'image' ? (
-              <Image
-                source={{ uri: mediaUrl }}
-                style={styles.postImg}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                recyclingKey={mediaUrl}
-              />
+            {mediaFirst ? (
+              <View style={styles.mediaWrap}>
+                {post.media_type === 'image' ? (
+                  <Image
+                    source={{ uri: mediaUrl }}
+                    style={styles.postImgFull}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    recyclingKey={mediaUrl}
+                  />
+                ) : (
+                  <VideoView
+                    player={player}
+                    style={styles.postImgFull}
+                    nativeControls
+                    contentFit="cover"
+                  />
+                )}
+                {/* الكاتب فوق الصورة من تحت — تدرج غامق عشان النص يبان */}
+                <LinearGradient
+                  colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.7)']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 0, y: 1 }}
+                  style={styles.mediaOverlay}>
+                  <TouchableOpacity
+                    style={styles.mediaAuthor}
+                    onPress={() =>
+                      router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
+                    }>
+                    <Avatar uri={avatarUrl} name={post.shown_name} size={40} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.mediaName} numberOfLines={1}>
+                        {post.shown_name}
+                        {post.is_vip ? ' 👑' : ''}
+                      </Text>
+                      <Text style={styles.mediaTime}>
+                        {timeAgo(t, post.created_at)}
+                        {post.edited ? ` • ${t('timeline.edited')}` : ''}
+                        {post.is_pinned ? ' • 📌' : ''}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                </LinearGradient>
+                {/* شريط الأكشن العمودي على اليمين — زي الصورة المرجعية */}
+                <View style={styles.rail}>
+                  <TouchableOpacity onPress={doLike} style={styles.railBtn}>
+                    <Animated.View style={{ transform: [{ scale: likePop }] }}>
+                      <Ionicons
+                        name={liked ? 'heart' : 'heart-outline'}
+                        size={28}
+                        color={liked ? colors.pink : colors.white}
+                      />
+                    </Animated.View>
+                    <Text style={styles.railCount}>{likes}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => onOpenComments(post)} style={styles.railBtn}>
+                    <Ionicons name="chatbubble-outline" size={26} color={colors.white} />
+                    <Text style={styles.railCount}>{post.comments_count}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => void doRepost()} style={styles.railBtn}>
+                    <Ionicons
+                      name={reposted ? 'repeat' : 'repeat-outline'}
+                      size={26}
+                      color={reposted ? colors.accent : colors.white}
+                    />
+                    <Text style={styles.railCount}>{reposts}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={onShare} style={styles.railBtn}>
+                    <Ionicons name="share-social-outline" size={26} color={colors.white} />
+                  </TouchableOpacity>
+                </View>
+              </View>
             ) : null}
-            {mediaUrl && post.media_type === 'video' ? (
-              <VideoView
-                player={player}
-                style={styles.postVideo}
-                nativeControls
-                contentFit="cover"
-              />
+            {post.body ? (
+              <View style={{ marginTop: mediaFirst ? spacing.sm : 0 }}>
+                <RichBody text={post.body} style={styles.body} />
+              </View>
             ) : null}
             {post.media_type === 'voice' ? (
               <View style={styles.voiceRow}>
@@ -540,6 +609,30 @@ export default function PostCard({
           </TouchableOpacity>
         ) : null}
 
+        {mediaFirst ? (
+          // الكارت البصري: اللايك/التعليق/إعادة النشر/المشاركة في
+          // الشريط العمودي فوق الصورة — تحت بيفضل الحفظ والمتابعة والقايمة بس
+          <View style={styles.slimRow}>
+            <TouchableOpacity onPress={() => void doSave()} style={styles.slimBtn}>
+              <Ionicons
+                name={saved ? 'bookmark' : 'bookmark-outline'}
+                size={22}
+                color={saved ? colors.accent : colors.text}
+              />
+              <Text style={styles.slimText}>{t('timeline.filterSaved')}</Text>
+            </TouchableOpacity>
+            {post.author_id !== currentUserId ? (
+              <TouchableOpacity onPress={() => void doFollow()} style={[styles.followChip, following && styles.followChipOn]}>
+                <Text style={[styles.followText, following && styles.followTextOn]}>
+                  {following ? `✓ ${t('timeline.following')}` : t('timeline.follow')}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity onPress={onMenu} hitSlop={8}>
+              <Ionicons name="ellipsis-horizontal" size={22} color={colors.muted} />
+            </TouchableOpacity>
+          </View>
+        ) : (
         <View style={styles.actions}>
           <TouchableOpacity onPress={doLike} style={styles.actionBtn}>
             <Animated.View style={{ transform: [{ scale: likePop }] }}>
@@ -574,13 +667,76 @@ export default function PostCard({
             <Ionicons name="share-social-outline" size={24} color={colors.text} />
           </TouchableOpacity>
         </View>
+        )}
       </GlowCard>
     </Animated.View>
   );
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  card: { marginBottom: spacing.md },
+  card: { marginBottom: spacing.md, borderRadius: radius.xl },
+  // الكارت البصري الكبير: الصورة مالية الكارت بزوايا مستديرة
+  mediaWrap: {
+    position: 'relative',
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+    backgroundColor: colors.surfaceLight,
+  },
+  postImgFull: { width: '100%', height: 340, backgroundColor: colors.surfaceLight },
+  mediaOverlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingTop: 48,
+    paddingHorizontal: spacing.md,
+    paddingBottom: spacing.md,
+  },
+  mediaAuthor: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, maxWidth: '78%' },
+  mediaName: {
+    color: colors.white,
+    fontWeight: '700',
+    fontSize: fonts.sizes.md,
+    textShadowColor: 'rgba(0,0,0,0.6)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  mediaTime: {
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: fonts.sizes.xs,
+    marginTop: 2,
+    textShadowColor: 'rgba(0,0,0,0.6)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  rail: {
+    position: 'absolute',
+    end: spacing.sm,
+    top: '50%',
+    transform: [{ translateY: -80 }],
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  railBtn: { alignItems: 'center', gap: 2 },
+  railCount: {
+    color: colors.white,
+    fontSize: fonts.sizes.sm,
+    fontWeight: '700',
+    textShadowColor: 'rgba(0,0,0,0.6)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  slimRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.md,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.glassBorder,
+  },
+  slimBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  slimText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
   avatar: { width: 38, height: 38, borderRadius: 19 },
   avatarFallback: {

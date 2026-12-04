@@ -1,5 +1,6 @@
-import React, { useCallback, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { I18nManager, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -20,9 +21,9 @@ import {
   fetchMyReferralCount,
   type MyLevel,
 } from '../../services/economy';
-import { fetchMyReferralStats, fetchTimeline } from '../../services/timeline';
+import { fetchMyReferralStats, fetchTimeline, postMediaUrl } from '../../services/timeline';
 import { fetchPublicProfile } from '../../services/social';
-import PostCard from '../../components/PostCard';
+import { fetchWallet } from '../../services/wallet';
 import type { Post } from '../../lib/types';
 import { ACHIEVEMENT_KEYS, fetchMyAchievements } from '../../services/features';
 import { avatarSignedUrl } from '../../services/profile';
@@ -30,6 +31,14 @@ import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
+
+type ProfileTabKey = 'posts' | 'photos' | 'saved';
+
+// البروفايل — إعادة تصميم 2026-12-04 (ستايل المعاينة v2):
+// صورة كبيرة في النص + 3 إحصائيات (متابعون/يتابع/إجمالي الإعجابات
+// محسوب من بوستاتي من غير أي تغيير في القاعدة) + تبويبات
+// منشورات/صور/محفوظ بجريد صور. المستوى والهدايا والدعوات
+// والإنجازات لسه موجودين تحت الجريد — متشالوش.
 export default function ProfileTab() {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -44,6 +53,10 @@ export default function ProfileTab() {
   const [refCount, setRefCount] = useState(0);
   const [refEarned, setRefEarned] = useState(0);
   const [myPosts, setMyPosts] = useState<Post[]>([]);
+  const [savedPosts, setSavedPosts] = useState<Post[]>([]);
+  const [totalLikes, setTotalLikes] = useState(0);
+  const [gems, setGems] = useState<number | null>(null);
+  const [tab, setTab] = useState<ProfileTabKey>('posts');
   /** عدّادات المتابعة — بتيجي من get_public_profile (null لحد ما الهجرة تتطبق) */
   const [followersCount, setFollowersCount] = useState<number | null>(null);
   const [followingCount, setFollowingCount] = useState<number | null>(null);
@@ -83,7 +96,21 @@ export default function ProfileTab() {
     setAvatar(await avatarSignedUrl(profile.avatar_url));
     setAchievements(await fetchMyAchievements(profile.id));
     setMyLevel(await fetchMyLevel());
-    setMyPosts((await fetchTimeline(undefined, 'mine')).slice(0, 3));
+    // كل بوستاتي (صفحات ورا بعض) — عشان إجمالي الإعجابات والجريد
+    const all: Post[] = [];
+    let before: string | undefined;
+    for (let i = 0; i < 10; i++) {
+      const rows = await fetchTimeline(before, 'mine');
+      all.push(...rows);
+      if (rows.length < 20) break;
+      before = rows[rows.length - 1]?.created_at;
+    }
+    setMyPosts(all);
+    // إجمالي الإعجابات = مجموع likes_count بتاع بوستاتي (من غير هجرة)
+    setTotalLikes(all.reduce((sum, p) => sum + (p.likes_count ?? 0), 0));
+    setSavedPosts(await fetchTimeline(undefined, 'saved'));
+    const w = await fetchWallet(profile.id);
+    setGems(w?.balance ?? null);
     const pub = await fetchPublicProfile(profile.id);
     if (pub) {
       setFollowersCount(pub.followers_count ?? null);
@@ -115,6 +142,7 @@ export default function ProfileTab() {
       load();
     }, [load]),
   );
+
   // البروفايل لسه بيتحمل — هياكل بدل صفحة فاضية (زي باقي التبويبات)
   if (!profile) {
     return (
@@ -134,11 +162,25 @@ export default function ProfileTab() {
     );
   }
 
+  const gridPosts =
+    tab === 'posts' ? myPosts : tab === 'photos' ? myPosts.filter((p) => p.media_type === 'image' && p.media_path) : savedPosts;
+
   return (
     <TabSwipe current="profile">
       <Screen>
       <WebPageScroll showsVerticalScrollIndicator={false}>
-        <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
+        {/* هيدر موحّد: أيقونة شمال، العنوان في النص، تعديل يمين */}
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.push('/settings')} hitSlop={8}>
+            <Ionicons name="menu-outline" size={26} color={colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>{t('tabs.profile')}</Text>
+          <TouchableOpacity onPress={() => router.push('/edit-profile')} hitSlop={8}>
+            <Ionicons name="create-outline" size={24} color={colors.text} />
+          </TouchableOpacity>
+        </View>
+
+        <View style={{ alignItems: 'center', marginTop: spacing.sm }}>
           <TouchableOpacity
             activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
@@ -149,7 +191,7 @@ export default function ProfileTab() {
                 });
               }
             }}>
-            <Avatar uri={avatar} name={shownNameOf(profile)} size={110} />
+            <Avatar uri={avatar} name={shownNameOf(profile)} size={120} />
           </TouchableOpacity>
           {/* شارة VIP جنب الاسم نفسه (الشريحة اللي تحت لسه موجودة) */}
           <Text style={styles.name}>
@@ -157,6 +199,9 @@ export default function ProfileTab() {
             {profile.is_vip ? ' 👑' : ''}
           </Text>
           <Text style={{ color: colors.faint }}>@{profile.anonymous_alias}</Text>
+          {profile.bio ? (
+            <Text style={styles.bio}>{profile.bio}</Text>
+          ) : null}
           <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
             <Chip
               label={
@@ -167,7 +212,7 @@ export default function ProfileTab() {
             />
             {profile.is_vip ? <Chip label="👑 VIP" gold /> : null}
           </View>
-          {/* عدّادات المتابعة — دوسة بتفتح قائمة الأسماء */}
+          {/* 3 إحصائيات: المتابعون / يتابع / إجمالي الإعجابات */}
           <View style={styles.followRow}>
             <TouchableOpacity
               style={styles.followStat}
@@ -180,7 +225,7 @@ export default function ProfileTab() {
               <Text style={styles.followNum}>
                 {followersCount !== null ? followersCount : '—'}
               </Text>
-              <Text style={styles.followLabel}>المتابعون</Text>
+              <Text style={styles.followLabel}>{t('profile.followers')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.followStat}
@@ -193,11 +238,94 @@ export default function ProfileTab() {
               <Text style={styles.followNum}>
                 {followingCount !== null ? followingCount : '—'}
               </Text>
-              <Text style={styles.followLabel}>يتابع</Text>
+              <Text style={styles.followLabel}>{t('profile.following')}</Text>
             </TouchableOpacity>
+            <View style={styles.followStat}>
+              <Text style={styles.followNum}>
+                {firstLoaded ? totalLikes : '—'}
+              </Text>
+              <Text style={styles.followLabel}>{t('profile.totalLikes')}</Text>
+            </View>
+          </View>
+          {/* تعديل الملف (بدل "متابعة" — دي صفحتي أنا) */}
+          <View style={{ width: '100%', marginTop: spacing.md }}>
+            <NeonButton
+              title={t('profile.editProfile')}
+              onPress={() => router.push('/edit-profile')}
+            />
           </View>
         </View>
 
+        {/* المحفظة — اتنقلت هنا من التبويب الملغي */}
+        <GlowCard style={{ marginTop: spacing.lg }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <GlassIconChip name="diamond-outline" size={14} />
+              <Text style={{ color: colors.muted }}>{t('profile.walletBalance')}</Text>
+            </View>
+            <Text style={{ color: colors.text, fontSize: fonts.sizes.lg, fontWeight: '700' }}>
+              {gems === null ? '—' : `${gems} 💎`}
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
+            <View style={{ flex: 1 }}>
+              <NeonButton
+                title={t('profile.openStore')}
+                icon="cart-outline"
+                onPress={() => router.push('/store')}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <NeonButton
+                title={t('profile.openWallet')}
+                icon="diamond-outline"
+                variant="ghost"
+                onPress={() => router.push('/(tabs)/wallet')}
+              />
+            </View>
+          </View>
+        </GlowCard>
+
+        {/* تبويبات: منشورات / صور / محفوظ */}
+        <View style={styles.tabsRow}>
+          {(
+            [
+              { key: 'posts', label: t('profile.tabPosts') },
+              { key: 'photos', label: t('profile.tabPhotos') },
+              { key: 'saved', label: t('profile.tabSaved') },
+            ] as const
+          ).map((item) => (
+            <TouchableOpacity
+              key={item.key}
+              style={[styles.gridTab, tab === item.key && styles.gridTabOn]}
+              onPress={() => setTab(item.key)}>
+              <Text style={[styles.gridTabText, tab === item.key && styles.gridTabTextOn]}>
+                {item.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        {!firstLoaded ? (
+          <View style={styles.grid}>
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} height={160} borderRadius={16} style={{ width: '47%' }} />
+            ))}
+          </View>
+        ) : gridPosts.length === 0 ? (
+          <Text style={styles.empty}>
+            {tab === 'photos' ? t('profile.noPhotos') : tab === 'saved' ? t('profile.noSaved') : t('timeline.noPosts')}
+          </Text>
+        ) : (
+          <View style={styles.grid}>
+            {gridPosts.map((p) => (
+              <View key={p.id} style={styles.gridCell}>
+                <ProfileGridCard post={p} />
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* معلومات الحساب */}
         <GlowCard style={{ marginTop: spacing.lg }}>
           <InfoRow
             label={t('profile.accountId')}
@@ -216,7 +344,6 @@ export default function ProfileTab() {
             label={t('profile.username')}
             value={profile.username ? `@${profile.username}` : '—'}
           />
-          <InfoRow label={t('profile.bio')} value={profile.bio ?? t('profile.noBio')} />
           <InfoRow
             label={t('profile.memberSince')}
             value={new Date(profile.created_at).toLocaleDateString()}
@@ -247,28 +374,6 @@ export default function ProfileTab() {
             </View>
           </GlowCard>
         </View>
-
-        {/* منشوراتي — المثبّت أولاً */}
-        {myPosts.length > 0 ? (
-          <View style={{ marginTop: spacing.lg }}>
-            <Text style={styles.sectionTitle}>{t('profile.myPosts')}</Text>
-            {myPosts.map((p) => (
-              <PostCard
-                key={p.id}
-                post={p}
-                currentUserId={profile.id}
-                isAdmin={profile.is_admin}
-                onChanged={(np) =>
-                  setMyPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)))
-                }
-                onDeleted={(id) => setMyPosts((prev) => prev.filter((x) => x.id !== id))}
-                onOpenComments={(pp) =>
-                  router.push({ pathname: '/post/[id]', params: { id: pp.id } })
-                }
-              />
-            ))}
-          </View>
-        ) : null}
 
         {/* المستوى والخبرة */}
         {myLevel ? (
@@ -416,10 +521,6 @@ export default function ProfileTab() {
 
         <View style={{ gap: spacing.md, marginTop: spacing.lg, marginBottom: spacing.xl }}>
           <NeonButton
-            title={t('profile.editProfile')}
-            onPress={() => router.push('/edit-profile')}
-          />
-          <NeonButton
             title={t('visitors.title')}
             icon="eye-outline"
             variant="ghost"
@@ -452,6 +553,56 @@ export default function ProfileTab() {
       </WebPageScroll>
     </Screen>
     </TabSwipe>
+  );
+}
+
+/** كارت بوست في الجريد: صورة (لو فيه) وإلا بطاقة نص، + عدد اللايكات */
+function ProfileGridCard({ post }: { post: Post }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [url, setUrl] = useState<string | null>(null);
+  const hasImage = post.media_type === 'image' && post.media_path;
+  useEffect(() => {
+    if (!hasImage) return;
+    let live = true;
+    postMediaUrl(post.media_path).then((u) => {
+      if (live) setUrl(u);
+    });
+    return () => {
+      live = false;
+    };
+  }, [hasImage, post.media_path]);
+  return (
+    <TouchableOpacity
+      style={styles.gridCard}
+      onPress={() => router.push({ pathname: '/post/[id]', params: { id: post.id } })}>
+      {hasImage ? (
+        url ? (
+          <Image
+            source={{ uri: url }}
+            style={styles.gridImg}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            recyclingKey={url}
+          />
+        ) : (
+          <View style={[styles.gridImg, { backgroundColor: colors.surfaceLight }]} />
+        )
+      ) : (
+        <View style={styles.gridTextCard}>
+          {post.media_type === 'voice' ? (
+            <Ionicons name="mic-outline" size={26} color={colors.primaryBright} />
+          ) : null}
+          <Text style={styles.gridText} numberOfLines={5}>
+            {post.body || '…'}
+          </Text>
+        </View>
+      )}
+      <View style={styles.gridLikes}>
+        <Ionicons name="heart" size={14} color={colors.pink} />
+        <Text style={styles.gridLikesText}>{post.likes_count}</Text>
+      </View>
+    </TouchableOpacity>
   );
 }
 
@@ -495,19 +646,30 @@ function InfoRow({
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  avatar: { width: 104, height: 104, borderRadius: 52 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
+  header: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
+    justifyContent: 'space-between',
+    marginVertical: spacing.md,
+  },
+  headerTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.xl,
+    fontWeight: fonts.weights.bold,
   },
   name: {
     color: colors.text,
     fontSize: fonts.sizes.xxl,
     fontWeight: fonts.weights.black,
     marginTop: spacing.md,
+  },
+  bio: {
+    color: colors.muted,
+    fontSize: fonts.sizes.md,
+    textAlign: 'center',
+    marginTop: spacing.sm,
+    lineHeight: 22,
+    paddingHorizontal: spacing.lg,
   },
   followRow: {
     flexDirection: 'row',
@@ -521,6 +683,61 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fonts.weights.black,
   },
   followLabel: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+  tabsRow: {
+    flexDirection: 'row',
+    marginTop: spacing.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.stroke,
+  },
+  gridTab: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  gridTabOn: { borderBottomColor: colors.primary },
+  gridTabText: { color: colors.muted, fontSize: fonts.sizes.md, fontWeight: '700' },
+  gridTabTextOn: { color: colors.primaryBright },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.md,
+    marginTop: spacing.md,
+  },
+  gridCell: { width: '47%' },
+  gridCard: {
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+  },
+  gridImg: { width: '100%', aspectRatio: 1, backgroundColor: colors.surfaceLight },
+  gridTextCard: {
+    width: '100%',
+    aspectRatio: 1,
+    backgroundColor: colors.surfaceLight,
+    padding: spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+  },
+  gridText: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 19, textAlign: 'center' },
+  gridLikes: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm,
+  },
+  gridLikesText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  empty: {
+    color: colors.muted,
+    textAlign: 'center',
+    marginTop: spacing.lg,
+    fontSize: fonts.sizes.md,
+  },
   infoRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
