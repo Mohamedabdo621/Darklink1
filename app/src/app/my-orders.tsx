@@ -11,21 +11,18 @@ import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
+const STATUS_COLOR: Record<string, string> = {
+  pending: '#fbbf24',
+  approved: '#34d399',
+  rejected: '#f87171',
+};
+
 export default function MyOrders() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile: me } = useAuth();
   const [orders, setOrders] = useState<PaymentOrder[]>([]);
-  /** لون الحالة من الثيم (بدل hex ثابت) */
-  const statusColor = (status: string) =>
-    status === 'pending'
-      ? colors.gold
-      : status === 'approved'
-        ? colors.success
-        : status === 'rejected'
-          ? colors.danger
-          : colors.muted;
 
   const load = useCallback(async () => {
     if (!me) return;
@@ -53,11 +50,11 @@ export default function MyOrders() {
         renderItem={({ item }) => (
           <View style={styles.row}>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>
                 {item.gems + item.bonus_gems} 💎 • {item.amount_egp}{' '}
                 {t('common.egp')}
               </Text>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter }}>
+              <Text style={{ color: colors.muted, fontSize: fonts.sizes.xs }}>
                 {item.method === 'vodafone'
                   ? t('store.vodafone')
                   : t('store.etisalat')}{' '}
@@ -65,15 +62,15 @@ export default function MyOrders() {
                 {new Date(item.created_at).toLocaleString()}
               </Text>
               {item.status === 'rejected' && item.reject_reason ? (
-                <Text style={{ color: colors.danger, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter }}>
+                <Text style={{ color: colors.danger, fontSize: fonts.sizes.xs }}>
                   {item.reject_reason}
                 </Text>
               ) : null}
             </View>
             <Text
               style={{
-                color: statusColor(item.status),
-                fontFamily: fonts.families.jakartaBold,
+                color: STATUS_COLOR[item.status] ?? colors.muted,
+                fontWeight: '700',
               }}>
               {t(`orders.${item.status}`)}
             </Text>
@@ -88,7 +85,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
   /** صف عنوان الصفحة: شريحة أيقونة زجاجية + العنوان */
@@ -98,12 +95,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     marginVertical: spacing.md,
   },
-  empty: {
-    color: colors.muted,
-    textAlign: 'center',
-    marginTop: spacing.xl,
-    fontFamily: fonts.families.jakarta,
-  },
+  empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.xl },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

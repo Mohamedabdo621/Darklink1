@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { FileText } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Screen } from '../components/ui';
-import { fonts, radius, spacing } from '../theme';
+import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -41,8 +41,8 @@ export default function Legal() {
   return (
     <Screen>
       <ScrollView showsVerticalScrollIndicator={false}>
-        <View style={styles.iconWrap}>
-          <FileText size={40} color={colors.primaryBright} strokeWidth={1.5} />
+        <View style={{ alignItems: 'center', marginVertical: spacing.md }}>
+          <Ionicons name="document-text-outline" size={48} color={colors.muted} />
         </View>
         <Text style={styles.body}>{ar ? PRIVACY_AR : PRIVACY_EN}</Text>
       </ScrollView>
@@ -51,23 +51,10 @@ export default function Legal() {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  iconWrap: {
-    alignSelf: 'center',
-    width: 88,
-    height: 88,
-    borderRadius: radius.full,
-    backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: spacing.md,
-  },
   body: {
     color: colors.text,
     fontSize: fonts.sizes.md,
     lineHeight: 26,
     marginBottom: spacing.xxl,
-    fontFamily: fonts.families.jakarta,
   },
 });

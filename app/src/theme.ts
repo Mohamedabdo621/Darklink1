@@ -2,11 +2,6 @@
 // (ستايل Muse المرجعي: أسود فضائي عميق، توهج نيون، زجاج، حركات ناعمة)
 // v1.6.0: نظام ثيمات فاتح/داكن — نفس الهوية (تدرج السلسلة البنفسجي)
 // في الوضعين، والفاتح يستخدم بطاقات بيضاء بظل بنفسجي خفيف بدل التوهج.
-// Vibely (2026-12-04): لغة تصميم Vibely — خط Plus Jakarta Sans +
-// Inter، حواف 24/28 للكروت وحبوب 999 للأزرار/الشيبس — لكن ألوان
-// DARKLINK البنفسجية هي الأساس (قرار أليكس 13:37 EET): الوردي
-// #FF3D7F لون ثانوي بس (لايك، حلقة ستوري)، والليموني #C6F432
-// لتاجات صغيرة بس. الثيم الكلاسيك الذهبي زي ما هو من غير تغيير.
 import type { TextStyle, ViewStyle } from 'react-native';
 
 export type ThemeMode = 'light' | 'dark' | 'system' | 'classic';
@@ -40,14 +35,6 @@ export interface ThemePalette {
   /** نسخة شفافة من الأحمر — زر الحذف في سحب المحادثات (الشفافية على الزر مش على الصف) */
   dangerSoft: string;
   success: string;
-  /** وردي Vibely الساخن #FF3D7F — لون ثانوي بس (قرار أليكس):
-   *  قلب اللايك النشط، حلقة الستوري (ممزوج مع تدرج DARKLINK)،
-   *  مش زر أساسي ولا لون تبويب نشط. في الكلاسيك = الذهبي. */
-  vibelyPink: string;
-  /** ليموني Vibely #C6F432 — تاجات/شارات صغيرة بس (زي "Nature"/
-   *  "Design" في المعاينة)، سطح صغير بنص غامق، مش لون أساسي.
-   *  في الكلاسيك = أخضر ميرمية مطفي. */
-  lime: string;
   white: string;
   /** لون النص/الأيقونة اللي بيقعد فوق سطح ذهبي (primary) — أبيض في
    *  الفاتح/الداكن، وغامق (#141414) في الكلاسيك عشان الذهبي الفاتح */
@@ -87,8 +74,6 @@ export const darkColors: ThemePalette = {
   danger: '#fb4d6d',
   dangerSoft: 'rgba(251, 77, 109, 0.80)',
   success: '#34d399',
-  vibelyPink: '#FF3D7F',
-  lime: '#C6F432',
   white: '#ffffff',
   onPrimary: '#ffffff',
   /** الشريط السفلي معتم تمامًا — الشفاف كان بيخلّي المحتوى اللي بيسكرول
@@ -130,8 +115,6 @@ export const lightColors: ThemePalette = {
   danger: '#e11d48',
   dangerSoft: 'rgba(225, 29, 72, 0.80)',
   success: '#059669',
-  vibelyPink: '#FF3D7F',
-  lime: '#C6F432',
   white: '#ffffff',
   onPrimary: '#ffffff',
   tabBar: '#dcd9e4',
@@ -177,10 +160,6 @@ export const classicColors: ThemePalette = {
   danger: '#e05252',
   dangerSoft: 'rgba(224, 82, 82, 0.80)',
   success: '#6fbf73',
-  // الكلاسيك: الوردي الثانوي والليموني بصيغة ذهبية/ميرمية مطفية —
-  // الهوية الذهبية تفضل سليمة، والقيم دي للاستخدامات الثانوية بس.
-  vibelyPink: '#D4AF37',
-  lime: '#7a8a6d',
   white: '#ffffff',
   onPrimary: '#141414',
   tabBar: '#0b0b0b',
@@ -201,9 +180,6 @@ export const gradients = {
   neon: ['#7c3aed', '#c026d3', '#ec4899'] as const,
   // حلقة قوس قزح النيون (حول الصورة الرمزية — مثل المرجع)
   rainbow: ['#22d3ee', '#34d399', '#facc15', '#f472b6', '#a855f7', '#7c3aed'] as const,
-  // حلقة الستوري على طريقة Vibely: وردي ساخن ممزوج مع تدرج
-  // DARKLINK البنفسجي (قرار أليكس: الوردي ثانوي، مش أساسي).
-  storyRing: ['#FF3D7F', '#e879f9', '#a855f7', '#7c3aed'] as const,
   gold: ['#f59e0b', '#fbbf24', '#fde68a'] as const,
   // ذهبي لامع للثيم الكلاسيك (بدل التدرجات البنفسجي) — أزرار/شارات/لوجو
   // وفقاعات مرسلة؛ النص الغامق فوق أفتح درجة (11.26:1) وأغمق درجة (5.36:1)
@@ -214,30 +190,11 @@ export const gradients = {
 };
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
-/** حواف Vibely: 8 للأزرار/الحقول الصغيرة، 12 للكروت الصغيرة،
- *  24 للكروت الكبيرة، 28 للشيتات/الكروت المميزة، 999 للحبوب
- *  (أزرار/شيبس/حلقات ستوري/توجل). */
-export const radius = { sm: 8, md: 12, lg: 24, xl: 28, full: 999 } as const;
+export const radius = { sm: 10, md: 16, lg: 22, xl: 30, full: 999 } as const;
 
 export const fonts = {
   sizes: { xs: 11, sm: 13, md: 15, lg: 17, xl: 20, xxl: 26, hero: 34 },
   weights: { regular: '400', medium: '600', bold: '700', black: '900' },
-  /** عائلات خطوط Vibely — كل وزن ملف منفصل، فلما تستعمل
-   *  fontFamily من هنا متحطّش fontWeight معاه (الوزن متضمّن
-   *  في اسم العائلة؛ fontWeight مع خط مخصص بيبوّظ العرض
-   *  على أندرويد/iOS). Plus Jakarta Sans للعناوين والنص،
-   *  Inter للنصوص الصغيرة (كابشن/ليبل). */
-  families: {
-    jakarta: 'PlusJakartaSans_400Regular',
-    jakartaMedium: 'PlusJakartaSans_500Medium',
-    jakartaSemiBold: 'PlusJakartaSans_600SemiBold',
-    jakartaBold: 'PlusJakartaSans_700Bold',
-    jakartaExtraBold: 'PlusJakartaSans_800ExtraBold',
-    inter: 'Inter_400Regular',
-    interMedium: 'Inter_500Medium',
-    interSemiBold: 'Inter_600SemiBold',
-    interBold: 'Inter_700Bold',
-  },
 } as const;
 
 export const shadowGlow: ViewStyle = {

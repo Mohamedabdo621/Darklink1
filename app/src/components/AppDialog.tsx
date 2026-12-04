@@ -207,14 +207,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.xl,
+    borderRadius: 22,
     padding: spacing.lg,
     alignItems: 'center',
   },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     textAlign: 'center',
   },
   message: {
@@ -223,16 +223,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     lineHeight: 23,
     textAlign: 'center',
     marginTop: spacing.sm,
-    fontFamily: fonts.families.jakarta,
   },
   promptInput: {
     backgroundColor: colors.bg,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
     paddingHorizontal: spacing.md,
     paddingVertical: 11,
     marginTop: spacing.md,
@@ -246,7 +244,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   btn: {
     flex: 1,
-    borderRadius: radius.full,
+    borderRadius: radius.md,
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
@@ -261,16 +259,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   btnPrimaryText: {
     color: colors.onPrimary,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
   },
   btnGhostText: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakartaSemiBold,
+    fontWeight: fonts.weights.medium,
   },
   singleBtn: {
     width: '100%',
-    borderRadius: radius.full,
+    borderRadius: radius.md,
     paddingVertical: 12,
     alignItems: 'center',
     marginTop: spacing.lg,
@@ -284,6 +282,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   sheetBtnText: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakartaSemiBold,
+    fontWeight: fonts.weights.medium,
   },
 });

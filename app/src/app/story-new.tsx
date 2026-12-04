@@ -1,7 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { I18nManager, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { ChevronLeft } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../components/ui';
@@ -53,11 +52,11 @@ export default function StoryNew() {
   return (
     <Screen>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
-          <ChevronLeft size={26} color={colors.text} />
+        <TouchableOpacity onPress={() => router.back()}>
+          <Text style={{ color: colors.text, fontSize: 22 }}>‹</Text>
         </TouchableOpacity>
         <Text style={styles.title}>{t('home.addStory')}</Text>
-        <View style={{ width: 26 }} />
+        <View style={{ width: 22 }} />
       </View>
 
       <TextInput
@@ -90,28 +89,18 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     marginVertical: spacing.md,
   },
-  title: {
-    color: colors.text,
-    fontSize: fonts.sizes.lg,
-    fontFamily: fonts.families.jakartaBold,
-  },
-  /** حقل نص القصة: بيحتفظ بإطاره الزجاجي الخفيف زي ما هو (ستايل Vibely
-   *  الحالي للحقول) — بس من غير إطار التركيز المستطيل بتاع المتصفح. */
+  title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
   input: {
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.lg,
+    borderRadius: radius.md,
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
     padding: spacing.md,
     minHeight: 110,
     textAlignVertical: 'top',
     textAlign: I18nManager.isRTL ? 'right' : 'left',
     marginBottom: spacing.md,
-    outlineWidth: 0,
-    outlineStyle: 'none' as 'solid',
-    ...( { caretColor: colors.text } as unknown as object ),
   },
 });

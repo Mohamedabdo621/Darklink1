@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useTheme } from '../contexts/ThemeContext';
-import { fonts } from '../theme';
 import { GradientRing } from './ui';
 
 /** الحرف الأول من الاسم (يدعم العربي والإنجليزي) */
@@ -30,7 +29,7 @@ export function AvatarInitial({ name, size }: { name?: string | null; size: numb
         style={{
           color: colors.text,
           fontSize: Math.round(size * 0.42),
-          fontFamily: fonts.families.jakartaBold,
+          fontWeight: '700',
         }}>
         {initialOf(name)}
       </Text>

@@ -10,25 +10,9 @@ import {
   View,
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import {
-  Bug,
-  ChartColumn,
-  CreditCard,
-  Diamond,
-  FileText,
-  Gift,
-  List,
-  MessagesSquare,
-  Settings,
-  Sparkles,
-  Ticket,
-  TriangleAlert,
-  Users,
-  X,
-  type LucideIcon,
-} from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { GlowCard, NeonButton, Screen } from '../components/ui';
-import { GlassIconChip } from '../components/GlassIconButton';
+import { GlassIconChip, type GlassIconName } from '../components/GlassIconButton';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert, appPrompt } from '../lib/dialog';
 import {
@@ -198,19 +182,19 @@ export default function Admin() {
     );
   }
 
-  const SECTIONS: { key: Section; label: string; icon: LucideIcon }[] = [
-    { key: 'overview', label: t('admin.overview'), icon: ChartColumn },
-    { key: 'orders', label: t('admin.orders'), icon: CreditCard },
-    { key: 'users', label: t('admin.users'), icon: Users },
-    { key: 'reports', label: t('admin.reports'), icon: TriangleAlert },
-    { key: 'tickets', label: t('admin.tickets'), icon: MessagesSquare },
-    { key: 'referrals', label: t('admin.referrals'), icon: Gift },
-    { key: 'postReports', label: t('admin.postReports'), icon: FileText },
-    { key: 'promos', label: t('admin.promos'), icon: Ticket },
-    { key: 'settings', label: t('admin.settings'), icon: Settings },
-    { key: 'ai', label: 'Darklink AI', icon: Sparkles },
-    { key: 'errors', label: 'سجل الأخطاء', icon: Bug },
-    { key: 'actions', label: t('admin.actions'), icon: List },
+  const SECTIONS: { key: Section; label: string; icon: GlassIconName }[] = [
+    { key: 'overview', label: t('admin.overview'), icon: 'stats-chart-outline' },
+    { key: 'orders', label: t('admin.orders'), icon: 'card-outline' },
+    { key: 'users', label: t('admin.users'), icon: 'people-outline' },
+    { key: 'reports', label: t('admin.reports'), icon: 'warning-outline' },
+    { key: 'tickets', label: t('admin.tickets'), icon: 'chatbox-ellipses-outline' },
+    { key: 'referrals', label: t('admin.referrals'), icon: 'gift-outline' },
+    { key: 'postReports', label: t('admin.postReports'), icon: 'document-text-outline' },
+    { key: 'promos', label: t('admin.promos'), icon: 'ticket-outline' },
+    { key: 'settings', label: t('admin.settings'), icon: 'settings-outline' },
+    { key: 'ai', label: 'Darklink AI', icon: 'sparkles-outline' },
+    { key: 'errors', label: 'سجل الأخطاء', icon: 'bug-outline' },
+    { key: 'actions', label: t('admin.actions'), icon: 'list-outline' },
   ];
 
   return (
@@ -230,14 +214,15 @@ export default function Admin() {
             onPress={() => setSection(s.key)}
             style={[styles.chip, section === s.key && styles.chipActive]}>
             <View style={styles.chipContent}>
-              <s.icon
+              <Ionicons
+                name={s.icon}
                 size={15}
                 color={section === s.key ? colors.onPrimary : colors.primaryBright}
               />
               <Text
                 style={{
                   color: section === s.key ? colors.onPrimary : colors.text,
-                  fontFamily: fonts.families.jakartaBold,
+                  fontWeight: '700',
                   fontSize: fonts.sizes.sm,
                 }}>
                 {s.label}
@@ -304,7 +289,7 @@ export default function Admin() {
                     style={{
                       color: orderStatus === st ? colors.onPrimary : colors.text,
                       fontSize: fonts.sizes.sm,
-                      fontFamily: fonts.families.jakartaBold,
+                      fontWeight: '700',
                     }}>
                     {t(`orders.${st}`)}
                   </Text>
@@ -316,7 +301,7 @@ export default function Admin() {
             ) : null}
             {orders.map((o) => (
               <View key={o.id} style={styles.card}>
-                <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
                   {o.user_name} • {o.gems + o.bonus_gems} 💎 • {o.amount_egp}{' '}
                   {t('common.egp')}
                 </Text>
@@ -354,7 +339,7 @@ export default function Admin() {
                         )
                       }>
                       <View style={styles.smallBtnContent}>
-                        <X size={15} color={colors.white} />
+                        <Ionicons name="close" size={15} color={colors.white} />
                         <Text style={styles.smallBtnText}>{t('admin.reject')}</Text>
                       </View>
                     </TouchableOpacity>
@@ -384,7 +369,7 @@ export default function Admin() {
             </View>
             {users.map((u) => (
               <View key={u.id} style={styles.card}>
-                <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
                   {u.shown_name} {u.is_vip ? '👑' : ''}{' '}
                   {u.is_suspended ? '⛔' : ''}
                 </Text>
@@ -408,7 +393,7 @@ export default function Admin() {
                       )
                     }>
                     <View style={styles.smallBtnContent}>
-                      <Diamond size={15} color={colors.onPrimary} />
+                      <Ionicons name="diamond-outline" size={15} color={colors.onPrimary} />
                       <Text style={styles.smallBtnText}>{t('admin.grant')}</Text>
                     </View>
                   </TouchableOpacity>
@@ -483,7 +468,7 @@ export default function Admin() {
             ) : null}
             {reports.map((r) => (
               <View key={r.id} style={styles.card}>
-                <Text style={{ color: colors.text, fontFamily: fonts.families.jakarta }}>{r.reason}</Text>
+                <Text style={{ color: colors.text }}>{r.reason}</Text>
                 <Text style={styles.meta}>
                   {new Date(r.created_at).toLocaleString()}
                 </Text>
@@ -553,7 +538,7 @@ export default function Admin() {
             ) : null}
             {tickets.map((tk) => (
               <View key={tk.id} style={styles.card}>
-                <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
                   {t(
                     `support.cat${
                       tk.category === 'technical'
@@ -582,7 +567,7 @@ export default function Admin() {
                   {t('admin.ticketUser')}: {tk.user_id.slice(0, 8)}… •{' '}
                   {new Date(tk.created_at).toLocaleString()}
                 </Text>
-                <Text style={{ color: colors.text, fontFamily: fonts.families.jakarta }}>{tk.body}</Text>
+                <Text style={{ color: colors.text }}>{tk.body}</Text>
                 {tk.admin_reply ? (
                   <Text style={{ color: colors.muted, marginTop: spacing.sm }}>
                     {t('support.adminReply')}: {tk.admin_reply}
@@ -633,7 +618,7 @@ export default function Admin() {
             ) : null}
             {actions.map((a) => (
               <View key={a.id} style={styles.card}>
-                <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
                   {a.action === 'suspend'
                     ? t('admin.actionSuspend')
                     : a.action === 'unsuspend'
@@ -649,7 +634,7 @@ export default function Admin() {
                   {new Date(a.created_at).toLocaleString()}
                 </Text>
                 {a.reason ? (
-                  <Text style={{ color: colors.text, fontFamily: fonts.families.jakarta }}>{a.reason}</Text>
+                  <Text style={{ color: colors.text }}>{a.reason}</Text>
                 ) : null}
               </View>
             ))}
@@ -663,10 +648,10 @@ export default function Admin() {
             ) : null}
             {referrals.map((r) => (
               <View key={`${r.referrer_id}-${r.referred_id}`} style={styles.card}>
-                <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
                   {t('admin.referrer')}: {r.referrer_name}
                 </Text>
-                <Text style={{ color: colors.text, fontFamily: fonts.families.jakarta }}>
+                <Text style={{ color: colors.text }}>
                   {t('admin.referred')}: {r.referred_name}
                 </Text>
                 <Text style={styles.meta}>
@@ -685,7 +670,7 @@ export default function Admin() {
             ) : null}
             {postReports.map((r) => (
               <View key={`${r.post_id}-${r.reporter_id}`} style={styles.card}>
-                <Text style={{ color: colors.text, fontFamily: fonts.families.jakarta }}>{r.post_body ?? '—'}</Text>
+                <Text style={{ color: colors.text }}>{r.post_body ?? '—'}</Text>
                 <Text style={styles.meta}>
                   {t('admin.reportsCount', { count: r.reports_count })}
                   {r.post_hidden ? ` • ${t('admin.postHidden')}` : ''} •{' '}
@@ -729,7 +714,8 @@ export default function Admin() {
                   style={[styles.chip, pKind === k && styles.chipActive]}>
                   <View style={styles.chipContent}>
                     {k === 'gems' ? (
-                      <Diamond
+                      <Ionicons
+                        name="diamond-outline"
                         size={15}
                         color={pKind === k ? colors.onPrimary : colors.primaryBright}
                       />
@@ -739,7 +725,7 @@ export default function Admin() {
                     <Text
                       style={{
                         color: pKind === k ? colors.onPrimary : colors.text,
-                        fontFamily: fonts.families.jakartaBold,
+                        fontWeight: '700',
                         fontSize: fonts.sizes.sm,
                       }}>
                       {k === 'gems' ? t('admin.promoGems') : t('admin.promoVip')}
@@ -788,7 +774,7 @@ export default function Admin() {
               <View key={p.code} style={styles.card}>
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                   <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
+                    <Text style={{ color: colors.text, fontWeight: '700' }}>
                       {p.code} —{' '}
                       {p.kind === 'gems'
                         ? `${p.value} 💎`
@@ -870,7 +856,7 @@ export default function Admin() {
                 </View>
                 {aiStats.providers_today.map((p) => (
                   <View key={p.provider} style={styles.card}>
-                    <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>{p.provider}</Text>
+                    <Text style={{ color: colors.text, fontWeight: '700' }}>{p.provider}</Text>
                     <Text style={styles.meta}>
                       {p.requests} طلب • {p.tokens} توكن (النهاردة)
                     </Text>
@@ -884,7 +870,7 @@ export default function Admin() {
             {/* إعدادات — أسماء المزودات والنماذج تظهر هنا فقط (للأدمن) */}
             <Text style={styles.sectionSubTitle}>الإعدادات</Text>
             <View style={[styles.card, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
-              <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>تفعيل Darklink AI</Text>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>تفعيل Darklink AI</Text>
               <Switch
                 value={config.ai_enabled === 'true'}
                 onValueChange={async (v) => {
@@ -979,12 +965,12 @@ export default function Admin() {
                 <TouchableOpacity
                   onPress={() => setAiKbForm((f) => ({ ...f, lang: 'ar' }))}
                   style={[styles.chip, aiKbForm.lang === 'ar' && styles.chipActive]}>
-                  <Text style={{ color: aiKbForm.lang === 'ar' ? colors.onPrimary : colors.text, fontFamily: fonts.families.jakartaBold }}>عربي</Text>
+                  <Text style={{ color: aiKbForm.lang === 'ar' ? colors.onPrimary : colors.text, fontWeight: '700' }}>عربي</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => setAiKbForm((f) => ({ ...f, lang: 'en' }))}
                   style={[styles.chip, aiKbForm.lang === 'en' && styles.chipActive]}>
-                  <Text style={{ color: aiKbForm.lang === 'en' ? colors.onPrimary : colors.text, fontFamily: fonts.families.jakartaBold }}>English</Text>
+                  <Text style={{ color: aiKbForm.lang === 'en' ? colors.onPrimary : colors.text, fontWeight: '700' }}>English</Text>
                 </TouchableOpacity>
                 <View style={{ flex: 1 }} />
                 <Text style={{ color: colors.text }}>مفعّل</Text>
@@ -1027,7 +1013,7 @@ export default function Admin() {
             </View>
             {aiKb.map((row) => (
               <View key={row.id} style={styles.card}>
-                <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
                   {row.topic} • {row.lang} {row.is_active ? '' : '(متوقف)'}
                 </Text>
                 <Text style={styles.meta} numberOfLines={2}>
@@ -1082,7 +1068,7 @@ export default function Admin() {
             ) : null}
             {errors.map((e) => (
               <View key={e.id} style={styles.card}>
-                <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }} numberOfLines={3}>
+                <Text style={{ color: colors.text, fontWeight: '700' }} numberOfLines={3}>
                   {e.message}
                 </Text>
                 <Text style={styles.meta}>
@@ -1110,7 +1096,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
   chip: {
@@ -1133,9 +1119,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   statNum: {
     color: colors.text,
     fontSize: fonts.sizes.xxl,
-    fontFamily: fonts.families.jakartaExtraBold,
+    fontWeight: fonts.weights.black,
   },
-  statLabel: { color: colors.muted, fontSize: fonts.sizes.xs, marginTop: 2, fontFamily: fonts.families.inter },
+  statLabel: { color: colors.muted, fontSize: fonts.sizes.xs, marginTop: 2 },
   card: {
     backgroundColor: colors.card,
     borderWidth: 1,
@@ -1145,12 +1131,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.sm,
     gap: 4,
   },
-  meta: { color: colors.muted, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter },
-  empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.lg, fontFamily: fonts.families.inter },
+  meta: { color: colors.muted, fontSize: fonts.sizes.xs },
+  empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.lg },
   proof: { width: '100%', height: 160, borderRadius: radius.md, marginTop: spacing.sm },
   smallBtn: {
     flex: 1,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     paddingVertical: 9,
     alignItems: 'center',
   },
@@ -1161,23 +1147,22 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     gap: 5,
   },
-  smallBtnText: { color: colors.onPrimary, fontFamily: fonts.families.jakartaBold, fontSize: fonts.sizes.sm },
+  smallBtnText: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.sm },
   input: {
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 11,
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
   },
-  cfgLabel: { color: colors.text, fontFamily: fonts.families.jakartaBold, marginBottom: spacing.xs },
+  cfgLabel: { color: colors.text, fontWeight: '700', marginBottom: spacing.xs },
   sectionSubTitle: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
 });

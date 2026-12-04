@@ -10,7 +10,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScanFace } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '../contexts/AuthContext';
@@ -120,10 +119,7 @@ export function AppLockGate() {
           style={styles.bioBtn}
           onPress={() => void tryBiometric()}
           disabled={busy}>
-          <View style={styles.bioBtnContent}>
-            <ScanFace size={18} color={colors.text} />
-            <Text style={styles.bioBtnText}>{t('chat.unlockBiometrics')}</Text>
-          </View>
+          <Text style={styles.bioBtnText}>👆 {t('chat.unlockBiometrics')}</Text>
         </TouchableOpacity>
       ) : null}
       <Text style={styles.hint}>{t('chat.unlockPin')}</Text>
@@ -169,47 +165,42 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginTop: spacing.sm,
   },
   bioBtn: {
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.full,
+    borderRadius: radius.lg,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
   },
-  bioBtnContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  bioBtnText: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaSemiBold },
-  hint: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.inter },
+  bioBtnText: { color: colors.text, fontSize: fonts.sizes.md },
+  hint: { color: colors.muted, fontSize: fonts.sizes.sm },
   pinInput: {
     width: 180,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     color: colors.text,
     fontSize: 22,
     textAlign: 'center',
     letterSpacing: 8,
     paddingVertical: spacing.md,
   },
-  error: { color: colors.danger, fontSize: fonts.sizes.sm, fontFamily: fonts.families.inter },
+  error: { color: colors.danger, fontSize: fonts.sizes.sm },
   unlockBtn: {
     backgroundColor: colors.primary,
-    borderRadius: radius.full,
+    borderRadius: radius.md,
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.md,
   },
   unlockBtnText: {
     color: colors.onPrimary,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
   },
-  note: { color: colors.faint, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter },
+  note: { color: colors.faint, fontSize: fonts.sizes.xs },
 });

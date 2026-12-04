@@ -2,7 +2,7 @@ import React, { useCallback, useState, useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { ArrowLeft, Heart, MessageCircle } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { GlowCard, NeonButton, Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
@@ -75,7 +75,7 @@ export default function PostDetail() {
     <Screen>
       <ScrollView showsVerticalScrollIndicator={false}>
         <TouchableOpacity onPress={() => router.back()} style={styles.back}>
-          <ArrowLeft size={24} color={colors.text} />
+          <Ionicons name="arrow-back" size={24} color={colors.text} />
         </TouchableOpacity>
         {post ? (
           <GlowCard>
@@ -113,12 +113,12 @@ export default function PostDetail() {
                 marginTop: spacing.sm,
               }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Heart size={15} color={colors.vibelyPink} fill={colors.vibelyPink} />
-                <Text style={{ color: colors.muted, fontFamily: fonts.families.inter }}>{post.likes_count}</Text>
+                <Ionicons name="heart" size={15} color={colors.accent} />
+                <Text style={{ color: colors.muted }}>{post.likes_count}</Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <MessageCircle size={15} color={colors.muted} />
-                <Text style={{ color: colors.muted, fontFamily: fonts.families.inter }}>{post.comments_count}</Text>
+                <Ionicons name="chatbubble-outline" size={15} color={colors.muted} />
+                <Text style={{ color: colors.muted }}>{post.comments_count}</Text>
               </View>
             </View>
           </GlowCard>
@@ -177,9 +177,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.stroke,
   },
-  name: { color: colors.text, fontFamily: fonts.families.jakartaBold, fontSize: fonts.sizes.md },
-  time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2, fontFamily: fonts.families.inter },
-  body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23, fontFamily: fonts.families.jakarta },
+  name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
+  time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
+  body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23 },
   postImg: {
     width: '100%',
     height: 260,
@@ -190,7 +190,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   section: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginTop: spacing.lg,
     marginBottom: spacing.md,
   },
@@ -205,7 +205,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 12,
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
     minHeight: 48,
   },
 });

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Pause, Play } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
 import { mediaSignedUrl } from '../services/chat';
 import { registerVoiceUri, setVoiceRate, toggleVoice, useVoicePlayback } from '../lib/voicePlayback';
@@ -173,11 +173,7 @@ export default function VoiceBubble({
         {preparing ? (
           <ActivityIndicator size="small" color={colors.onPrimary} />
         ) : (
-          playback.playing ? (
-            <Pause size={16} color={colors.onPrimary} fill={colors.onPrimary} />
-          ) : (
-            <Play size={16} color={colors.onPrimary} fill={colors.onPrimary} />
-          )
+          <Ionicons name={playback.playing ? 'pause' : 'play'} size={16} color={colors.onPrimary} />
         )}
       </TouchableOpacity>
       <View style={styles.bars}>
@@ -240,7 +236,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: 2,
     height: 22,
   },
-  time: { color: colors.muted, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter, minWidth: 28 },
+  time: { color: colors.muted, fontSize: fonts.sizes.xs, minWidth: 28 },
   speedBtn: {
     borderWidth: 1,
     borderColor: colors.stroke,
@@ -248,5 +244,5 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2,
   },
-  speedText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontFamily: fonts.families.jakartaBold },
+  speedText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: '700' },
 });

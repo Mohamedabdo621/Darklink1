@@ -58,19 +58,6 @@ export async function fetchReceivedGifts(userId: string): Promise<ReceivedGiftSu
   return (data ?? []) as ReceivedGiftSummary[];
 }
 
-/** هل أنا بتابع المستخدم ده؟ — قراءة مباشرة من جدول follows
- *  (سياسة follows_read بتسمح لأي مسجّل دخول يقرا). من غير هجرة:
- *  get_public_profile بيرجع follows_me بس (هو بيتابعني)، مش العكس. */
-export async function isFollowing(myId: string, otherId: string): Promise<boolean> {
-  const { data } = await supabase
-    .from('follows')
-    .select('follower_id')
-    .eq('follower_id', myId)
-    .eq('following_id', otherId)
-    .maybeSingle();
-  return !!data;
-}
-
 export async function blockUser(myId: string, otherId: string): Promise<boolean> {
   const { error } = await supabase
     .from('blocks')

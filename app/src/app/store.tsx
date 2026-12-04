@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Image, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Gem } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { router, useFocusEffect } from 'expo-router';
@@ -169,7 +169,7 @@ export default function Store() {
   return (
     <Screen title={t('store.title')}>
       <WebPageScroll showsVerticalScrollIndicator={false}>
-        <Text style={{ color: colors.muted, marginBottom: spacing.md, fontFamily: fonts.families.jakarta }}>
+        <Text style={{ color: colors.muted, marginBottom: spacing.md }}>
           💎 {balance} {t('common.gems')}
         </Text>
 
@@ -177,9 +177,9 @@ export default function Store() {
         <View style={styles.grid}>
           {packages.map((pkg) => (
             <GlowCard key={pkg.id} style={styles.pkg}>
-              <Gem size={30} color={colors.primaryBright} />
+              <Ionicons name="diamond-outline" size={30} color={colors.primaryBright} />
               <Text style={styles.pkgGems}>{pkg.gems}</Text>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakarta }}>
+              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
                 {t(`packages.${pkg.name_key}`)}
               </Text>
               <Text style={styles.pkgPrice}>
@@ -196,11 +196,11 @@ export default function Store() {
 
         <Text style={styles.section}>👑 {t('store.vipTitle')}</Text>
         <GlowCard style={styles.vipCard}>
-          <Text style={{ color: colors.text, fontSize: fonts.sizes.md, lineHeight: 22, fontFamily: fonts.families.jakarta }}>
+          <Text style={{ color: colors.text, fontSize: fonts.sizes.md, lineHeight: 22 }}>
             {t('store.vipDesc')}
           </Text>
           {vipActive && me.vip_until ? (
-            <Text style={{ color: colors.gold, marginTop: spacing.sm, fontFamily: fonts.families.jakartaBold }}>
+            <Text style={{ color: colors.gold, marginTop: spacing.sm, fontWeight: '700' }}>
               {me.vip_tier === 'silver' ? '🥈' : '👑'}{' '}
               {t('store.vipActive', {
                 date: new Date(me.vip_until).toLocaleDateString(),
@@ -210,10 +210,10 @@ export default function Store() {
           {!vipActive ? (
             <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.md }}>
             <View style={{ flex: 1, gap: spacing.sm }}>
-              <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>
                 🥈 {t('store.vipSilver')}
               </Text>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.inter }}>
+              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
                 {t('store.vipPrice', { gems: vipPrices.silver })}
               </Text>
               <NeonButton
@@ -223,10 +223,10 @@ export default function Store() {
               />
             </View>
             <View style={{ flex: 1, gap: spacing.sm }}>
-              <Text style={{ color: colors.gold, fontFamily: fonts.families.jakartaBold }}>
+              <Text style={{ color: colors.gold, fontWeight: '700' }}>
                 👑 {t('store.vipGold')}
               </Text>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.inter }}>
+              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
                 {t('store.vipPrice', { gems: vipPrices.gold })}
               </Text>
               <NeonButton
@@ -253,10 +253,10 @@ export default function Store() {
               ) : giftEmoji(g.asset) ? (
                 <Text style={{ fontSize: 40 }}>{giftEmoji(g.asset)}</Text>
               ) : null}
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakarta }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.sm }}>
                 {t(`gifts.${g.name_key}`)}
               </Text>
-              <Text style={{ color: colors.primaryBright, fontSize: fonts.sizes.xs, fontFamily: fonts.families.interSemiBold }}>
+              <Text style={{ color: colors.primaryBright, fontSize: fonts.sizes.xs }}>
                 {g.price_gems} 💎
               </Text>
             </TouchableOpacity>
@@ -281,20 +281,20 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
   section: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginTop: spacing.lg,
     marginBottom: spacing.md,
   },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
   pkg: { width: '47%', alignItems: 'center', gap: 4 },
-  pkgGems: { color: colors.text, fontSize: fonts.sizes.xxl, fontFamily: fonts.families.jakartaExtraBold },
-  pkgPrice: { color: colors.gold, fontFamily: fonts.families.jakartaBold, marginBottom: spacing.sm },
+  pkgGems: { color: colors.text, fontSize: fonts.sizes.xxl, fontWeight: fonts.weights.black },
+  pkgPrice: { color: colors.gold, fontWeight: '700', marginBottom: spacing.sm },
   vipCard: { borderColor: colors.gold },
   giftItem: {
     width: '30%',

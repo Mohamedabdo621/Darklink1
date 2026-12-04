@@ -3,8 +3,6 @@
   "version": "1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
-    "@expo-google-fonts/inter": "^0.4.2",
-    "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",
     "@expo/vector-icons": "^15.0.2",
     "@lottiefiles/dotlottie-react": "^0.13.5",
     "@react-native-async-storage/async-storage": "2.2.0",
@@ -41,7 +39,6 @@
     "expo-video-thumbnails": "~58.0.3",
     "i18next": "^27.2.7",
     "lottie-react-native": "~7.5.0",
-    "lucide-react-native": "^1.87.0",
     "react": "^19.3.1",
     "react-dom": "19.3.1",
     "react-i18next": "^18.0.3",

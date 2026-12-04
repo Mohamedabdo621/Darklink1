@@ -10,7 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Diamond, Gift, IdCard, MessageCircle, Moon, ShieldCheck, Users, type LucideIcon } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -34,12 +34,12 @@ export default function Onboarding() {
   const [page, setPage] = useState(0);
   const listRef = useRef<FlatList>(null);
 
-  const slides: { icon: LucideIcon; title: string; body: string }[] = [
-    { icon: Moon, title: t('onboarding.slide1Title'), body: t('onboarding.slide1Body') },
-    { icon: IdCard, title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
-    { icon: Gift, title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
-    { icon: Users, title: t('onboarding.slide4Title'), body: t('onboarding.slide4Body') },
-    { icon: ShieldCheck, title: t('onboarding.slide5Title'), body: t('onboarding.slide5Body') },
+  const slides: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
+    { icon: 'moon-outline', title: t('onboarding.slide1Title'), body: t('onboarding.slide1Body') },
+    { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
+    { icon: 'gift-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
+    { icon: 'people-outline', title: t('onboarding.slide4Title'), body: t('onboarding.slide4Body') },
+    { icon: 'shield-checkmark-outline', title: t('onboarding.slide5Title'), body: t('onboarding.slide5Body') },
   ];
 
   const pickLanguage = async (lang: Language) => {
@@ -70,10 +70,10 @@ export default function Onboarding() {
   // صف مفرود على عرض الصفحة، وبانر البرومو بعرض كامل؛ وعلى موبايل
   // الويب بيفضل التدفق المكدّس بعمود واحد. نفس finish() ونفس اللغة.
   if (Platform.OS === 'web') {
-    const features: { icon: LucideIcon; title: string; body: string }[] = [
-      { icon: IdCard, title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
-      { icon: MessageCircle, title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
-      { icon: Gift, title: t('web.featureGemsTitle'), body: t('web.featureGemsBody') },
+    const features: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
+      { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
+      { icon: 'chatbubbles-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
+      { icon: 'gift-outline', title: t('web.featureGemsTitle'), body: t('web.featureGemsBody') },
     ];
     return (
       <ScrollView style={styles.webHero} contentContainerStyle={styles.webHeroContent}>
@@ -98,7 +98,7 @@ export default function Onboarding() {
                         styles.langChip,
                         i18n.language === l && { borderColor: colors.accent, backgroundColor: colors.card },
                       ]}>
-                      <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
+                      <Text style={{ color: colors.text, fontWeight: '700' }}>
                         {l === 'ar' ? 'العربية' : 'English'}
                       </Text>
                     </TouchableOpacity>
@@ -115,15 +115,15 @@ export default function Onboarding() {
                 <Text style={styles.webHeroVisualTag}>{t('common.tagline')}</Text>
                 <View style={styles.webHeroChips}>
                   <View style={styles.webHeroChip}>
-                    <MessageCircle size={16} color={colors.primaryBright} />
+                    <Ionicons name="chatbubbles-outline" size={16} color={colors.primaryBright} />
                     <Text style={styles.webHeroChipText}>{t('tabs.chats')}</Text>
                   </View>
                   <View style={styles.webHeroChip}>
-                    <Gift size={16} color={colors.primaryBright} />
+                    <Ionicons name="gift-outline" size={16} color={colors.primaryBright} />
                     <Text style={styles.webHeroChipText}>{t('web.featureGemsTitle')}</Text>
                   </View>
                   <View style={styles.webHeroChip}>
-                    <Diamond size={16} color={colors.gold} />
+                    <Ionicons name="diamond-outline" size={16} color={colors.gold} />
                     <Text style={styles.webHeroChipText}>{t('vip')}</Text>
                   </View>
                 </View>
@@ -135,7 +135,7 @@ export default function Onboarding() {
               <View
                 key={f.title}
                 style={[styles.webFeatureCard, isDesktopWeb && styles.webFeatureCardDesktop]}>
-                <f.icon size={28} color={colors.primaryBright} strokeWidth={1.75} />
+                <Ionicons name={f.icon} size={28} color={colors.primaryBright} />
                 <Text style={styles.webFeatureTitle}>{f.title}</Text>
                 <Text style={styles.webFeatureBody}>{f.body}</Text>
               </View>
@@ -179,7 +179,7 @@ export default function Onboarding() {
                 styles.langChip,
                 i18n.language === l && { borderColor: colors.accent, backgroundColor: colors.card },
               ]}>
-              <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>
                 {l === 'ar' ? 'العربية' : 'English'}
               </Text>
             </TouchableOpacity>
@@ -205,7 +205,7 @@ export default function Onboarding() {
         renderItem={({ item }) => (
           <View style={[styles.slide, { width: width - spacing.lg * 2 }]}>
             <View style={styles.slideIconWrap}>
-              <item.icon size={64} color={colors.primaryBright} strokeWidth={1.25} />
+              <Ionicons name={item.icon} size={64} color={colors.primaryBright} />
             </View>
             <Text style={styles.slideTitle}>{item.title}</Text>
             <Text style={styles.slideBody}>{item.body}</Text>
@@ -217,7 +217,7 @@ export default function Onboarding() {
         {slides.map((_, i) => (
           <View
             key={i}
-            style={[styles.dot, i === page && { backgroundColor: colors.primary, width: 24 }]}
+            style={[styles.dot, i === page && { backgroundColor: colors.accent, width: 22 }]}
           />
         ))}
       </View>
@@ -238,7 +238,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.sm,
     marginTop: spacing.sm,
     textAlign: 'center',
-    fontFamily: fonts.families.inter,
   },
   langRow: {
     flexDirection: 'row',
@@ -268,7 +267,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   slideTitle: {
     color: colors.text,
     fontSize: fonts.sizes.xxl,
-    fontFamily: fonts.families.jakartaExtraBold,
+    fontWeight: fonts.weights.black,
     textAlign: 'center',
   },
   slideBody: {
@@ -276,10 +275,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.md,
     textAlign: 'center',
     lineHeight: 24,
-    fontFamily: fonts.families.jakarta,
   },
   dots: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginBottom: spacing.lg },
-  dot: { width: 8, height: 8, borderRadius: radius.full, backgroundColor: colors.stroke },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.stroke },
   /** نسخة الويب: هيرو بعرض كامل (بدل الكاروسيل وبدل العمود المتمركز) */
   webHero: { flex: 1, backgroundColor: colors.bg },
   webHeroContent: {
@@ -320,7 +318,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   webHeroTitle: {
     color: colors.text,
     fontSize: 32,
-    fontFamily: fonts.families.jakartaExtraBold,
+    fontWeight: fonts.weights.black,
     textAlign: 'center',
     lineHeight: 40,
   },
@@ -335,7 +333,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: 'center',
     lineHeight: 26,
     maxWidth: 560,
-    fontFamily: fonts.families.jakarta,
   },
   webHeroSubtitleDesktop: {
     fontSize: 18,
@@ -362,7 +359,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.md,
     textAlign: 'center',
     lineHeight: 22,
-    fontFamily: fonts.families.jakarta,
   },
   webHeroChips: {
     flexDirection: 'row',
@@ -384,7 +380,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   webHeroChipText: {
     color: colors.text,
     fontSize: fonts.sizes.sm,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
   },
   webFeatures: {
     flexDirection: 'row',
@@ -413,7 +409,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   webFeatureTitle: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     textAlign: 'center',
   },
   webFeatureBody: {
@@ -421,7 +417,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.sm,
     textAlign: 'center',
     lineHeight: 21,
-    fontFamily: fonts.families.inter,
   },
   webCta: { width: '100%', maxWidth: 320 },
   /** بانر البرومو بعرض الصفحة كله */
@@ -438,7 +433,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   webPromo: {
     color: colors.gold,
     fontSize: fonts.sizes.sm,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     textAlign: 'center',
     lineHeight: 21,
     maxWidth: 720,
@@ -459,7 +454,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   webFooterText: {
     color: colors.faint,
     fontSize: fonts.sizes.sm,
-    fontFamily: fonts.families.inter,
   },
   webFooterLinks: {
     flexDirection: 'row',
@@ -469,6 +463,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   webFooterLink: {
     color: colors.muted,
     fontSize: fonts.sizes.sm,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
   },
 });

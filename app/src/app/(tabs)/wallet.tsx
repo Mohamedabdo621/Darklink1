@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { GlowCard, Screen } from '../../components/ui';
 import { Skeleton, SkeletonChatRow } from '../../components/Skeleton';
 import { GlassIconChip, type GlassIconName } from '../../components/GlassIconButton';
+import { TabSwipe } from '../../components/TabSwipe';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
@@ -70,11 +71,11 @@ function TxRow({ item }: { item: Transaction }) {
       {/* minWidth:0 + numberOfLines عشان التاريخ ميتقصّش من اليمين:
           النص الطويل كان بيطلع برّه حدود الصف وبيتقص. */}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }} numberOfLines={1}>
+        <Text style={{ color: colors.text, fontSize: fonts.sizes.md }} numberOfLines={1}>
           {t(TX_KEY[item.type])}
         </Text>
         <Text
-          style={{ color: colors.faint, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter }}
+          style={{ color: colors.faint, fontSize: fonts.sizes.xs }}
           numberOfLines={1}
           ellipsizeMode="tail">
           {new Date(item.created_at).toLocaleString(undefined, {
@@ -90,7 +91,7 @@ function TxRow({ item }: { item: Transaction }) {
       <Text
         style={{
           color: item.amount >= 0 ? colors.success : colors.danger,
-          fontFamily: fonts.families.jakartaBold,
+          fontWeight: '700',
           fontSize: fonts.sizes.md,
           flexShrink: 0,
         }}>
@@ -224,16 +225,15 @@ export default function WalletTab() {
     Platform.OS === 'web',
   );
 
-  // المحفظة بقت شاشة مستقلة (بتتفتح من البروفايل) مش تبويب —
-  // فمفيش سحب بين التبويبات هنا.
   return (
+    <TabSwipe current="wallet">
       <Screen>
       <Text style={styles.title}>{t('wallet.title')}</Text>
 
       <GlowCard style={styles.balanceCard}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <GlassIconChip name="diamond-outline" size={14} />
-          <Text style={{ color: colors.muted, fontFamily: fonts.families.jakarta }}>{t('wallet.balance')}</Text>
+          <Text style={{ color: colors.muted }}>{t('wallet.balance')}</Text>
         </View>
         {balance === null ? (
           <Skeleton width="45%" height={34} borderRadius={8} style={{ marginTop: 8 }} />
@@ -325,6 +325,7 @@ export default function WalletTab() {
       />
       )}
     </Screen>
+    </TabSwipe>
   );
 }
 
@@ -332,24 +333,24 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
   balanceCard: { marginBottom: spacing.lg },
   balance: {
     color: colors.text,
     fontSize: fonts.sizes.hero,
-    fontFamily: fonts.families.jakartaExtraBold,
+    fontWeight: fonts.weights.black,
     marginTop: 4,
   },
   actionBtn: {
     flex: 1,
     backgroundColor: colors.primary,
-    borderRadius: radius.full,
+    borderRadius: 12,
     paddingVertical: 10,
     alignItems: 'center',
   },
-  actionText: { color: colors.onPrimary, fontFamily: fonts.families.jakartaBold, fontSize: fonts.sizes.sm },
+  actionText: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.sm },
   /** صف محتوى الزر: أيقونة + نص */
   btnContent: {
     flexDirection: 'row',
@@ -371,7 +372,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   section: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginBottom: spacing.sm,
   },
   promoRow: {
@@ -384,28 +385,22 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.full,
+    borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
   },
   promoBtn: {
     backgroundColor: colors.surfaceLight,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.full,
+    borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  empty: {
-    color: colors.muted,
-    textAlign: 'center',
-    marginTop: spacing.lg,
-    fontFamily: fonts.families.jakarta,
-  },
+  empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.lg },
   txRow: {
     flexDirection: 'row',
     alignItems: 'center',

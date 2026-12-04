@@ -12,9 +12,10 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { Ban, ChevronLeft, CircleX, EllipsisVertical, House, Search, Trash2 } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { useTranslation } from 'react-i18next';
+import { LinearGradient } from 'expo-linear-gradient';
 import Swipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, {
   makeMutable,
@@ -52,7 +53,7 @@ import {
 } from '../../lib/tabCache';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { REFRESH_TIMEOUT_MS, ROW_FETCH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
-import { fonts, radius, spacing } from '../../theme';
+import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -166,11 +167,11 @@ function SwipeAction({
       <TouchableOpacity
         style={[styles.actionBtn, { backgroundColor: isHide ? colors.dangerSoft : colors.primary }]}
         onPress={() => onPress(item)}>
-        {isHide ? (
-          <Trash2 size={22} color={colors.white} />
-        ) : (
-          <Ban size={22} color={colors.onPrimary} />
-        )}
+        <Ionicons
+          name={isHide ? 'trash-outline' : 'ban-outline'}
+          size={22}
+          color={isHide ? colors.white : colors.onPrimary}
+        />
         <Text style={[styles.actionLabel, !isHide && { color: colors.onPrimary }]}>
           {isHide ? t('chats.hide') : t('userProfile.block')}
         </Text>
@@ -186,7 +187,7 @@ function RowChevron({ progress, color }: { progress: SharedValue<number>; color:
   const fade = useAnimatedStyle(() => ({ opacity: progress.value }));
   return (
     <Animated.View style={fade}>
-      <ChevronLeft size={20} color={color} />
+      <Ionicons name="chevron-back" size={20} color={color} />
     </Animated.View>
   );
 }
@@ -689,21 +690,21 @@ export default function Chats() {
           pointerEvents="none"
         />
         <TouchableOpacity onPress={() => router.push('/(tabs)/home')} hitSlop={8}>
-          <House size={22} color={colors.text} />
+          <Ionicons name="home-outline" size={22} color={colors.text} />
         </TouchableOpacity>
         <View style={{ flex: 1, alignItems: 'center' }}>
           <Logo size={18} />
         </View>
         <TouchableOpacity onPress={() => router.push('/(tabs)/discover')} hitSlop={8}>
-          <Search size={22} color={colors.text} />
+          <Ionicons name="search-outline" size={22} color={colors.text} />
         </TouchableOpacity>
         <TouchableOpacity onPress={onMenu} hitSlop={8}>
-          <EllipsisVertical size={22} color={colors.text} />
+          <Ionicons name="ellipsis-vertical" size={22} color={colors.text} />
         </TouchableOpacity>
       </View>
       {/* بحث في المحادثات */}
       <View style={styles.searchBox}>
-        <Search size={18} color={colors.muted} />
+        <Ionicons name="search-outline" size={18} color={colors.muted} />
         <TextInput
           style={styles.searchInput}
           value={query}
@@ -714,7 +715,7 @@ export default function Chats() {
         />
         {query ? (
           <TouchableOpacity onPress={() => setQuery('')} hitSlop={8}>
-            <CircleX size={18} color={colors.muted} />
+            <Ionicons name="close-circle" size={18} color={colors.muted} />
           </TouchableOpacity>
         ) : null}
       </View>
@@ -812,9 +813,13 @@ export default function Chats() {
         <View style={{ alignItems: 'flex-end', gap: 5 }}>
           <Text style={styles.time}>{item.time}</Text>
           {item.unread > 0 ? (
-            <View style={styles.badge}>
+            <LinearGradient
+              colors={resolved === 'classic' ? [...gradients.classicGold] : [...gradients.primary]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.badge}>
               <Text style={styles.badgeText}>{item.unread}</Text>
-            </View>
+            </LinearGradient>
           ) : null}
         </View>
         <View style={{ flex: 1 }}>
@@ -900,7 +905,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
   searchBox: {
@@ -919,7 +924,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flex: 1,
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
     paddingVertical: 0,
   },
   empty: {
@@ -927,7 +931,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: 'center',
     marginTop: spacing.xxl,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
     lineHeight: 24,
   },
   row: {
@@ -1000,7 +1003,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   actionLabel: {
     color: colors.white,
     fontSize: fonts.sizes.xs,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     textAlign: 'center',
   },
   avatar: { width: 52, height: 52, borderRadius: 26 },
@@ -1009,12 +1012,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaSemiBold },
-  preview: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakarta, marginTop: 2 },
+  name: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
+  preview: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
   previewEmpty: { color: colors.faint },
-  time: { color: colors.muted, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter },
+  time: { color: colors.muted, fontSize: fonts.sizes.xs },
   badge: {
-    backgroundColor: colors.primary,
     borderRadius: radius.full,
     minWidth: 20,
     height: 20,
@@ -1022,5 +1024,5 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 5,
   },
-  badgeText: { color: colors.onPrimary, fontSize: fonts.sizes.xs, fontFamily: fonts.families.jakartaBold },
+  badgeText: { color: colors.onPrimary, fontSize: fonts.sizes.xs, fontWeight: '700' },
 });

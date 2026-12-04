@@ -112,12 +112,12 @@ export default function ManualPay() {
         <GlassIconChip name="card-outline" size={16} />
         <Text style={[styles.title, { marginVertical: 0 }]}>{t('store.manualPay')}</Text>
       </View>
-        <Text style={{ color: colors.muted, lineHeight: 21, fontFamily: fonts.families.jakarta }}>
+        <Text style={{ color: colors.muted, lineHeight: 21 }}>
           {t('store.manualPayDesc')}
         </Text>
 
         <GlowCard style={{ marginTop: spacing.md }}>
-          <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold, fontSize: fonts.sizes.md }}>
+          <Text style={{ color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md }}>
             {gemsNum} 💎 = {price} {t('common.egp')}
           </Text>
           {bonus > 0 ? (
@@ -129,7 +129,7 @@ export default function ManualPay() {
                 marginTop: 4,
               }}>
               <GlassIconChip name="gift-outline" size={13} color={colors.gold} />
-              <Text style={{ color: colors.gold, fontFamily: fonts.families.jakartaBold }}>
+              <Text style={{ color: colors.gold, fontWeight: '700' }}>
                 +{bonus} {t('store.bonusNote', { pct: cash.bonusPct })}
               </Text>
             </View>
@@ -137,7 +137,7 @@ export default function ManualPay() {
         </GlowCard>
 
         {!available ? (
-          <Text style={{ color: colors.danger, marginTop: spacing.lg, fontFamily: fonts.families.jakarta }}>
+          <Text style={{ color: colors.danger, marginTop: spacing.lg }}>
             {t('store.methodUnavailable')}
           </Text>
         ) : (
@@ -158,7 +158,7 @@ export default function ManualPay() {
                     <Text
                       style={{
                         color: method === m ? colors.onPrimary : colors.text,
-                        fontFamily: fonts.families.jakartaBold,
+                        fontWeight: '700',
                       }}>
                       {m === 'vodafone' ? '🔴' : '🟢'} {t(`store.${m}`)}
                     </Text>
@@ -169,7 +169,7 @@ export default function ManualPay() {
 
             <Text style={styles.label}>{t('store.payTo')}</Text>
             <Text style={styles.number}>{number || '—'}</Text>
-            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 20, fontFamily: fonts.families.jakarta }}>
+            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 20 }}>
               {t('store.paySteps')}
             </Text>
 
@@ -210,7 +210,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
   /** صف عنوان الصفحة: شريحة أيقونة زجاجية + العنوان */
@@ -226,21 +226,21 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.stroke,
     backgroundColor: colors.card,
-    borderRadius: radius.full,
+    borderRadius: radius.md,
     paddingVertical: 12,
     alignItems: 'center',
   },
   methodActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   label: {
     color: colors.text,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: '700',
     marginTop: spacing.lg,
     marginBottom: spacing.xs,
   },
   number: {
     color: colors.gold,
     fontSize: fonts.sizes.xxl,
-    fontFamily: fonts.families.jakartaExtraBold,
+    fontWeight: fonts.weights.black,
     letterSpacing: 1,
   },
   input: {
@@ -252,7 +252,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 12,
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
   },
   proofImg: {
     width: '100%',

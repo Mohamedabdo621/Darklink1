@@ -1,6 +1,6 @@
 import React, { useCallback, useState, useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { ChevronLeft } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../components/ui';
@@ -43,7 +43,7 @@ export default function ProfileVisitors() {
     <Screen>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}>
-          <ChevronLeft size={24} color={colors.text} />
+          <Ionicons name="chevron-back" size={24} color={colors.text} />
         </TouchableOpacity>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
           <GlassIconChip name="eye-outline" size={15} />
@@ -115,22 +115,15 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     marginVertical: spacing.md,
   },
-  title: { color: colors.text, fontSize: fonts.sizes.lg, fontFamily: fonts.families.jakartaBold },
+  title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
   vipBox: { alignItems: 'center', marginTop: spacing.xxl, gap: spacing.sm },
-  vipTitle: { color: colors.gold, fontSize: fonts.sizes.xl, fontFamily: fonts.families.jakartaBold },
-  vipBody: {
-    color: colors.muted,
-    fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
-    textAlign: 'center',
-    lineHeight: 24,
-  },
+  vipTitle: { color: colors.gold, fontSize: fonts.sizes.xl, fontWeight: fonts.weights.bold },
+  vipBody: { color: colors.muted, fontSize: fonts.sizes.md, textAlign: 'center', lineHeight: 24 },
   empty: {
     color: colors.muted,
     textAlign: 'center',
     marginTop: spacing.xxl,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
   },
   row: {
     flexDirection: 'row',
@@ -146,11 +139,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaBold },
-  sub: {
-    color: colors.faint,
-    fontSize: fonts.sizes.sm,
-    fontFamily: fonts.families.inter,
-    marginTop: 2,
-  },
+  name: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
+  sub: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: 2 },
 });

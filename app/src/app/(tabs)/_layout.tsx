@@ -4,14 +4,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
 import type { TabTriggerSlotProps } from 'expo-router/ui';
-import { House, MessageCircle, Plus, Search, User, type LucideIcon } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
 import { useAuth, getCachedProfile } from '../../contexts/AuthContext';
 import { NeonButton } from '../../components/ui';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
-import { fonts, gradients, radius, shadowGlow, spacing } from '../../theme';
+import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { useUnreadChatsTotal } from '../../lib/useUnreadChatsTotal';
@@ -19,21 +19,19 @@ import type { ThemeColors } from '../../theme';
 // شريط تبويبات سفلي زجاجي بأيقونات خطية متوهجة (ستايل Muse)
 // (مبني على Tabs المدمج في expo-router/ui — بديل material-top-tabs الذي كان
 // يفشل عند التسجيل: Couldn't register the navigator)
-// الشريط السفلي — 5 عناصر بس (إعادة تصميم 2026-12-04): الرئيسية،
-// بحث، + في النص (إنشاء منشور/قصة)، المحادثات، حسابي. المجتمع
-// اتدمج في الرئيسية والمحفظة اتنقلت للبروفايل.
 const TABS = [
-  { name: 'home', href: '/(tabs)/home', icon: House, labelKey: 'tabs.home' },
-  { name: 'discover', href: '/(tabs)/discover', icon: Search, labelKey: 'tabs.search' },
-  { name: 'create', href: '/(tabs)/create', icon: Plus, labelKey: '' },
-  { name: 'chats', href: '/(tabs)/chats', icon: MessageCircle, labelKey: 'tabs.chats' },
-  { name: 'profile', href: '/(tabs)/profile', icon: User, labelKey: 'tabs.profile' },
+  { name: 'home', href: '/(tabs)/home', icon: 'home-outline', iconFocused: 'home', labelKey: 'tabs.home' },
+  { name: 'timeline', href: '/(tabs)/timeline', icon: 'newspaper-outline', iconFocused: 'newspaper', labelKey: 'tabs.timeline' },
+  { name: 'discover', href: '/(tabs)/discover', icon: 'compass-outline', iconFocused: 'compass', labelKey: 'tabs.discover' },
+  { name: 'chats', href: '/(tabs)/chats', icon: 'chatbubbles-outline', iconFocused: 'chatbubbles', labelKey: 'tabs.chats' },
+  { name: 'wallet', href: '/(tabs)/wallet', icon: 'diamond-outline', iconFocused: 'diamond', labelKey: 'tabs.wallet' },
+  { name: 'profile', href: '/(tabs)/profile', icon: 'person-outline', iconFocused: 'person', labelKey: 'tabs.profile' },
 ] as const;
 
 const TabButton = forwardRef<
   any,
-  TabTriggerSlotProps & { icon: LucideIcon; label: string; badge?: number }
->(function TabButton({ icon: Icon, label, badge, isFocused, ...props }, ref) {
+  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number }
+>(function TabButton({ icon, iconFocused, label, badge, isFocused, ...props }, ref) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -54,10 +52,10 @@ const TabButton = forwardRef<
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.activeIcon}>
-            <Icon size={22} color={colors.onPrimary} fill={colors.onPrimary} strokeWidth={2} />
+            <Ionicons name={iconFocused as never} size={22} color={colors.onPrimary} />
           </LinearGradient>
         ) : (
-          <Icon size={24} color={colors.muted} strokeWidth={2} />
+          <Ionicons name={icon as never} size={24} color={colors.muted} />
         )}
         {badge != null && badge > 0 ? (
           <View style={styles.badge}>
@@ -72,36 +70,6 @@ const TabButton = forwardRef<
         ]}>
         {label}
       </Text>
-    </Pressable>
-  );
-});
-
-/** زر + في نص الشريط: دايرة بتدرج بنفسجي كبيرة، من غير نص —
- *  بيفتح شاشة الإنشاء (منشور/قصة). */
-const CreateTabButton = forwardRef<any, TabTriggerSlotProps>(function CreateTabButton(
-  props,
-  ref,
-) {
-  const { colors, resolved } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  return (
-    <Pressable
-      ref={ref}
-      {...props}
-      onPress={(e) => {
-        Haptics.selectionAsync().catch(() => {});
-        props.onPress?.(e);
-      }}
-      style={styles.tab}>
-      <LinearGradient
-        colors={
-          resolved === 'classic' ? [...gradients.classicGold] : [...gradients.button]
-        }
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.createBtn}>
-        <Plus size={30} color={colors.onPrimary} strokeWidth={2.5} />
-      </LinearGradient>
     </Pressable>
   );
 });
@@ -159,7 +127,7 @@ export default function TabsLayout() {
           paddingHorizontal: 24,
         }}>
         <Text
-          style={{ color: colors.text, fontSize: 18, fontFamily: fonts.families.jakartaBold, textAlign: 'center' }}>
+          style={{ color: colors.text, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
           تعذّر تحميل ملفك
         </Text>
         <Text style={{ color: colors.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 }}>
@@ -215,25 +183,20 @@ export default function TabsLayout() {
         <TabSlot />
         {isDesktopWeb ? null : (
           <TabList style={styles.bar}>
-            {TABS.map((tab) =>
-              tab.name === 'create' ? (
-                <TabTrigger key={tab.name} name={tab.name} href={tab.href} asChild>
-                  <CreateTabButton />
-                </TabTrigger>
-              ) : (
-                <TabTrigger
-                  key={tab.name}
-                  name={tab.name}
-                  href={tab.href}
-                  asChild>
-                  <TabButton
-                    icon={tab.icon}
-                    label={t(tab.labelKey)}
-                    badge={tab.name === 'chats' ? unreadChats : 0}
-                  />
-                </TabTrigger>
-              ),
-            )}
+            {TABS.map((tab) => (
+              <TabTrigger
+                key={tab.name}
+                name={tab.name}
+                href={tab.href}
+                asChild>
+                <TabButton
+                  icon={tab.icon}
+                  iconFocused={tab.iconFocused}
+                  label={t(tab.labelKey)}
+                  badge={tab.name === 'chats' ? unreadChats : 0}
+                />
+              </TabTrigger>
+            ))}
           </TabList>
         )}
       </Tabs>
@@ -246,7 +209,7 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
   bar: {
     flexDirection: 'row',
     // اتجاه ثابت LTR للشريط نفسه — الرئيسية في أقصى الشمال دايمًا
-    // (TABS أصلًا مرتبة كده: home, discover, create, chats, profile)
+    // (TABS أصلًا مرتبة كده: home, timeline, discover, chats, wallet, profile)
     direction: 'ltr',
     backgroundColor: colors.tabBar,
     borderWidth: 1,
@@ -276,15 +239,6 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
       : {}),
   },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
-  // زر + في النص: دايرة بنفسجي أكبر من باقي الأيقونات
-  createBtn: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadowGlow,
-  },
   iconWrap: { position: 'relative' },
   // شارة عدد الرسايل غير المقروءة على أيقونة المحادثات — نص أبيض على
   // بنفسجي التطبيق (ذهبي + نص غامق في الثيم الكلاسيك)، بحد من لون
@@ -304,8 +258,8 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
     justifyContent: 'center',
     zIndex: 2,
   },
-  badgeText: { color: colors.onPrimary, fontSize: 10, fontFamily: fonts.families.jakartaBold },
-  label: { fontSize: fonts.sizes.xs, fontFamily: fonts.families.interMedium },
+  badgeText: { color: colors.onPrimary, fontSize: 10, fontWeight: fonts.weights.bold },
+  label: { fontSize: fonts.sizes.xs, fontWeight: fonts.weights.medium },
   // الأيقونة النشطة: كبسولة بتدرج السلسلة البنفسجي + توهج — هوية التطبيق
   activeIcon: {
     borderRadius: 999,

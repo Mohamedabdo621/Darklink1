@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Mail } from 'lucide-react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Logo, NeonButton, Screen } from '../../components/ui';
@@ -40,14 +39,12 @@ export default function CheckEmail() {
       <View style={{ flex: 1, justifyContent: 'center' }}>
         <View style={{ alignItems: 'center', marginBottom: spacing.xl }}>
           <Logo size={30} />
-          <View style={styles.mailWrap}>
-            <Mail size={44} color={colors.primaryBright} strokeWidth={1.5} />
-          </View>
+          <Text style={{ fontSize: 52, marginTop: spacing.lg }}>📧</Text>
           <Text style={styles.title}>{t('auth.checkEmailTitle')}</Text>
           <Text style={styles.body}>
             {mode === 'signup' ? t('auth.checkEmailBody') : t('auth.checkEmailRecoveryBody')}
           </Text>
-          <Text style={{ color: colors.primaryBright, fontFamily: fonts.families.jakartaBold }}>{email}</Text>
+          <Text style={{ color: colors.primaryBright, fontWeight: '700' }}>{email}</Text>
           <Text style={styles.spam}>{t('auth.checkSpam')}</Text>
         </View>
 
@@ -55,7 +52,7 @@ export default function CheckEmail() {
           onPress={resend}
           disabled={seconds > 0}
           style={{ alignItems: 'center', marginVertical: spacing.md }}>
-          <Text style={{ color: seconds > 0 ? colors.faint : colors.accent, fontFamily: fonts.families.jakartaSemiBold }}>
+          <Text style={{ color: seconds > 0 ? colors.faint : colors.accent, fontWeight: '600' }}>
             {seconds > 0 ? t('auth.resendIn', { seconds }) : t('auth.resend')}
           </Text>
         </TouchableOpacity>
@@ -74,7 +71,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xxl,
-    fontFamily: fonts.families.jakartaExtraBold,
+    fontWeight: fonts.weights.black,
     marginTop: spacing.md,
   },
   body: {
@@ -83,19 +80,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: 'center',
     marginTop: spacing.sm,
     marginBottom: spacing.xs,
-    fontFamily: fonts.families.jakarta,
   },
-  spam: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: spacing.md, fontFamily: fonts.families.inter },
-  /** دايرة زجاجية لأيقونة البريد — بديلة للإيموجي */
-  mailWrap: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: spacing.lg,
-  },
+  spam: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: spacing.md },
 });

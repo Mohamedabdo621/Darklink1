@@ -8,7 +8,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { ArrowUp } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../contexts/ThemeContext';
 import { useIsDesktopWeb } from '../lib/useWebLayout';
 
@@ -165,7 +165,7 @@ export function WebScrollToTop() {
       }}
       style={btnStyle}
       accessibilityRole="button">
-      <ArrowUp size={22} color={colors.onPrimary} />
+      <Ionicons name="arrow-up" size={22} color={colors.onPrimary} />
     </Pressable>
   );
 }

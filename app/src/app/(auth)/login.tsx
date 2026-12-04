@@ -76,15 +76,15 @@ ${res.raw}` : t(res.errorKey));
         <TouchableOpacity
           onPress={() => router.push('/(auth)/forgot-password')}
           style={{ alignSelf: 'flex-end', marginBottom: spacing.lg }}>
-          <Text style={{ color: colors.primaryBright, fontFamily: fonts.families.jakartaSemiBold }}>{t('auth.forgotPassword')}</Text>
+          <Text style={{ color: colors.primaryBright }}>{t('auth.forgotPassword')}</Text>
         </TouchableOpacity>
 
         <NeonButton title={t('auth.login')} onPress={submit} loading={busy} />
 
         <View style={styles.footer}>
-          <Text style={{ color: colors.muted, fontFamily: fonts.families.jakarta }}>{t('auth.noAccount')} </Text>
+          <Text style={{ color: colors.muted }}>{t('auth.noAccount')} </Text>
           <TouchableOpacity onPress={() => router.push('/(auth)/register')}>
-            <Text style={{ color: colors.accent, fontFamily: fonts.families.jakartaBold }}>
+            <Text style={{ color: colors.accent, fontWeight: '700' }}>
               {t('auth.register')}
             </Text>
           </TouchableOpacity>
@@ -102,7 +102,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   subtitle: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginTop: spacing.lg,
   },
   footer: {

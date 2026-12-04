@@ -115,7 +115,7 @@ ${res.raw}` : t(res.errorKey));
             thumbColor={agree ? colors.primaryBright : colors.muted}
           />
           <TouchableOpacity onPress={() => router.push('/legal')} style={{ flex: 1 }}>
-            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.inter }}>
+            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
               {t('auth.agreeTerms')}
             </Text>
           </TouchableOpacity>
@@ -124,9 +124,9 @@ ${res.raw}` : t(res.errorKey));
         <NeonButton title={t('auth.createAccount')} onPress={submit} loading={busy} />
 
         <View style={styles.footer}>
-          <Text style={{ color: colors.muted, fontFamily: fonts.families.jakarta }}>{t('auth.haveAccount')} </Text>
+          <Text style={{ color: colors.muted }}>{t('auth.haveAccount')} </Text>
           <TouchableOpacity onPress={() => router.replace('/(auth)/login')}>
-            <Text style={{ color: colors.accent, fontFamily: fonts.families.jakartaBold }}>{t('auth.login')}</Text>
+            <Text style={{ color: colors.accent, fontWeight: '700' }}>{t('auth.login')}</Text>
           </TouchableOpacity>
         </View>
       </KeyboardAwareScrollView>
@@ -142,7 +142,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   subtitle: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginTop: spacing.lg,
   },
   agreeRow: {

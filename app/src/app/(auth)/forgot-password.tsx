@@ -63,8 +63,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xxl,
-    fontFamily: fonts.families.jakartaExtraBold,
+    fontWeight: fonts.weights.black,
     marginTop: spacing.lg,
   },
-  body: { color: colors.muted, fontSize: fonts.sizes.md, marginTop: spacing.sm, textAlign: 'center', fontFamily: fonts.families.jakarta },
+  body: { color: colors.muted, fontSize: fonts.sizes.md, marginTop: spacing.sm, textAlign: 'center' },
 });

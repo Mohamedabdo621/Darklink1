@@ -7,11 +7,11 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ChevronLeft, ChevronRight } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { GlowCard, Screen } from '../components/ui';
-import { GlassIconChip, type GlassIconName } from '../components/GlassIconButton';
+import { GlassIconChip } from '../components/GlassIconButton';
 import { TRUST_DOCS, type TrustDocId } from '../lib/trustCenterDocs';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -19,7 +19,7 @@ import { fonts, spacing } from '../theme';
 
 const DOCS: {
   id: TrustDocId;
-  icon: GlassIconName;
+  icon: React.ComponentProps<typeof Ionicons>['name'];
   titleKey: string;
   subtitleKey: string;
 }[] = [
@@ -36,7 +36,7 @@ function inlineBold(text: string, prefix: string): React.ReactNode {
   const parts = text.split('**');
   return parts.map((p, j) =>
     j % 2 === 1 ? (
-      <Text key={`${prefix}-${j}`} style={{ fontFamily: fonts.families.jakartaBold }}>
+      <Text key={`${prefix}-${j}`} style={{ fontWeight: '700' }}>
         {p}
       </Text>
     ) : (
@@ -112,11 +112,11 @@ export default function TrustCenter() {
                   <Text style={styles.cardTitle}>{t(d.titleKey)}</Text>
                   <Text style={styles.cardSubtitle}>{t(d.subtitleKey)}</Text>
                 </View>
-                {I18nManager.isRTL ? (
-                  <ChevronLeft size={20} color={colors.muted} />
-                ) : (
-                  <ChevronRight size={20} color={colors.muted} />
-                )}
+                <Ionicons
+                  name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'}
+                  size={20}
+                  color={colors.muted}
+                />
               </View>
             </GlowCard>
           </TouchableOpacity>
@@ -134,7 +134,6 @@ const makeStyles = (colors: ThemeColors) =>
       fontSize: fonts.sizes.md,
       lineHeight: 22,
       marginBottom: spacing.md,
-      fontFamily: fonts.families.jakarta,
     },
     cardRow: {
       flexDirection: 'row',
@@ -144,19 +143,18 @@ const makeStyles = (colors: ThemeColors) =>
     cardTitle: {
       color: colors.text,
       fontSize: fonts.sizes.md,
-      fontFamily: fonts.families.jakartaBold,
+      fontWeight: fonts.weights.bold,
     },
     cardSubtitle: {
       color: colors.muted,
       fontSize: fonts.sizes.sm,
       lineHeight: 19,
       marginTop: 2,
-      fontFamily: fonts.families.inter,
     },
     h2: {
       color: colors.text,
       fontSize: fonts.sizes.lg,
-      fontFamily: fonts.families.jakartaBold,
+      fontWeight: fonts.weights.bold,
       marginTop: spacing.lg,
       marginBottom: spacing.sm,
     },
@@ -165,12 +163,11 @@ const makeStyles = (colors: ThemeColors) =>
       fontSize: fonts.sizes.md,
       lineHeight: 26,
       marginBottom: spacing.sm,
-      fontFamily: fonts.families.jakarta,
     },
     bulletRow: {
       flexDirection: 'row',
       gap: spacing.sm,
       marginBottom: spacing.sm,
     },
-    bulletDot: { color: colors.accent, fontSize: fonts.sizes.md, lineHeight: 26, fontFamily: fonts.families.jakartaBold },
+    bulletDot: { color: colors.accent, fontSize: fonts.sizes.md, lineHeight: 26 },
   });

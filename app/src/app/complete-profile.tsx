@@ -7,7 +7,6 @@ import {
   View,
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
-import { Camera } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -461,7 +460,7 @@ export default function CompleteProfile() {
                       <Text
                         style={{
                           color: active ? colors.onPrimary : colors.muted,
-                          fontFamily: fonts.families.jakartaBold,
+                          fontWeight: '700',
                         }}>
                         {t(`completeProfile.gender${g === 'male' ? 'Male' : g === 'female' ? 'Female' : 'PreferNot'}`)}
                       </Text>
@@ -482,12 +481,9 @@ export default function CompleteProfile() {
                   name={displayName.trim() || profile.anonymous_alias}
                   size={96}
                 />
-                <View style={styles.changePhotoRow}>
-                  <Camera size={15} color={colors.accent} />
-                  <Text style={styles.changePhoto}>
-                    {t('completeProfile.changePhoto')}
-                  </Text>
-                </View>
+                <Text style={styles.changePhoto}>
+                  📷 {t('completeProfile.changePhoto')}
+                </Text>
               </TouchableOpacity>
             </View>
             <NeonInput
@@ -512,7 +508,7 @@ export default function CompleteProfile() {
                     <Text
                       style={{
                         color: active ? colors.onPrimary : colors.muted,
-                        fontFamily: fonts.families.jakartaBold,
+                        fontWeight: '700',
                       }}>
                       {t(`interests.${k}`)}
                     </Text>
@@ -540,14 +536,14 @@ export default function CompleteProfile() {
             <TouchableOpacity
               onPress={() => setStep(step - 1)}
               style={styles.backBtn}>
-              <Text style={{ color: colors.muted, fontFamily: fonts.families.jakartaBold }}>
+              <Text style={{ color: colors.muted, fontWeight: '700' }}>
                 {t('common.back')}
               </Text>
             </TouchableOpacity>
           )}
           {step === 2 && (
             <TouchableOpacity onPress={save} style={styles.backBtn}>
-              <Text style={{ color: colors.muted, fontFamily: fonts.families.jakartaBold }}>
+              <Text style={{ color: colors.muted, fontWeight: '700' }}>
                 {t('completeProfile.skip')}
               </Text>
             </TouchableOpacity>
@@ -574,7 +570,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginTop: spacing.lg,
     textAlign: 'center',
   },
@@ -584,7 +580,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.sm,
     textAlign: 'center',
     lineHeight: 22,
-    fontFamily: fonts.families.jakarta,
   },
   dots: {
     flexDirection: 'row',
@@ -593,13 +588,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.xl,
   },
   dotWrap: { alignItems: 'center', gap: 6 },
-  dot: { width: 8, height: 8, borderRadius: radius.full, backgroundColor: colors.stroke },
-  dotActive: { backgroundColor: colors.primary, width: 22 },
-  dotLabel: { color: colors.muted, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.stroke },
+  dotActive: { backgroundColor: colors.accent, width: 22 },
+  dotLabel: { color: colors.muted, fontSize: fonts.sizes.xs },
   sectionTitle: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginBottom: spacing.md,
   },
   modeRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.lg },
@@ -618,13 +613,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.card,
   },
   modeIcon: { fontSize: 28 },
-  modeTitle: { color: colors.text, fontFamily: fonts.families.jakartaBold, fontSize: fonts.sizes.md },
+  modeTitle: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
   modeDesc: {
     color: colors.muted,
     fontSize: fonts.sizes.xs,
     textAlign: 'center',
     lineHeight: 16,
-    fontFamily: fonts.families.inter,
   },
   hint: {
     color: colors.faint,
@@ -633,10 +627,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     lineHeight: 20,
     width: '100%',
     flexShrink: 1,
-    fontFamily: fonts.families.inter,
   },
   dateRow: { flexDirection: 'row', gap: spacing.md },
-  errorText: { color: colors.danger, fontSize: fonts.sizes.sm, marginTop: -spacing.sm, fontFamily: fonts.families.inter },
+  errorText: { color: colors.danger, fontSize: fonts.sizes.sm, marginTop: -spacing.sm },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     borderWidth: 1,
@@ -647,18 +640,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.glass,
   },
   chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  changePhotoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    marginTop: spacing.sm,
-  },
   changePhoto: {
     color: colors.accent,
     fontSize: fonts.sizes.sm,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: '700',
     textAlign: 'center',
+    marginTop: spacing.sm,
   },
   backBtn: { alignItems: 'center', paddingVertical: spacing.md },
   suggestRow: {
@@ -669,7 +656,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: -spacing.sm,
     marginBottom: spacing.md,
   },
-  suggestLabel: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.inter },
+  suggestLabel: { color: colors.muted, fontSize: fonts.sizes.sm },
   suggestChip: {
     borderWidth: 1,
     borderColor: colors.accent,
@@ -680,7 +667,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   suggestText: {
     color: colors.primaryBright,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: '700',
     fontSize: fonts.sizes.sm,
   },
 });

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Copy } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { appAlert, appPrompt } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -21,12 +21,10 @@ import {
   fetchPublicProfile,
   fetchReceivedGifts,
   isBlockedByMe,
-  isFollowing,
   reportUser,
   unblockUser,
   type ReceivedGiftSummary,
 } from '../../services/social';
-import { toggleFollow } from '../../services/timeline';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -43,7 +41,6 @@ export default function UserProfile() {
   const [blocked, setBlocked] = useState(false);
   const [seenText, setSeenText] = useState<string | null>(null);
   const [level, setLevel] = useState<number | null>(null);
-  const [following, setFollowing] = useState<boolean | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
@@ -68,8 +65,6 @@ export default function UserProfile() {
     setUser(u);
     setGifts(g);
     setBlocked(b);
-    // حالة المتابعة (من غير هجرة — قراءة مباشرة من follows)
-    setFollowing(me.id === u.id ? null : await isFollowing(me.id, u.id));
     setLevel(anonView ? null : await fetchUserLevel(u.id));
     setAvatar(anonView ? null : await avatarSignedUrl(u.avatar_url));
     recordProfileVisit(u.id);
@@ -123,26 +118,6 @@ export default function UserProfile() {
   // والهدايا كلها مخفية عشان محدش يعرف مين ده. أنا بشوف ملفي كامل عادي.
   const anonView = me.id !== user.id && user.identity_mode === 'anonymous';
 
-  const doFollow = async () => {
-    if (!user) return;
-    const res = await toggleFollow(user.id);
-    if (res.ok && res.following !== undefined) {
-      setFollowing(res.following);
-      // عدّاد المتابعين بيتحدّث محليًا من غير إعادة جلب
-      setUser((prev) =>
-        prev
-          ? {
-              ...prev,
-              followers_count: Math.max(
-                0,
-                (prev.followers_count ?? 0) + (res.following ? 1 : -1),
-              ),
-            }
-          : prev,
-      );
-    }
-  };
-
   const startChat = async () => {
     const cid = await getOrCreateConversation(user.id, me.identity_mode);
     if (!cid) {
@@ -189,7 +164,7 @@ export default function UserProfile() {
                 });
               }
             }}>
-            <Avatar uri={avatar} name={user.shown_name} size={120} />
+            <Avatar uri={avatar} name={user.shown_name} size={104} />
           </TouchableOpacity>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md }}>
             <Text style={[styles.name, { marginTop: 0 }]}>{user.shown_name}</Text>
@@ -200,7 +175,7 @@ export default function UserProfile() {
             ) : null}
           </View>
           {!anonView && user.username ? (
-            <Text style={{ color: colors.faint, fontFamily: fonts.families.inter }}>@{user.username}</Text>
+            <Text style={{ color: colors.faint }}>@{user.username}</Text>
           ) : null}
           <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
             <Chip
@@ -242,16 +217,10 @@ export default function UserProfile() {
               </Text>
               <Text style={styles.followLabel}>يتابع</Text>
             </TouchableOpacity>
-            <View style={styles.followStat}>
-              <Text style={styles.followNum}>
-                {gifts.reduce((a, g) => a + g.total, 0)}
-              </Text>
-              <Text style={styles.followLabel}>{t('profile.gifts')}</Text>
-            </View>
           </View>
           ) : null}
           {!anonView && seenText ? (
-            <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: spacing.sm, fontFamily: fonts.families.inter }}>
+            <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: spacing.sm }}>
               {seenText}
             </Text>
           ) : null}
@@ -280,7 +249,7 @@ export default function UserProfile() {
               await Clipboard.setStringAsync(user.public_code as string);
               appAlert('✓', t('profile.accountIdCopied'));
             }}>
-            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakarta }}>
+            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
               {t('profile.accountId')}
             </Text>
             <View
@@ -297,7 +266,7 @@ export default function UserProfile() {
                 }}>
                 {user.public_code}
               </Text>
-              <Copy size={14} color={colors.muted} />
+              <Ionicons name="copy-outline" size={14} color={colors.muted} />
             </View>
           </TouchableOpacity>
         ) : null}
@@ -311,7 +280,7 @@ export default function UserProfile() {
           </Text>
         </View>
         {gifts.length === 0 ? (
-          <Text style={{ color: colors.muted, fontFamily: fonts.families.jakarta }}>{t('userProfile.noGifts')}</Text>
+          <Text style={{ color: colors.muted }}>{t('userProfile.noGifts')}</Text>
         ) : (
           <View style={styles.giftGrid}>
             {gifts.map((g) => (
@@ -321,7 +290,7 @@ export default function UserProfile() {
                 ) : giftEmoji(g.asset) ? (
                   <Text style={{ fontSize: 34 }}>{giftEmoji(g.asset)}</Text>
                 ) : null}
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter }}>
+                <Text style={{ color: colors.text, fontSize: fonts.sizes.xs }}>
                   {t(`gifts.${g.name_key}`)} ×{g.total}
                 </Text>
               </View>
@@ -331,34 +300,12 @@ export default function UserProfile() {
         </>
         ) : null}
 
-        {/* متابعة + رسالة جنب بعض — زي الصورة المرجعية.
-            المتابعة مسموحة حتى للملف المجهول (مبتكشفش هويته)؛
-            عدّادات المتابعة نفسها مخفية للمجهول زي ما هي. */}
-        {me.id !== user.id ? (
-          <View
-            style={{
-              flexDirection: 'row',
-              gap: spacing.md,
-              marginTop: spacing.xl,
-            }}>
-            <View style={{ flex: 1 }}>
-              <NeonButton
-                title={following ? `✓ ${t('timeline.following')}` : t('timeline.follow')}
-                icon={following ? 'checkmark-outline' : 'person-add-outline'}
-                onPress={() => void doFollow()}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <NeonButton
-                title={t('profile.sendMessage')}
-                icon="chatbubble-outline"
-                variant="ghost"
-                onPress={startChat}
-              />
-            </View>
-          </View>
-        ) : null}
-        <View style={{ gap: spacing.md, marginTop: spacing.md }}>
+        <View style={{ gap: spacing.md, marginTop: spacing.xl }}>
+          <NeonButton
+            title={t('profile.sendMessage')}
+            icon="chatbubble-outline"
+            onPress={startChat}
+          />
           <NeonButton
             title={t('profile.sendGift')}
             icon="gift-outline"
@@ -384,7 +331,7 @@ export default function UserProfile() {
           <TouchableOpacity style={styles.row} onPress={toggleBlock}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="ban-outline" size={14} danger />
-              <Text style={{ color: colors.danger, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
+              <Text style={{ color: colors.danger, fontSize: fonts.sizes.md }}>
                 {blocked ? t('userProfile.unblock') : t('userProfile.block')}
               </Text>
             </View>
@@ -392,7 +339,7 @@ export default function UserProfile() {
           <TouchableOpacity style={styles.row} onPress={report}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="flag-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                 {t('userProfile.report')}
               </Text>
             </View>
@@ -409,7 +356,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: 'center',
     marginTop: 80,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
   },
   avatar: { width: 104, height: 104, borderRadius: 52 },
   avatarFallback: {
@@ -422,7 +368,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   name: {
     color: colors.text,
     fontSize: fonts.sizes.xxl,
-    fontFamily: fonts.families.jakartaExtraBold,
+    fontWeight: fonts.weights.black,
     marginTop: spacing.md,
   },
   /** شارة «يتابعك» — بتظهر جنب الاسم لما صاحب الملف بيتابعني */
@@ -434,7 +380,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
-  followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaBold },
+  followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
   followRow: {
     flexDirection: 'row',
     gap: spacing.xl,
@@ -444,18 +390,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   followNum: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontFamily: fonts.families.jakartaExtraBold,
+    fontWeight: fonts.weights.black,
   },
-  followLabel: {
-    color: colors.muted,
-    fontSize: fonts.sizes.sm,
-    fontFamily: fonts.families.inter,
-    marginTop: 2,
-  },
+  followLabel: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
   bio: {
     color: colors.muted,
     fontSize: fonts.sizes.md,
-    fontFamily: fonts.families.jakarta,
     textAlign: 'center',
     marginTop: spacing.md,
     lineHeight: 22,
@@ -463,7 +403,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   section: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginTop: spacing.xl,
     marginBottom: spacing.md,
   },

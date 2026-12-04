@@ -1,7 +1,7 @@
 import React from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
-import { fonts, radius, spacing, type ThemeColors } from '../theme';
+import { fonts, spacing, type ThemeColors } from '../theme';
 
 // فشل تحميل chunk بعد تحديث (نسخة قديمة متخزنة في المتصفح طلبت ملف
 // مبقاش موجود) — أشهرها AsyncRequireError: Loading module ... failed.
@@ -84,9 +84,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
   },
-  hint: { color: colors.muted, fontSize: fonts.sizes.md, lineHeight: 22, fontFamily: fonts.families.jakarta },
+  hint: { color: colors.muted, fontSize: fonts.sizes.md, lineHeight: 22 },
   err: {
     color: '#f87171',
     fontSize: fonts.sizes.sm,
@@ -94,7 +94,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.md,
+    borderRadius: 12,
     padding: spacing.md,
   },
 });

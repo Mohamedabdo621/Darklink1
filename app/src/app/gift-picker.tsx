@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { FlatList, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Sparkles } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { appAlert } from '../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -100,7 +100,7 @@ export default function GiftPicker() {
   return (
     <Screen>
       <Text style={styles.title}>{t('giftPicker.title')}</Text>
-      <Text style={{ color: colors.muted, marginBottom: spacing.md, fontFamily: fonts.families.jakarta }}>
+      <Text style={{ color: colors.muted, marginBottom: spacing.md }}>
         {t('giftPicker.yourBalance', { balance })}
       </Text>
       <FlatList
@@ -121,18 +121,23 @@ export default function GiftPicker() {
               ) : giftEmoji(item.asset) ? (
                 <Text style={{ fontSize: 44 }}>{giftEmoji(item.asset)}</Text>
               ) : null}
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.xs, fontFamily: fonts.families.jakarta }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.xs }}>
                 {t(`gifts.${item.name_key}`)}
               </Text>
               {item.seasonal ? (
-                <View style={styles.seasonalTag}>
-                  <Sparkles size={10} color="#121219" />
-                  <Text style={styles.seasonalText}>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 3,
+                  }}>
+                  <Ionicons name="sparkles-outline" size={10} color={colors.gold} />
+                  <Text style={{ color: colors.gold, fontSize: 10 }}>
                     {t('giftPicker.seasonal')}
                   </Text>
                 </View>
               ) : null}
-              <Text style={{ color: colors.primaryBright, fontSize: fonts.sizes.xs, fontFamily: fonts.families.jakartaBold }}>
+              <Text style={{ color: colors.primaryBright, fontSize: fonts.sizes.xs }}>
                 {busyId === item.id ? '...' : `${item.price_gems} 💎`}
               </Text>
             </TouchableOpacity>
@@ -147,7 +152,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
   item: {
@@ -161,20 +166,4 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     padding: spacing.sm,
   },
   img: { width: 64, height: 64, borderRadius: radius.md },
-  /** شارة موسمية صغيرة — سطح ليموني Vibely بنص غامق (تاج صغير فقط،
-   *  مش لون أساسي؛ في الكلاسيك الليموني بيتحوّل لميرمية مطفية) */
-  seasonalTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: colors.lime,
-    borderRadius: radius.full,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  seasonalText: {
-    color: '#121219',
-    fontSize: 10,
-    fontFamily: fonts.families.interSemiBold,
-  },
 });

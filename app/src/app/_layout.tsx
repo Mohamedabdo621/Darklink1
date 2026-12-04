@@ -2,20 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { ErrorUtils, Platform } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useFonts } from 'expo-font';
-import {
-  PlusJakartaSans_400Regular,
-  PlusJakartaSans_500Medium,
-  PlusJakartaSans_600SemiBold,
-  PlusJakartaSans_700Bold,
-  PlusJakartaSans_800ExtraBold,
-} from '@expo-google-fonts/plus-jakarta-sans';
-import {
-  Inter_400Regular,
-  Inter_500Medium,
-  Inter_600SemiBold,
-  Inter_700Bold,
-} from '@expo-google-fonts/inter';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
@@ -112,21 +98,6 @@ function ThemedRoot() {
 }
 
 export default function RootLayout() {
-  // خطوط Vibely (Plus Jakarta Sans + Inter) — تحميل غير مانع:
-  // الفيديو الافتتاحي بيغطي الشاشة أثناء التحميل، ولو التحميل
-  // فشل لأي سبب الخطوط بتفضل خطوط النظام والواجهة شغالة عادي.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const [fontsLoaded] = useFonts({
-    PlusJakartaSans_400Regular,
-    PlusJakartaSans_500Medium,
-    PlusJakartaSans_600SemiBold,
-    PlusJakartaSans_700Bold,
-    PlusJakartaSans_800ExtraBold,
-    Inter_400Regular,
-    Inter_500Medium,
-    Inter_600SemiBold,
-    Inter_700Bold,
-  });
   // مفيش شاشة انتظار هنا خالص: الشجرة بتتركّب فورًا والفيديو الافتتاحي
   // (SplashIntro جوه ThemedRoot) هو أول حاجة بتظهر على البارد — i18n
   // بتتحمّل في الخلفية وراه (الفيديو ملوش لغة أصلًا)، ولما تخلص بنسمح

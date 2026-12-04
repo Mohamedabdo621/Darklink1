@@ -19,10 +19,7 @@ let lastNavTarget = '';
 // في material-top-tabs — يعمل مع Tabs المدمج في expo-router)
 // الترتيب LTR زي الشريط نفسه (الرئيسية شمال): السحب شمال بيروح
 // للتبويب اللي على اليمين، والسحب يمين بيرجع للي على الشمال.
-// ترتيب التبويبات الخمسة في الشريط السفلي (إعادة تصميم 2026-12-04):
-// الرئيسية، بحث، المحادثات، حسابي. زر + في النص مش تبويب —
-// بيفتح شاشة إنشاء، فمش موجود هنا عشان السحب ميدخلش عليه.
-const ORDER = ['home', 'discover', 'chats', 'profile'] as const;
+const ORDER = ['home', 'timeline', 'discover', 'chats', 'wallet', 'profile'] as const;
 
 export function TabSwipe({
   current,

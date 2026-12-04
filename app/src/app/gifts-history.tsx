@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { Gift } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { giftImage } from '../lib/giftAssets';
@@ -19,7 +19,7 @@ import {
   fetchSentGifts,
   type GiftSendRow,
 } from '../services/wallet';
-import { fonts, radius, spacing } from '../theme';
+import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -63,7 +63,7 @@ export default function GiftsHistory() {
             key={k}
             onPress={() => setTab(k)}
             style={[styles.tab, tab === k && styles.tabActive]}>
-            <Text style={{ color: tab === k ? colors.onPrimary : colors.muted, fontFamily: fonts.families.jakartaBold }}>
+            <Text style={{ color: tab === k ? colors.onPrimary : colors.muted, fontWeight: '700' }}>
               {k === 'sent' ? t('giftsHistory.sent') : t('giftsHistory.received')}
             </Text>
           </TouchableOpacity>
@@ -81,19 +81,19 @@ export default function GiftsHistory() {
               {item.gift && giftImage(item.gift.asset) ? (
                 <Image source={giftImage(item.gift.asset)} style={styles.img} />
               ) : (
-                <Gift size={30} color={colors.accent} />
+                <Ionicons name="gift-outline" size={30} color={colors.accent} />
               )}
               <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
+                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                   {item.gift ? t(`gifts.${item.gift.name_key}`) : '🎁'}
                 </Text>
-                <Text style={{ color: colors.muted, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter }}>
+                <Text style={{ color: colors.muted, fontSize: fonts.sizes.xs }}>
                   {tab === 'sent' ? t('giftsHistory.to') : t('giftsHistory.from')}:{' '}
                   {other?.shown_name ?? '—'} •{' '}
                   {new Date(item.created_at).toLocaleDateString()}
                 </Text>
               </View>
-              <Text style={{ color: colors.primaryBright, fontFamily: fonts.families.jakartaBold }}>
+              <Text style={{ color: colors.primaryBright, fontWeight: '700' }}>
                 {item.price_gems} 💎
               </Text>
             </View>
@@ -108,7 +108,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontFamily: fonts.families.jakartaBold,
+    fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
   tabs: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md },
@@ -116,18 +116,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flex: 1,
     paddingVertical: 10,
     alignItems: 'center',
-    borderRadius: radius.full,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.stroke,
     backgroundColor: colors.card,
   },
   tabActive: { backgroundColor: colors.primary, borderColor: colors.primaryBright },
-  empty: {
-    color: colors.muted,
-    textAlign: 'center',
-    marginTop: spacing.xl,
-    fontFamily: fonts.families.jakarta,
-  },
+  empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.xl },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -136,5 +131,5 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.stroke,
   },
-  img: { width: 48, height: 48, borderRadius: radius.md },
+  img: { width: 48, height: 48, borderRadius: 10 },
 });
