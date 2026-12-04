@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { ArrowLeft, ChartColumn, CirclePlus, CircleStop, CircleX, Image as ImageIcon, Mic } from 'lucide-react-native';
 import {
   AudioModule,
   RecordingPresets,
@@ -124,7 +124,7 @@ export default function ComposePost() {
           onPress={() => router.back()}
           style={styles.backBtn}
           hitSlop={8}>
-          <Ionicons name="arrow-back" size={24} color={colors.text} />
+          <ArrowLeft size={24} color={colors.text} />
           <Text style={styles.backText}>{t('common.back')}</Text>
         </TouchableOpacity>
         <Text style={styles.title}>{t('timeline.compose')}</Text>
@@ -150,9 +150,9 @@ export default function ComposePost() {
           ) : null}
           {mediaUri && mediaType === 'voice' ? (
             <View style={styles.voiceRow}>
-              <Ionicons name="mic" size={22} color={colors.primaryBright} />
+              <Mic size={22} color={colors.primaryBright} />
               <Text style={styles.voiceText}>
-                🎙️ {fmt(voiceDuration ?? 0)}
+                {fmt(voiceDuration ?? 0)}
               </Text>
               <TouchableOpacity onPress={clearMedia}>
                 <Text style={styles.remove}>{t('timeline.removeVoice')}</Text>
@@ -171,17 +171,17 @@ export default function ComposePost() {
                   setVoiceDuration(null);
                 }
               }}>
-              <Ionicons name="image-outline" size={22} color={colors.primaryBright} />
+              <ImageIcon size={22} color={colors.primaryBright} />
               <Text style={styles.attachText}>{t('timeline.photo')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.attachBtn}
               onPress={() => void (recording ? stopVoice() : startVoice())}>
-              <Ionicons
-                name={recording ? 'stop-circle' : 'mic-outline'}
-                size={22}
-                color={recording ? colors.danger : colors.primaryBright}
-              />
+              {recording ? (
+                <CircleStop size={22} color={colors.danger} />
+              ) : (
+                <Mic size={22} color={colors.primaryBright} />
+              )}
               <Text style={[styles.attachText, recording && { color: colors.danger }]}>
                 {recording ? `${t('timeline.recording')} ${fmt(recState.durationMillis / 1000)}` : t('timeline.voice')}
               </Text>
@@ -189,13 +189,9 @@ export default function ComposePost() {
           </View>
 
           <TouchableOpacity
-            style={styles.pollToggle}
+            style={[styles.pollToggle, pollOn && styles.pollToggleOn]}
             onPress={() => setPollOn((v) => !v)}>
-            <Ionicons
-              name={pollOn ? 'stats-chart' : 'stats-chart-outline'}
-              size={22}
-              color={colors.primaryBright}
-            />
+            <ChartColumn size={22} color={colors.primaryBright} />
             <Text style={styles.attachText}>{t('timeline.addPoll')}</Text>
           </TouchableOpacity>
           {pollOn ? (
@@ -223,7 +219,7 @@ export default function ComposePost() {
                   {pollOptions.length > 2 ? (
                     <TouchableOpacity
                       onPress={() => setPollOptions(pollOptions.filter((_, j) => j !== i))}>
-                      <Ionicons name="close-circle" size={22} color={colors.muted} />
+                      <CircleX size={22} color={colors.muted} />
                     </TouchableOpacity>
                   ) : null}
                 </View>
@@ -232,7 +228,7 @@ export default function ComposePost() {
                 <TouchableOpacity
                   onPress={() => setPollOptions([...pollOptions, ''])}
                   style={styles.addOpt}>
-                  <Ionicons name="add-circle-outline" size={20} color={colors.primaryBright} />
+                  <CirclePlus size={20} color={colors.primaryBright} />
                   <Text style={styles.attachText}>{t('timeline.addOption')}</Text>
                 </TouchableOpacity>
               ) : null}
@@ -256,11 +252,15 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: spacing.sm,
     marginTop: spacing.sm,
   },
-  backText: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
+  backText: {
+    color: colors.text,
+    fontFamily: fonts.families.jakartaBold,
+    fontSize: fonts.sizes.md,
+  },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginVertical: spacing.md,
   },
   /** حقل الكتابة الرئيسي: من غير أي صندوق أو إطار — النص على الكارت
@@ -270,6 +270,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   input: {
     color: colors.text,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
     lineHeight: 23,
     minHeight: 120,
     textAlignVertical: 'top',
@@ -279,7 +280,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     // والـ cast ده عشان tsc يعدّيها.
     ...( { caretColor: colors.text } as unknown as object ),
   },
-  counter: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: I18nManager.isRTL ? 'left' : 'right', marginTop: 4 },
+  counter: {
+    color: colors.faint,
+    fontSize: fonts.sizes.xs,
+    fontFamily: fonts.families.inter,
+    textAlign: I18nManager.isRTL ? 'left' : 'right',
+    marginTop: 4,
+  },
   preview: {
     width: '100%',
     height: 220,
@@ -287,7 +294,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.md,
     backgroundColor: colors.surfaceLight,
   },
-  remove: { color: colors.danger, fontSize: fonts.sizes.sm, marginTop: spacing.sm },
+  remove: {
+    color: colors.danger,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.interMedium,
+    marginTop: spacing.sm,
+  },
   voiceRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -299,23 +311,36 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.glassBorder,
   },
-  voiceText: { color: colors.text, fontWeight: '700', flex: 1 },
+  voiceText: {
+    color: colors.text,
+    fontFamily: fonts.families.jakartaSemiBold,
+    flex: 1,
+  },
   attachRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg, marginTop: spacing.md },
   attachBtn: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  attachText: { color: colors.primaryBright, fontWeight: '700' },
+  attachText: {
+    color: colors.primaryBright,
+    fontFamily: fonts.families.jakartaSemiBold,
+  },
   pollToggle: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     marginTop: spacing.md,
     paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.full,
+    alignSelf: 'flex-start',
   },
+  /** الاستطلاع شغال: خلفية خفيفة حوالين الزرار عشان الحالة تبان */
+  pollToggleOn: { backgroundColor: colors.card },
   pollBox: { gap: spacing.sm, marginTop: spacing.sm },
   /** حقول الاستطلاع الصغيرة: بتفضل بإطارها الزجاجي المستدير الخفيف،
    *  بس من غير إطار التركيز المستطيل بتاع المتصفح — نفس نمط الكومبوزر. */
   pollInput: {
     color: colors.text,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
     borderWidth: 1,
     borderColor: colors.glassBorder,
     borderRadius: radius.lg,

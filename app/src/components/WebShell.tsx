@@ -11,7 +11,18 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { router, usePathname } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import {
+  Bell,
+  ChevronRight,
+  Diamond,
+  House,
+  MessagesSquare,
+  Search,
+  Settings,
+  Sparkles,
+  Store,
+  type LucideIcon,
+} from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -37,8 +48,8 @@ import { fonts, radius, spacing, type ThemeColors } from '../theme';
 type NavItem = {
   key: string;
   href: string;
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  iconActive: React.ComponentProps<typeof Ionicons>['name'];
+  /** أيقونة Lucide — الحالة النشطة بتتملي بنفس اللون (fill) */
+  icon: LucideIcon;
   labelKey: string;
   /** بادئات مسارات بتخلي العنصر نشط (غير الـ href نفسه) */
   matchPrefixes?: string[];
@@ -47,17 +58,17 @@ type NavItem = {
 // الشريط الجانبي — نفس تقسيمة الشريط السفلي الجديد (إعادة تصميم
 // 2026-12-04): المجتمع اتدمج في الرئيسية، والمحفظة بتتفتح من البروفايل.
 const NAV_ITEMS: NavItem[] = [
-  { key: 'home', href: '/(tabs)/home', icon: 'home-outline', iconActive: 'home', labelKey: 'tabs.home' },
-  { key: 'discover', href: '/(tabs)/discover', icon: 'search-outline', iconActive: 'search', labelKey: 'tabs.search', matchPrefixes: ['/user/'] },
-  { key: 'chats', href: '/(tabs)/chats', icon: 'chatbubbles-outline', iconActive: 'chatbubbles', labelKey: 'tabs.chats', matchPrefixes: ['/chat/'] },
-  { key: 'notifications', href: '/notifications', icon: 'notifications-outline', iconActive: 'notifications', labelKey: 'notifications.title' },
-  { key: 'store', href: '/store', icon: 'storefront-outline', iconActive: 'storefront', labelKey: 'store.title', matchPrefixes: ['/manual-pay', '/my-orders', '/transfer'] },
-  { key: 'settings', href: '/settings', icon: 'settings-outline', iconActive: 'settings', labelKey: 'home.settings', matchPrefixes: ['/edit-profile', '/quests', '/leaderboard', '/legal', '/admin'] },
+  { key: 'home', href: '/(tabs)/home', icon: House, labelKey: 'tabs.home' },
+  { key: 'discover', href: '/(tabs)/discover', icon: Search, labelKey: 'tabs.search', matchPrefixes: ['/user/'] },
+  { key: 'chats', href: '/(tabs)/chats', icon: MessagesSquare, labelKey: 'tabs.chats', matchPrefixes: ['/chat/'] },
+  { key: 'notifications', href: '/notifications', icon: Bell, labelKey: 'notifications.title' },
+  { key: 'store', href: '/store', icon: Store, labelKey: 'store.title', matchPrefixes: ['/manual-pay', '/my-orders', '/transfer'] },
+  { key: 'settings', href: '/settings', icon: Settings, labelKey: 'home.settings', matchPrefixes: ['/edit-profile', '/quests', '/leaderboard', '/legal', '/admin'] },
 ];
 
 const MORE_ITEMS: NavItem[] = [
-  { key: 'wallet', href: '/(tabs)/wallet', icon: 'diamond-outline', iconActive: 'diamond', labelKey: 'tabs.wallet' },
-  { key: 'ai', href: '/ai-chat', icon: 'sparkles-outline', iconActive: 'sparkles', labelKey: 'ai.title' },
+  { key: 'wallet', href: '/(tabs)/wallet', icon: Diamond, labelKey: 'tabs.wallet' },
+  { key: 'ai', href: '/ai-chat', icon: Sparkles, labelKey: 'ai.title' },
 ];
 
 /** مسارات مبيظهرش فيها الشريط الجانبي حتى لو مسجّل دخول */
@@ -199,10 +210,10 @@ export function WebShell({ children }: { children: React.ReactNode }) {
                 onPress={() => router.push(item.href as never)}
                 style={[styles.navItem, active && styles.navItemActive]}
                 hoverStyle={styles.navItemHover}>
-                <Ionicons
-                  name={(active ? item.iconActive : item.icon) as never}
+                <item.icon
                   size={22}
                   color={active ? colors.primaryBright : colors.muted}
+                  fill={active ? colors.primaryBright : 'none'}
                 />
                 <Text
                   style={[
@@ -225,10 +236,10 @@ export function WebShell({ children }: { children: React.ReactNode }) {
                 onPress={() => router.push(item.href as never)}
                 style={[styles.navItem, active && styles.navItemActive]}
                 hoverStyle={styles.navItemHover}>
-                <Ionicons
-                  name={(active ? item.iconActive : item.icon) as never}
+                <item.icon
                   size={22}
                   color={active ? colors.primaryBright : colors.muted}
+                  fill={active ? colors.primaryBright : 'none'}
                 />
                 <Text
                   style={[
@@ -256,7 +267,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
               {profile?.public_code ?? ''}
             </Text>
           </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+          <ChevronRight size={18} color={colors.muted} />
         </SidebarButton>
       </View>
       {/* منطقة المحتوى: عرض أقصى 1100px ومتمركزة */}
@@ -319,13 +330,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   navLabel: {
     fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.medium,
+    fontFamily: fonts.families.jakartaSemiBold,
     textAlign: 'left',
   },
   moreLabel: {
     color: colors.faint,
     fontSize: fonts.sizes.xs,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     textTransform: 'uppercase',
     letterSpacing: 1,
     paddingHorizontal: spacing.md,
@@ -345,7 +356,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   miniName: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     textAlign: 'left',
   },
   miniCode: {
@@ -353,6 +364,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.xs,
     textAlign: 'left',
     marginTop: 2,
+    fontFamily: fonts.families.inter,
   },
   content: {
     flex: 1,

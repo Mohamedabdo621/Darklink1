@@ -43,7 +43,7 @@ import {
 } from '../services/social';
 import type { Language, NotificationType } from '../lib/types';
 import type { ThemeColors, ThemeMode } from '../theme';
-import { fonts, spacing } from '../theme';
+import { fonts, radius, spacing } from '../theme';
 
 /** تفضيلات الإشعارات لكل نوع — محفوظة محليًا (AsyncStorage) ومتزامنة
  *  مع profiles.notif_disabled على الخادم (الخادم هو المرجع: push-send
@@ -387,7 +387,7 @@ export default function Settings() {
         <GlowCard>
           {(['ar', 'en'] as Language[]).map((l) => (
             <TouchableOpacity key={l} onPress={() => changeLanguage(l)} style={styles.row}>
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
                 {l === 'ar' ? 'العربية' : 'English'}
               </Text>
               {i18n.language === l ? <Text style={{ color: colors.accent }}>✓</Text> : null}
@@ -411,7 +411,7 @@ export default function Settings() {
             ] as [ThemeMode, string][]
           ).map(([m, label]) => (
             <TouchableOpacity key={m} onPress={() => void setMode(m)} style={styles.row}>
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>{label}</Text>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>{label}</Text>
               {mode === m ? <Text style={{ color: colors.accent }}>✓</Text> : null}
             </TouchableOpacity>
           ))}
@@ -429,7 +429,7 @@ export default function Settings() {
               key={f.key}
               onPress={() => void setFontSize(f.key)}
               style={styles.row}>
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
                 {f.label}
               </Text>
               {fontSize === f.key ? <Text style={{ color: colors.accent }}>✓</Text> : null}
@@ -453,7 +453,7 @@ export default function Settings() {
               style={styles.row}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
                 <View style={[styles.wpThumb, { backgroundColor: colors.primary }]} />
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
                   {w.label}
                 </Text>
               </View>
@@ -518,22 +518,22 @@ export default function Settings() {
         </View>
         <GlowCard>
           <View style={styles.row}>
-            <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+            <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
               ملفات مؤقتة (كاش)
             </Text>
-            <Text style={{ color: colors.muted, fontSize: fonts.sizes.md }}>
+            <Text style={{ color: colors.muted, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
               {Platform.OS === 'web' ? 'المتصفح بيديره' : fmtBytes(cacheBytes)}
             </Text>
           </View>
           <View style={styles.row}>
-            <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+            <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
               بيانات محلية (إعدادات + جلسة)
             </Text>
-            <Text style={{ color: colors.muted, fontSize: fonts.sizes.md }}>
+            <Text style={{ color: colors.muted, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
               {fmtBytes(localBytes)}
             </Text>
           </View>
-          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 19 }}>
+          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 19, fontFamily: fonts.families.inter }}>
             مسح الكاش بيمسح بس الملفات المؤقتة (وسائط منزّلة وملفات شغل
             مؤقتة) — مش بيمسح المسودات ولا الرسايل اللي مستنية النت ولا
             جلسة الدخول ولا أي إعداد.
@@ -546,7 +546,7 @@ export default function Settings() {
             onPress={() => void onClearCache()}
           />
           {cacheMsg ? (
-            <Text style={{ color: colors.success, fontSize: fonts.sizes.sm, marginTop: spacing.sm }}>
+            <Text style={{ color: colors.success, fontSize: fonts.sizes.sm, marginTop: spacing.sm, fontFamily: fonts.families.inter }}>
               {cacheMsg}
             </Text>
           ) : null}
@@ -559,7 +559,7 @@ export default function Settings() {
           </Text>
         </View>
         <GlowCard>
-          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 19 }}>
+          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 19, fontFamily: fonts.families.inter }}>
             {t('referral.bindDesc')}
           </Text>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
@@ -582,7 +582,7 @@ export default function Settings() {
             onPress={() => router.push('/(auth)/forgot-password')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="key-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
                 {t('settings.changePassword')}
               </Text>
             </View>
@@ -592,7 +592,7 @@ export default function Settings() {
             onPress={() => router.push('/trust-center')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="shield-checkmark-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
                 {t('settings.trustCenter')}
               </Text>
             </View>
@@ -600,7 +600,7 @@ export default function Settings() {
           <TouchableOpacity style={styles.row} onPress={() => router.push('/support')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="chatbox-ellipses-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
                 {t('settings.support')}
               </Text>
             </View>
@@ -608,7 +608,7 @@ export default function Settings() {
           <TouchableOpacity style={styles.row} onPress={doLogout}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="log-out-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
                 {t('auth.logout')}
               </Text>
             </View>
@@ -631,17 +631,17 @@ export default function Settings() {
         </View>
         <GlowCard>
           {blockedList.length === 0 ? (
-            <Text style={{ color: colors.muted, paddingVertical: spacing.sm }}>
+            <Text style={{ color: colors.muted, paddingVertical: spacing.sm, fontFamily: fonts.families.inter }}>
               {t('settings.noBlocked')}
             </Text>
           ) : (
             blockedList.map((b) => (
               <View key={b.id} style={styles.row}>
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
                   {b.name}
                 </Text>
                 <TouchableOpacity onPress={() => unblock(b.id)}>
-                  <Text style={{ color: colors.accent, fontWeight: '700' }}>
+                  <Text style={{ color: colors.accent, fontFamily: fonts.families.jakartaBold }}>
                     {t('settings.unblock')}
                   </Text>
                 </TouchableOpacity>
@@ -661,22 +661,23 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: 12,
+    borderRadius: radius.sm,
     paddingHorizontal: 12,
     paddingVertical: 10,
     color: colors.text,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
   },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginVertical: spacing.md,
   },
   section: {
     color: colors.muted,
     fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.interSemiBold,
     marginTop: spacing.lg,
     marginBottom: spacing.sm,
   },

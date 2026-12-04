@@ -82,7 +82,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   text: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginTop: spacing.lg,
     textAlign: 'center',
   },

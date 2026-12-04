@@ -16,7 +16,7 @@ import {
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { Eye, Heart, MessageCircle, MessagesSquare, Send, Trash2, X } from 'lucide-react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -29,7 +29,6 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
-import { GlassIconButton } from '../components/GlassIconButton';
 import { formatTimeAr } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
@@ -364,16 +363,28 @@ export default function StoryViewer() {
         ))}
       </View>
       <View style={styles.header}>
-        <Avatar uri={avatar} name={name} size={34} />
+        {/* حلقة ستوري Vibely: تدرج وردي ساخن + بنفسجي DARKLINK حوالين
+            الصورة (ذهبي في الكلاسيك) */}
+        <LinearGradient
+          colors={resolved === 'classic' ? [...gradients.classicGold] : [...gradients.storyRing]}
+          style={styles.ring}>
+          <View style={styles.ringInner}>
+            <Avatar uri={avatar} name={name} size={34} />
+          </View>
+        </LinearGradient>
         <Text style={styles.name}>{name}</Text>
         <Text style={styles.time}>
           {formatTimeAr(current.created_at)}
         </Text>
         <View style={{ flex: 1 }} />
         {mine ? (
-          <GlassIconButton name="trash-outline" size={18} inverse danger onPress={onDelete} />
+          <StoryGlassButton onPress={onDelete}>
+            <Trash2 size={18} color={colors.danger} />
+          </StoryGlassButton>
         ) : null}
-        <GlassIconButton name="close" size={20} inverse onPress={() => router.back()} />
+        <StoryGlassButton onPress={() => router.back()}>
+          <X size={20} color={colors.white} />
+        </StoryGlassButton>
       </View>
 
       {current.type === 'image' ? (
@@ -433,32 +444,32 @@ export default function StoryViewer() {
           {mine ? (
             <>
               <TouchableOpacity style={styles.barBtn} onPress={() => setSheet('views')}>
-                <Ionicons name="eye-outline" size={22} color={colors.white} />
+                <Eye size={22} color={colors.white} />
                 <Text style={styles.barBtnText}>{stats?.views ?? 0}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.barBtn} onPress={() => setSheet('comments')}>
-                <Ionicons name="chatbubble-outline" size={22} color={colors.white} />
+                <MessageCircle size={22} color={colors.white} />
                 <Text style={styles.barBtnText}>
                   {stats?.comments ?? comments.length}
                 </Text>
               </TouchableOpacity>
               <View style={styles.barBtn}>
-                <Ionicons name="heart" size={22} color={colors.danger} />
+                <Heart size={22} color={colors.vibelyPink} fill={colors.vibelyPink} />
                 <Text style={styles.barBtnText}>{stats?.likes ?? 0}</Text>
               </View>
             </>
           ) : (
             <>
               <TouchableOpacity style={styles.barBtn} onPress={() => void onToggleLike()}>
-                <Ionicons
-                  name={liked ? 'heart' : 'heart-outline'}
+                <Heart
                   size={24}
-                  color={liked ? colors.danger : colors.white}
+                  color={liked ? colors.vibelyPink : colors.white}
+                  fill={liked ? colors.vibelyPink : 'transparent'}
                 />
                 <Text style={styles.barBtnText}>{likesCount}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.barBtn} onPress={() => setSheet('comments')}>
-                <Ionicons name="chatbubble-outline" size={22} color={colors.white} />
+                <MessageCircle size={22} color={colors.white} />
                 <Text style={styles.barBtnText}>{comments.length}</Text>
               </TouchableOpacity>
               <View style={styles.commentBox}>
@@ -473,7 +484,7 @@ export default function StoryViewer() {
                   maxLength={500}
                 />
                 <TouchableOpacity onPress={() => void onSendComment()} hitSlop={6}>
-                  <Ionicons name="send" size={20} color={colors.white} />
+                  <Send size={20} color={colors.white} />
                 </TouchableOpacity>
               </View>
               {/* رد خاص لصاحب القصة (رسالة خاصة مش تعليق عام) */}
@@ -481,7 +492,7 @@ export default function StoryViewer() {
                 style={styles.barBtn}
                 onPress={() => void onReplyDM()}
                 hitSlop={6}>
-                <Ionicons name="chatbubble-ellipses-outline" size={22} color={colors.white} />
+                <MessagesSquare size={22} color={colors.white} />
                 <Text style={styles.barBtnText}>رد</Text>
               </TouchableOpacity>
             </>
@@ -554,6 +565,35 @@ export default function StoryViewer() {
   );
 }
 
+/** زر أيقونة زجاجي فوق الستوري — نفس لغة GlassIconButton (inverse)
+ *  بس بأيقونة Lucide كـ children، عشان المكوّن المشترك لسه Ionicons بس. */
+function StoryGlassButton({
+  children,
+  onPress,
+}: {
+  children: React.ReactNode;
+  onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity onPress={onPress} hitSlop={6} style={storyGlassButtonStyles.box}>
+      {children}
+    </TouchableOpacity>
+  );
+}
+
+const storyGlassButtonStyles = StyleSheet.create({
+  box: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.md,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
+
 /** صورة شخص في ورقة المشاهدات/التعليقات — مسار التخزين بيتحول لرابط موقّع */
 function PersonAvatar({
   path,
@@ -583,8 +623,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   bars: { flexDirection: 'row', gap: 4, paddingHorizontal: spacing.sm },
   barTrack: {
     flex: 1,
-    height: 3,
-    borderRadius: 2,
+    height: 4,
+    borderRadius: radius.full,
     backgroundColor: 'rgba(255,255,255,0.3)',
     overflow: 'hidden',
   },
@@ -595,20 +635,40 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.sm,
   },
+  /** حلقة الستوري: تدرج Vibely حوالين الصورة */
+  ring: { borderRadius: radius.full, padding: 2.5 },
+  ringInner: {
+    borderRadius: radius.full,
+    backgroundColor: '#000',
+    padding: 2,
+  },
   avatar: { width: 34, height: 34, borderRadius: 17 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { color: colors.white, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  time: { color: 'rgba(255,255,255,0.7)', fontSize: fonts.sizes.xs },
+  name: {
+    color: colors.white,
+    fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakartaBold,
+  },
+  time: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: fonts.sizes.xs,
+    fontFamily: fonts.families.inter,
+  },
   image: { flex: 1, width: '100%' },
-  loading: { color: colors.white, textAlign: 'center', marginTop: 200 },
+  loading: {
+    color: colors.white,
+    textAlign: 'center',
+    marginTop: 200,
+    fontFamily: fonts.families.jakarta,
+  },
   textBox: {
     flex: 1,
     margin: spacing.md,
-    borderRadius: 18,
+    borderRadius: radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     padding: spacing.xl,
@@ -616,7 +676,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   storyText: {
     color: colors.onPrimary,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     textAlign: 'center',
     lineHeight: 34,
   },
@@ -639,7 +699,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   barBtnText: {
     color: colors.white,
     fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
   },
   commentBox: {
     flex: 1,
@@ -657,7 +717,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flex: 1,
     color: colors.white,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
     textAlign: I18nManager.isRTL ? 'right' : 'left',
+    outlineWidth: 0,
+    outlineStyle: 'none' as 'solid',
+    ...( { caretColor: '#ffffff' } as unknown as object ),
   },
   sheetBackdrop: {
     flex: 1,
@@ -666,8 +730,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   sheet: {
     backgroundColor: colors.surface,
-    borderTopStartRadius: 22,
-    borderTopEndRadius: 22,
+    borderTopStartRadius: radius.xl,
+    borderTopEndRadius: radius.xl,
     borderWidth: 1,
     borderColor: colors.stroke,
     padding: spacing.md,
@@ -679,7 +743,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   sheetTitle: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginBottom: spacing.sm,
   },
   personRow: {
@@ -691,13 +755,24 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   personName: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaSemiBold,
   },
-  personBody: { color: colors.text, fontSize: fonts.sizes.md, marginTop: 2 },
-  personTime: { color: colors.muted, fontSize: fonts.sizes.xs, marginTop: 2 },
+  personBody: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
+    marginTop: 2,
+  },
+  personTime: {
+    color: colors.muted,
+    fontSize: fonts.sizes.xs,
+    fontFamily: fonts.families.inter,
+    marginTop: 2,
+  },
   emptyText: {
     color: colors.muted,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
     textAlign: 'center',
     paddingVertical: spacing.lg,
   },

@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { ChevronLeft, Play } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -70,7 +70,7 @@ export default function ChatMedia() {
     <View style={styles.root}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Text style={{ color: colors.text, fontSize: 22 }}>‹</Text>
+          <ChevronLeft size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>{t('chat.menuMedia')}</Text>
       </View>
@@ -99,7 +99,7 @@ export default function ChatMedia() {
               )}
               {item.type === 'video' ? (
                 <View style={styles.playBadge}>
-                  <Ionicons name="play" size={22} color={colors.white} />
+                  <Play size={22} color={colors.white} fill={colors.white} />
                 </View>
               ) : null}
             </TouchableOpacity>
@@ -125,14 +125,14 @@ const makeStyles = (colors: ThemeColors) =>
     title: {
       color: colors.text,
       fontSize: fonts.sizes.lg,
-      fontWeight: fonts.weights.bold,
+      fontFamily: fonts.families.jakartaBold,
     },
     grid: { padding: spacing.xs },
     tile: { flex: 1 / 3, aspectRatio: 1, padding: 2 },
     thumb: {
       width: '100%',
       height: '100%',
-      borderRadius: radius.sm,
+      borderRadius: radius.lg,
       backgroundColor: colors.surfaceLight,
     },
     tileLoading: { backgroundColor: colors.surfaceLight },

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Animated, FlatList, I18nManager, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Check, ChevronDown, ChevronLeft, ChevronUp, Clock, CloudOff, FileText, Gift, Image as ImageIcon, Lock, LockOpen, Mic, Pause, Pin, Play, Send, Trash2, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
 import { appAlert, appPrompt } from '../../lib/dialog';
@@ -96,8 +96,9 @@ const EMOJI_LONG_PRESS_MS = 500;
 const REC_TAP_MS = 200;
 /** مصفوفة تفاعلات فارغة ثابتة — عشان الـ prop ما يتغيرش مع كل ريندر */
 const EMPTY_REACTIONS: { emoji: string; count: number; mine: boolean }[] = [];
-/** تدرج الفقاعة المرسلة (زي الصورة المرجعية): بنفسجي → فوشيا */
-const SENT_GRADIENT = ['#7c3aed', '#a855f7', '#d946ef'] as const;
+/** تدرج الفقاعة المرسلة (Vibely): بنفسجي primary فقط — من غير
+ *  فوشيا/وردي (قرار أليكس: الوردي ثانوي بس، والمرسلة primary بنفسجي) */
+const SENT_GRADIENT = ['#7c3aed', '#a855f7'] as const;
 
 /** معاينة روابط: أول رابط في نص الرسالة — العنوان بيتجلب بمهلة 3 ثواني
  *  وبيفشل بصمت (مفيش حظر CORS/شبكة يبطّأ الشات)؛ العناوين بتتخزّن
@@ -165,7 +166,7 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
         style={{
           color: mine ? colors.onPrimary : colors.primaryBright,
           fontSize: fonts.sizes.sm,
-          fontWeight: '700',
+          fontFamily: fonts.families.jakartaBold,
         }}
         numberOfLines={1}>
         {domainOf(url)}
@@ -174,6 +175,7 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
         style={{
           color: mine ? colors.onPrimary : colors.text,
           fontSize: fonts.sizes.sm,
+          fontFamily: fonts.families.jakarta,
         }}
         numberOfLines={2}>
         {title ?? url}
@@ -1982,7 +1984,7 @@ export default function ChatScreen({
             else router.back();
           }}
           style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
+          <ChevronLeft size={24} color={colors.text} />
         </TouchableOpacity>
         <TouchableOpacity
           style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}
@@ -2065,19 +2067,19 @@ export default function ChatScreen({
             onPress={() => goToSearchMatch(searchIdx - 1)}
             disabled={!searchMatches.length}
             hitSlop={8}>
-            <Ionicons name="chevron-up" size={22} color={colors.text} />
+            <ChevronUp size={22} color={colors.text} />
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => goToSearchMatch(searchIdx + 1)}
             disabled={!searchMatches.length}
             hitSlop={8}>
-            <Ionicons name="chevron-down" size={22} color={colors.text} />
+            <ChevronDown size={22} color={colors.text} />
           </TouchableOpacity>
         </View>
       ) : null}
       {pinnedBar.length > 0 ? (
         <View style={styles.pinnedBar}>
-          <Ionicons name="pin" size={16} color={colors.accent} />
+          <Pin size={16} color={colors.accent} />
           <Text style={styles.pinnedBarTitle}>
             {t('chat.pinnedMessages')} ({pinnedBar.length})
           </Text>
@@ -2148,7 +2150,7 @@ export default function ChatScreen({
               style={styles.replyCloseSolid}
               onPress={() => setReplyTo(null)}
               hitSlop={6}>
-              <Ionicons name="close" size={18} color={colors.white} />
+              <X size={18} color={colors.white} />
             </TouchableOpacity>
           ) : (
             <GlassIconButton name="close" size={15} circular onPress={() => setReplyTo(null)} />
@@ -2171,14 +2173,14 @@ export default function ChatScreen({
           <Text style={styles.tapHint}>{t('chat.tapSendOrCancel')}</Text>
           <View style={styles.tapControls}>
             <TouchableOpacity onPress={() => void cancelRecording()} hitSlop={8}>
-              <Ionicons name="trash-outline" size={26} color={colors.danger} />
+              <Trash2 size={26} color={colors.danger} />
             </TouchableOpacity>
             <TouchableOpacity onPress={toggleRecPause} style={styles.tapPausePill}>
-              <Ionicons
-                name={recPaused ? 'play' : 'pause'}
-                size={16}
-                color={colors.text}
-              />
+              {recPaused ? (
+                <Play size={16} color={colors.text} />
+              ) : (
+                <Pause size={16} color={colors.text} />
+              )}
               <Text style={styles.tapPauseText}>
                 {recPaused ? t('chat.recResume') : t('chat.recPause')}
               </Text>
@@ -2186,7 +2188,7 @@ export default function ChatScreen({
             <TouchableOpacity
               onPress={() => void stopAndSendRecording()}
               style={styles.tapSendBtn}>
-              <Ionicons name="send" size={22} color={colors.onPrimary} style={sendFlip} />
+              <Send size={22} color={colors.onPrimary} style={sendFlip} />
             </TouchableOpacity>
           </View>
         </View>
@@ -2213,7 +2215,7 @@ export default function ChatScreen({
                     setEditText('');
                   }}
                   hitSlop={6}>
-                  <Ionicons name="close" size={18} color={colors.white} />
+                  <X size={18} color={colors.white} />
                 </TouchableOpacity>
               ) : (
                 <GlassIconButton
@@ -2230,7 +2232,7 @@ export default function ChatScreen({
           ) : null}
           {!online ? (
             <View style={styles.offlineBar}>
-              <Ionicons name="cloud-offline-outline" size={15} color="#fdba74" />
+              <CloudOff size={15} color="#fdba74" />
               <Text style={styles.offlineBarText}>{t('chat.offlineNotice')}</Text>
             </View>
           ) : null}
@@ -2301,7 +2303,7 @@ export default function ChatScreen({
               <Reanimated.View
                 pointerEvents="none"
                 style={[styles.recCancelIcon, trashAnimStyle]}>
-                <Ionicons name="trash-outline" size={26} color={colors.danger} />
+                <Trash2 size={26} color={colors.danger} />
               </Reanimated.View>
             ) : null}
             {/* زرار + زجاجي دائري (بدل 📎) — نفس وظيفة الإرفاق،
@@ -2372,11 +2374,11 @@ export default function ChatScreen({
             </View>
             {editing ? (
               <TouchableOpacity onPress={saveEdit} style={styles.sendBtn}>
-                <Ionicons name="checkmark" size={20} color={colors.onPrimary} />
+                <Check size={20} color={colors.onPrimary} />
               </TouchableOpacity>
             ) : text.trim() ? (
               <TouchableOpacity onPress={onSendText} style={styles.sendBtn}>
-                <Ionicons name="send" size={18} color={colors.onPrimary} style={sendFlip} />
+                <Send size={18} color={colors.onPrimary} style={sendFlip} />
               </TouchableOpacity>
             ) : (
               <View
@@ -2394,12 +2396,12 @@ export default function ChatScreen({
                   <Reanimated.View
                     pointerEvents="none"
                     style={[styles.recLockIcon, lockAnimStyle]}>
-                    <Ionicons name="chevron-up" size={16} color={colors.muted} />
-                    <Ionicons
-                      name={recZone === 'lock' ? 'lock-closed' : 'lock-open-outline'}
-                      size={26}
-                      color={colors.primaryBright}
-                    />
+                    <ChevronUp size={16} color={colors.muted} />
+                    {recZone === 'lock' ? (
+                      <Lock size={26} color={colors.primaryBright} />
+                    ) : (
+                      <LockOpen size={26} color={colors.primaryBright} />
+                    )}
                   </Reanimated.View>
                 ) : null}
                 {/* الزرار بيكبر ×1.4 من أول لحظة الضغط ويفضل كبير طول
@@ -2410,8 +2412,7 @@ export default function ChatScreen({
                     (phase === 'recording' || micPressed) && styles.micBtnHeld,
                     micPressed && { transform: [{ scale: 1.4 }] },
                   ]}>
-                  <Ionicons
-                    name="mic"
+                  <Mic
                     size={26}
                     color={
                       phase === 'recording' || micPressed
@@ -2926,7 +2927,7 @@ const MessageBubble = React.memo(function MessageBubble({
           activeOpacity={0.7}
           onPress={onStoryPress}
           onLongPress={() => onLongPress(m)}>
-          <Ionicons name="time-outline" size={16} color={colors.muted} />
+          <Clock size={16} color={colors.muted} />
           <Text style={styles.storyStripExpired}>القصة دي انتهت</Text>
         </TouchableOpacity>
       ) : (
@@ -2940,12 +2941,12 @@ const MessageBubble = React.memo(function MessageBubble({
               <Image source={{ uri: storyThumbUrl }} style={styles.storyThumb} resizeMode="cover" />
             ) : (
               <View style={[styles.storyThumb, styles.storyThumbPlaceholder]}>
-                <Ionicons name="image-outline" size={18} color={colors.muted} />
+                <ImageIcon size={18} color={colors.muted} />
               </View>
             )
           ) : (
             <View style={[styles.storyThumb, styles.storyThumbPlaceholder]}>
-              <Ionicons name="document-text-outline" size={18} color={colors.accent} />
+              <FileText size={18} color={colors.accent} />
             </View>
           )}
           <View style={{ flex: 1 }}>
@@ -3019,7 +3020,7 @@ const MessageBubble = React.memo(function MessageBubble({
               {gift && giftImage(gift.asset) ? (
                 <Image source={giftImage(gift.asset)} style={styles.giftImg} />
               ) : (
-                <Ionicons name="gift-outline" size={40} color={mine ? colors.onPrimary : colors.accent} />
+                <Gift size={40} color={mine ? colors.onPrimary : colors.accent} />
               )}
               <Text style={[styles.msgText, mine && { color: colors.onPrimary }]}>
                 {gift ? t(`gifts.${gift.name_key}`) : t('chats.gift')}
@@ -3081,7 +3082,7 @@ const MessageBubble = React.memo(function MessageBubble({
             {m.type === 'image' ? (
               dataSaver && !forceLoad ? (
                 <TouchableOpacity onPress={() => onLoadMedia(m.id)} style={styles.tapToLoad}>
-                  <Ionicons name="image-outline" size={30} color={colors.muted} />
+                  <ImageIcon size={30} color={colors.muted} />
                   <Text style={styles.tapToLoadText}>↓ {t('chat.tapToLoad')}</Text>
                   <Text style={styles.mediaTime}>{metaText}</Text>
                 </TouchableOpacity>
@@ -3092,7 +3093,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 </TouchableOpacity>
               ) : (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Ionicons name="image-outline" size={18} color={colors.muted} />
+                  <ImageIcon size={18} color={colors.muted} />
                   <Text style={styles.msgText}>…</Text>
                 </View>
               )
@@ -3107,7 +3108,7 @@ const MessageBubble = React.memo(function MessageBubble({
                     />
                   ) : null}
                   <View style={styles.videoPlayBadge}>
-                    <Ionicons name="play" size={26} color={colors.white} />
+                    <Play size={26} color={colors.white} fill={colors.white} />
                   </View>
                   <Text style={styles.videoOverlay}>{t('chats.video')}</Text>
                   <Text style={styles.mediaTime}>{metaText}</Text>
@@ -3171,7 +3172,7 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
             gap: 3,
             marginTop: 3,
           }}>
-          <Ionicons name="time-outline" size={11} color={colors.muted} />
+          <Clock size={11} color={colors.muted} />
           <Text style={[styles.time, { marginTop: 0 }]}>{t('chat.sending')}</Text>
         </View>
       </View>
@@ -3192,7 +3193,7 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
         style={[styles.bubble, styles.bubbleMine]}>
         {isMedia ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ionicons name="image-outline" size={16} color={colors.onPrimary} />
+            <ImageIcon size={16} color={colors.onPrimary} />
             <Text style={[styles.msgText, { color: colors.onPrimary }]}>{label}</Text>
           </View>
         ) : (
@@ -3206,7 +3207,7 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
             gap: 3,
             marginTop: 3,
           }}>
-          <Ionicons name="time-outline" size={11} color={colors.onPrimary} />
+          <Clock size={11} color={colors.onPrimary} />
           <Text style={[styles.time, { color: colors.onPrimary, opacity: 0.7, marginTop: 0 }]}>
             {t('chat.sending')}
           </Text>
@@ -3250,11 +3251,11 @@ const makeStyles = (colors: ThemeColors) => {
     paddingVertical: spacing.sm,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     backgroundColor: colors.card,
   },
-  searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md },
-  searchCount: { color: colors.muted, fontSize: fonts.sizes.sm },
+  searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta },
+  searchCount: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.inter },
   /** شريط الرسايل المثبتة: تحت الترويسة — شرايح قابلة للسكرول،
    *  الضغطة بتنطّ للرسالة الأصلية */
   pinnedBar: {
@@ -3267,13 +3268,13 @@ const makeStyles = (colors: ThemeColors) => {
     paddingVertical: spacing.sm,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     backgroundColor: colors.card,
   },
   pinnedBarTitle: {
     color: colors.text,
     fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaSemiBold,
   },
   pinnedChip: {
     borderWidth: 1,
@@ -3284,20 +3285,20 @@ const makeStyles = (colors: ThemeColors) => {
     marginEnd: spacing.sm,
     maxWidth: 180,
   },
-  pinnedChipText: { color: colors.muted, fontSize: fonts.sizes.sm },
+  pinnedChipText: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.inter },
   headerAvatar: { width: 38, height: 38, borderRadius: 19 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerName: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  statusTyping: { color: colors.accent, fontSize: fonts.sizes.xs, marginTop: 1 },
+  headerName: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaSemiBold },
+  statusTyping: { color: colors.accent, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter, marginTop: 1 },
   /** «متصل الآن» في هيدر الشات — من الثيم مش لون ثابت: أخضر غامق
    *  في النهار (واضح على الزجاج الفاتح ومريح للعين) وأخضر ساطع
    *  في الوضع الليلي؛ اللون الفاتح الثابت #4ade80 كان بيبهت في النهار */
-  statusOnline: { color: colors.success, fontSize: fonts.sizes.xs, marginTop: 1 },
-  statusSeen: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 1 },
+  statusOnline: { color: colors.success, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter, marginTop: 1 },
+  statusSeen: { color: colors.faint, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter, marginTop: 1 },
   /** شارة التفاعل العائمة: دايرة غامقة صغيرة فوق زاوية الفقاعة السفلية
    *  (جوّه حدود الفقاعة عشان Swipeable بيقصّ اللي برّه) */
   reactionBadge: {
@@ -3324,7 +3325,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   sheet: {
     backgroundColor: colors.surface,
-    borderRadius: 22,
+    borderRadius: radius.xl,
     borderWidth: 1,
     borderColor: colors.stroke,
     padding: spacing.md,
@@ -3360,7 +3361,7 @@ const makeStyles = (colors: ThemeColors) => {
     gap: spacing.sm,
     paddingVertical: 13,
   },
-  sheetRowText: { color: colors.text, fontSize: fonts.sizes.md, textAlign: rtl ? 'right' : 'left' },
+  sheetRowText: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta, textAlign: rtl ? 'right' : 'left' },
   replyAction: {
     width: 52,
     alignItems: 'center',
@@ -3381,7 +3382,7 @@ const makeStyles = (colors: ThemeColors) => {
   replyBarName: {
     color: colors.accent,
     fontSize: fonts.sizes.xs,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
   },
   /** زرار إلغاء الرد/التعديل في النهار — دايرة بنفسجي ثابتة × بيضاء (الزجاجي مش باين على الفاتح) */
   replyCloseSolid: {
@@ -3392,7 +3393,7 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  replyBarText: { color: colors.text, fontSize: fonts.sizes.sm, marginTop: 1 },
+  replyBarText: { color: colors.text, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakarta, marginTop: 1 },
   quote: {
     backgroundColor: 'rgba(0,0,0,0.45)',
     borderStartWidth: 3,
@@ -3405,9 +3406,9 @@ const makeStyles = (colors: ThemeColors) => {
   quoteName: {
     color: colors.accent,
     fontSize: fonts.sizes.xs,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
   },
-  quoteText: { color: colors.white, fontSize: fonts.sizes.xs, marginTop: 1 },
+  quoteText: { color: colors.white, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter, marginTop: 1 },
   /** معاينة رد الستوري المصغّرة فوق نص الرسالة */
   storyStrip: {
     flexDirection: 'row',
@@ -3430,10 +3431,10 @@ const makeStyles = (colors: ThemeColors) => {
   storyStripLabel: {
     color: colors.accent,
     fontSize: fonts.sizes.xs,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
   },
-  storyStripText: { color: colors.white, fontSize: fonts.sizes.xs, marginTop: 1 },
-  storyStripExpired: { color: colors.muted, fontSize: fonts.sizes.xs },
+  storyStripText: { color: colors.white, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter, marginTop: 1 },
+  storyStripExpired: { color: colors.muted, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter },
   bubble: {
     borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
@@ -3444,7 +3445,6 @@ const makeStyles = (colors: ThemeColors) => {
   bubbleMine: {
     borderWidth: 1,
     borderColor: colors.glassBorderStrong,
-    borderBottomEndRadius: 6,
   },
   /** صف الرسالة المستلمة: أفاتار صغير جنب الفقاعة (زي الصورة المرجعية) */
   receivedRow: {
@@ -3457,7 +3457,6 @@ const makeStyles = (colors: ThemeColors) => {
     backgroundColor: colors.glass,
     borderWidth: 1,
     borderColor: colors.glassBorderStrong,
-    borderBottomStartRadius: 6,
     // الرسالة الطويلة كانت بتفضل سطر واحد أعرض من الشاشة وبتتقصّ
     // (الأفاتار جنبها في صف، والفقاعة مبتتقلصش) — flexShrink بيخليها
     // تاخد العرض المتاح والنص يلف على كذا سطر
@@ -3468,7 +3467,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderWidth: 2,
     borderColor: colors.gold,
   },
-  msgText: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 22 },
+  msgText: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta, lineHeight: 22 },
   /** رسالة إيموجي بس: من غير فقاعة (زي واتساب) — إيموجي كبير والوقت صغير تحته */
   emojiOnlyWrap: { marginBottom: 2 },
   emojiOnlyMine: { alignItems: 'flex-end' },
@@ -3488,9 +3487,9 @@ const makeStyles = (colors: ThemeColors) => {
     paddingHorizontal: 7,
     paddingVertical: 3,
   },
-  deleted: { color: colors.faint, fontStyle: 'italic', fontSize: fonts.sizes.sm },
-  time: { color: colors.muted, fontSize: 10, marginTop: 3, textAlign: rtl ? 'left' : 'right' },
-  mediaImg: { width: 210, height: 210, borderRadius: radius.md },
+  deleted: { color: colors.faint, fontStyle: 'italic', fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakarta },
+  time: { color: colors.muted, fontSize: 10, fontFamily: fonts.families.inter, marginTop: 3, textAlign: rtl ? 'left' : 'right' },
+  mediaImg: { width: 210, height: 210, borderRadius: radius.lg },
   videoOverlay: {
     color: colors.white,
     position: 'absolute',
@@ -3606,7 +3605,7 @@ const makeStyles = (colors: ThemeColors) => {
     paddingVertical: 4,
     marginVertical: 8,
   },
-  datePillText: { color: colors.muted, fontSize: fonts.sizes.xs },
+  datePillText: { color: colors.muted, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter },
   /** شريط التحرير فوق حقل الكتابة */
   editBar: {
     flexDirection: 'row',
@@ -3618,7 +3617,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.stroke,
   },
-  editBarText: { color: colors.accent, fontSize: fonts.sizes.sm },
+  editBarText: { color: colors.accent, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaSemiBold },
   /** شريط "أنت غير متصل" — الرسايل بتتخزن وهتتبعت تلقائيًا */
   offlineBar: {
     backgroundColor: '#451a03',
@@ -3628,7 +3627,7 @@ const makeStyles = (colors: ThemeColors) => {
     justifyContent: 'center',
     gap: 6,
   },
-  offlineBarText: { color: '#fdba74', fontSize: fonts.sizes.xs },
+  offlineBarText: { color: '#fdba74', fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter },
   /** صف الإيموجي السريع فوق لوحة الكتابة */
   emojiRowBar: {
     flexDirection: 'row',
@@ -3642,7 +3641,7 @@ const makeStyles = (colors: ThemeColors) => {
   tapToLoad: {
     width: 210,
     height: 160,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     backgroundColor: colors.surfaceLight,
     borderWidth: 1,
     borderColor: colors.stroke,
@@ -3650,7 +3649,7 @@ const makeStyles = (colors: ThemeColors) => {
     justifyContent: 'center',
     gap: 6,
   },
-  tapToLoadText: { color: colors.muted, fontSize: fonts.sizes.sm },
+  tapToLoadText: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakarta },
   sendBtn: {
     width: 42,
     height: 42,
@@ -3685,14 +3684,15 @@ const makeStyles = (colors: ThemeColors) => {
   recTimer: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     fontVariant: ['tabular-nums'],
   },
-  recHint: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
+  recHint: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakarta, flex: 1 },
   /** تلميح التسجيل القصير أوي — فوق شريط الكتابة، بيختفي لوحده */
   tooShortHint: {
     color: colors.danger,
     fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.jakarta,
     textAlign: 'center',
     marginBottom: 6,
   },
@@ -3752,6 +3752,7 @@ const makeStyles = (colors: ThemeColors) => {
   tapHint: {
     color: colors.muted,
     fontSize: fonts.sizes.xs,
+    fontFamily: fonts.families.inter,
     textAlign: 'center',
   },
   tapControls: {
@@ -3773,7 +3774,7 @@ const makeStyles = (colors: ThemeColors) => {
   tapPauseText: {
     color: colors.text,
     fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaSemiBold,
   },
   tapSendBtn: {
     width: 56,

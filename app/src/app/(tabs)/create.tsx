@@ -1,12 +1,13 @@
 // شاشة الإنشاء — زر + في نص الشريط السفلي (إعادة تصميم 2026-12-04).
 // مش تبويب حقيقي: خيارين بس (منشور / قصة)، من غير لايف ولا فيديو.
+// Vibely (2026-12-04): أيقونات Lucide + خط Jakarta + شيبس أيقونات دائرية.
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Aperture, ChevronRight, Pencil, X } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { GlowCard, NeonButton, Screen } from '../../components/ui';
-import { fonts, spacing } from '../../theme';
+import { fonts, radius, spacing } from '../../theme';
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
 
@@ -21,7 +22,7 @@ export default function Create() {
       <View style={styles.header}>
         <Text style={styles.headerTitle}>{t('create.title')}</Text>
         <TouchableOpacity onPress={() => router.push('/(tabs)/home')} hitSlop={8}>
-          <Ionicons name="close-outline" size={28} color={colors.text} />
+          <X size={28} color={colors.text} />
         </TouchableOpacity>
       </View>
       <View style={{ gap: spacing.md, marginTop: spacing.lg }}>
@@ -29,24 +30,28 @@ export default function Create() {
           <TouchableOpacity
             style={styles.option}
             onPress={() => router.push('/compose-post')}>
-            <Ionicons name="create-outline" size={30} color={colors.primaryBright} />
+            <View style={styles.iconChip}>
+              <Pencil size={24} color={colors.primaryBright} />
+            </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.optionTitle}>{t('create.newPost')}</Text>
               <Text style={styles.optionDesc}>{t('create.newPostDesc')}</Text>
             </View>
-            <Ionicons name="chevron-forward" size={22} color={colors.muted} />
+            <ChevronRight size={22} color={colors.muted} />
           </TouchableOpacity>
         </GlowCard>
         <GlowCard>
           <TouchableOpacity
             style={styles.option}
             onPress={() => router.push('/story-new')}>
-            <Ionicons name="aperture-outline" size={30} color={colors.primaryBright} />
+            <View style={styles.iconChip}>
+              <Aperture size={24} color={colors.primaryBright} />
+            </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.optionTitle}>{t('create.newStory')}</Text>
               <Text style={styles.optionDesc}>{t('create.newStoryDesc')}</Text>
             </View>
-            <Ionicons name="chevron-forward" size={22} color={colors.muted} />
+            <ChevronRight size={22} color={colors.muted} />
           </TouchableOpacity>
         </GlowCard>
         <View style={{ marginTop: spacing.md }}>
@@ -71,9 +76,27 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   headerTitle: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
   },
   option: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  optionTitle: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: '700' },
-  optionDesc: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+  /** شيب أيقونة Vibely: دايرة بلون أساسي خفيف حوالين الأيقونة */
+  iconChip: {
+    width: 48,
+    height: 48,
+    borderRadius: radius.full,
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  optionTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.lg,
+    fontFamily: fonts.families.jakartaSemiBold,
+  },
+  optionDesc: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.inter,
+    marginTop: 2,
+  },
 });

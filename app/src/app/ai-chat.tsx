@@ -39,7 +39,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated from 'react-native-reanimated';
 import { useComposerBottomMargin } from '../lib/composerKeyboardMargin';
 import { router, useFocusEffect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { ArrowLeft, History, MessagesSquare, Send, SquarePen, Trash2 } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import Markdown from 'react-native-markdown-display';
@@ -183,14 +183,15 @@ export default function AiChat() {
 
   const mdStyle = useMemo(
     () => ({
-      body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 22 },
-      heading1: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: '700' as const },
-      heading2: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '700' as const },
-      heading3: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '700' as const },
-      strong: { color: colors.text, fontWeight: '700' as const },
+      body: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta, lineHeight: 22 },
+      heading1: { color: colors.text, fontSize: fonts.sizes.lg, fontFamily: fonts.families.jakartaBold },
+      heading2: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaBold },
+      heading3: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaBold },
+      strong: { color: colors.text, fontFamily: fonts.families.jakartaBold },
       link: { color: colors.primaryBright },
       code_inline: {
         color: colors.primaryBright,
+        fontFamily: fonts.families.interMedium,
         backgroundColor: colors.glassStrong,
         borderRadius: 6,
         paddingHorizontal: 4,
@@ -218,7 +219,7 @@ export default function AiChat() {
       ordered_list: { color: colors.text },
       table: { borderColor: colors.glassBorder, borderWidth: 1, borderRadius: radius.sm },
       thead: { backgroundColor: colors.glassStrong },
-      th: { color: colors.text, fontWeight: '700' as const, padding: 6 },
+      th: { color: colors.text, fontFamily: fonts.families.jakartaBold, padding: 6 },
       td: { color: colors.text, padding: 6 },
       tr: { borderBottomColor: colors.glassBorder, borderBottomWidth: 1 },
     }),
@@ -458,7 +459,7 @@ export default function AiChat() {
         {/* الهيدر الزجاجي العائم — زر رجوع دايمًا موجود */}
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.back()} style={styles.headerBtn} hitSlop={8}>
-            <Ionicons name="arrow-back" size={24} color={colors.text} />
+            <ArrowLeft size={24} color={colors.text} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
             <Image source={NOVA_GIFS.idle} style={styles.headerAvatar} />
@@ -472,14 +473,14 @@ export default function AiChat() {
               onPress={() => (view === 'history' ? setView('chat') : (setView('history'), loadHistory()))}
               style={styles.headerBtn}
               hitSlop={8}>
-              <Ionicons
-                name={view === 'history' ? 'chatbubbles-outline' : 'time-outline'}
-                size={22}
-                color={colors.text}
-              />
+              {view === 'history' ? (
+                <MessagesSquare size={22} color={colors.text} />
+              ) : (
+                <History size={22} color={colors.text} />
+              )}
             </TouchableOpacity>
             <TouchableOpacity onPress={startNewChat} style={styles.headerBtn} hitSlop={8}>
-              <Ionicons name="create-outline" size={22} color={colors.text} />
+              <SquarePen size={22} color={colors.text} />
             </TouchableOpacity>
           </View>
         </View>
@@ -507,7 +508,7 @@ export default function AiChat() {
                       <Text style={styles.convDate}>{fmtDate(item.updated_at)}</Text>
                     </View>
                     <TouchableOpacity onPress={() => deleteConversation(item)} hitSlop={10}>
-                      <Ionicons name="trash-outline" size={20} color={colors.danger} />
+                      <Trash2 size={20} color={colors.danger} />
                     </TouchableOpacity>
                   </TouchableOpacity>
                 )}
@@ -588,7 +589,7 @@ export default function AiChat() {
                 disabled={!input.trim() || sending}
                 style={{ opacity: !input.trim() || sending ? 0.45 : 1 }}>
                 <LinearGradient colors={resolved === 'classic' ? gradients.classicGold : gradients.primary} style={styles.sendBtn}>
-                  <Ionicons name="send" size={20} color={colors.onPrimary} />
+                  <Send size={20} color={colors.onPrimary} />
                 </LinearGradient>
               </TouchableOpacity>
             </View>
@@ -631,17 +632,17 @@ const makeStyles = (colors: ThemeColors) =>
     preloader: { position: 'absolute', width: 1, height: 1, opacity: 0 },
     headerCenter: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1, justifyContent: 'center' },
     headerAvatar: { width: 40, height: 40 },
-    headerTitle: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
-    headerStatus: { color: colors.success, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
+    headerTitle: { color: colors.text, fontSize: fonts.sizes.lg, fontFamily: fonts.families.jakartaBold },
+    headerStatus: { color: colors.success, fontSize: fonts.sizes.xs, fontFamily: fonts.families.jakartaBold },
     headerActions: { flexDirection: 'row', alignItems: 'center' },
     sectionTitle: {
       color: colors.text,
       fontSize: fonts.sizes.lg,
-      fontWeight: fonts.weights.bold,
+      fontFamily: fonts.families.jakartaBold,
       marginVertical: spacing.md,
     },
     emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 80 },
-    emptyText: { color: colors.muted, fontSize: fonts.sizes.md, textAlign: 'center' },
+    emptyText: { color: colors.muted, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta, textAlign: 'center' },
     convCard: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -653,8 +654,8 @@ const makeStyles = (colors: ThemeColors) =>
       padding: spacing.md,
       marginBottom: spacing.sm,
     },
-    convTitle: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-    convDate: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
+    convTitle: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaSemiBold },
+    convDate: { color: colors.faint, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter, marginTop: 2 },
     welcomeWrap: {
       flexGrow: 1,
       alignItems: 'center',
@@ -666,12 +667,13 @@ const makeStyles = (colors: ThemeColors) =>
     welcomeTitle: {
       color: colors.text,
       fontSize: fonts.sizes.xl,
-      fontWeight: fonts.weights.bold,
+      fontFamily: fonts.families.jakartaExtraBold,
       textAlign: 'center',
     },
     welcomeBody: {
       color: colors.muted,
       fontSize: fonts.sizes.md,
+      fontFamily: fonts.families.jakarta,
       textAlign: 'center',
       marginTop: spacing.sm,
       lineHeight: 22,
@@ -685,19 +687,18 @@ const makeStyles = (colors: ThemeColors) =>
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
     },
-    chipText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.bold },
+    chipText: { color: colors.text, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaSemiBold },
     msgRow: { flexDirection: 'row', marginBottom: spacing.md, alignItems: 'flex-end' },
     msgRowUser: { justifyContent: 'flex-end' },
     msgRowAi: { justifyContent: 'flex-start' },
     userBubble: {
       maxWidth: '78%',
       borderRadius: radius.lg,
-      borderBottomEndRadius: radius.sm,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
     },
-    userText: { color: colors.onPrimary, fontSize: fonts.sizes.md, lineHeight: 22 },
-    userTime: { color: colors.onPrimary, opacity: 0.75, fontSize: fonts.sizes.xs, marginTop: 4, textAlign: I18nManager.isRTL ? 'left' : 'right' },
+    userText: { color: colors.onPrimary, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta, lineHeight: 22 },
+    userTime: { color: colors.onPrimary, opacity: 0.75, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter, marginTop: 4, textAlign: I18nManager.isRTL ? 'left' : 'right' },
     aiMiniAvatar: { width: 30, height: 30, marginEnd: spacing.sm },
     thinkingGif: { width: 56, height: 56 },
     aiBubble: {
@@ -706,14 +707,13 @@ const makeStyles = (colors: ThemeColors) =>
       borderWidth: 1,
       borderColor: colors.glassBorder,
       borderRadius: radius.lg,
-      borderBottomStartRadius: radius.sm,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
     },
-    aiLabel: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold, marginBottom: 2 },
+    aiLabel: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontFamily: fonts.families.jakartaBold, marginBottom: 2 },
     aiMeta: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, gap: spacing.md },
-    aiTime: { color: colors.faint, fontSize: fonts.sizes.xs },
-    copyBtn: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
+    aiTime: { color: colors.faint, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter },
+    copyBtn: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontFamily: fonts.families.jakartaBold },
     // المسافة السفلية مش هنا — الـ marginBottom المتحرك من
     // useComposerBottomMargin هو اللي بيحددها حسب الكيبورد.
     composerWrap: { paddingHorizontal: spacing.md },
@@ -725,8 +725,8 @@ const makeStyles = (colors: ThemeColors) =>
       alignItems: 'center',
     },
     errorGif: { width: 56, height: 56, marginBottom: spacing.xs },
-    errorText: { color: colors.white, fontSize: fonts.sizes.sm, textAlign: 'center' },
-    remaining: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: 'center', marginBottom: spacing.xs },
+    errorText: { color: colors.white, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakarta, textAlign: 'center' },
+    remaining: { color: colors.faint, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter, textAlign: 'center', marginBottom: spacing.xs },
     composer: {
       flexDirection: 'row',
       alignItems: 'flex-end',
@@ -742,6 +742,7 @@ const makeStyles = (colors: ThemeColors) =>
       flexShrink: 1,
       color: colors.text,
       fontSize: fonts.sizes.md,
+      fontFamily: fonts.families.jakarta,
       maxHeight: 110,
       paddingHorizontal: spacing.sm,
       paddingVertical: spacing.xs,

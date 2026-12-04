@@ -9,7 +9,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import { Gift, IdCard, MessagesSquare, type LucideIcon } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../contexts/ThemeContext';
@@ -30,10 +30,10 @@ export function WebBrandPanel() {
   const { colors } = useTheme();
   const { t } = useTranslation();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const features: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
-    { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
-    { icon: 'chatbubbles-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
-    { icon: 'gift-outline', title: t('web.featureGemsTitle'), body: t('web.featureGemsBody') },
+  const features: { icon: LucideIcon; title: string; body: string }[] = [
+    { icon: IdCard, title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
+    { icon: MessagesSquare, title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
+    { icon: Gift, title: t('web.featureGemsTitle'), body: t('web.featureGemsBody') },
   ];
   return (
     <LinearGradient
@@ -48,7 +48,7 @@ export function WebBrandPanel() {
         {features.map((f) => (
           <View key={f.title} style={styles.featureRow}>
             <View style={styles.featureIcon}>
-              <Ionicons name={f.icon} size={22} color={colors.primaryBright} />
+              <f.icon size={22} color={colors.primaryBright} strokeWidth={1.75} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.featureTitle}>{f.title}</Text>
@@ -127,7 +127,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   heroTitle: {
     color: colors.text,
     fontSize: 34,
-    fontWeight: fonts.weights.black,
+    fontFamily: fonts.families.jakartaExtraBold,
     lineHeight: 42,
     textAlign: 'right',
   },
@@ -136,6 +136,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.lg,
     lineHeight: 26,
     textAlign: 'center',
+    fontFamily: fonts.families.jakarta,
   },
   features: { gap: spacing.lg, marginTop: spacing.md },
   featureRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' },
@@ -152,13 +153,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   featureTitle: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
   },
   featureBody: {
     color: colors.muted,
     fontSize: fonts.sizes.sm,
     lineHeight: 21,
     marginTop: 2,
+    fontFamily: fonts.families.inter,
   },
   promoChip: {
     marginTop: spacing.md,
@@ -172,7 +174,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   promoText: {
     color: colors.gold,
     fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     lineHeight: 21,
   },
   split: {
@@ -203,6 +205,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     marginTop: spacing.xl,
   },
-  legalLink: { color: colors.primaryBright, fontSize: fonts.sizes.sm },
+  legalLink: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontFamily: fonts.families.interSemiBold },
   legalDot: { color: colors.faint },
 });

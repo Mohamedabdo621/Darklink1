@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import { Bell, Heart, Menu, MessageCircle, Search, SlidersHorizontal } from 'lucide-react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Chip, Screen } from '../../components/ui';
@@ -191,17 +191,17 @@ export default function Discover() {
         {/* هيدر موحّد: أيقونة شمال، العنوان في النص، الجرس يمين */}
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.push('/settings')} hitSlop={8}>
-            <Ionicons name="menu-outline" size={26} color={colors.text} />
+            <Menu size={26} color={colors.text} />
           </TouchableOpacity>
           <Text style={styles.title}>{t('tabs.search')}</Text>
           <TouchableOpacity onPress={() => router.push('/notifications')} hitSlop={8}>
-            <Ionicons name="notifications-outline" size={26} color={colors.text} />
+            <Bell size={26} color={colors.text} />
           </TouchableOpacity>
         </View>
 
         {/* شريط بحث حبة + زرار فلتر */}
         <View style={styles.searchPill}>
-          <Ionicons name="search-outline" size={20} color={colors.muted} />
+          <Search size={20} color={colors.muted} />
           <TextInput
             value={search}
             onChangeText={onSearch}
@@ -214,8 +214,7 @@ export default function Discover() {
             onPress={() => setShowFilters((v) => !v)}
             hitSlop={8}
             style={[styles.filterBtn, showFilters && styles.filterBtnOn]}>
-            <Ionicons
-              name="options-outline"
+            <SlidersHorizontal
               size={20}
               color={showFilters ? colors.onPrimary : colors.muted}
             />
@@ -329,7 +328,7 @@ function DiscoverSkeletons() {
         <View key={col} style={{ flex: 1, gap: spacing.md }}>
           {[0, 1].map((i) => (
             <View key={i} style={{ gap: spacing.sm }}>
-              <Skeleton height={150} borderRadius={12} />
+              <Skeleton height={150} borderRadius={radius.lg} />
               <Skeleton width="70%" height={14} borderRadius={7} />
             </View>
           ))}
@@ -417,7 +416,10 @@ function FeaturedCard({ post }: { post: Post }) {
         <Text style={styles.featuredName} numberOfLines={1}>
           {post.shown_name}
         </Text>
-        <Text style={styles.featuredLikes}>❤️ {post.likes_count}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <Heart size={14} color={colors.vibelyPink} fill={colors.vibelyPink} />
+          <Text style={styles.featuredLikes}>{post.likes_count}</Text>
+        </View>
       </View>
     </TouchableOpacity>
   );
@@ -464,7 +466,16 @@ function TrendingCard({ post }: { post: TrendingPost }) {
             {post.body}
           </Text>
         ) : null}
-        <Text style={styles.trendLikes}>❤️ {post.likes_count} • 💬 {post.comments_count}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <Heart size={14} color={colors.vibelyPink} fill={colors.vibelyPink} />
+            <Text style={styles.trendLikes}>{post.likes_count}</Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <MessageCircle size={14} color={colors.muted} />
+            <Text style={styles.trendLikes}>{post.comments_count}</Text>
+          </View>
+        </View>
       </View>
     </TouchableOpacity>
   );
@@ -480,12 +491,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
   },
   sectionTitle: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginBottom: spacing.md,
   },
   searchPill: {
@@ -500,7 +511,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     height: 48,
     marginBottom: spacing.md,
   },
-  searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md, height: '100%' },
+  searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md, height: '100%', fontFamily: fonts.families.jakarta },
   filterBtn: {
     width: 34,
     height: 34,
@@ -518,7 +529,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 6,
   },
   filterChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
+  filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaSemiBold },
   empty: {
     color: colors.muted,
     textAlign: 'center',
@@ -530,7 +541,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: spacing.md,
     marginTop: spacing.sm,
   },
-  moreBtnText: { color: colors.primaryBright, fontSize: fonts.sizes.md, fontWeight: '700' },
+  moreBtnText: { color: colors.primaryBright, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaBold },
   webGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -553,10 +564,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   cardName: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     textAlign: 'center',
   },
-  cardBio: { color: colors.muted, fontSize: fonts.sizes.xs, textAlign: 'center' },
+  cardBio: { color: colors.muted, fontSize: fonts.sizes.xs, textAlign: 'center', fontFamily: fonts.families.inter },
   featuredCard: {
     borderRadius: radius.lg,
     overflow: 'hidden',
@@ -573,8 +584,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: spacing.sm,
     gap: spacing.sm,
   },
-  featuredName: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700', flex: 1 },
-  featuredLikes: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  featuredName: { color: colors.text, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaSemiBold, flex: 1 },
+  featuredLikes: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.interSemiBold },
   trendCard: {
     borderRadius: radius.xl,
     overflow: 'hidden',
@@ -588,7 +599,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     padding: spacing.md,
     gap: 4,
   },
-  trendName: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '700' },
-  trendBody: { color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 19 },
-  trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  trendName: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaBold },
+  trendBody: { color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 19, fontFamily: fonts.families.jakarta },
+  trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.interSemiBold },
 });

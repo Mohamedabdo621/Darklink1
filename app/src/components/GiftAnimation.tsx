@@ -76,9 +76,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     textAlign: 'center',
   },
-  gift: { color: colors.gold, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
-  hint: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: spacing.md },
+  gift: { color: colors.gold, fontSize: fonts.sizes.lg, fontFamily: fonts.families.jakartaBold },
+  hint: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.inter,
+    marginTop: spacing.md,
+  },
 });

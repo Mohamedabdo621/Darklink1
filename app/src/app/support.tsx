@@ -131,6 +131,7 @@ export default function Support() {
                   style={{
                     color: category === c ? colors.onPrimary : colors.text,
                     fontSize: fonts.sizes.sm,
+                    fontFamily: fonts.families.jakartaSemiBold,
                   }}>
                   {catLabel(c)}
                 </Text>
@@ -163,7 +164,7 @@ export default function Support() {
         ) : (
           tickets.map((tk) => (
             <GlowCard key={tk.id}>
-              <Text style={{ color: colors.text, fontWeight: '700' }}>
+              <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
                 {catLabel(tk.category)} — {statusLabel(tk.status)}
               </Text>
               <Text style={styles.meta}>
@@ -171,9 +172,9 @@ export default function Support() {
                   i18n.language === 'ar' ? 'ar-EG' : 'en-GB',
                 )}
               </Text>
-              <Text style={{ color: colors.text }}>{tk.body}</Text>
+              <Text style={{ color: colors.text, fontFamily: fonts.families.jakarta }}>{tk.body}</Text>
               {tk.admin_reply ? (
-                <Text style={{ color: colors.muted, marginTop: spacing.sm }}>
+                <Text style={{ color: colors.muted, marginTop: spacing.sm, fontFamily: fonts.families.inter }}>
                   {t('support.adminReply')}: {tk.admin_reply}
                 </Text>
               ) : null}
@@ -191,7 +192,7 @@ const makeStyles = (colors: ThemeColors) =>
     section: {
       color: colors.muted,
       fontSize: fonts.sizes.sm,
-      fontWeight: fonts.weights.bold,
+      fontFamily: fonts.families.interSemiBold,
       marginTop: spacing.lg,
       marginBottom: spacing.sm,
     },
@@ -210,7 +211,8 @@ const makeStyles = (colors: ThemeColors) =>
       fontSize: fonts.sizes.md,
       lineHeight: 24,
       textAlignVertical: 'top',
+      fontFamily: fonts.families.jakarta,
     },
-    empty: { color: colors.muted, paddingVertical: spacing.sm },
-    meta: { color: colors.muted, fontSize: fonts.sizes.sm, marginVertical: 2 },
+    empty: { color: colors.muted, paddingVertical: spacing.sm, fontFamily: fonts.families.inter },
+    meta: { color: colors.muted, fontSize: fonts.sizes.sm, marginVertical: 2, fontFamily: fonts.families.inter },
   });

@@ -70,11 +70,11 @@ function TxRow({ item }: { item: Transaction }) {
       {/* minWidth:0 + numberOfLines عشان التاريخ ميتقصّش من اليمين:
           النص الطويل كان بيطلع برّه حدود الصف وبيتقص. */}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ color: colors.text, fontSize: fonts.sizes.md }} numberOfLines={1}>
+        <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }} numberOfLines={1}>
           {t(TX_KEY[item.type])}
         </Text>
         <Text
-          style={{ color: colors.faint, fontSize: fonts.sizes.xs }}
+          style={{ color: colors.faint, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter }}
           numberOfLines={1}
           ellipsizeMode="tail">
           {new Date(item.created_at).toLocaleString(undefined, {
@@ -90,7 +90,7 @@ function TxRow({ item }: { item: Transaction }) {
       <Text
         style={{
           color: item.amount >= 0 ? colors.success : colors.danger,
-          fontWeight: '700',
+          fontFamily: fonts.families.jakartaBold,
           fontSize: fonts.sizes.md,
           flexShrink: 0,
         }}>
@@ -233,7 +233,7 @@ export default function WalletTab() {
       <GlowCard style={styles.balanceCard}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <GlassIconChip name="diamond-outline" size={14} />
-          <Text style={{ color: colors.muted }}>{t('wallet.balance')}</Text>
+          <Text style={{ color: colors.muted, fontFamily: fonts.families.jakarta }}>{t('wallet.balance')}</Text>
         </View>
         {balance === null ? (
           <Skeleton width="45%" height={34} borderRadius={8} style={{ marginTop: 8 }} />
@@ -332,24 +332,24 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginVertical: spacing.md,
   },
   balanceCard: { marginBottom: spacing.lg },
   balance: {
     color: colors.text,
     fontSize: fonts.sizes.hero,
-    fontWeight: fonts.weights.black,
+    fontFamily: fonts.families.jakartaExtraBold,
     marginTop: 4,
   },
   actionBtn: {
     flex: 1,
     backgroundColor: colors.primary,
-    borderRadius: 12,
+    borderRadius: radius.full,
     paddingVertical: 10,
     alignItems: 'center',
   },
-  actionText: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.sm },
+  actionText: { color: colors.onPrimary, fontFamily: fonts.families.jakartaBold, fontSize: fonts.sizes.sm },
   /** صف محتوى الزر: أيقونة + نص */
   btnContent: {
     flexDirection: 'row',
@@ -371,7 +371,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   section: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginBottom: spacing.sm,
   },
   promoRow: {
@@ -384,22 +384,28 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.md,
+    borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
     color: colors.text,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
   },
   promoBtn: {
     backgroundColor: colors.surfaceLight,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.md,
+    borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.lg },
+  empty: {
+    color: colors.muted,
+    textAlign: 'center',
+    marginTop: spacing.lg,
+    fontFamily: fonts.families.jakarta,
+  },
   txRow: {
     flexDirection: 'row',
     alignItems: 'center',

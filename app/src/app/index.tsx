@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Redirect } from 'expo-router';
 import { useAuth, getCachedProfile } from '../contexts/AuthContext';
 import { Logo, NeonButton } from '../components/ui';
+import { fonts } from '../theme';
 
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -70,17 +71,17 @@ export default function Index() {
         }}>
         <Logo size={38} />
         <Text
-          style={{ color: colors.text, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
+          style={{ color: colors.text, fontSize: 18, fontFamily: fonts.families.jakartaBold, textAlign: 'center' }}>
           تعذّر تحميل ملفك
         </Text>
-        <Text style={{ color: colors.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 }}>
+        <Text style={{ color: colors.muted, fontSize: 14, textAlign: 'center', lineHeight: 20, fontFamily: fonts.families.jakarta }}>
           اتأكد من النت وحاول تاني
         </Text>
         <NeonButton title="حاول تاني" onPress={() => void refreshProfile()} />
         <TouchableOpacity
           onPress={() => void signOut()}
           style={{ paddingVertical: 12 }}>
-          <Text style={{ color: colors.faint, fontSize: 14 }}>تسجيل خروج</Text>
+          <Text style={{ color: colors.faint, fontSize: 14, fontFamily: fonts.families.jakartaSemiBold }}>تسجيل خروج</Text>
         </TouchableOpacity>
       </View>
     );

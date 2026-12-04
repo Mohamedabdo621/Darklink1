@@ -10,7 +10,7 @@ import {
   type TextStyle,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import { Bookmark, Ellipsis, Heart, Image as ImageIcon, MessageCircle, Repeat, Share2, Video } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -76,7 +76,7 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
           return (
             <Text
               key={i}
-              style={{ color: colors.primaryBright, fontWeight: '700' }}
+              style={{ color: colors.primaryBright, fontFamily: fonts.families.jakartaBold }}
               onPress={() =>
                 router.push({ pathname: '/(tabs)/home', params: { tag: part.slice(1) } })
               }>
@@ -88,7 +88,7 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
           return (
             <Text
               key={i}
-              style={{ color: colors.primaryBright, fontWeight: '700' }}
+              style={{ color: colors.primaryBright, fontFamily: fonts.families.jakartaBold }}
               onPress={() => void openMention(part.slice(1))}>
               {part}
             </Text>
@@ -410,7 +410,7 @@ export default function PostCard({
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity onPress={onMenu} hitSlop={8}>
-            <Ionicons name="ellipsis-horizontal" size={22} color={colors.muted} />
+            <Ellipsis size={22} color={colors.muted} />
           </TouchableOpacity>
         </View>
         ) : null}
@@ -480,28 +480,27 @@ export default function PostCard({
                 <View style={styles.rail}>
                   <TouchableOpacity onPress={doLike} style={styles.railBtn}>
                     <Animated.View style={{ transform: [{ scale: likePop }] }}>
-                      <Ionicons
-                        name={liked ? 'heart' : 'heart-outline'}
+                      <Heart
                         size={28}
-                        color={liked ? colors.pink : colors.white}
+                        color={liked ? colors.vibelyPink : colors.white}
+                        fill={liked ? colors.vibelyPink : 'transparent'}
                       />
                     </Animated.View>
                     <Text style={styles.railCount}>{likes}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity onPress={() => onOpenComments(post)} style={styles.railBtn}>
-                    <Ionicons name="chatbubble-outline" size={26} color={colors.white} />
+                    <MessageCircle size={26} color={colors.white} />
                     <Text style={styles.railCount}>{post.comments_count}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity onPress={() => void doRepost()} style={styles.railBtn}>
-                    <Ionicons
-                      name={reposted ? 'repeat' : 'repeat-outline'}
+                    <Repeat
                       size={26}
                       color={reposted ? colors.accent : colors.white}
                     />
                     <Text style={styles.railCount}>{reposts}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity onPress={onShare} style={styles.railBtn}>
-                    <Ionicons name="share-social-outline" size={26} color={colors.white} />
+                    <Share2 size={26} color={colors.white} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -545,7 +544,7 @@ export default function PostCard({
                   opacity: bigOpacity,
                   transform: [{ scale: bigScale }],
                 }}>
-                <Ionicons name="heart" size={84} color={colors.pink} />
+                <Heart size={84} color={colors.vibelyPink} fill={colors.vibelyPink} />
               </Animated.View>
               {floaters.map((v, i) => (
                 <Animated.View
@@ -560,7 +559,7 @@ export default function PostCard({
                       { scale: v.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.6, 1.1, 0.9] }) },
                     ],
                   }}>
-                  <Ionicons name="heart" size={BURST_HEARTS[i].size} color={colors.accent} />
+                  <Heart size={BURST_HEARTS[i].size} color={colors.accent} fill={colors.accent} />
                 </Animated.View>
               ))}
             </View>
@@ -600,11 +599,11 @@ export default function PostCard({
           <TouchableOpacity
             style={styles.tapToLoad}
             onPress={() => setImgLoaded(true)}>
-            <Ionicons
-              name={post.media_type === 'video' ? 'videocam-outline' : 'image-outline'}
-              size={30}
-              color={colors.muted}
-            />
+            {post.media_type === 'video' ? (
+              <Video size={30} color={colors.muted} />
+            ) : (
+              <ImageIcon size={30} color={colors.muted} />
+            )}
             <Text style={styles.tapToLoadText}>↓ {t('chat.tapToLoad')}</Text>
           </TouchableOpacity>
         ) : null}
@@ -614,10 +613,10 @@ export default function PostCard({
           // الشريط العمودي فوق الصورة — تحت بيفضل الحفظ والمتابعة والقايمة بس
           <View style={styles.slimRow}>
             <TouchableOpacity onPress={() => void doSave()} style={styles.slimBtn}>
-              <Ionicons
-                name={saved ? 'bookmark' : 'bookmark-outline'}
+              <Bookmark
                 size={22}
                 color={saved ? colors.accent : colors.text}
+                fill={saved ? colors.accent : 'transparent'}
               />
               <Text style={styles.slimText}>{t('timeline.filterSaved')}</Text>
             </TouchableOpacity>
@@ -629,42 +628,41 @@ export default function PostCard({
               </TouchableOpacity>
             ) : null}
             <TouchableOpacity onPress={onMenu} hitSlop={8}>
-              <Ionicons name="ellipsis-horizontal" size={22} color={colors.muted} />
+              <Ellipsis size={22} color={colors.muted} />
             </TouchableOpacity>
           </View>
         ) : (
         <View style={styles.actions}>
           <TouchableOpacity onPress={doLike} style={styles.actionBtn}>
             <Animated.View style={{ transform: [{ scale: likePop }] }}>
-              <Ionicons
-                name={liked ? 'heart' : 'heart-outline'}
+              <Heart
                 size={26}
-                color={liked ? colors.pink : colors.text}
+                color={liked ? colors.vibelyPink : colors.text}
+                fill={liked ? colors.vibelyPink : 'transparent'}
               />
             </Animated.View>
             <Text style={styles.actionCount}>{likes}</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => onOpenComments(post)} style={styles.actionBtn}>
-            <Ionicons name="chatbubble-outline" size={24} color={colors.text} />
+            <MessageCircle size={24} color={colors.text} />
             <Text style={styles.actionCount}>{post.comments_count}</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => void doRepost()} style={styles.actionBtn}>
-            <Ionicons
-              name={reposted ? 'repeat' : 'repeat-outline'}
+            <Repeat
               size={24}
               color={reposted ? colors.accent : colors.text}
             />
             <Text style={styles.actionCount}>{reposts}</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => void doSave()} style={styles.actionBtn}>
-            <Ionicons
-              name={saved ? 'bookmark' : 'bookmark-outline'}
+            <Bookmark
               size={24}
               color={saved ? colors.accent : colors.text}
+              fill={saved ? colors.accent : 'transparent'}
             />
           </TouchableOpacity>
           <TouchableOpacity onPress={onShare} style={styles.actionBtn}>
-            <Ionicons name="share-social-outline" size={24} color={colors.text} />
+            <Share2 size={24} color={colors.text} />
           </TouchableOpacity>
         </View>
         )}
@@ -674,7 +672,7 @@ export default function PostCard({
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  card: { marginBottom: spacing.md, borderRadius: radius.xl },
+  card: { marginBottom: spacing.md, borderRadius: radius.lg },
   // الكارت البصري الكبير: الصورة مالية الكارت بزوايا مستديرة
   mediaWrap: {
     position: 'relative',
@@ -695,7 +693,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   mediaAuthor: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, maxWidth: '78%' },
   mediaName: {
     color: colors.white,
-    fontWeight: '700',
+    fontFamily: fonts.families.jakartaBold,
     fontSize: fonts.sizes.md,
     textShadowColor: 'rgba(0,0,0,0.6)',
     textShadowOffset: { width: 0, height: 1 },
@@ -704,6 +702,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   mediaTime: {
     color: 'rgba(255,255,255,0.85)',
     fontSize: fonts.sizes.xs,
+    fontFamily: fonts.families.inter,
     marginTop: 2,
     textShadowColor: 'rgba(0,0,0,0.6)',
     textShadowOffset: { width: 0, height: 1 },
@@ -721,7 +720,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   railCount: {
     color: colors.white,
     fontSize: fonts.sizes.sm,
-    fontWeight: '700',
+    fontFamily: fonts.families.interSemiBold,
     textShadowColor: 'rgba(0,0,0,0.6)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 4,
@@ -736,7 +735,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderTopColor: colors.glassBorder,
   },
   slimBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  slimText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  slimText: { color: colors.text, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaBold },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
   avatar: { width: 38, height: 38, borderRadius: 19 },
   avatarFallback: {
@@ -746,7 +745,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.stroke,
   },
-  name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md, flexShrink: 1 },
+  name: { color: colors.text, fontFamily: fonts.families.jakartaBold, fontSize: fonts.sizes.md, flexShrink: 1 },
   /** شارة «يتابعك» — بتظهر جنب اسم كاتب البوست لما يكون بيتابعني */
   followsYouBadge: {
     borderWidth: 1,
@@ -756,9 +755,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2,
   },
-  followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: '700' },
-  time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
-  body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23 },
+  followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontFamily: fonts.families.interSemiBold },
+  time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2, fontFamily: fonts.families.inter },
+  body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23, fontFamily: fonts.families.jakarta },
   postImg: {
     width: '100%',
     height: 260,
@@ -789,8 +788,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.glassBorder,
   },
-  repostName: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
-  repostBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 20, marginTop: 2 },
+  repostName: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaSemiBold },
+  repostBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 20, marginTop: 2, fontFamily: fonts.families.jakarta },
   repostImg: {
     width: '100%',
     height: 140,
@@ -799,7 +798,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surfaceLight,
   },
   poll: { marginTop: spacing.md, gap: spacing.sm },
-  pollQ: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
+  pollQ: { color: colors.text, fontFamily: fonts.families.jakartaBold, fontSize: fonts.sizes.md },
   pollOpt: {
     position: 'relative',
     overflow: 'hidden',
@@ -822,10 +821,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     start: 0,
     backgroundColor: 'rgba(168,85,247,0.22)',
   },
-  pollOptText: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '600' },
+  pollOptText: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaSemiBold },
   pollOptTextMine: { color: colors.primaryBright },
-  pollPct: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
-  pollTotal: { color: colors.faint, fontSize: fonts.sizes.xs },
+  pollPct: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.interSemiBold },
+  pollTotal: { color: colors.faint, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter },
   followChip: {
     borderWidth: 1,
     borderColor: colors.primary,
@@ -834,11 +833,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 4,
   },
   followChipOn: { backgroundColor: 'rgba(168,85,247,0.15)' },
-  followText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  followText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaSemiBold },
   followTextOn: { color: colors.primaryBright },
   editInput: {
     color: colors.text,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
     lineHeight: 23,
     minHeight: 80,
     textAlignVertical: 'top',
@@ -854,7 +854,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: spacing.sm,
   },
-  editCancel: { color: colors.muted, fontSize: fonts.sizes.md },
+  editCancel: { color: colors.muted, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta },
   /** مكان صورة البوست في وضع توفير البيانات — دوس لتحميلها */
   tapToLoad: {
     width: '100%',
@@ -868,7 +868,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
-  tapToLoadText: { color: colors.muted, fontSize: fonts.sizes.sm },
+  tapToLoadText: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.inter },
   burstLayer: {
     position: 'absolute',
     top: 0,
@@ -888,5 +888,5 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderTopColor: colors.glassBorder,
   },
   actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  actionCount: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  actionCount: { color: colors.text, fontSize: fonts.sizes.sm, fontFamily: fonts.families.interSemiBold },
 });

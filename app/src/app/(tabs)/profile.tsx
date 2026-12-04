@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { I18nManager, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import { Copy, Heart, Lock, Menu, Mic, Pencil, Trophy } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
@@ -172,11 +172,11 @@ export default function ProfileTab() {
         {/* هيدر موحّد: أيقونة شمال، العنوان في النص، تعديل يمين */}
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.push('/settings')} hitSlop={8}>
-            <Ionicons name="menu-outline" size={26} color={colors.text} />
+            <Menu size={26} color={colors.text} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>{t('tabs.profile')}</Text>
           <TouchableOpacity onPress={() => router.push('/edit-profile')} hitSlop={8}>
-            <Ionicons name="create-outline" size={24} color={colors.text} />
+            <Pencil size={24} color={colors.text} />
           </TouchableOpacity>
         </View>
 
@@ -198,7 +198,9 @@ export default function ProfileTab() {
             {shownNameOf(profile)}
             {profile.is_vip ? ' 👑' : ''}
           </Text>
-          <Text style={{ color: colors.faint }}>@{profile.anonymous_alias}</Text>
+          <Text style={{ color: colors.faint, fontFamily: fonts.families.inter }}>
+            @{profile.anonymous_alias}
+          </Text>
           {profile.bio ? (
             <Text style={styles.bio}>{profile.bio}</Text>
           ) : null}
@@ -263,7 +265,7 @@ export default function ProfileTab() {
               <GlassIconChip name="diamond-outline" size={14} />
               <Text style={{ color: colors.muted }}>{t('profile.walletBalance')}</Text>
             </View>
-            <Text style={{ color: colors.text, fontSize: fonts.sizes.lg, fontWeight: '700' }}>
+            <Text style={{ color: colors.text, fontSize: fonts.sizes.lg, fontFamily: fonts.families.jakartaBold }}>
               {gems === null ? '—' : `${gems} 💎`}
             </Text>
           </View>
@@ -308,7 +310,7 @@ export default function ProfileTab() {
         {!firstLoaded ? (
           <View style={styles.grid}>
             {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} height={160} borderRadius={16} style={{ width: '47%' }} />
+              <Skeleton key={i} height={160} borderRadius={radius.lg} style={{ width: '47%' }} />
             ))}
           </View>
         ) : gridPosts.length === 0 ? (
@@ -386,11 +388,11 @@ export default function ProfileTab() {
               }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
                 <GlassIconChip name="star-outline" size={14} color={colors.gold} />
-                <Text style={{ color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md }}>
+                <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold, fontSize: fonts.sizes.md }}>
                   {t('level.level')} {myLevel.level}
                 </Text>
               </View>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
+              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.inter }}>
                 {myLevel.xp} {t('level.xp')}
                 {myLevel.next_at
                   ? ` • ${t('level.nextAt', { at: myLevel.next_at })}`
@@ -416,11 +418,11 @@ export default function ProfileTab() {
         <GlowCard style={{ marginTop: spacing.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
             <GlassIconChip name="gift-outline" size={14} />
-            <Text style={{ color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md }}>
+            <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold, fontSize: fonts.sizes.md }}>
               {t('referral.title')}
             </Text>
           </View>
-          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 4, lineHeight: 19 }}>
+          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 4, lineHeight: 19, fontFamily: fonts.families.jakarta }}>
             {t('referral.desc')}
           </Text>
           <View
@@ -435,7 +437,7 @@ export default function ProfileTab() {
               style={{
                 color: colors.gold,
                 fontSize: fonts.sizes.lg,
-                fontWeight: fonts.weights.black,
+                fontFamily: fonts.families.jakartaExtraBold,
                 letterSpacing: 1,
               }}>
               {refCode}
@@ -446,7 +448,7 @@ export default function ProfileTab() {
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
             <GlassIconChip name="diamond-outline" size={13} color={colors.gold} />
-            <Text style={{ color: colors.gold, fontSize: fonts.sizes.sm, fontWeight: '700' }}>
+            <Text style={{ color: colors.gold, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaBold }}>
               {t('referral.earned', { count: refEarned })}
             </Text>
           </View>
@@ -508,11 +510,11 @@ export default function ProfileTab() {
             const has = achievements.includes(k);
             return (
               <View key={k} style={[styles.achItem, !has && { opacity: 0.35 }]}>
-                <Ionicons
-                  name={has ? 'trophy' : 'lock-closed-outline'}
-                  size={24}
-                  color={has ? colors.gold : colors.muted}
-                />
+                {has ? (
+                  <Trophy size={24} color={colors.gold} />
+                ) : (
+                  <Lock size={24} color={colors.muted} />
+                )}
                 <Text style={styles.achLabel}>{t(`achievements.${k}`)}</Text>
               </View>
             );
@@ -591,7 +593,7 @@ function ProfileGridCard({ post }: { post: Post }) {
       ) : (
         <View style={styles.gridTextCard}>
           {post.media_type === 'voice' ? (
-            <Ionicons name="mic-outline" size={26} color={colors.primaryBright} />
+            <Mic size={26} color={colors.primaryBright} />
           ) : null}
           <Text style={styles.gridText} numberOfLines={5}>
             {post.body || '…'}
@@ -599,7 +601,7 @@ function ProfileGridCard({ post }: { post: Post }) {
         </View>
       )}
       <View style={styles.gridLikes}>
-        <Ionicons name="heart" size={14} color={colors.pink} />
+        <Heart size={14} color={colors.vibelyPink} fill={colors.vibelyPink} />
         <Text style={styles.gridLikesText}>{post.likes_count}</Text>
       </View>
     </TouchableOpacity>
@@ -621,7 +623,7 @@ function InfoRow({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.infoRow}>
-      <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>{label}</Text>
+      <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakarta }}>{label}</Text>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
         <Text
           selectable
@@ -637,7 +639,7 @@ function InfoRow({
         </Text>
         {onCopy ? (
           <TouchableOpacity onPress={onCopy} hitSlop={8}>
-            <Ionicons name="copy-outline" size={16} color={colors.muted} />
+            <Copy size={16} color={colors.muted} />
           </TouchableOpacity>
         ) : null}
       </View>
@@ -655,17 +657,18 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   headerTitle: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
   },
   name: {
     color: colors.text,
     fontSize: fonts.sizes.xxl,
-    fontWeight: fonts.weights.black,
+    fontFamily: fonts.families.jakartaExtraBold,
     marginTop: spacing.md,
   },
   bio: {
     color: colors.muted,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
     textAlign: 'center',
     marginTop: spacing.sm,
     lineHeight: 22,
@@ -680,9 +683,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   followNum: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.black,
+    fontFamily: fonts.families.jakartaExtraBold,
   },
-  followLabel: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+  followLabel: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.inter,
+    marginTop: 2,
+  },
   tabsRow: {
     flexDirection: 'row',
     marginTop: spacing.lg,
@@ -697,7 +705,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderBottomColor: 'transparent',
   },
   gridTabOn: { borderBottomColor: colors.primary },
-  gridTabText: { color: colors.muted, fontSize: fonts.sizes.md, fontWeight: '700' },
+  gridTabText: { color: colors.muted, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaBold },
   gridTabTextOn: { color: colors.primaryBright },
   grid: {
     flexDirection: 'row',
@@ -723,7 +731,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.sm,
   },
-  gridText: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 19, textAlign: 'center' },
+  gridText: {
+    color: colors.text,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.jakarta,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
   gridLikes: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -731,12 +745,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
   },
-  gridLikesText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  gridLikesText: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaBold },
   empty: {
     color: colors.muted,
     textAlign: 'center',
     marginTop: spacing.lg,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
   },
   infoRow: {
     flexDirection: 'row',
@@ -748,7 +763,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   sectionTitle: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginTop: spacing.lg,
     marginBottom: spacing.md,
   },
@@ -775,6 +790,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   achLabel: {
     color: colors.text,
     fontSize: fonts.sizes.xs,
+    fontFamily: fonts.families.inter,
     textAlign: 'center',
     lineHeight: 15,
   },
@@ -788,7 +804,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   levelBarFill: { height: '100%', backgroundColor: colors.gold, borderRadius: 4 },
   statsRow: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.md },
   stat: { flex: 1, alignItems: 'center' },
-  statNum: { color: colors.text, fontSize: fonts.sizes.xxl, fontWeight: fonts.weights.black },
+  statNum: { color: colors.text, fontSize: fonts.sizes.xxl, fontFamily: fonts.families.jakartaExtraBold },
   statLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -796,7 +812,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: 5,
     marginTop: 2,
   },
-  statLabel: { color: colors.muted, fontSize: fonts.sizes.sm },
+  statLabel: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.inter,
+  },
   poster: {
     borderRadius: radius.lg,
     padding: spacing.lg,
@@ -806,22 +826,27 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   posterLogo: {
     color: colors.onPrimary,
     fontSize: fonts.sizes.xxl,
-    fontWeight: fonts.weights.black,
+    fontFamily: fonts.families.jakartaExtraBold,
     letterSpacing: 3,
   },
-  posterTag: { color: colors.onPrimary, fontSize: fonts.sizes.md, fontWeight: '700' },
+  posterTag: { color: colors.onPrimary, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaBold },
   posterCode: {
     color: colors.onPrimary,
     fontSize: fonts.sizes.hero,
-    fontWeight: fonts.weights.black,
+    fontFamily: fonts.families.jakartaExtraBold,
     letterSpacing: 2,
     marginTop: spacing.sm,
   },
-  posterLink: { color: colors.onPrimary, opacity: 0.85, fontSize: fonts.sizes.xs },
+  posterLink: {
+    color: colors.onPrimary,
+    opacity: 0.85,
+    fontSize: fonts.sizes.xs,
+    fontFamily: fonts.families.inter,
+  },
   posterName: {
     color: 'rgba(255,255,255,0.9)',
     fontSize: fonts.sizes.sm,
-    fontWeight: '700',
+    fontFamily: fonts.families.jakartaBold,
     marginTop: spacing.sm,
   },
 });

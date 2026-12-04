@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
 import type { TabTriggerSlotProps } from 'expo-router/ui';
-import { Ionicons } from '@expo/vector-icons';
+import { House, MessageCircle, Plus, Search, User, type LucideIcon } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
@@ -23,17 +23,17 @@ import type { ThemeColors } from '../../theme';
 // بحث، + في النص (إنشاء منشور/قصة)، المحادثات، حسابي. المجتمع
 // اتدمج في الرئيسية والمحفظة اتنقلت للبروفايل.
 const TABS = [
-  { name: 'home', href: '/(tabs)/home', icon: 'home-outline', iconFocused: 'home', labelKey: 'tabs.home' },
-  { name: 'discover', href: '/(tabs)/discover', icon: 'search-outline', iconFocused: 'search', labelKey: 'tabs.search' },
-  { name: 'create', href: '/(tabs)/create', icon: 'add', iconFocused: 'add', labelKey: '' },
-  { name: 'chats', href: '/(tabs)/chats', icon: 'chatbubbles-outline', iconFocused: 'chatbubbles', labelKey: 'tabs.chats' },
-  { name: 'profile', href: '/(tabs)/profile', icon: 'person-outline', iconFocused: 'person', labelKey: 'tabs.profile' },
+  { name: 'home', href: '/(tabs)/home', icon: House, labelKey: 'tabs.home' },
+  { name: 'discover', href: '/(tabs)/discover', icon: Search, labelKey: 'tabs.search' },
+  { name: 'create', href: '/(tabs)/create', icon: Plus, labelKey: '' },
+  { name: 'chats', href: '/(tabs)/chats', icon: MessageCircle, labelKey: 'tabs.chats' },
+  { name: 'profile', href: '/(tabs)/profile', icon: User, labelKey: 'tabs.profile' },
 ] as const;
 
 const TabButton = forwardRef<
   any,
-  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number }
->(function TabButton({ icon, iconFocused, label, badge, isFocused, ...props }, ref) {
+  TabTriggerSlotProps & { icon: LucideIcon; label: string; badge?: number }
+>(function TabButton({ icon: Icon, label, badge, isFocused, ...props }, ref) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -54,10 +54,10 @@ const TabButton = forwardRef<
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.activeIcon}>
-            <Ionicons name={iconFocused as never} size={22} color={colors.onPrimary} />
+            <Icon size={22} color={colors.onPrimary} fill={colors.onPrimary} strokeWidth={2} />
           </LinearGradient>
         ) : (
-          <Ionicons name={icon as never} size={24} color={colors.muted} />
+          <Icon size={24} color={colors.muted} strokeWidth={2} />
         )}
         {badge != null && badge > 0 ? (
           <View style={styles.badge}>
@@ -100,7 +100,7 @@ const CreateTabButton = forwardRef<any, TabTriggerSlotProps>(function CreateTabB
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={styles.createBtn}>
-        <Ionicons name="add" size={30} color={colors.onPrimary} />
+        <Plus size={30} color={colors.onPrimary} strokeWidth={2.5} />
       </LinearGradient>
     </Pressable>
   );
@@ -159,7 +159,7 @@ export default function TabsLayout() {
           paddingHorizontal: 24,
         }}>
         <Text
-          style={{ color: colors.text, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
+          style={{ color: colors.text, fontSize: 18, fontFamily: fonts.families.jakartaBold, textAlign: 'center' }}>
           تعذّر تحميل ملفك
         </Text>
         <Text style={{ color: colors.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 }}>
@@ -228,7 +228,6 @@ export default function TabsLayout() {
                   asChild>
                   <TabButton
                     icon={tab.icon}
-                    iconFocused={tab.iconFocused}
                     label={t(tab.labelKey)}
                     badge={tab.name === 'chats' ? unreadChats : 0}
                   />
@@ -305,8 +304,8 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
     justifyContent: 'center',
     zIndex: 2,
   },
-  badgeText: { color: colors.onPrimary, fontSize: 10, fontWeight: fonts.weights.bold },
-  label: { fontSize: fonts.sizes.xs, fontWeight: fonts.weights.medium },
+  badgeText: { color: colors.onPrimary, fontSize: 10, fontFamily: fonts.families.jakartaBold },
+  label: { fontSize: fonts.sizes.xs, fontFamily: fonts.families.interMedium },
   // الأيقونة النشطة: كبسولة بتدرج السلسلة البنفسجي + توهج — هوية التطبيق
   activeIcon: {
     borderRadius: 999,

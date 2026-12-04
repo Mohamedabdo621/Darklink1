@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { Bell, Flame, Gift, Heart, RefreshCw, X } from 'lucide-react-native';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
 import { GlowCard, Logo, NeonButton, Screen } from '../../components/ui';
@@ -371,14 +371,14 @@ export default function Home() {
           <TouchableOpacity
             onPress={() => router.push('/notifications')}
             style={styles.bell}>
-            <Ionicons name="notifications-outline" size={24} color={colors.text} />
+            <Bell size={24} color={colors.text} />
             {/* الشارة بتظهر بس بعد ما عدد غير المقروء يتحمل فعلًا:
                 قبلها 0 مش معناها "مفيش إشعارات" — معناها "لسه متحملش".
                 والعدد بيتصفّر بجد لما تفتح صفحة الإشعارات (هي اللي بتعلّم
                 الكل كمقروء)، فمقارنة لقطتين قبل/بعد فتحها مش اختلاف ثيم. */}
             {firstLoaded && unreadNotifs > 0 ? (
               <View style={styles.bellBadge}>
-                <Text style={{ color: colors.white, fontSize: 9, fontWeight: '700' }}>
+                <Text style={{ color: colors.white, fontSize: 9, fontFamily: fonts.families.jakartaBold }}>
                   {unreadNotifs}
                 </Text>
               </View>
@@ -416,7 +416,7 @@ export default function Home() {
               <TouchableOpacity
                 style={styles.storyPlus}
                 onPress={() => router.push('/story-new')}>
-                <Text style={{ color: colors.onPrimary, fontSize: 13, fontWeight: '700' }}>
+                <Text style={{ color: colors.onPrimary, fontSize: 13, fontFamily: fonts.families.jakartaBold }}>
                   +
                 </Text>
               </TouchableOpacity>
@@ -458,28 +458,28 @@ export default function Home() {
             </View>
           ) : daily === null ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-              <Ionicons name="gift-outline" size={30} color={colors.accent} />
+              <Gift size={30} color={colors.accent} />
               <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold }}>
+                <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaBold }}>
                   {t('home.dailyTitle')}
                 </Text>
-                <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
+                <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2, fontFamily: fonts.families.jakarta }}>
                   تعذّر تحميل الحالة — دوس لإعادة المحاولة
                 </Text>
               </View>
               <TouchableOpacity onPress={() => void load(true)} hitSlop={8}>
-                <Ionicons name="refresh-outline" size={24} color={colors.primaryBright} />
+                <RefreshCw size={24} color={colors.primaryBright} />
               </TouchableOpacity>
             </View>
           ) : (
             <>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-            <Ionicons name="gift-outline" size={30} color={colors.accent} />
+            <Gift size={30} color={colors.accent} />
             <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaBold }}>
                 {t('home.dailyTitle')}
               </Text>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
+              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2, fontFamily: fonts.families.jakarta }}>
                 {daily && daily.streak > 0
                   ? `🔥 ${daily.streak} ${t('home.streakDays')} — `
                   : ''}
@@ -508,7 +508,7 @@ export default function Home() {
             style={styles.tagChip}
             onPress={() => switchFilter('all')}>
             <Text style={styles.tagChipText}>#{activeTag}</Text>
-            <Ionicons name="close" size={16} color={colors.onPrimary} />
+            <X size={16} color={colors.onPrimary} />
           </TouchableOpacity>
         ) : (
           <ScrollView
@@ -531,7 +531,10 @@ export default function Home() {
         {/* شريط الرائج اليوم — بس في فلتر الكل من غير تاج */}
         {filter === 'all' && !activeTag && trending.length > 0 ? (
           <View style={styles.trendBox}>
-            <Text style={styles.trendTitle}>🔥 {t('timeline.trendingToday')}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: spacing.sm }}>
+              <Flame size={18} color={colors.vibelyPink} fill={colors.vibelyPink} />
+              <Text style={styles.trendTitle}>{t('timeline.trendingToday')}</Text>
+            </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {trending.map((p) => (
                 <TouchableOpacity
@@ -546,7 +549,10 @@ export default function Home() {
                   <Text style={styles.trendBody} numberOfLines={2}>
                     {p.body}
                   </Text>
-                  <Text style={styles.trendLikes}>❤️ {p.likes_count}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 }}>
+                    <Heart size={14} color={colors.vibelyPink} fill={colors.vibelyPink} />
+                    <Text style={styles.trendLikes}>{p.likes_count}</Text>
+                  </View>
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -645,6 +651,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   storyLabel: {
     color: colors.text,
     fontSize: fonts.sizes.xs,
+    fontFamily: fonts.families.interMedium,
     marginTop: 5,
     textAlign: 'center',
   },
@@ -660,7 +667,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     overflow: 'hidden',
   },
   tabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  tabText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  tabText: { color: colors.text, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaBold },
   tabTextOn: { color: colors.onPrimary },
   tagChip: {
     flexDirection: 'row',
@@ -673,13 +680,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: spacing.sm,
     marginBottom: spacing.md,
   },
-  tagChipText: { color: colors.onPrimary, fontWeight: '700' },
+  tagChipText: { color: colors.onPrimary, fontFamily: fonts.families.jakartaBold },
   trendBox: { marginBottom: spacing.md },
   trendTitle: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-    marginBottom: spacing.sm,
+    fontFamily: fonts.families.jakartaBold,
   },
   trendCard: {
     width: 220,
@@ -690,7 +696,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.glassBorder,
   },
-  trendName: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
-  trendBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 19, marginTop: 4 },
-  trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 6, fontWeight: '700' },
+  trendName: { color: colors.primaryBright, fontFamily: fonts.families.jakartaSemiBold, fontSize: fonts.sizes.sm },
+  trendBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 19, marginTop: 4, fontFamily: fonts.families.jakarta },
+  trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.interSemiBold },
 });

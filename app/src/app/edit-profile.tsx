@@ -227,13 +227,14 @@ function EditProfileForm({ profile }: { profile: Profile }) {
                   key={m}
                   onPress={() => setPrivacy('identity_mode', m)}
                   style={[styles.modeChip, active && styles.modeChipActive]}>
-                  <Text style={{ color: active ? colors.onPrimary : colors.muted, fontWeight: '700' }}>
+                  <Text style={{ color: active ? colors.onPrimary : colors.muted, fontFamily: fonts.families.jakartaBold }}>
                     {m === 'anonymous' ? `🕶 ${t('common.anonymous')}` : `🌐 ${t('common.public')}`}
                   </Text>
                   <Text
                     style={{
                       color: active ? colors.onPrimary : colors.faint,
                       fontSize: fonts.sizes.xs,
+                      fontFamily: fonts.families.inter,
                       textAlign: 'center',
                     }}>
                     {m === 'anonymous'
@@ -301,7 +302,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
                     style={{
                       color: active ? colors.onPrimary : colors.muted,
                       fontSize: fonts.sizes.sm,
-                      fontWeight: fonts.weights.medium,
+                      fontFamily: fonts.families.jakartaMedium,
                     }}>
                     {t(`interests.${k}`)}
                   </Text>
@@ -320,7 +321,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginVertical: spacing.md,
   },
   avatar: { width: 96, height: 96, borderRadius: 48 },
@@ -331,10 +332,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.stroke,
   },
-  changePhoto: { color: colors.primaryBright, textAlign: 'center', marginTop: spacing.sm },
+  changePhoto: {
+    color: colors.primaryBright,
+    textAlign: 'center',
+    marginTop: spacing.sm,
+    fontFamily: fonts.families.interSemiBold,
+  },
   hint: {
     color: colors.faint,
     fontSize: fonts.sizes.xs,
+    fontFamily: fonts.families.inter,
     marginTop: -6,
     marginBottom: spacing.md,
     // السطر كان بيتقص على اليمين: النص لازم ياخد عرض الحاوية كامل
@@ -347,7 +354,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   privacyLabel: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginBottom: spacing.md,
   },
   modeRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.sm },
@@ -355,7 +362,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flex: 1,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     padding: spacing.md,
     alignItems: 'center',
     gap: 4,
@@ -365,7 +372,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   sectionTitle: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginBottom: spacing.md,
   },
   interestChip: {
@@ -385,7 +392,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: -spacing.sm,
     marginBottom: spacing.md,
   },
-  suggestLabel: { color: colors.muted, fontSize: fonts.sizes.sm },
+  suggestLabel: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.inter,
+  },
   suggestChip: {
     borderWidth: 1,
     borderColor: colors.accent,
@@ -396,7 +407,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   suggestText: {
     color: colors.primaryBright,
-    fontWeight: '700',
+    fontFamily: fonts.families.jakartaBold,
     fontSize: fonts.sizes.sm,
   },
 });

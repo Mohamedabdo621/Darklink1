@@ -1,13 +1,13 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ban } from 'lucide-react-native';
 import { Redirect, router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
-import { fonts, spacing } from '../theme';
+import { fonts, radius, spacing } from '../theme';
 
 /** شاشة "حسابك موقوف" — بديلة للطرد الصامت: الموقوف بيشوف السبب
  *  والمدة وبيقدر يستأنف من شاشة الدعم من غير ما يسجّل خروج. */
@@ -30,7 +30,9 @@ export default function Suspended() {
   return (
     <Screen>
       <View style={styles.wrap}>
-        <Ionicons name="ban-outline" size={64} color={colors.danger} />
+        <View style={styles.iconWrap}>
+          <Ban size={52} color={colors.danger} strokeWidth={1.5} />
+        </View>
         <Text style={styles.title}>{t('suspended.title')}</Text>
         <Text style={styles.subtitle}>{t('suspended.subtitle')}</Text>
         <View style={styles.card}>
@@ -68,10 +70,20 @@ const makeStyles = (colors: ThemeColors) =>
       gap: spacing.md,
       paddingHorizontal: spacing.lg,
     },
+    iconWrap: {
+      width: 112,
+      height: 112,
+      borderRadius: radius.full,
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.stroke,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     title: {
       color: colors.text,
       fontSize: fonts.sizes.xl,
-      fontWeight: fonts.weights.bold,
+      fontFamily: fonts.families.jakartaBold,
       textAlign: 'center',
     },
     subtitle: {
@@ -79,36 +91,40 @@ const makeStyles = (colors: ThemeColors) =>
       fontSize: fonts.sizes.md,
       textAlign: 'center',
       lineHeight: 22,
+      fontFamily: fonts.families.jakarta,
     },
     card: {
       alignSelf: 'stretch',
       backgroundColor: colors.card,
       borderWidth: 1,
       borderColor: colors.stroke,
-      borderRadius: 16,
+      borderRadius: radius.lg,
       padding: spacing.lg,
       marginTop: spacing.sm,
     },
     label: {
       color: colors.muted,
       fontSize: fonts.sizes.sm,
-      fontWeight: fonts.weights.bold,
+      fontFamily: fonts.families.interSemiBold,
     },
     value: {
       color: colors.text,
       fontSize: fonts.sizes.md,
       lineHeight: 24,
       marginTop: 2,
+      fontFamily: fonts.families.jakarta,
     },
     hint: {
       color: colors.muted,
       fontSize: fonts.sizes.sm,
       textAlign: 'center',
       lineHeight: 20,
+      fontFamily: fonts.families.inter,
     },
     contact: {
       color: colors.faint,
       fontSize: fonts.sizes.sm,
       textAlign: 'center',
+      fontFamily: fonts.families.inter,
     },
   });

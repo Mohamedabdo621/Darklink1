@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Copy } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
 import { appAlert, appPrompt } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -200,7 +200,7 @@ export default function UserProfile() {
             ) : null}
           </View>
           {!anonView && user.username ? (
-            <Text style={{ color: colors.faint }}>@{user.username}</Text>
+            <Text style={{ color: colors.faint, fontFamily: fonts.families.inter }}>@{user.username}</Text>
           ) : null}
           <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
             <Chip
@@ -251,7 +251,7 @@ export default function UserProfile() {
           </View>
           ) : null}
           {!anonView && seenText ? (
-            <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: spacing.sm }}>
+            <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: spacing.sm, fontFamily: fonts.families.inter }}>
               {seenText}
             </Text>
           ) : null}
@@ -280,7 +280,7 @@ export default function UserProfile() {
               await Clipboard.setStringAsync(user.public_code as string);
               appAlert('✓', t('profile.accountIdCopied'));
             }}>
-            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
+            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakarta }}>
               {t('profile.accountId')}
             </Text>
             <View
@@ -297,7 +297,7 @@ export default function UserProfile() {
                 }}>
                 {user.public_code}
               </Text>
-              <Ionicons name="copy-outline" size={14} color={colors.muted} />
+              <Copy size={14} color={colors.muted} />
             </View>
           </TouchableOpacity>
         ) : null}
@@ -311,7 +311,7 @@ export default function UserProfile() {
           </Text>
         </View>
         {gifts.length === 0 ? (
-          <Text style={{ color: colors.muted }}>{t('userProfile.noGifts')}</Text>
+          <Text style={{ color: colors.muted, fontFamily: fonts.families.jakarta }}>{t('userProfile.noGifts')}</Text>
         ) : (
           <View style={styles.giftGrid}>
             {gifts.map((g) => (
@@ -321,7 +321,7 @@ export default function UserProfile() {
                 ) : giftEmoji(g.asset) ? (
                   <Text style={{ fontSize: 34 }}>{giftEmoji(g.asset)}</Text>
                 ) : null}
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.xs }}>
+                <Text style={{ color: colors.text, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter }}>
                   {t(`gifts.${g.name_key}`)} ×{g.total}
                 </Text>
               </View>
@@ -384,7 +384,7 @@ export default function UserProfile() {
           <TouchableOpacity style={styles.row} onPress={toggleBlock}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="ban-outline" size={14} danger />
-              <Text style={{ color: colors.danger, fontSize: fonts.sizes.md }}>
+              <Text style={{ color: colors.danger, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
                 {blocked ? t('userProfile.unblock') : t('userProfile.block')}
               </Text>
             </View>
@@ -392,7 +392,7 @@ export default function UserProfile() {
           <TouchableOpacity style={styles.row} onPress={report}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="flag-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakarta }}>
                 {t('userProfile.report')}
               </Text>
             </View>
@@ -409,6 +409,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: 'center',
     marginTop: 80,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
   },
   avatar: { width: 104, height: 104, borderRadius: 52 },
   avatarFallback: {
@@ -421,7 +422,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   name: {
     color: colors.text,
     fontSize: fonts.sizes.xxl,
-    fontWeight: fonts.weights.black,
+    fontFamily: fonts.families.jakartaExtraBold,
     marginTop: spacing.md,
   },
   /** شارة «يتابعك» — بتظهر جنب الاسم لما صاحب الملف بيتابعني */
@@ -433,7 +434,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
-  followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaBold },
   followRow: {
     flexDirection: 'row',
     gap: spacing.xl,
@@ -443,12 +444,18 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   followNum: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.black,
+    fontFamily: fonts.families.jakartaExtraBold,
   },
-  followLabel: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+  followLabel: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.inter,
+    marginTop: 2,
+  },
   bio: {
     color: colors.muted,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
     textAlign: 'center',
     marginTop: spacing.md,
     lineHeight: 22,
@@ -456,7 +463,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   section: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginTop: spacing.xl,
     marginBottom: spacing.md,
   },

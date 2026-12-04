@@ -153,7 +153,9 @@ export function Logo({ size = 40 }: { size?: number }) {
   );
 }
 
-// حلقة تدرج نيون (قوس قزح) حول الصورة الرمزية — مثل الصورة المرجعية
+// حلقة تدرج Vibely حول الصورة الرمزية — وردي ساخن ممزوج مع
+// تدرج DARKLINK البنفسجي (قرار أليكس: الوردي ثانوي بس).
+// الكلاسيك: ذهبي زي ما هو.
 export function GradientRing({
   children,
   size = 88,
@@ -164,7 +166,7 @@ export function GradientRing({
   const { colors, resolved } = useTheme();
   return (
     <LinearGradient
-      colors={resolved === 'classic' ? [...gradients.classicGold] : [...gradients.rainbow]}
+      colors={resolved === 'classic' ? [...gradients.classicGold] : [...gradients.storyRing]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={{
@@ -473,11 +475,11 @@ const makeStyles = (colors: ThemeColors) => {
     flex: 1,
     color: colors.text,
     fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
   },
   logo: {
     color: colors.text,
-    fontWeight: fonts.weights.black,
+    fontFamily: fonts.families.jakartaExtraBold,
     letterSpacing: 3,
   },
   logoAccent: {
@@ -509,7 +511,7 @@ const makeStyles = (colors: ThemeColors) => {
   btnText: {
     color: colors.onPrimary,
     fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
   },
   /** صف محتوى الزر: أيقونة + عنوان */
   btnContent: {
@@ -529,11 +531,12 @@ const makeStyles = (colors: ThemeColors) => {
   ghostBtnText: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.medium,
+    fontFamily: fonts.families.jakartaSemiBold,
   },
   label: {
     color: colors.muted,
     fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.interMedium,
     marginBottom: 6,
     textAlign: rtl ? 'right' : 'left',
   },
@@ -544,6 +547,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.md,
     color: colors.text,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
     paddingHorizontal: spacing.md,
     paddingVertical: 12,
     textAlign: rtl ? 'right' : 'left',
@@ -553,7 +557,7 @@ const makeStyles = (colors: ThemeColors) => {
     backgroundColor: colors.glassStrong,
     ...shadowGlowSoft,
   },
-  errorText: { color: colors.danger, fontSize: fonts.sizes.xs, marginTop: 4 },
+  errorText: { color: colors.danger, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter, marginTop: 4 },
   card: {
     backgroundColor: colors.glass,
     borderWidth: 1,
@@ -577,8 +581,8 @@ const makeStyles = (colors: ThemeColors) => {
     borderBottomColor: colors.stroke,
     gap: spacing.md,
   },
-  toggleTitle: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.medium },
-  toggleDesc: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+  toggleTitle: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaSemiBold },
+  toggleDesc: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.inter, marginTop: 2 },
   chip: {
     borderWidth: 1,
     borderColor: colors.glassBorder,
@@ -587,6 +591,6 @@ const makeStyles = (colors: ThemeColors) => {
     paddingVertical: 3,
     backgroundColor: colors.glass,
   },
-  chipText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
+  chipText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontFamily: fonts.families.jakartaBold },
   });
 };

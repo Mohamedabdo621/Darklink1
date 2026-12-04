@@ -92,7 +92,7 @@ export default function Transfer() {
         <GlassIconChip name="swap-horizontal-outline" size={16} />
         <Text style={[styles.title, { marginVertical: 0 }]}>{t('transfer.title')}</Text>
       </View>
-      <Text style={{ color: colors.muted }}>
+      <Text style={{ color: colors.muted, fontFamily: fonts.families.jakarta }}>
         {t('transfer.toUser', { name: name ?? '' })} • 💎 {balance}
       </Text>
 
@@ -105,7 +105,7 @@ export default function Transfer() {
         placeholderTextColor={colors.faint}
         keyboardType="number-pad"
       />
-      <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 4 }}>
+      <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 4, fontFamily: fonts.families.inter }}>
         {t('transfer.minNote')}
       </Text>
 
@@ -113,17 +113,17 @@ export default function Transfer() {
         <GlowCard style={{ marginTop: spacing.lg }}>
           <View style={styles.row}>
             <Text style={styles.rowLabel}>{t('transfer.fee')}</Text>
-            <Text style={{ color: colors.danger, fontWeight: '700' }}>
+            <Text style={{ color: colors.danger, fontFamily: fonts.families.jakartaBold }}>
               {shownQuote.fee} 💎 ({Math.round(shownQuote.fee_pct * 100)}%)
             </Text>
           </View>
           <View style={styles.row}>
             <Text style={styles.rowLabel}>{t('transfer.net')}</Text>
-            <Text style={{ color: colors.success, fontWeight: '700' }}>
+            <Text style={{ color: colors.success, fontFamily: fonts.families.jakartaBold }}>
               {shownQuote.net} 💎
             </Text>
           </View>
-          <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
+          <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter }}>
             {t('transfer.feeNote')}
           </Text>
         </GlowCard>
@@ -144,7 +144,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginVertical: spacing.md,
   },
   /** صف عنوان الصفحة: شريحة أيقونة زجاجية + العنوان */
@@ -156,7 +156,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   label: {
     color: colors.text,
-    fontWeight: '700',
+    fontFamily: fonts.families.jakartaBold,
     marginTop: spacing.lg,
     marginBottom: spacing.xs,
   },
@@ -169,11 +169,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 12,
     color: colors.text,
     fontSize: fonts.sizes.lg,
+    fontFamily: fonts.families.jakarta,
   },
   row: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingVertical: 4,
   },
-  rowLabel: { color: colors.muted },
+  rowLabel: { color: colors.muted, fontFamily: fonts.families.jakarta },
 });

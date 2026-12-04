@@ -9,7 +9,7 @@ import { supabase } from '../lib/supabase';
 import type { AppNotification } from '../lib/types';
 import { registerPushToken, requestNotificationPermission } from '../services/push';
 import { fetchNotifications, markAllNotificationsRead } from '../services/wallet';
-import { fonts, spacing } from '../theme';
+import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -46,11 +46,18 @@ function NotificationRow({
           style={{
             color: colors.text,
             fontSize: fonts.sizes.md,
-            fontWeight: item.is_read ? '400' : '700',
+            fontFamily: item.is_read
+              ? fonts.families.jakarta
+              : fonts.families.jakartaBold,
           }}>
           {text}
         </Text>
-        <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
+        <Text
+          style={{
+            color: colors.faint,
+            fontSize: fonts.sizes.xs,
+            fontFamily: fonts.families.inter,
+          }}>
           {new Date(item.created_at).toLocaleString()}
         </Text>
       </View>
@@ -307,7 +314,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.stroke,
-    borderRadius: 12,
+    borderRadius: radius.full,
     paddingVertical: 10,
     alignItems: 'center',
     marginBottom: spacing.md,
@@ -318,21 +325,24 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
-  enableBtnText: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.sm },
+  enableBtnText: { color: colors.text, fontFamily: fonts.families.jakartaBold, fontSize: fonts.sizes.sm },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginVertical: spacing.md,
   },
-  empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.xl },
+  empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.xl, fontFamily: fonts.families.jakarta },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    paddingVertical: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+    borderRadius: radius.lg,
   },
-  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.accent },
+  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.primary },
 });

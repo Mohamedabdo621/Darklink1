@@ -6,7 +6,7 @@
 //   يتقدَّم التطبيق للنشر — الزرار هيفتح صفحة غير موجودة لحد ساعتها.)
 import React, { useMemo } from 'react';
 import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Download } from 'lucide-react-native';
 import { GlowCard, NeonButton, Screen } from './ui';
 import { useTheme } from '../contexts/ThemeContext';
 import { fonts, spacing, type ThemeColors } from '../theme';
@@ -36,7 +36,7 @@ export default function UpdateScreen({
   const body = (
     <GlowCard>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-        <Ionicons name="cloud-download-outline" size={28} color={colors.primaryBright} />
+        <Download size={28} color={colors.primaryBright} strokeWidth={1.75} />
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.version}>
@@ -91,21 +91,23 @@ const makeStyles = (colors: ThemeColors) =>
     title: {
       color: colors.text,
       fontSize: fonts.sizes.lg,
-      fontWeight: fonts.weights.bold,
+      fontFamily: fonts.families.jakartaBold,
     },
-    version: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+    version: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2, fontFamily: fonts.families.inter },
     changelog: {
       color: colors.text,
       fontSize: fonts.sizes.md,
       lineHeight: 22,
       marginTop: spacing.md,
+      fontFamily: fonts.families.jakarta,
     },
     forcedNote: {
       color: colors.danger,
       fontSize: fonts.sizes.sm,
       lineHeight: 20,
       marginTop: spacing.sm,
+      fontFamily: fonts.families.inter,
     },
     dismissBtn: { alignItems: 'center', paddingVertical: spacing.sm },
-    dismissText: { color: colors.muted, fontSize: fonts.sizes.md, fontWeight: '700' },
+    dismissText: { color: colors.muted, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaBold },
   });

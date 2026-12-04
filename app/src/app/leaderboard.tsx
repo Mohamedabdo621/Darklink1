@@ -1,6 +1,6 @@
 import React, { useCallback, useState, useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { ChevronLeft } from 'lucide-react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Screen } from '../components/ui';
@@ -46,7 +46,7 @@ export default function Leaderboard() {
     <Screen>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
+          <ChevronLeft size={24} color={colors.text} />
         </TouchableOpacity>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
           <GlassIconChip name="trophy-outline" size={15} color={colors.gold} />
@@ -117,8 +117,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     marginVertical: spacing.md,
   },
-  title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
-  note: { color: colors.faint, fontSize: fonts.sizes.sm, textAlign: 'center' },
+  title: { color: colors.text, fontSize: fonts.sizes.lg, fontFamily: fonts.families.jakartaBold },
+  note: {
+    color: colors.faint,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.inter,
+    textAlign: 'center',
+  },
   tabs: { flexDirection: 'row', gap: spacing.sm, marginVertical: spacing.md },
   tabBtn: {
     flex: 1,
@@ -130,12 +135,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
   },
   tabBtnActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  tabText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.bold },
+  tabText: { color: colors.muted, fontSize: fonts.sizes.sm, fontFamily: fonts.families.jakartaBold },
   empty: {
     color: colors.muted,
     textAlign: 'center',
     marginTop: spacing.xxl,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.families.jakarta,
   },
   row: {
     flexDirection: 'row',
@@ -145,13 +151,23 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.stroke,
   },
-  rank: { fontSize: 19, width: 30, textAlign: 'center' },
+  rank: {
+    fontSize: 19,
+    width: 30,
+    textAlign: 'center',
+    fontFamily: fonts.families.jakartaBold,
+  },
   avatar: { width: 46, height: 46, borderRadius: 23 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  sub: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+  name: { color: colors.text, fontSize: fonts.sizes.md, fontFamily: fonts.families.jakartaBold },
+  sub: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.families.inter,
+    marginTop: 2,
+  },
 });

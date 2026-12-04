@@ -46,7 +46,7 @@ export default function Quests() {
         <GlassIconChip name="list-outline" size={16} />
         <Text style={[styles.title, { marginVertical: 0 }]}>{t('quests.title')}</Text>
       </View>
-        <Text style={{ color: colors.muted, marginBottom: spacing.md }}>
+        <Text style={{ color: colors.muted, marginBottom: spacing.md, fontFamily: fonts.families.jakarta }}>
           {t('quests.desc')}
         </Text>
         {quests.map((q) => {
@@ -56,16 +56,16 @@ export default function Quests() {
             <View key={`${q.key}-${q.period}`} style={styles.card}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.text, fontWeight: '700' }}>
+                  <Text style={{ color: colors.text, fontFamily: fonts.families.jakartaBold }}>
                     {t(`quests.${q.key}`)}
                   </Text>
-                  <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
+                  <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, fontFamily: fonts.families.inter }}>
                     {q.period === 'daily' ? t('quests.daily') : t('quests.weekly')}{' '}
                     • {q.progress}/{q.target} • +{q.reward} 💎
                   </Text>
                 </View>
                 {q.claimed ? (
-                  <Text style={{ color: colors.success, fontWeight: '700' }}>
+                  <Text style={{ color: colors.success, fontFamily: fonts.families.jakartaBold }}>
                     ✓ {t('quests.done')}
                   </Text>
                 ) : (
@@ -99,7 +99,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.families.jakartaBold,
     marginVertical: spacing.md,
   },
   /** صف عنوان الصفحة: شريحة أيقونة زجاجية + العنوان */
@@ -119,10 +119,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
   },
   barBg: {
-    height: 8,
-    borderRadius: 4,
+    height: 10,
+    borderRadius: radius.full,
     backgroundColor: colors.surfaceLight,
     overflow: 'hidden',
   },
-  barFill: { height: '100%', backgroundColor: colors.primary, borderRadius: 4 },
+  barFill: {
+    height: '100%',
+    backgroundColor: colors.primary,
+    borderRadius: radius.full,
+  },
 });
