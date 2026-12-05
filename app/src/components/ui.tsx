@@ -18,6 +18,7 @@ import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { AppBackground } from './AppBackground';
 import { useTheme } from '../contexts/ThemeContext';
 import {
   fonts,
@@ -52,7 +53,9 @@ function FadeIn({ children, style }: { children: React.ReactNode; style?: ViewSt
 
 /** الشاشة الموحّدة: خلفية + دخول متدرّج. `title` اختياري — لو اتمرّر
  *  بيظهر شريط علوي فيه زر رجوع + العنوان (للصفحات اللي برّه التبويبات
- *  زي الإعدادات والمتجر وبروفايل المستخدم — كانت بلا رجوع ولا شريط). */
+ *  زي الإعدادات والمتجر وبروفايل المستخدم — كانت بلا رجوع ولا شريط).
+ *  الخلفية: صورة الأورورا (غامقة/فاتحة حسب الثيم) ورا كل حاجة،
+ *  والحاوية نفسها شفافة عشان الصورة تبان. */
 export function Screen({
   children,
   style,
@@ -66,8 +69,7 @@ export function Screen({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <SafeAreaView style={[styles.screen, style]}>
-      {/* خلفية سادة بلون الثيم (أسود/أبيض) — من غير أي صورة خلفية
-          أو توهج؛ التصميم الجديد مسطّح حسب الصورة المرجعية. */}
+      <AppBackground />
       <FadeIn>
         {title ? (
           <View style={styles.header}>
@@ -398,7 +400,8 @@ const makeStyles = (colors: ThemeColors) => {
   // اتجاه الواجهة وقت إنشاء الستايلات (بيتعاد مع كل ريندر)
   const rtl = I18nManager.isRTL;
   return StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, paddingHorizontal: spacing.lg },
+  // شفافة عشان خلفية الأورورا (AppBackground) تبان من ورا المحتوى
+  screen: { flex: 1, backgroundColor: 'transparent', paddingHorizontal: spacing.lg },
   /** شريط علوي (زر رجوع + عنوان) — بيظهر بس لما Screen يتستدعى بـ title */
   header: {
     flexDirection: 'row',
