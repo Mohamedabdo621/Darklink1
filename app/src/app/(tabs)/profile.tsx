@@ -15,16 +15,13 @@ import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import { supabase } from '../../lib/supabase';
 import { shownNameOf } from '../../lib/types';
-import {
-  fetchMyLevel,
-  fetchMyReferralCount,
-  type MyLevel,
-} from '../../services/economy';
+import { fetchMyLevel, type MyLevel } from '../../services/levels';
+import { fetchMyReferralCount } from '../../services/referrals';
 import { fetchMyReferralStats, fetchTimeline } from '../../services/timeline';
 import { fetchPublicProfile } from '../../services/social';
 import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
-import { ACHIEVEMENT_KEYS, fetchMyAchievements } from '../../services/features';
+import { ACHIEVEMENT_KEYS, fetchMyAchievements } from '../../services/achievements';
 import { avatarSignedUrl } from '../../services/profile';
 import { fonts, radius, spacing } from '../../theme';
 
@@ -34,7 +31,7 @@ export default function ProfileTab() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile } = useAuth();
+  const { profile, activeIdentityId } = useAuth();
   const [avatar, setAvatar] = useState<string | null>(null);
   const [received, setReceived] = useState(0);
   const [sent, setSent] = useState(0);
@@ -256,7 +253,7 @@ export default function ProfileTab() {
               <PostCard
                 key={p.id}
                 post={p}
-                currentUserId={profile.id}
+                currentUserId={activeIdentityId}
                 isAdmin={profile.is_admin}
                 onChanged={(np) =>
                   setMyPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)))

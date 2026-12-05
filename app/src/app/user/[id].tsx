@@ -13,8 +13,8 @@ import { useAuth } from '../../contexts/AuthContext';
 import { giftEmoji, giftImage } from '../../lib/giftAssets';
 import type { PublicProfile } from '../../lib/types';
 import { getOrCreateConversation } from '../../services/chat';
-import { fetchUserLevel } from '../../services/economy';
-import { recordProfileVisit } from '../../services/features';
+import { fetchUserLevel } from '../../services/levels';
+import { recordProfileVisit } from '../../services/profile-visits';
 import { avatarSignedUrl } from '../../services/profile';
 import {
   blockUser,
@@ -55,9 +55,13 @@ export default function UserProfile() {
     }
     // الملف المجهول (مش أنا): مفيش حاجة بتتكشف غير الاسم المستعار —
     // الهدايا والمستوى والصورة مبتتجابش أصلًا عشان متتسربش للعرض.
+    // هوية ظل: الخادم بيرجع حقول الظل بس (alias/avatar) — مفيش أي
+    // بيانات عامة تانية بتتجاب ليها (لا هدايا ولا مستوى ولا زيارة ملف
+    // مسجلة)، بس صورة الظل نفسها بتتعرض لأنها جزء من الهوية.
     const anonView = me.id !== u.id && u.identity_mode === 'anonymous';
+    const isShadow = !!u.is_shadow;
     const [g, b] = await Promise.all([
-      anonView
+      anonView || isShadow
         ? Promise.resolve([] as ReceivedGiftSummary[])
         : fetchReceivedGifts(u.id),
       isBlockedByMe(me.id, u.id),
@@ -65,9 +69,15 @@ export default function UserProfile() {
     setUser(u);
     setGifts(g);
     setBlocked(b);
-    setLevel(anonView ? null : await fetchUserLevel(u.id));
-    setAvatar(anonView ? null : await avatarSignedUrl(u.avatar_url));
-    recordProfileVisit(u.id);
+    setLevel(anonView || isShadow ? null : await fetchUserLevel(u.id));
+    setAvatar(
+      isShadow
+        ? await avatarSignedUrl(u.avatar_url)
+        : anonView
+          ? null
+          : await avatarSignedUrl(u.avatar_url),
+    );
+    if (!isShadow) recordProfileVisit(u.id);
     if (u.last_seen_at) {
       const seen = new Date(u.last_seen_at);
       setSeenText(

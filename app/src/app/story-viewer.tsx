@@ -46,7 +46,7 @@ import {
   toggleStoryLike,
   type StoryComment,
   type StoryStats,
-} from '../services/features';
+} from '../services/stories';
 import { avatarSignedUrl } from '../services/profile';
 import { fetchPublicProfile } from '../services/social';
 import { getOrCreateConversation, sendTextMessage } from '../services/chat';
@@ -65,7 +65,7 @@ export default function StoryViewer() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { userId, storyId } = useLocalSearchParams<{ userId: string; storyId?: string }>();
-  const { profile: me } = useAuth();
+  const { profile: me, activeIdentityId, isMyIdentityId } = useAuth();
   const [stories, setStories] = useState<Story[]>([]);
   const [idx, setIdx] = useState(0);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
@@ -139,10 +139,18 @@ export default function StoryViewer() {
       const i = mine.findIndex((s) => s.id === storyId);
       if (i >= 0) setIdx(i);
     }
-    const pub = await fetchPublicProfile(userId);
-    if (pub) {
-      setName(pub.shown_name);
-      setAvatar(await avatarSignedUrl(pub.avatar_url));
+    // لقطة الكاتب المجمّدة من صف الستوري (لو الهجرة أضافتها) بتتفضّل
+    // على الحلّ الحي من الملف — وإلا السلوك القديم زي ما هو.
+    const snap = mine[0];
+    if (snap?.shown_name) {
+      setName(snap.shown_name);
+      setAvatar(await avatarSignedUrl(snap.author_avatar_url ?? null));
+    } else {
+      const pub = await fetchPublicProfile(userId);
+      if (pub) {
+        setName(pub.shown_name);
+        setAvatar(await avatarSignedUrl(pub.avatar_url));
+      }
     }
   }, [userId, storyId]);
 
@@ -172,7 +180,7 @@ export default function StoryViewer() {
   // تفاعلات القصة الحالية: سجّل المشاهدة مرة واحدة، وحمّل القلب/التعليقات/الإحصائيات
   useEffect(() => {
     if (!current || !me) return;
-    const isMine = current.user_id === me.id;
+    const isMine = isMyIdentityId(current.user_id);
     if (!isMine && !viewedRef.current.has(current.id)) {
       viewedRef.current.add(current.id);
       void recordStoryView(current.id);
@@ -198,7 +206,7 @@ export default function StoryViewer() {
     return () => {
       live = false;
     };
-  }, [current, me]);
+  }, [current, me, isMyIdentityId]);
 
   // شريط التقدم بيمتلئ 0→100% خلال مدة القصة، والانتقال للقصة اللي بعدها
   // بيحصل لما الأنيميشن يخلص — فالإيقاف المؤقت (تعليق/ورقة/ضغطة مطولة)
@@ -272,7 +280,7 @@ export default function StoryViewer() {
     );
   }
 
-  const mine = current.user_id === me?.id;
+  const mine = isMyIdentityId(current.user_id);
 
   /** تعليق القصة — عمود stories.caption (مش في نوع Story لسه) */
   const caption = (current as Story & { caption?: string | null }).caption ?? null;
@@ -336,7 +344,7 @@ export default function StoryViewer() {
       appAlert(t('common.error'), t('common.error'));
       return;
     }
-    const sent = await sendTextMessage(convId, me.id, `📩 رد على قصتك: ${body}`, null, current.id);
+    const sent = await sendTextMessage(convId, activeIdentityId, `📩 رد على قصتك: ${body}`, null, current.id);
     if (sent) {
       setCommentText('');
       appAlert('✓', 'تم إرسال الرد برسالة خاصة');

@@ -42,3 +42,15 @@ export async function writeTabCache(key: string, data: unknown): Promise<void> {
 export function isCacheFresh(savedAt: number | null, ttlMs = TAB_CACHE_TTL_MS): boolean {
   return savedAt !== null && Date.now() - savedAt < ttlMs;
 }
+
+/** مسح كل مفاتيح كاش التبويبات اللي بتبدأ ببادئة معينة — لتبديل
+ *  الهوية: كاش شاتات الهوية القديمة مينفعش يظهر للهوية الجديدة. */
+export async function clearTabCachePrefix(prefix: string): Promise<void> {
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const hit = keys.filter((k) => k.startsWith(prefix));
+    if (hit.length) await AsyncStorage.multiRemove(hit);
+  } catch {
+    // الكاش تحسين سرعة بس — فشله مبيوقفش أي حاجة
+  }
+}

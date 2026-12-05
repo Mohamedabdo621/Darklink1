@@ -15,6 +15,7 @@ import { GlowCard, NeonButton, Screen } from '../components/ui';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
+import { useAuth } from '../contexts/AuthContext';
 import { createPost } from '../services/timeline';
 import { fonts, radius, spacing } from '../theme';
 
@@ -60,6 +61,9 @@ export default function ComposePost() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
+  const { profile } = useAuth();
+  /** نطاق النشر = هوية الكاتب الفعّالة (بيتحفظ لقطة في البوست) */
+  const postScope = profile?.identity_mode === 'anonymous' ? 'anonymous' : 'public';
   const [body, setBody] = useState('');
   // صور البوست: لحد 10 صور (صورة واحدة بتفضل على المسار القديم بالظبط،
   // وأكتر من صورة بيترفعوا لـ post-media + صفوف post_media).
@@ -157,7 +161,7 @@ export default function ComposePost() {
     if (!uid) return { ok: false, reason: 'not_authenticated' };
     const paths = await uploadPostImages(uid, imageUris);
     if (!paths) return { ok: false, reason: 'upload_failed' };
-    const res = await createPost(body.trim(), null, null, null, poll);
+    const res = await createPost(body.trim(), null, null, null, poll, undefined, postScope);
     if (!res.ok || !res.id) {
       await supabase.storage.from('post-media').remove(paths);
       return { ok: false, reason: res.reason ?? 'error' };
@@ -199,6 +203,8 @@ export default function ComposePost() {
             imageUris.length === 1 ? 'image' : mediaType,
             voiceDuration,
             poll,
+            undefined,
+            postScope,
           );
     setBusy(false);
     if (res.ok) {

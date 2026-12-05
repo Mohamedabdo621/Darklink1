@@ -198,7 +198,7 @@ export default function Chats() {
   const isRTL = I18nManager.isRTL;
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile: me } = useAuth();
+  const { profile: me, activeIdentityId, identityIds, isMyIdentityId } = useAuth();
   // ويب ديسكتوب: القايمة + الشات جنب بعض (master-detail) بدل الدفع بملء الشاشة
   const isDesktopWeb = useIsDesktopWeb();
   // ارتفاع الشاشة على الويب: الشات ليه سكرول داخلي ثابت (master-detail)
@@ -299,7 +299,7 @@ export default function Chats() {
         current.map((r) =>
           r.conversationId
             ? withTimeout(
-                fetchUnreadCount(r.conversationId, me.id),
+                fetchUnreadCount(r.conversationId, activeIdentityId),
                 ROW_FETCH_TIMEOUT_MS,
                 'unread',
               ).catch(() => r.unread)
@@ -322,7 +322,7 @@ export default function Chats() {
     } catch {
       // فشل التحديث — الصفوف القديمة بتفضل زي ما هي
     }
-  }, [me]);
+  }, [me, activeIdentityId]);
 
   const load = useCallback(async (force = false) => {
     if (!me) return;
@@ -338,7 +338,17 @@ export default function Chats() {
     // لو لسه متعملش، الصف بيظهر فاضي والضغطة بتنشئه.
     const byPeer = new Map<string, typeof convs>();
     for (const c of convs) {
-      const otherId = c.user_a === me.id ? c.user_b : c.user_a;
+      // الطرف التاني = الطرف اللي مش هويتي الفعّالة (الظل في الوضع
+      // المجهول) — ولو مفيش طرف مطابق (محادثة قديمة قبل الظل) الطرف
+      // اللي مش معرّف ملفي.
+      const otherId =
+        c.user_a === activeIdentityId || c.user_b === activeIdentityId
+          ? c.user_a === activeIdentityId
+            ? c.user_b
+            : c.user_a
+          : c.user_a === me.id
+            ? c.user_b
+            : c.user_a;
       const arr = byPeer.get(otherId) ?? [];
       arr.push(c);
       byPeer.set(otherId, arr);
@@ -360,7 +370,7 @@ export default function Chats() {
             Promise.all([
               fetchPublicProfile(otherId),
               fetchLastMessage(mine.id),
-              fetchUnreadCount(mine.id, me.id),
+              fetchUnreadCount(mine.id, activeIdentityId),
             ]),
             ROW_FETCH_TIMEOUT_MS,
             'chat-row',
@@ -409,9 +419,9 @@ export default function Chats() {
         time: last ? formatTimeAr(last.created_at) : '',
         sortTime: mine?.last_message_at ?? latestAny.last_message_at ?? '',
         unread,
-        mine: last?.sender_id === me.id,
-        pinned: mine ? (mine.pinned_for ?? []).includes(me.id) : false,
-        muted: mine ? (mine.muted_for ?? []).includes(me.id) : false,
+        mine: !!last && isMyIdentityId(last.sender_id),
+        pinned: mine ? (mine.pinned_for ?? []).some((x) => identityIds.includes(x)) : false,
+        muted: mine ? (mine.muted_for ?? []).some((x) => identityIds.includes(x)) : false,
       });
     }
     // المثبتة أولًا، وبعدها آخر نشاط — مع الحفاظ على ترتيب آخر رسالة
@@ -430,7 +440,7 @@ export default function Chats() {
     } finally {
       loadingRef.current = false;
     }
-  }, [me, previewFor, cacheKey]);
+  }, [me, activeIdentityId, identityIds, isMyIdentityId, previewFor, cacheKey]);
 
   useFocusEffect(
     useCallback(() => {

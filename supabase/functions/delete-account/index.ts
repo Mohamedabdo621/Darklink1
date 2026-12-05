@@ -133,7 +133,7 @@ Deno.serve(async (req) => {
   }
 
   const url = Deno.env.get("SUPABASE_URL")!;
-  const anon = Deno.env.get("SUPABASE_ANON_KEY")!;
+  const anon = Deno.env.get("DARKLINK_PUBLISHABLE_KEY")!;
   const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
   const userClient = createClient(url, anon, {
@@ -158,7 +158,25 @@ Deno.serve(async (req) => {
     console.error(`[delete-account] storage cleanup failed: ${String(e)}`);
   }
 
-  // 2) حذف مستخدم Auth — الـ CASCADE بيمسح باقي الصفوف.
+  // 2) حذف صف الملف الشخصي صراحة — من بعد هجرة الهوية المجهولة
+  // (20261205130000) مفيش CASCADE من auth.users لـ profiles (الـ FK
+  // اتشال عشان صفوف الهوية المجهولة id بتاعها مش مستخدم Auth)، فحذف
+  // مستخدم Auth لوحده كان هيسيب الصف والهوية المجهولة والمحفظة وكل
+  // حاجة مربوطة بيهم. حذف الصف هنا بيعمل CASCADE لكل ده (منهم صف
+  // الهوية المجهولة عن طريق owner_id). أي فشل هنا بيوقف الحذف قبل
+  // ما نمسح مستخدم Auth عشان ميحصلش يتيم.
+  const { error: profileError } = await admin
+    .from("profiles")
+    .delete()
+    .eq("id", user.id);
+  if (profileError) {
+    return new Response(JSON.stringify({ error: profileError.message }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  // 3) حذف مستخدم Auth.
   const { error } = await admin.auth.admin.deleteUser(user.id);
   if (error) {
     return new Response(JSON.stringify({ error: error.message }), {

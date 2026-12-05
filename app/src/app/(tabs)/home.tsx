@@ -19,16 +19,16 @@ import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import { supabase } from '../../lib/supabase';
 import { shownNameOf, type Post, type PublicProfile, type Story, type Wallet } from '../../lib/types';
+import { checkAchievements } from '../../services/achievements';
 import {
-  checkAchievements,
   claimDailyReward,
   fetchDailyStatus,
-  fetchStories,
   type DailyStatus,
 } from '../../services/features';
+import { fetchStories } from '../../services/stories';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
-import { fetchUnreadNotifications } from '../../services/wallet';
+import { fetchUnreadNotifications } from '../../services/notifications';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
@@ -45,6 +45,9 @@ interface StoryGroup {
   avatar: string | null;
   count: number;
   mine: boolean;
+  /** اسم الكاتب المجمّد من صف الستوري (لو الهجرة أضافته) — بيتفضّل
+   *  على الحلّ الحي من الملف عند العرض */
+  shownName?: string | null;
 }
 
 export default function Home() {
@@ -52,7 +55,7 @@ export default function Home() {
   const isDesktopWeb = useIsDesktopWeb();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile } = useAuth();
+  const { profile, activeIdentityId, isMyIdentityId, shadowAvatarUrl } = useAuth();
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
@@ -130,15 +133,27 @@ export default function Home() {
     }
     const groups: StoryGroup[] = [];
     for (const [uid, arr] of byUser) {
-      const pub = uid === profile.id ? null : await fetchPublicProfile(uid);
+      // لقطة الكاتب المجمّدة من صف الستوري نفسه (لو هجرة الهوية
+      // المجهولة أضافت shown_name/author_avatar_url) بتتفضّل على الحلّ
+      // الحي من الملف — وإلا السلوك القديم (fetchPublicProfile) زي ما هو.
+      const snap = arr[0];
+      const snapName = snap?.shown_name ?? null;
+      const snapAvatar = snap?.author_avatar_url ?? null;
+      const own = isMyIdentityId(uid);
+      const pub = own || snapName ? null : await fetchPublicProfile(uid);
       groups.push({
         userId: uid,
         user: pub,
         avatar: await avatarSignedUrl(
-          uid === profile.id ? profile.avatar_url : (pub?.avatar_url ?? null),
+          own
+            ? uid === profile.id
+              ? profile.avatar_url
+              : shadowAvatarUrl
+            : (snapAvatar ?? pub?.avatar_url ?? null),
         ),
         count: arr.length,
-        mine: uid === profile.id,
+        mine: own,
+        shownName: snapName ?? pub?.shown_name ?? null,
       });
     }
     groups.sort((a, b) => Number(b.mine) - Number(a.mine));
@@ -166,7 +181,7 @@ export default function Home() {
     } finally {
       loadingRef.current = false;
     }
-  }, [profile, t, cacheKey]);
+  }, [profile, t, cacheKey, isMyIdentityId, shadowAvatarUrl]);
 
   const onClaim = async () => {
     setClaiming(true);
@@ -328,9 +343,9 @@ export default function Home() {
                     params: { userId: g.userId },
                   })
                 }>
-                <Avatar uri={g.avatar} name={g.user?.shown_name} size={72} />
+                <Avatar uri={g.avatar} name={g.shownName ?? g.user?.shown_name} size={72} />
                 <Text style={styles.storyLabel} numberOfLines={1}>
-                  {g.user?.shown_name ?? '—'}
+                  {g.shownName ?? g.user?.shown_name ?? '—'}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -492,7 +507,7 @@ export default function Home() {
                 <PostCard
                   key={post.id}
                   post={post}
-                  currentUserId={profile.id}
+                  currentUserId={activeIdentityId}
                   isAdmin={profile.is_admin}
                   onChanged={(updated) =>
                     setFeedPosts((prev) =>

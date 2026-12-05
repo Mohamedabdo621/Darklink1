@@ -62,7 +62,7 @@ export default function PostDetail() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile } = useAuth();
+  const { profile, activeIdentityId, isMyIdentityId } = useAuth();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [post, setPost] = useState<Post | null>(null);
   const [postAvatar, setPostAvatar] = useState<string | null>(null);
@@ -80,7 +80,8 @@ export default function PostDetail() {
     const rows = await fetchTimeline();
     const found = rows.find((p) => p.id === id) ?? null;
     setPost(found);
-    setPostAvatar(await avatarSignedUrl(found?.avatar_url ?? null));
+    // صورة الكاتب لقطة مجمّدة (author_avatar_url الجديد، وavatar_url بديل)
+    setPostAvatar(await avatarSignedUrl(found?.author_avatar_url ?? found?.avatar_url ?? null));
     if (found?.media_path) setImgUrl(await postMediaUrl(found.media_path));
     const cs = await fetchPostComments(id);
     setComments(cs as CommentRow[]);
@@ -121,7 +122,8 @@ export default function PostDetail() {
       return;
     }
     if (replyTo) {
-      const res = await addPostCommentReply(id, profile.id, body.trim(), replyTo.id);
+      // الرد بيتبعت بهوية الكاتب الفعّالة (الظل في الوضع المجهول)
+      const res = await addPostCommentReply(id, activeIdentityId, body.trim(), replyTo.id);
       setBusy(false);
       if (res.ok) {
         setBody('');
@@ -182,7 +184,7 @@ export default function PostDetail() {
         <TouchableOpacity onPress={() => startReply(c)} hitSlop={6}>
           <Text style={styles.actionText}>رد</Text>
         </TouchableOpacity>
-        {c.user_id === profile?.id ? (
+        {isMyIdentityId(c.user_id) ? (
           <TouchableOpacity onPress={() => startEdit(c)} hitSlop={6}>
             <Text style={styles.actionText}>تعديل</Text>
           </TouchableOpacity>

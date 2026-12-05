@@ -133,6 +133,76 @@ export async function updatePrivacySetting(
   return !error;
 }
 
+/** الهوية المجهولة (الظل) للمستخدم الحالي — بينشئ صف الظل لو مش
+ *  موجود. null لو الـ RPC لسه مش منشور (هجرة الهوية المجهولة لسه
+ *  متطبقتش) أو الجلب فشل — المتصل بيكمّل بمعرّف الملف. */
+export interface AnonymousIdentity {
+  id: string;
+  alias: string;
+  avatar_url: string | null;
+}
+
+export async function getMyAnonymousIdentity(): Promise<AnonymousIdentity | null> {
+  const { data, error } = await supabase.rpc('get_my_anonymous_identity');
+  if (error || !data) return null;
+  return data as AnonymousIdentity;
+}
+
+export interface SwitchIdentityResult {
+  ok: boolean;
+  deleted_conversations?: number;
+  storage_paths?: string[];
+  reason?: string;
+}
+
+/** تبديل الهوية — المسار الوحيد لتغيير identity_mode (بيحذف محادثات
+ *  الهوية اللي بتتغادر على الخادم وبيرجع مسارات وسائطها عشان التطبيق
+ *  يمسحها من التخزين). لو الـ RPC لسه مش منشور بيرجع ok:false. */
+export async function switchIdentity(
+  mode: 'anonymous' | 'public',
+): Promise<SwitchIdentityResult> {
+  const { data, error } = await supabase.rpc('switch_identity', {
+    p_mode: mode,
+  });
+  if (error) return { ok: false, reason: error.message };
+  const res = (data ?? {}) as SwitchIdentityResult;
+  if (!res.ok) return { ok: false, reason: res.reason ?? 'error' };
+  return res;
+}
+
+/** حذف وسائط محادثات محذوفة من التخزين بعد تبديل الهوية.
+ *  المسارات جاية من الخادم من غير بادئة bucket (شكلها
+ *  {conversation}/{sender}/{ts}.{ext}) فالـ bucket مبيتعرفش من المسار
+ *  نفسه — لو أول مقطع اسم bucket معروف بنستخدمه، وإلا بنحاول الحذف
+ *  من bucket الوسائط والفويس معًا (الحذف من bucket غلط no-op آمن). */
+export async function deleteIdentityStoragePaths(paths: string[]): Promise<void> {
+  const buckets = ['chat-media', 'voice-notes'] as const;
+  const byBucket = new Map<string, string[]>();
+  for (const raw of paths ?? []) {
+    if (!raw) continue;
+    const [first, ...rest] = raw.split('/');
+    if ((buckets as readonly string[]).includes(first) && rest.length > 0) {
+      const arr = byBucket.get(first) ?? [];
+      arr.push(rest.join('/'));
+      byBucket.set(first, arr);
+    } else {
+      for (const b of buckets) {
+        const arr = byBucket.get(b) ?? [];
+        arr.push(raw);
+        byBucket.set(b, arr);
+      }
+    }
+  }
+  await Promise.all(
+    [...byBucket.entries()].map(([bucket, ps]) =>
+      supabase.storage
+        .from(bucket as 'chat-media' | 'voice-notes')
+        .remove(ps)
+        .catch(() => {}),
+    ),
+  );
+}
+
 export async function uploadAvatar(userId: string, localUri: string): Promise<string | null> {
   const path = `${userId}/avatar.jpg`;
   // الصورة الرمزية: أطول ضلع 512 @ 75% — والضغط بيرجع الأصلي لو فشل.

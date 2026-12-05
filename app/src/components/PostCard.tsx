@@ -256,15 +256,18 @@ export default function PostCard({
         if (alive) setRepostImgUrl(u);
       });
     }
-    if (post.avatar_url) {
-      avatarSignedUrl(post.avatar_url).then((u) => {
+    // صورة الكاتب لقطة مجمّدة من الخادم (author_avatar_url الجديد،
+    // وavatar_url القديم بديل) — مفيش إعادة حلّ للاسم/الصورة من الملف الحي.
+    const authorAvatarPath = post.author_avatar_url ?? post.avatar_url;
+    if (authorAvatarPath) {
+      avatarSignedUrl(authorAvatarPath).then((u) => {
         if (alive) setAvatarUrl(u);
       });
     }
     return () => {
       alive = false;
     };
-  }, [post.id, post.media_path, post.repost_media_path, post.repost_media_type, post.avatar_url, dataSaver, imgLoaded]);
+  }, [post.id, post.media_path, post.repost_media_path, post.repost_media_type, post.author_avatar_url, post.avatar_url, dataSaver, imgLoaded]);
 
   // توقيع روابط الوسائط المتعددة — بنفس شرط توفير البيانات زي الصورة الواحدة
   useEffect(() => {

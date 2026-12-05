@@ -5,6 +5,7 @@ import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { sendTextMessage } from './chat';
+import { getMyAnonymousIdentity } from './profile';
 
 // فئة إشعارات الرسائل النصية: زر "رد" بحقل نص — الرد من ستارة
 // الإشعارات دون فتح التطبيق (opensAppToForeground: false).
@@ -87,7 +88,19 @@ async function handleNotificationReply(
       } = await supabase.auth.getSession();
       const me = session?.user?.id;
       if (me) {
-        await sendTextMessage(data.conversation_id, me, replyText);
+        // المرسل = الهوية الفعّالة: محادثة مجهولة بتتبعت بهوية الظل،
+        // مش بمعرّف الملف (الخادم بيسمح بهويات المالك بس كمرسل).
+        let senderId = me;
+        const { data: conv } = await supabase
+          .from('conversations')
+          .select('scope')
+          .eq('id', data.conversation_id)
+          .maybeSingle();
+        if ((conv as { scope?: string } | null)?.scope === 'anonymous') {
+          const ident = await getMyAnonymousIdentity();
+          if (ident) senderId = ident.id;
+        }
+        await sendTextMessage(data.conversation_id, senderId, replyText);
         // الرد اتبعت — نقفل الإشعار من الستارة عشان السبينر يوقف
         // (فشل القفل نفسه مش لازم يكسر حاجة: الرد اتبعت خلاص).
         try {

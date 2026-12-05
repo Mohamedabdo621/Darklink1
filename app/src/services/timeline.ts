@@ -38,6 +38,8 @@ export async function createPost(
   voiceDuration?: number | null,
   poll?: PollDraft | null,
   repostOf?: string | null,
+  /** نطاق هوية الكاتب — بيتحفظ لقطة identity_scope في البوست */
+  scope?: 'public' | 'anonymous',
 ): Promise<{ ok: boolean; id?: string; reason?: string }> {
   const { data: session } = await supabase.auth.getSession();
   const uid = session.session?.user.id;
@@ -67,14 +69,27 @@ export async function createPost(
     poll && poll.options.length >= 2
       ? { question: poll.question, options: poll.options.map((text) => ({ text })) }
       : null;
-  const { data, error } = await supabase.rpc('create_post', {
+  const baseArgs = {
     p_body: body,
     p_media_path: mediaPath,
     p_media_type: mediaType ?? null,
     p_voice_duration: voiceDuration ?? null,
     p_poll: pollJson,
     p_repost_of: repostOf ?? null,
+  };
+  // نطاق الهوية بيتبعت لو هجرة الهوية المجهولة نشرت p_scope؛ لو الـ RPC
+  // لسه بالشكل القديم (PGRST202) بنعيد المحاولة من غيره عشان النشر
+  // ميفشلش لحد ما الهجرة تتطبق.
+  let { data, error } = await supabase.rpc('create_post', {
+    ...baseArgs,
+    p_scope: scope ?? 'public',
   });
+  if (
+    error &&
+    (error.code === 'PGRST202' || error.message.includes('Could not find the function'))
+  ) {
+    ({ data, error } = await supabase.rpc('create_post', baseArgs));
+  }
   if (error) {
     // الرفع نجح بس إنشاء البوست فشل — امسح الملف من التخزين عشان
     // ميبقاش يتيم (القاعدة مش هتشاور عليه أبدًا).

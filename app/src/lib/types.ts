@@ -39,6 +39,10 @@ export interface Profile {
   public_id?: number | null;
   /** الكود العام للحساب: حرف-رقم (A-1…) — هو المعرّف الظاهر في الواجهة */
   public_code?: string | null;
+  /** هوية ظل (مجهولة) تعيش كصف في profiles — true للصفوف الظل فقط */
+  is_shadow?: boolean;
+  /** مالك الهوية الظل — null للحسابات الحقيقية */
+  owner_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -68,6 +72,8 @@ export interface PublicProfile {
   following_count?: number;
   /** صاحب الملف ده بيتابعني؟ — بيوصل من get_public_profile بعد تطبيق هجرة المتابعين */
   follows_me?: boolean;
+  /** هوية ظل — get_public_profile بيرجع للظل حقوله بس (alias/avatar) */
+  is_shadow?: boolean;
   created_at: string;
 }
 
@@ -164,6 +170,10 @@ export interface Story {
   expires_at: string;
   /** تُملأ من العميل بعد الجلب — الستوري خلصت مدتها (24 ساعة) ولا لأ */
   expired?: boolean;
+  /** لقطة مجمّدة لاسم الكاتب — من الخادم لو هجرة الهوية المجهولة أضافتها */
+  shown_name?: string | null;
+  /** لقطة مجمّدة لصورة الكاتب — من الخادم لو هجرة الهوية المجهولة أضافتها */
+  author_avatar_url?: string | null;
 }
 
 export type MessageType = 'text' | 'image' | 'video' | 'file' | 'voice' | 'gift';
@@ -249,6 +259,10 @@ export interface Post {
   shown_name: string;
   username: string | null;
   avatar_url: string | null;
+  /** لقطة مجمّدة جديدة لصورة الكاتب (هجرة الهوية المجهولة) — بديل avatar_url لو وصل */
+  author_avatar_url?: string | null;
+  /** نطاق هوية الكاتب وقت النشر: 'public' أو 'anonymous' (هجرة الهوية المجهولة) */
+  identity_scope?: 'public' | 'anonymous';
   is_vip: boolean;
   likes_count: number;
   comments_count: number;
@@ -279,6 +293,10 @@ export interface TrendingPost {
   created_at: string;
   shown_name: string;
   avatar_url: string | null;
+  /** لقطة مجمّدة جديدة لصورة الكاتب (هجرة الهوية المجهولة) — بديل avatar_url لو وصل */
+  author_avatar_url?: string | null;
+  /** نطاق هوية الكاتب وقت النشر (هجرة الهوية المجهولة) */
+  identity_scope?: 'public' | 'anonymous';
   is_vip: boolean;
   likes_count: number;
   comments_count: number;

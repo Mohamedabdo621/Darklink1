@@ -67,7 +67,7 @@ import {
 } from '../../services/chat';
 import { dismissNotificationsForConversation } from '../../services/push';
 import { avatarSignedUrl } from '../../services/profile';
-import { storySignedUrl } from '../../services/features';
+import { storySignedUrl } from '../../services/stories';
 import {
   blockUser,
   fetchPublicProfile,
@@ -232,7 +232,7 @@ export default function ChatScreen({
   const { t, i18n } = useTranslation();
   const { id: paramId, via } = useLocalSearchParams<{ id: string; via?: string }>();
   const conversationId = conversationIdProp ?? paramId;
-  const { profile: me } = useAuth();
+  const { profile: me, activeIdentityId, isMyIdentityId, identityIds } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
   const [other, setOther] = useState<PublicProfile | null>(null);
   /** نطاق المحادثة ('public' | 'anonymous') — الاسم المعروض للطرف
@@ -497,7 +497,7 @@ export default function ChatScreen({
     if (!online) {
       const item = await enqueueOutbox({
         conversationId: targetId,
-        senderId: me.id,
+        senderId: activeIdentityId,
         type: 'voice',
         localUri: uri,
         bucket: 'voice-notes',
@@ -513,7 +513,7 @@ export default function ChatScreen({
     const path = await uploadChatFile(
       'voice-notes',
       targetId,
-      me.id,
+      activeIdentityId,
       uri,
       'm4a',
       'audio/mp4',
@@ -521,7 +521,7 @@ export default function ChatScreen({
     if (path) {
       const m = await sendVoiceMessage(
         targetId,
-        me.id,
+        activeIdentityId,
         path,
         dur,
         replyId,
@@ -681,6 +681,7 @@ export default function ChatScreen({
   const recGrant = (e: GestureResponderEvent) => {
     // جلسة جديدة: أي سلسلة تجهيز قديمة لسه شغالة بتتوقف
     recSessionRef.current += 1;
+    // eslint-disable-next-line react-hooks/purity -- معالج إيماءة (مش ريندر): وقت الضغطة
     recPressAtRef.current = Date.now();
     recStartPosRef.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
     recTapPendingRef.current = false;
@@ -711,6 +712,7 @@ export default function ChatScreen({
   };
   const recRelease = (e: GestureResponderEvent) => {
     setMicPressed(false);
+    // eslint-disable-next-line react-hooks/purity -- معالج إيماءة (مش ريندر): مدة الضغطة
     const pressMs = Date.now() - recPressAtRef.current;
     const rawDx = e.nativeEvent.pageX - recStartPosRef.current.x;
     const dx = isRTL ? Math.max(0, rawDx) : Math.min(0, rawDx);
@@ -744,6 +746,7 @@ export default function ChatScreen({
     // يلغي، ولو فيه تسجيل حقيقي يتبعت بدل ما يضيع، غير كده يلغي.
     recSessionRef.current += 1;
     setMicPressed(false);
+    // eslint-disable-next-line react-hooks/purity -- معالج إيماءة (مش ريندر): مدة الضغطة
     const pressMs = Date.now() - recPressAtRef.current;
     if (pressMs < REC_TAP_MS) {
       recTapPendingRef.current = true;
@@ -813,7 +816,17 @@ export default function ChatScreen({
       .eq('id', conversationId)
       .single();
     if (conv) {
-      const oid = conv.user_a === me.id ? conv.user_b : conv.user_a;
+      // الطرف التاني = الطرف اللي مش هويتي الفعّالة (الظل في الوضع
+      // المجهول) — ولو مفيش طرف مطابق (محادثة قديمة قبل الظل) الطرف
+      // اللي مش معرّف ملفي.
+      const oid =
+        conv.user_a === activeIdentityId || conv.user_b === activeIdentityId
+          ? conv.user_a === activeIdentityId
+            ? conv.user_b
+            : conv.user_a
+          : conv.user_a === me.id
+            ? conv.user_b
+            : conv.user_a;
       setOtherId(oid);
       setConvScope(conv.scope === 'anonymous' ? 'anonymous' : 'public');
       // حلّ الشات الصحيح لهوية الفاتح (صارم): مجهول → شات مجهول،
@@ -832,7 +845,7 @@ export default function ChatScreen({
       setOther(pub);
       if (pub) setOtherAvatar(await avatarSignedUrl(pub.avatar_url));
       setBlockedByMe(await isBlockedByMe(me.id, oid));
-      setMuted(((conv.muted_for ?? []) as string[]).includes(me.id));
+      setMuted(((conv.muted_for ?? []) as string[]).some((x) => identityIds.includes(x)));
     }
     const msgs = await fetchMessages(conversationId);
     // استبعد الرسايل اللي المستخدم خفاها لنفسه ("الحذف لدي")
@@ -846,12 +859,12 @@ export default function ChatScreen({
     loadGiftInfo(visible);
     loadStoryInfo(visible);
     void loadPinned();
-    setReactions(await fetchReactions(visible.map((m) => m.id), me.id));
+    setReactions(await fetchReactions(visible.map((m) => m.id), activeIdentityId));
     await markConversationRead(conversationId);
     // الشات اتفتح واتقرا — اقفل إشعارات المحادثة دي من الستارة
     // (fire-and-forget: الفشل هنا مش لازم يوقف أي حاجة).
     void dismissNotificationsForConversation(conversationId);
-  }, [conversationId, me, loadGiftInfo, loadStoryInfo, loadPinned, via, conversationIdProp, onConversationResolved]);
+  }, [conversationId, me, activeIdentityId, identityIds, loadGiftInfo, loadStoryInfo, loadPinned, via, conversationIdProp, onConversationResolved]);
 
   // v1.6.0 — استرجاع المسودة + الرسائل المعلقة + وضع توفير البيانات
   useEffect(() => {
@@ -980,7 +993,7 @@ export default function ChatScreen({
     const channel = supabase
       .channel(`chat-${conversationId}-${suffix}`)
       .on('broadcast', { event: 'typing' }, ({ payload }) => {
-        if (payload?.from && payload.from !== me.id) {
+        if (payload?.from && payload.from !== activeIdentityId) {
           setTyping(true);
           if (typingTimeout.current) clearTimeout(typingTimeout.current);
           typingTimeout.current = setTimeout(() => setTyping(false), 3200);
@@ -1008,7 +1021,7 @@ export default function ChatScreen({
           if (payload.eventType === 'INSERT') {
             // هدية جديدة من الطرف الآخر وهو فاتح الشات: شغّل الأنيميشن فوراً
             loadGiftInfo([row]).then((map) => {
-              if (row.type === 'gift' && row.sender_id !== me.id && row.gift_send_id) {
+              if (row.type === 'gift' && !isMyIdentityId(row.sender_id) && row.gift_send_id) {
                 const info = map[row.gift_send_id];
                 if (info) {
                   setAnimGift({ nameKey: info.name_key, title: t('giftAnimation.received') });
@@ -1016,7 +1029,7 @@ export default function ChatScreen({
               }
             });
             loadStoryInfo([row]);
-            if (row.sender_id !== me.id) {
+            if (!isMyIdentityId(row.sender_id)) {
               markConversationRead(conversationId);
               // ردّ فعلًا: الطرف التاني بطل يكتب
               setTyping(false);
@@ -1043,7 +1056,7 @@ export default function ChatScreen({
         async (payload) => {
           const row = (payload.new ?? payload.old) as { message_id?: string };
           if (!row?.message_id) return;
-          const fresh = await fetchReactions([row.message_id], me.id);
+          const fresh = await fetchReactions([row.message_id], activeIdentityId);
           setReactions((prev) => ({ ...prev, ...fresh }));
         },
       )
@@ -1053,7 +1066,7 @@ export default function ChatScreen({
       supabase.removeChannel(rChannel);
       channelRef.current = null;
     };
-  }, [conversationId, me, loadGiftInfo, loadStoryInfo, t]);
+  }, [conversationId, me, activeIdentityId, isMyIdentityId, loadGiftInfo, loadStoryInfo, t]);
 
   // ---------- دوال ثابتة (useCallback/useMemo) قبل الإرجاع المبكر —
   // عشان الكتابة ما تعيدش رسم كل فقاعة: صفوف القائمة memo والـ props
@@ -1111,8 +1124,8 @@ export default function ChatScreen({
 
   const nameFor = useCallback(
     (senderId: string): string =>
-      senderId === me?.id ? t('chat.youName') : otherScopedName,
-    [me, otherScopedName, t],
+      isMyIdentityId(senderId) ? t('chat.youName') : otherScopedName,
+    [isMyIdentityId, otherScopedName, t],
   );
 
   const onReact = useCallback(
@@ -1137,13 +1150,13 @@ export default function ChatScreen({
         return { ...prev, [m.id]: cur };
       });
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      const ok = await toggleReaction(m.id, me.id, emoji, myCurrent);
+      const ok = await toggleReaction(m.id, activeIdentityId, emoji, myCurrent);
       if (!ok) {
-        const fresh = await fetchReactions([m.id], me.id);
+        const fresh = await fetchReactions([m.id], activeIdentityId);
         setReactions((prev) => ({ ...prev, ...fresh }));
       }
     },
-    [me, reactions],
+    [me, activeIdentityId, reactions],
   );
 
   const startReply = useCallback((m: Message) => {
@@ -1309,7 +1322,7 @@ export default function ChatScreen({
       if ('localId' in item) {
         return <PendingBubble item={item} />;
       }
-      const mine = item.sender_id === me?.id;
+      const mine = isMyIdentityId(item.sender_id);
       // فاصل التاريخ فوق أول رسالة في اليوم (الأقدم في المجموعة)
       const next = listData[index + 1];
       const showDay =
@@ -1401,7 +1414,7 @@ export default function ChatScreen({
       storyMap,
       dataSaver,
       loadedIds,
-      me,
+      isMyIdentityId,
       voiceQueueIds,
       nameFor,
       snippetFor,
@@ -1456,7 +1469,7 @@ export default function ChatScreen({
       channelRef.current?.send({
         type: 'broadcast',
         event: 'typing',
-        payload: { from: me.id },
+        payload: { from: activeIdentityId },
       });
     }
   };
@@ -1489,7 +1502,7 @@ export default function ChatScreen({
     if (!online) {
       const item = await enqueueOutbox({
         conversationId: targetId,
-        senderId: me.id,
+        senderId: activeIdentityId,
         type: 'text',
         body,
         replyToId: replyId,
@@ -1502,7 +1515,7 @@ export default function ChatScreen({
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       return;
     }
-    const m = await sendTextMessage(targetId, me.id, body, replyId);
+    const m = await sendTextMessage(targetId, activeIdentityId, body, replyId);
     setSending(false);
     if (!m) {
       // حد سرعة؟ اعرض رسالته للمستخدم (بدل ما الرسالة تتحط في القائمة
@@ -1513,7 +1526,7 @@ export default function ChatScreen({
       // فشل رغم الاتصال — حطها في القائمة وحاول تاني تلقائيًا
       const item = await enqueueOutbox({
         conversationId: targetId,
-        senderId: me.id,
+        senderId: activeIdentityId,
         type: 'text',
         body,
         replyToId: replyId,
@@ -1749,7 +1762,7 @@ export default function ChatScreen({
     if (!online) {
       const item = await enqueueOutbox({
         conversationId: targetId,
-        senderId: me.id,
+        senderId: activeIdentityId,
         type: isVideo ? 'video' : 'image',
         localUri: asset.uri,
         ext: isVideo ? 'mp4' : 'jpg',
@@ -1765,7 +1778,7 @@ export default function ChatScreen({
     const path = await uploadChatFile(
       'chat-media',
       targetId,
-      me.id,
+      activeIdentityId,
       asset.uri,
       isVideo ? 'mp4' : 'jpg',
       isVideo ? 'video/mp4' : 'image/jpeg',
@@ -1784,7 +1797,7 @@ export default function ChatScreen({
           thumbnailPath = await uploadChatFile(
             'chat-media',
             targetId,
-            me.id,
+            activeIdentityId,
             thumb.uri,
             'jpg',
             'image/jpeg',
@@ -1795,7 +1808,7 @@ export default function ChatScreen({
       }
       const m = await sendMediaMessage(
         targetId,
-        me.id,
+        activeIdentityId,
         isVideo ? 'video' : 'image',
         path,
         replyId,
@@ -1833,7 +1846,7 @@ export default function ChatScreen({
       pathname: '/camera',
       params: {
         conversationId: targetId,
-        senderId: me.id,
+        senderId: activeIdentityId,
         replyToId: replyTo?.id ?? '',
       },
     });
@@ -2472,7 +2485,7 @@ export default function ChatScreen({
               </TouchableOpacity>
             ) : null}
             {actionMsg &&
-            actionMsg.sender_id === me.id &&
+            isMyIdentityId(actionMsg.sender_id) &&
             actionMsg.type === 'text' &&
             !actionMsg.is_deleted ? (
               <TouchableOpacity
@@ -2498,7 +2511,7 @@ export default function ChatScreen({
                 </Text>
               </TouchableOpacity>
             ) : null}
-            {actionMsg && actionMsg.sender_id !== me.id ? (
+            {actionMsg && !isMyIdentityId(actionMsg.sender_id) ? (
               <TouchableOpacity
                 style={styles.sheetRow}
                 onPress={() => sheetReport(actionMsg)}>
@@ -2532,7 +2545,7 @@ export default function ChatScreen({
               <GlassIconChip name="eye-off-outline" />
               <Text style={styles.sheetRowText}>{t('chat.deleteForMe')}</Text>
             </TouchableOpacity>
-            {deleteMsg && deleteMsg.sender_id === me.id ? (
+            {deleteMsg && isMyIdentityId(deleteMsg.sender_id) ? (
               <TouchableOpacity
                 style={styles.sheetRow}
                 onPress={() => deleteMsg && void sheetDelete(deleteMsg)}>

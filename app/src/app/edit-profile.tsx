@@ -13,12 +13,15 @@ import { useAuth } from '../contexts/AuthContext';
 import type { IdentityMode, Profile } from '../lib/types';
 import {
   avatarSignedUrl,
+  deleteIdentityStoragePaths,
   suggestDisplayNames,
+  switchIdentity,
   updateMyProfile,
   updatePrivacySetting,
   uploadAvatar,
   validateDisplayName,
 } from '../services/profile';
+import { clearTabCachePrefix } from '../lib/tabCache';
 import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -45,13 +48,15 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { refreshProfile } = useAuth();
+  const { refreshProfile, refreshIdentity } = useAuth();
   const [displayName, setDisplayName] = useState(profile.display_name ?? '');
   const [username, setUsername] = useState(profile.username ?? '');
   const [bio, setBio] = useState(profile.bio ?? '');
   const [avatar, setAvatar] = useState<string | null>(null);
   const [interests, setInterests] = useState<string[]>(profile.interests ?? []);
   const [busy, setBusy] = useState(false);
+  /** تبديل هوية جارٍ — بيمنع ضغطتين متزامنتين على وضع الهوية */
+  const [switching, setSwitching] = useState(false);
   const [usernameErr, setUsernameErr] = useState('');
   const [nameErr, setNameErr] = useState('');
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -141,17 +146,51 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   };
 
   const setPrivacy = async (
-    field:
-      | 'identity_mode'
-      | 'discoverable'
-      | 'share_photo'
-      | 'share_info'
-      | 'show_last_seen',
+    field: 'discoverable' | 'share_photo' | 'share_info' | 'show_last_seen',
     value: string | boolean,
   ) => {
     const ok = await updatePrivacySetting(profile.id, field, value);
     if (ok) await refreshProfile();
     else appAlert(t('common.error'), t('common.error'));
+  };
+
+  /** تبديل الهوية عبر switch_identity (المسار الوحيد — مش تحديث مباشر
+   *  لـ identity_mode): الخادم بيحذف محادثات الهوية اللي بتتغادر
+   *  وبيرجع مسارات وسائطها عشان التطبيق يمسحها من التخزين، وبعدها
+   *  كاش الشاتات بيتمسح والملف والهوية بيتحدثوا. الفشل بيسيب كل حاجة
+   *  زي ما هي (من غير تغيير حالة محلية). */
+  const switchMode = (m: IdentityMode) => {
+    if (m === profile.identity_mode || busy || switching) return;
+    appAlert(
+      'تبديل الهوية',
+      'محادثات الهوية الحالية هتتحذف نهائيًا (رسايلها ووسائطها) — الهوية التانية ليها شاتات منفصلة.',
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: 'بدّل',
+          style: 'destructive',
+          onPress: () => void doSwitchMode(m),
+        },
+      ],
+    );
+  };
+
+  const doSwitchMode = async (m: IdentityMode) => {
+    setSwitching(true);
+    const res = await switchIdentity(m);
+    if (!res.ok) {
+      setSwitching(false);
+      appAlert(t('common.error'), 'تعذّر تبديل الهوية — حاول تاني');
+      return;
+    }
+    if (res.storage_paths?.length) {
+      await deleteIdentityStoragePaths(res.storage_paths);
+    }
+    // كاش شاتات الهوية القديمة مينفعش يظهر للهوية الجديدة
+    await clearTabCachePrefix(`tabcache:chats:${profile.id}:`);
+    await refreshProfile();
+    await refreshIdentity();
+    setSwitching(false);
   };
 
   return (
@@ -225,7 +264,8 @@ function EditProfileForm({ profile }: { profile: Profile }) {
               return (
                 <TouchableOpacity
                   key={m}
-                  onPress={() => setPrivacy('identity_mode', m)}
+                  disabled={switching}
+                  onPress={() => switchMode(m)}
                   style={[styles.modeChip, active && styles.modeChipActive]}>
                   <Text style={{ color: active ? colors.onPrimary : colors.muted, fontWeight: '700' }}>
                     {m === 'anonymous' ? `🕶 ${t('common.anonymous')}` : `🌐 ${t('common.public')}`}

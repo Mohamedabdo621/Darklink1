@@ -49,7 +49,7 @@ export default function Timeline() {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile } = useAuth();
+  const { profile, activeIdentityId } = useAuth();
   const params = useLocalSearchParams<{ tag?: string }>();
   const [posts, setPosts] = useState<Post[]>([]);
   const [timelineBusy, setTimelineBusy] = useState(false);
@@ -294,7 +294,7 @@ export default function Timeline() {
             <PostCard
               key={p.id}
               post={p}
-              currentUserId={profile.id}
+              currentUserId={activeIdentityId}
               isAdmin={profile.is_admin}
               onChanged={(np) =>
                 setPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)))
