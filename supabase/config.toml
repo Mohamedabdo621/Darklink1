@@ -16,7 +16,7 @@ major_version = 17
 
 [auth]
 enabled = true
-site_url = "https://darklink-app-amber.vercel.app/"
+site_url = "darklink://auth-callback"
 additional_redirect_urls = ["https://darklink-app-amber.vercel.app/auth-callback", "darklink://auth-callback"]
 jwt_expiry = 3600
 enable_refresh_token_rotation = true
@@ -32,7 +32,7 @@ double_confirm_changes = true
 enable_confirmations = true
 secure_password_change = false
 max_frequency = "1m0s"
-otp_length = 6
+otp_length = 8
 otp_expiry = 3600
 
 [storage]
