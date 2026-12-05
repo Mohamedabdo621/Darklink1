@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { I18nManager, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +20,9 @@ export default function StoryNew() {
   const { profile: me } = useAuth();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  // قصة صورة: الصورة المختارة + التعليق (caption) قبل النشر
+  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [caption, setCaption] = useState('');
 
   if (!me) return <Screen>{null}</Screen>;
 
@@ -32,7 +35,7 @@ export default function StoryNew() {
     else appAlert(t('common.error'), t('common.error'));
   };
 
-  const postImage = async () => {
+  const pickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) return;
     const res = await ImagePicker.launchImageLibraryAsync({
@@ -40,10 +43,15 @@ export default function StoryNew() {
       quality: 0.85,
     });
     if (res.canceled || !res.assets[0]) return;
+    setImageUri(res.assets[0].uri);
+  };
+
+  const postImage = async () => {
+    if (!imageUri) return;
     setBusy(true);
     // ضغط قبل الرفع: أطول ضلع 1080 @ 80% — والضغط بيرجع الأصلي لو فشل.
-    const uri = await compressImage(res.assets[0].uri, { maxSide: 1080, quality: 0.8 });
-    const ok = await createImageStory(me.id, uri);
+    const uri = await compressImage(imageUri, { maxSide: 1080, quality: 0.8 });
+    const ok = await createImageStory(me.id, uri, caption);
     setBusy(false);
     if (ok) router.back();
     else appAlert(t('common.error'), t('common.error'));
@@ -71,13 +79,40 @@ export default function StoryNew() {
       <NeonButton title={t('stories.post')} onPress={postText} loading={busy} />
 
       <View style={{ height: spacing.lg }} />
-      <NeonButton
-        title={t('stories.imageStory')}
-        icon="image-outline"
-        onPress={postImage}
-        loading={busy}
-        variant="ghost"
-      />
+      {imageUri ? (
+        <View>
+          <Image source={{ uri: imageUri }} style={styles.preview} />
+          {/* تعليق القصة: من غير أي صندوق أو إطار — بس خط المؤشر | زي واتساب */}
+          <TextInput
+            value={caption}
+            onChangeText={(v) => setCaption(v.slice(0, 200))}
+            placeholder="اكتب تعليقًا على القصة…"
+            placeholderTextColor={colors.faint}
+            style={styles.captionInput}
+            multiline
+            maxLength={200}
+          />
+          <NeonButton title={t('stories.post')} onPress={postImage} loading={busy} />
+          <TouchableOpacity
+            onPress={() => {
+              setImageUri(null);
+              setCaption('');
+            }}
+            style={{ marginTop: spacing.sm, alignSelf: 'center' }}>
+            <Text style={{ color: colors.danger, fontSize: fonts.sizes.sm }}>
+              إزالة الصورة
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <NeonButton
+          title={t('stories.imageStory')}
+          icon="image-outline"
+          onPress={pickImage}
+          loading={busy}
+          variant="ghost"
+        />
+      )}
     </Screen>
   );
 }
@@ -102,5 +137,26 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlignVertical: 'top',
     textAlign: I18nManager.isRTL ? 'right' : 'left',
     marginBottom: spacing.md,
+  },
+  preview: {
+    width: '100%',
+    height: 260,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceLight,
+    marginBottom: spacing.md,
+  },
+  /** تعليق قصة الصورة: من غير أي صندوق أو إطار — النص على الخلفية مباشرة
+   *  وبس خط المؤشر | زي واتساب (نفس نمط كومبوزر البوست). */
+  captionInput: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    lineHeight: 23,
+    minHeight: 48,
+    textAlignVertical: 'top',
+    textAlign: I18nManager.isRTL ? 'right' : 'left',
+    marginBottom: spacing.md,
+    outlineWidth: 0,
+    outlineStyle: 'none' as 'solid',
+    ...( { caretColor: colors.text } as unknown as object ),
   },
 });

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   Animated,
+  Dimensions,
+  FlatList,
   Share,
   StyleSheet,
   Text,
@@ -20,6 +22,7 @@ import { Avatar } from './Avatar';
 import VoiceBubble from './VoiceBubble';
 import { appAlert, appPrompt } from '../lib/dialog';
 import { loadDataSaver } from '../lib/dataSaver';
+import { supabase } from '../lib/supabase';
 import type { Post } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
 import {
@@ -99,6 +102,28 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
   );
 }
 
+/** حد قص نص البوست الطويل في التايم لاين (البوستات بقت لحد 5000 حرف) */
+const BODY_TRUNCATE_CHARS = 300;
+
+/** فيديو داخل كاروسيل الوسائط المتعددة — لاعب مستقل لكل عنصر */
+function CarouselVideo({ url }: { url: string }) {
+  const { colors } = useTheme();
+  const player = useVideoPlayer(url);
+  return (
+    <VideoView
+      player={player}
+      style={{
+        width: '100%',
+        height: 260,
+        borderRadius: radius.lg,
+        backgroundColor: colors.surfaceLight,
+      }}
+      nativeControls
+      contentFit="cover"
+    />
+  );
+}
+
 export default function PostCard({
   post,
   currentUserId,
@@ -116,7 +141,7 @@ export default function PostCard({
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [liked, setLiked] = useState(post.liked_by_me);
   const [likes, setLikes] = useState(post.likes_count);
   // إعادة النشر عدّاد — نفس نمط اللايك: حالة محلية بتتزامن مع onChanged
@@ -137,6 +162,17 @@ export default function PostCard({
   const [editing, setEditing] = useState(false);
   const [editBody, setEditBody] = useState(post.body);
   const [editBusy, setEditBusy] = useState(false);
+  // قص النص الطويل في التايم لاين — "عرض المزيد" بيفتح البوست كامل
+  const [expanded, setExpanded] = useState(false);
+  // وسائط متعددة (جدول post_media) — لو فاضي بنرجع لعرض media_path الواحد
+  const [mediaList, setMediaList] = useState<{ path: string; type: string | null }[]>([]);
+  const [mediaUrls, setMediaUrls] = useState<(string | null)[]>([]);
+  const [carouselIndex, setCarouselIndex] = useState(0);
+  // عرض الكاروسيل: قيمة أولية = عرض الشاشة ناقص حواف Screen (16×2)
+  // والكارت (16×2)؛ onLayout بيصححها لأي سياق تاني (زي صفحة البوست).
+  const [carouselWidth, setCarouselWidth] = useState(
+    () => Dimensions.get('window').width - 64,
+  );
 
   // دخول ناعم للبوست الجديد
   const [enter] = useState(() => new Animated.Value(0));
@@ -165,6 +201,23 @@ export default function PostCard({
         if (alive) setMediaUrl(u);
       });
     }
+    // وسائط متعددة — جدول post_media (position): نفس نمط postMediaUrl،
+    // بس الصفوف بس (من غير تحميل الصور)؛ لو الجدول لسه مش موجود أو
+    // البوست من غير وسائط إضافية، بنرجع لعرض media_path الواحد.
+    supabase
+      .from('post_media')
+      .select('media_path, media_type, position')
+      .eq('post_id', post.id)
+      .order('position', { ascending: true })
+      .then(({ data, error }) => {
+        if (!alive || error || !data || data.length === 0) return;
+        setMediaList(
+          data.map((r) => ({
+            path: r.media_path as string,
+            type: r.media_type as string | null,
+          })),
+        );
+      });
     if (post.repost_media_path && post.repost_media_type === 'image') {
       postMediaUrl(post.repost_media_path).then((u) => {
         if (alive) setRepostImgUrl(u);
@@ -178,7 +231,20 @@ export default function PostCard({
     return () => {
       alive = false;
     };
-  }, [post.media_path, post.repost_media_path, post.repost_media_type, post.avatar_url, dataSaver, imgLoaded]);
+  }, [post.id, post.media_path, post.repost_media_path, post.repost_media_type, post.avatar_url, dataSaver, imgLoaded]);
+
+  // توقيع روابط الوسائط المتعددة — بنفس شرط توفير البيانات زي الصورة الواحدة
+  useEffect(() => {
+    let alive = true;
+    if (mediaList.length > 0 && (!dataSaver || imgLoaded)) {
+      Promise.all(mediaList.map((m) => postMediaUrl(m.path))).then((urls) => {
+        if (alive) setMediaUrls(urls);
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [mediaList, dataSaver, imgLoaded]);
 
   const burst = useCallback(() => {
     bigHeart.setValue(0);
@@ -355,6 +421,19 @@ export default function PostCard({
 
   const totalVotes = (votes ?? []).reduce((a, b) => a + b, 0);
 
+  // قص النص الطويل في التايم لاين + "عرض المزيد"
+  const isLongBody = (post.body?.length ?? 0) > BODY_TRUNCATE_CHARS;
+  const shownBody =
+    !expanded && isLongBody ? post.body.slice(0, BODY_TRUNCATE_CHARS) : post.body;
+  const showMoreLabel = i18n.language?.startsWith('ar') ? 'عرض المزيد' : 'Show more';
+  const showLessLabel = i18n.language?.startsWith('ar') ? 'عرض أقل' : 'Show less';
+
+  // عدد اللايكات بيفتح قايمة اللي عجبهم البوست (شاشة /likers بتاعة فريق تاني —
+  // دفع بمسار نصي عشان ميتطلبش وجود الملف وقت الترجمة)
+  const openLikers = useCallback(() => {
+    router.push(`/likers?type=post&id=${post.id}`);
+  }, [post.id]);
+
   return (
     <Animated.View
       style={{
@@ -411,7 +490,7 @@ export default function PostCard({
             <TextInput
               style={styles.editInput}
               value={editBody}
-              onChangeText={(v) => setEditBody(v.slice(0, 500))}
+              onChangeText={(v) => setEditBody(v.slice(0, 5000))}
               multiline
               autoFocus
             />
@@ -424,24 +503,83 @@ export default function PostCard({
           </View>
         ) : (
           <TouchableOpacity activeOpacity={1} onPress={onTap}>
-            {post.body ? <RichBody text={post.body} style={styles.body} /> : null}
-            {mediaUrl && post.media_type === 'image' ? (
-              <Image
-                source={{ uri: mediaUrl }}
-                style={styles.postImg}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                recyclingKey={mediaUrl}
-              />
+            {post.body ? <RichBody text={shownBody} style={styles.body} /> : null}
+            {isLongBody ? (
+              <TouchableOpacity
+                onPress={() => setExpanded((v) => !v)}
+                hitSlop={6}
+                style={styles.showMoreBtn}>
+                <Text style={styles.showMoreText}>
+                  {expanded ? `${showLessLabel} ▲` : `... ${showMoreLabel}`}
+                </Text>
+              </TouchableOpacity>
             ) : null}
-            {mediaUrl && post.media_type === 'video' ? (
-              <VideoView
-                player={player}
-                style={styles.postVideo}
-                nativeControls
-                contentFit="cover"
-              />
-            ) : null}
+            {mediaUrls.length > 1 ? (
+              <View
+                style={styles.carouselWrap}
+                onLayout={(e) => setCarouselWidth(e.nativeEvent.layout.width)}>
+                <FlatList
+                  data={mediaUrls}
+                  horizontal
+                  pagingEnabled
+                  showsHorizontalScrollIndicator={false}
+                  keyExtractor={(_, i) => String(i)}
+                  onMomentumScrollEnd={(e) => {
+                    if (carouselWidth > 0) {
+                      setCarouselIndex(
+                        Math.round(e.nativeEvent.contentOffset.x / carouselWidth),
+                      );
+                    }
+                  }}
+                  renderItem={({ item, index }) => {
+                    if (!item) return null;
+                    return (
+                      <View style={{ width: carouselWidth || undefined }}>
+                        {mediaList[index]?.type === 'video' ? (
+                          <CarouselVideo url={item} />
+                        ) : (
+                          <Image
+                            source={{ uri: item }}
+                            style={[styles.postImg, { marginTop: 0 }]}
+                            contentFit="cover"
+                            cachePolicy="memory-disk"
+                            recyclingKey={item}
+                          />
+                        )}
+                      </View>
+                    );
+                  }}
+                />
+                <View style={styles.carouselDots}>
+                  {mediaUrls.map((_, i) => (
+                    <View
+                      key={i}
+                      style={[styles.carouselDot, i === carouselIndex && styles.carouselDotActive]}
+                    />
+                  ))}
+                </View>
+              </View>
+            ) : (
+              <>
+                {mediaUrl && post.media_type === 'image' ? (
+                  <Image
+                    source={{ uri: mediaUrl }}
+                    style={styles.postImg}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    recyclingKey={mediaUrl}
+                  />
+                ) : null}
+                {mediaUrl && post.media_type === 'video' ? (
+                  <VideoView
+                    player={player}
+                    style={styles.postVideo}
+                    nativeControls
+                    contentFit="cover"
+                  />
+                ) : null}
+              </>
+            )}
             {post.media_type === 'voice' ? (
               <View style={styles.voiceRow}>
                 <VoiceBubble
@@ -527,7 +665,7 @@ export default function PostCard({
           </View>
         ) : null}
 
-        {post.media_path && dataSaver && !imgLoaded ? (
+        {(post.media_path || mediaList.length > 0) && dataSaver && !imgLoaded ? (
           <TouchableOpacity
             style={styles.tapToLoad}
             onPress={() => setImgLoaded(true)}>
@@ -541,16 +679,20 @@ export default function PostCard({
         ) : null}
 
         <View style={styles.actions}>
-          <TouchableOpacity onPress={doLike} style={styles.actionBtn}>
-            <Animated.View style={{ transform: [{ scale: likePop }] }}>
-              <Ionicons
-                name={liked ? 'heart' : 'heart-outline'}
-                size={26}
-                color={liked ? colors.pink : colors.text}
-              />
-            </Animated.View>
-            <Text style={styles.actionCount}>{likes}</Text>
-          </TouchableOpacity>
+          <View style={styles.actionBtn}>
+            <TouchableOpacity onPress={doLike} hitSlop={6}>
+              <Animated.View style={{ transform: [{ scale: likePop }] }}>
+                <Ionicons
+                  name={liked ? 'heart' : 'heart-outline'}
+                  size={26}
+                  color={liked ? colors.pink : colors.text}
+                />
+              </Animated.View>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={openLikers} hitSlop={6}>
+              <Text style={styles.actionCount}>{likes}</Text>
+            </TouchableOpacity>
+          </View>
           <TouchableOpacity onPress={() => onOpenComments(post)} style={styles.actionBtn}>
             <Ionicons name="chatbubble-outline" size={24} color={colors.text} />
             <Text style={styles.actionCount}>{post.comments_count}</Text>
@@ -603,6 +745,20 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: '700' },
   time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
   body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23 },
+  /** زرار "عرض المزيد / عرض أقل" للنص الطويل في التايم لاين */
+  showMoreBtn: { marginTop: spacing.xs, alignSelf: 'flex-start' },
+  showMoreText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  /** كاروسيل الوسائط المتعددة + النقط */
+  carouselWrap: { marginTop: spacing.sm },
+  carouselDots: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: spacing.sm,
+  },
+  carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.stroke },
+  carouselDotActive: { backgroundColor: colors.primary, width: 16 },
   postImg: {
     width: '100%',
     height: 260,
@@ -665,10 +821,24 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     // شريط نسبة التصويت بيبدأ من بداية السطر (يمين في العربي)
     start: 0,
     backgroundColor: 'rgba(168,85,247,0.22)',
+    // صريح تحت النص — من غيره الطبقة بتعتمد على ترتيب الإخوات بس
+    zIndex: 0,
   },
-  pollOptText: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '600' },
-  pollOptTextMine: { color: colors.primaryBright },
-  pollPct: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  /** نص الخيار — فوق الشريط صراحة (zIndex) وبيتقلص بدل ما يطلع برا
+   *  الصف ويتقص بـ overflow:hidden: قبل كده الطبقة كانت معتمدة على
+   *  ترتيب الإخوات بس، والنص الطويل كان بيتقص من غير ما يتلف. */
+  pollOptText: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: '600',
+    flexShrink: 1,
+    zIndex: 1,
+  },
+  /** نص خياري أنا — نفس لون النص العادي عشان يفضل مقروء فوق الشريط:
+   *  primaryBright الفاتح كان تباينه ~3.9:1 بس فوق الشريط الممتلئ
+   *  في الثيم الفاتح؛ "خياري" باين من الحد البنفسجي + الشريط نفسه. */
+  pollOptTextMine: { color: colors.text },
+  pollPct: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700', zIndex: 1 },
   pollTotal: { color: colors.faint, fontSize: fonts.sizes.xs },
   followChip: {
     borderWidth: 1,

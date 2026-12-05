@@ -38,9 +38,7 @@ export function Skeleton({
           backgroundColor:
             resolved === 'light'
               ? 'rgba(124,58,237,0.14)'
-              : resolved === 'classic'
-                ? 'rgba(201,162,39,0.14)'
-                : 'rgba(168,85,247,0.18)',
+              : 'rgba(168,85,247,0.18)',
           borderWidth: 1,
           borderColor: colors.stroke,
           opacity,

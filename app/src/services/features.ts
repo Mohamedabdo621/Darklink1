@@ -118,6 +118,7 @@ export async function createTextStory(myId: string, body: string): Promise<boole
 export async function createImageStory(
   myId: string,
   localUri: string,
+  caption?: string | null,
 ): Promise<boolean> {
   const path = `${myId}/${Date.now()}.jpg`;
   const res = await fetch(localUri);
@@ -128,7 +129,12 @@ export async function createImageStory(
   if (upErr) return false;
   const { error } = await supabase
     .from('stories')
-    .insert({ user_id: myId, type: 'image', media_path: path });
+    .insert({
+      user_id: myId,
+      type: 'image',
+      media_path: path,
+      caption: caption?.trim() ? caption.trim() : null,
+    });
   return !error;
 }
 

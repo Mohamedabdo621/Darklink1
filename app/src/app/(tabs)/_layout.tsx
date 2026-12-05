@@ -1,5 +1,5 @@
 import React, { forwardRef, useEffect, useMemo, useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type ImageStyle, type ViewStyle } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
@@ -32,7 +32,7 @@ const TabButton = forwardRef<
   any,
   TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number }
 >(function TabButton({ icon, iconFocused, label, badge, isFocused, ...props }, ref) {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <Pressable
@@ -47,7 +47,7 @@ const TabButton = forwardRef<
         {isFocused ? (
           <LinearGradient
             colors={
-              resolved === 'classic' ? [...gradients.classicGold] : [...gradients.primary]
+              [...gradients.primary]
             }
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
@@ -75,7 +75,7 @@ const TabButton = forwardRef<
 });
 
 export default function TabsLayout() {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const { t } = useTranslation();
   const { session, profile, loading, profileError, suspended, refreshProfile, signOut } =
     useAuth();
@@ -85,10 +85,6 @@ export default function TabsLayout() {
   // على الديسكتوب الشريط الجانبي (WebShell) بيحل محل شريط التبويبات
   // السفلي — فالشريط السفلي بيختفي على الويب العريض بس.
   const isDesktopWeb = useIsDesktopWeb();
-  // نفس خلفية Screen بالظبط (تكبير 15% + إزاحة 5% شمال) — مرسومة
-  // ورا الـ Tabs كله، فالشريط اللي تحت الشريط العايم (خارج الـ TabSlot)
-  // بيبقى خلفية مش لون الجذر الفاضي.
-  const { width: winW } = useWindowDimensions();
   // مسافة أمان سفلية على الموبايل — الشريط كان قاعد على حافة الشاشة
   // وبيتداخل مع شريط إيماءات أندرويد.
   const insets = useSafeAreaInsets();
@@ -152,33 +148,8 @@ export default function TabsLayout() {
   }
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      {/* الكلاسيك: لون سادة من غير أي صورة خلفية */}
-      {resolved === 'classic' ? null : (
-        <Image
-          source={
-            resolved === 'light'
-              ? require('../../assets/chat-bg-light.jpg')
-              : require('../../assets/chat-bg-dark.jpg')
-          }
-        // زخرفية بس — مينفعش تاكل أي كليك (نفس سبب Screen: على الويب
-        // هي position:fixed وبتغطي الشاشة كلها).
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            width: '100%',
-            height: '100%',
-            transform: [{ scale: 1.15 }, { translateX: -winW * 0.05 }],
-          },
-          // على الويب الخلفية ثابتة في الشاشة (position:fixed) — نفس
-          // سبب خلفية Screen: من غيرها بتتمدد بطول الصفحة وتتكبّر.
-          Platform.OS === 'web'
-            ? ({ position: 'fixed' } as unknown as ImageStyle)
-            : null,
-        ]}
-        resizeMode="cover"
-        />
-      )}
+      {/* خلفية سادة بلون الثيم (أسود/أبيض) — من غير أي صورة خلفية
+          أو توهج؛ التصميم الجديد مسطّح حسب الصورة المرجعية. */}
       <Tabs>
         <TabSlot />
         {isDesktopWeb ? null : (

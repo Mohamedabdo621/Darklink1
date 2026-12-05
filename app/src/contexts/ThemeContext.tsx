@@ -1,7 +1,8 @@
-// DARKLINK — نظام الثيمات (فاتح / داكن / حسب النظام) — v1.6.0
+// DARKLINK — نظام الثيمات (داكن أسود / فاتح أبيض) — الافتراضي داكن
 // الاختيار يتحفظ محليًا (AsyncStorage) ويُزامَن مع profiles.theme_preference
 // عشان يتبع المستخدم على أي جهاز. لو العمود لسه مش موجود في القاعدة
 // (قبل تطبيق الـ migration) المزامنة بتفشل بصمت والاختيار المحلي بيكفي.
+// قيم قديمة محفوظة ('system' / 'classic') بتتجاهل وبتقع على الافتراضي (داكن).
 import React, {
   createContext,
   useCallback,
@@ -11,11 +12,9 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Appearance, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import {
-  classicColors,
   darkColors,
   fonts,
   lightColors,
@@ -89,7 +88,7 @@ interface ThemeState {
 }
 
 const Ctx = createContext<ThemeState>({
-  mode: 'system',
+  mode: 'dark',
   resolved: 'dark',
   colors: darkColors,
   ready: false,
@@ -102,23 +101,16 @@ const Ctx = createContext<ThemeState>({
 export const useTheme = () => useContext(Ctx);
 
 function isThemeMode(v: string | null | undefined): v is ThemeMode {
-  return v === 'light' || v === 'dark' || v === 'system' || v === 'classic';
+  return v === 'light' || v === 'dark';
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
-  // على الويب: الافتراضي داكن لزائر جديد من غير اختيار محفوظ — الوضع
-  // الفاتح (حسب النظام) كان بيطلع الصفحة بيضا على ديسكتوب جديد.
-  // الاختيار المحفوظ (محلي أو من البروفايل) بيحل محله بعد التحميل
-  // زي ما هو؛ على الموبايل الافتراضي بيفضل "حسب النظام" زي قبل كده.
-  const [mode, setModeState] = useState<ThemeMode>(
-    Platform.OS === 'web' ? 'dark' : 'system',
-  );
+  // الافتراضي داكن (أسود) لأي مستخدم جديد من غير اختيار محفوظ —
+  // على الويب والموبايل زي بعض.
+  const [mode, setModeState] = useState<ThemeMode>('dark');
   const [fontSize, setFontSizeState] = useState<FontSize>('medium');
   const [ready, setReady] = useState(false);
-  const [systemScheme, setSystemScheme] = useState<'light' | 'dark'>(
-    Appearance.getColorScheme() === 'light' ? 'light' : 'dark',
-  );
   const localChoiceRef = useRef<boolean | null>(null);
   const profileId = profile?.id;
 
@@ -167,14 +159,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     if (isThemeMode(profilePref)) setModeState(profilePref);
   }, [ready, profilePref]);
 
-  // تتبع تغيير نظام الجهاز لما الوضع "حسب النظام"
-  useEffect(() => {
-    const sub = Appearance.addChangeListener(({ colorScheme }) => {
-      setSystemScheme(colorScheme === 'light' ? 'light' : 'dark');
-    });
-    return () => sub.remove();
-  }, []);
-
   const setMode = useCallback(
     async (m: ThemeMode) => {
       setModeState(m);
@@ -211,8 +195,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const fontScale = FONT_SCALES[fontSize];
 
-  const resolved: ResolvedMode =
-    mode === 'system' ? systemScheme : mode;
+  const resolved: ResolvedMode = mode;
   // نسخة جديدة من لوحة الألوان لما يتغيّر مقياس الخط — عشان كل
   // useMemo(makeStyles(colors)) يعيد الحساب بالمقاسات الجديدة.
   // fontScale هنا عمدًا: تغييره لازم يعيد بناء الألوان حتى لو قيم
@@ -220,11 +203,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const colors: ThemeColors = useMemo(() => {
     void fontScale;
     return {
-      ...(resolved === 'classic'
-        ? classicColors
-        : resolved === 'light'
-          ? lightColors
-          : darkColors),
+      ...(resolved === 'light' ? lightColors : darkColors),
     };
   }, [resolved, fontScale]);
 

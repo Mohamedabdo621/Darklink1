@@ -34,7 +34,7 @@ export interface Profile {
   notif_disabled?: string[];
   language: Language;
   /** تفضيل الثيم: light | dark | system — يُزامَن من ThemeContext (عمود اختياري) */
-  theme_preference?: 'light' | 'dark' | 'system' | 'classic' | null;
+  theme_preference?: 'light' | 'dark' | null;
   /** معرّف الحساب العام: 14 رقم للعرض — الـ UUID الداخلي (id) ميتغيرش */
   public_id?: number | null;
   /** الكود العام للحساب: حرف-رقم (A-1…) — هو المعرّف الظاهر في الواجهة */
@@ -159,6 +159,7 @@ export interface Story {
   type: 'text' | 'image';
   body: string | null;
   media_path: string | null;
+  caption: string | null;
   created_at: string;
   expires_at: string;
   /** تُملأ من العميل بعد الجلب — الستوري خلصت مدتها (24 ساعة) ولا لأ */

@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { GlowCard, NeonButton, Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { useAuth } from '../../contexts/AuthContext';
+import { appAlert } from '../../lib/dialog';
+import { supabase } from '../../lib/supabase';
 import { avatarSignedUrl } from '../../services/profile';
 import {
   addPostComment,
@@ -19,6 +21,43 @@ import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
+
+/** تعليق + حقول الردود والتعديل (مش في نوع PostComment لسه) */
+type CommentRow = PostComment & {
+  parent_comment_id?: string | null;
+  edited_at?: string | null;
+};
+
+/** رد على تعليق: جرّب الـ RPC الأول (بيبعت إشعار لصاحب البوست)، ولو الـ RPC
+ *  لسه من غير p_parent_comment_id ارجع للإدخال المباشر (RLS بيسمح بيه).
+ *  الرجوع المباشر بيحصل بس لما الدالة نفسها مش موجودة بالشكل ده — مش لما
+ *  الـ RPC يرفض (حظر / نص غلط)، عشان ميتخطّاش فحص الحظر. */
+async function addPostCommentReply(
+  postId: string,
+  uid: string,
+  body: string,
+  parentId: string,
+): Promise<{ ok: boolean }> {
+  const { data, error } = await supabase.rpc('add_post_comment', {
+    p_post: postId,
+    p_body: body,
+    p_parent_comment_id: parentId,
+  });
+  if (!error && (data as { ok?: boolean } | null)?.ok) return { ok: true };
+  const missingFn =
+    !!error &&
+    (error.code === 'PGRST202' ||
+      error.message.includes('Could not find the function'));
+  if (!missingFn) return { ok: false };
+  const { error: insErr } = await supabase.from('post_comments').insert({
+    post_id: postId,
+    user_id: uid,
+    body,
+    parent_comment_id: parentId,
+  });
+  return { ok: !insErr };
+}
+
 export default function PostDetail() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -28,10 +67,13 @@ export default function PostDetail() {
   const [post, setPost] = useState<Post | null>(null);
   const [postAvatar, setPostAvatar] = useState<string | null>(null);
   const [imgUrl, setImgUrl] = useState<string | null>(null);
-  const [comments, setComments] = useState<PostComment[]>([]);
+  const [comments, setComments] = useState<CommentRow[]>([]);
   const [avatars, setAvatars] = useState<Record<string, string>>({});
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
+  // الرد على تعليق / تعديل تعليق خاص بي
+  const [replyTo, setReplyTo] = useState<CommentRow | null>(null);
+  const [editingComment, setEditingComment] = useState<CommentRow | null>(null);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -41,7 +83,7 @@ export default function PostDetail() {
     setPostAvatar(await avatarSignedUrl(found?.avatar_url ?? null));
     if (found?.media_path) setImgUrl(await postMediaUrl(found.media_path));
     const cs = await fetchPostComments(id);
-    setComments(cs);
+    setComments(cs as CommentRow[]);
     const urls: Record<string, string> = {};
     for (const c of cs) {
       if (c.avatar_url && !urls[c.user_id]) {
@@ -59,8 +101,37 @@ export default function PostDetail() {
   );
 
   const submit = async () => {
-    if (!id || body.trim().length < 1) return;
+    if (!id || !profile || body.trim().length < 1) return;
     setBusy(true);
+    // تعديل تعليق خاص بي — تحديث مباشر (سياسة post_comments_update_own:
+    // الكاتب بس) + ختم edited_at
+    if (editingComment) {
+      const { error } = await supabase
+        .from('post_comments')
+        .update({ body: body.trim(), edited_at: new Date().toISOString() })
+        .eq('id', editingComment.id);
+      setBusy(false);
+      if (!error) {
+        setBody('');
+        setEditingComment(null);
+        load();
+      } else {
+        appAlert(t('common.error'), 'تعذّر تعديل التعليق — حاول تاني');
+      }
+      return;
+    }
+    if (replyTo) {
+      const res = await addPostCommentReply(id, profile.id, body.trim(), replyTo.id);
+      setBusy(false);
+      if (res.ok) {
+        setBody('');
+        setReplyTo(null);
+        load();
+      } else {
+        appAlert(t('common.error'), 'تعذّر إرسال الرد — حاول تاني');
+      }
+      return;
+    }
     const res = await addPostComment(id, body.trim());
     setBusy(false);
     if (res.ok) {
@@ -68,6 +139,57 @@ export default function PostDetail() {
       load();
     }
   };
+
+  const startReply = (c: CommentRow) => {
+    setEditingComment(null);
+    setReplyTo(c);
+  };
+
+  const startEdit = (c: CommentRow) => {
+    setReplyTo(null);
+    setEditingComment(c);
+    setBody(c.body);
+  };
+
+  const cancelComposerMode = () => {
+    setReplyTo(null);
+    setEditingComment(null);
+    setBody('');
+  };
+
+  const renderComment = (c: CommentRow, nested: boolean) => (
+    <GlowCard key={c.id} style={nested ? styles.reply : styles.comment}>
+      <View style={styles.header}>
+        <TouchableOpacity
+          onPress={() =>
+            router.push({ pathname: '/user/[id]', params: { id: c.user_id } })
+          }>
+          <Avatar uri={avatars[c.user_id] ?? null} name={c.shown_name} size={36} />
+        </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.name}>
+            {c.shown_name}
+            {c.is_vip ? ' 👑' : ''}
+          </Text>
+          <Text style={styles.time}>
+            {new Date(c.created_at).toLocaleString()}
+            {c.edited_at ? ' • تم التعديل' : ''}
+          </Text>
+        </View>
+      </View>
+      <Text style={styles.body}>{c.body}</Text>
+      <View style={styles.commentActions}>
+        <TouchableOpacity onPress={() => startReply(c)} hitSlop={6}>
+          <Text style={styles.actionText}>رد</Text>
+        </TouchableOpacity>
+        {c.user_id === profile?.id ? (
+          <TouchableOpacity onPress={() => startEdit(c)} hitSlop={6}>
+            <Text style={styles.actionText}>تعديل</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </GlowCard>
+  );
 
   if (!profile) return <Screen>{null}</Screen>;
 
@@ -125,29 +247,29 @@ export default function PostDetail() {
         ) : null}
 
         <Text style={styles.section}>{t('timeline.comments')}</Text>
-        {comments.map((c) => (
-          <GlowCard key={c.id} style={styles.comment}>
-            <View style={styles.header}>
-              <TouchableOpacity
-                onPress={() =>
-                  router.push({ pathname: '/user/[id]', params: { id: c.user_id } })
-                }>
-                <Avatar uri={avatars[c.user_id] ?? null} name={c.shown_name} size={36} />
-              </TouchableOpacity>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.name}>
-                  {c.shown_name}
-                  {c.is_vip ? ' 👑' : ''}
-                </Text>
-                <Text style={styles.time}>
-                  {new Date(c.created_at).toLocaleString()}
-                </Text>
-              </View>
+        {comments
+          .filter((c) => !c.parent_comment_id)
+          .map((c) => (
+            <View key={c.id}>
+              {renderComment(c, false)}
+              {comments
+                .filter((r) => r.parent_comment_id === c.id)
+                .map((r) => renderComment(r, true))}
             </View>
-            <Text style={styles.body}>{c.body}</Text>
-          </GlowCard>
-        ))}
+          ))}
 
+        {replyTo || editingComment ? (
+          <View style={styles.composerMode}>
+            <Text style={styles.composerModeText} numberOfLines={1}>
+              {editingComment
+                ? 'تعديل تعليق'
+                : `رد على ${replyTo?.shown_name ?? ''}`}
+            </Text>
+            <TouchableOpacity onPress={cancelComposerMode} hitSlop={8}>
+              <Ionicons name="close-circle" size={20} color={colors.muted} />
+            </TouchableOpacity>
+          </View>
+        ) : null}
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
@@ -195,6 +317,19 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.md,
   },
   comment: { marginBottom: spacing.sm },
+  /** رد متداخل تحت تعليقه الأب */
+  reply: { marginStart: spacing.xl, marginBottom: spacing.sm },
+  commentActions: { flexDirection: 'row', gap: spacing.lg, marginTop: spacing.sm },
+  actionText: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
+  composerMode: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    paddingHorizontal: spacing.sm,
+  },
+  composerModeText: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
   inputRow: { gap: spacing.sm, marginTop: spacing.md },
   input: {
     backgroundColor: colors.card,

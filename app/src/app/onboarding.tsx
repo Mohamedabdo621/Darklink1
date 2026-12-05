@@ -1,4 +1,4 @@
-import React, { useRef, useState, useMemo } from 'react';
+import React, { useCallback, useRef, useState, useMemo } from 'react';
 import {
   Dimensions,
   FlatList,
@@ -25,6 +25,9 @@ import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 const { width } = Dimensions.get('window');
 
+/** الشريحة تتعتبر ظاهرة لما نصها على الأقل يبان */
+const VIEWABILITY_CONFIG = { viewAreaCoveragePercentThreshold: 50 };
+
 export default function Onboarding() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -33,6 +36,25 @@ export default function Onboarding() {
   const isDesktopWeb = useIsDesktopWeb();
   const [page, setPage] = useState(0);
   const listRef = useRef<FlatList>(null);
+  // مرجع فوري للشريحة الظاهرة — next() بيقراه بدل state (الـ state
+  // ممكن يبقى قديم لما المستخدم يدوس بسرعة أو السكرول ميلحقش).
+  const pageRef = useRef(0);
+  // تتبّع الشريحة الظاهرة فعليًا (مش حساب من contentOffset):
+  // onMomentumScrollEnd كان بيحسب الصفحة من contentOffset.x / width
+  // بينما الشرائح كانت width-32، فالصفحة كانت بتتزامن غلط والزرار
+  // كان بيعيد استهداف نفس الشريحة — والضغط على "متابعة" بيلف ويرجع.
+  // useCallback (مش ref) عشان FlatList بياخدها كـ prop من غير ما
+  // نقرا ref أثناء الـ render.
+  const onViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
+      const idx = viewableItems[0]?.index;
+      if (idx != null) {
+        pageRef.current = idx;
+        setPage(idx);
+      }
+    },
+    [],
+  );
 
   const slides: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
     { icon: 'moon-outline', title: t('onboarding.slide1Title'), body: t('onboarding.slide1Body') },
@@ -52,16 +74,24 @@ export default function Onboarding() {
   };
 
   const next = () => {
-    if (page < slides.length - 1) {
-      // On web, programmatic scrolling does not reliably fire
-      // onMomentumScrollEnd, so update the page state directly —
-      // otherwise the button appears dead and every tap re-targets
-      // the same slide.
-      const nextPage = page + 1;
-      setPage(nextPage);
+    // حارس الشريحة الأخيرة: مهما كانت حالة الصفحة، الزرار على آخر
+    // شريحة لازم يخلّص على تسجيل الدخول — مش يلف ويرجع للأولى.
+    if (pageRef.current >= slides.length - 1) {
+      void finish();
+      return;
+    }
+    // On web, programmatic scrolling does not reliably fire
+    // onMomentumScrollEnd, so update the page state directly —
+    // otherwise the button appears dead and every tap re-targets
+    // the same slide.
+    const nextPage = pageRef.current + 1;
+    pageRef.current = nextPage;
+    setPage(nextPage);
+    try {
       listRef.current?.scrollToIndex({ index: nextPage, animated: true });
-    } else {
-      finish();
+    } catch {
+      // احتياطي لو التخطيط لسه متقاسش — نفس الهدف بالإزاحة المباشرة
+      listRef.current?.scrollToOffset({ offset: nextPage * width, animated: true });
     }
   };
 
@@ -194,16 +224,18 @@ export default function Onboarding() {
         pagingEnabled
         showsHorizontalScrollIndicator={false}
         keyExtractor={(_, i) => String(i)}
+        // الشرائح بعرض الشاشة الكامل (مش width-32): pagingEnabled
+        // بيثبّت على عرض الحاوية، فشرائح أضيق كانت بتنزلق 32px مع
+        // كل صفحة وتتداخل — وده سبب عدم المحاذاة/التداخل.
         getItemLayout={(_, index) => ({
-          length: width - spacing.lg * 2,
-          offset: (width - spacing.lg * 2) * index,
+          length: width,
+          offset: width * index,
           index,
         })}
-        onMomentumScrollEnd={(e) =>
-          setPage(Math.round(e.nativeEvent.contentOffset.x / width))
-        }
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={VIEWABILITY_CONFIG}
         renderItem={({ item }) => (
-          <View style={[styles.slide, { width: width - spacing.lg * 2 }]}>
+          <View style={[styles.slide, { width }]}>
             <View style={styles.slideIconWrap}>
               <Ionicons name={item.icon} size={64} color={colors.primaryBright} />
             </View>

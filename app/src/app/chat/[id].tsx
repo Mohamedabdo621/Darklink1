@@ -75,7 +75,7 @@ import {
   reportUser,
   unblockUser,
 } from '../../services/social';
-import { classicShadowGlowSoft, fonts, gradients, lightShadowGlowSoft, radius, shadowGlowSoft, spacing } from '../../theme';
+import { fonts, lightShadowGlowSoft, radius, shadowGlowSoft, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { loadChatWallpaper, type ChatWallpaper } from '../../contexts/ThemeContext';
@@ -226,9 +226,7 @@ export default function ChatScreen({
     () =>
       resolved === 'light'
         ? lightShadowGlowSoft
-        : resolved === 'classic'
-          ? classicShadowGlowSoft
-          : shadowGlowSoft,
+        : shadowGlowSoft,
     [resolved],
   );
   const { t, i18n } = useTranslation();
@@ -1923,11 +1921,8 @@ export default function ChatScreen({
 
   // خلفية الشات حسب اختيار المستخدم (الإعدادات > خلفية الشات):
   // 'none' = لون الخلفية السادة من غير صورة؛ غير كده صورة 1440×2560.
-  // الكلاسيك: لون سادة دايمًا من غير أي صورة خلفية.
   const bgSource =
-    resolved === 'classic'
-      ? null
-      : wallpaper === 'none'
+    wallpaper === 'none'
         ? null
         : wallpaper === 'light'
           ? require('../../assets/chat-bg-light.jpg')
@@ -1960,9 +1955,7 @@ export default function ChatScreen({
               backgroundColor:
                 resolved === 'light'
                   ? 'rgba(250, 247, 255, 0.45)'
-                  : resolved === 'classic'
-                    ? 'rgba(18, 18, 18, 0.4)'
-                    : 'rgba(3, 0, 20, 0.4)',
+                  : 'rgba(3, 0, 20, 0.4)',
             },
           ]}
         />
@@ -2821,9 +2814,7 @@ const MessageBubble = React.memo(function MessageBubble({
     () =>
       resolved === 'light'
         ? lightShadowGlowSoft
-        : resolved === 'classic'
-          ? classicShadowGlowSoft
-          : shadowGlowSoft,
+        : shadowGlowSoft,
     [resolved],
   );
   const { t } = useTranslation();
@@ -3126,7 +3117,7 @@ const MessageBubble = React.memo(function MessageBubble({
         {!mine ? <Avatar uri={avatarUri} name={avatarName} size={28} /> : null}
         {mine ? (
           <LinearGradient
-            colors={resolved === 'classic' ? [...gradients.classicGold] : SENT_GRADIENT}
+            colors={SENT_GRADIENT}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={bubbleStyle}>
@@ -3142,7 +3133,7 @@ const MessageBubble = React.memo(function MessageBubble({
 
 /** فقاعة رسالة معلّقة (أوفلاين): شفافة شوية، بعلامة ساعة، بتتبعت لما النت يرجع */
 const PendingBubble = React.memo(function PendingBubble({ item }: { item: OutboxItem }) {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const isMedia = item.type === 'image' || item.type === 'video';
@@ -3186,7 +3177,7 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
         opacity: 0.65,
       }}>
       <LinearGradient
-        colors={resolved === 'classic' ? [...gradients.classicGold] : SENT_GRADIENT}
+        colors={SENT_GRADIENT}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[styles.bubble, styles.bubbleMine]}>

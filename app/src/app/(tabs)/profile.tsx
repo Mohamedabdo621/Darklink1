@@ -26,12 +26,12 @@ import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { ACHIEVEMENT_KEYS, fetchMyAchievements } from '../../services/features';
 import { avatarSignedUrl } from '../../services/profile';
-import { fonts, gradients, radius, spacing } from '../../theme';
+import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
 export default function ProfileTab() {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile } = useAuth();
@@ -368,7 +368,7 @@ export default function ProfileTab() {
           {firstLoaded && refCode ? (
             <View style={{ marginTop: spacing.md }}>
               <LinearGradient
-                colors={resolved === 'classic' ? [...gradients.classicGold] : ['#7c3aed', '#a855f7', '#d946ef']}
+                colors={['#7c3aed', '#a855f7', '#d946ef']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.poster}>

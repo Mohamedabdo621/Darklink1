@@ -3,6 +3,7 @@ import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import {
   AudioModule,
   RecordingPresets,
@@ -12,15 +13,47 @@ import {
 import { useTranslation } from 'react-i18next';
 import { GlowCard, NeonButton, Screen } from '../components/ui';
 import { appAlert } from '../lib/dialog';
-import { createPost, pickPostImage } from '../services/timeline';
+import { supabase } from '../lib/supabase';
+import { compressImage } from '../lib/compressImage';
+import { createPost } from '../services/timeline';
 import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 
+const MAX_POST_PHOTOS = 10;
+const POST_BODY_LIMIT = 5000;
+
 function fmt(sec: number) {
   const s = Math.max(0, Math.floor(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** رفع صور متعددة لباكت post-media — نفس نمط createPost (ضغط أطول ضلع
+ *  1080 @ 80% + مسار uid/timestamp). بيرجع المسارات، أو null لو فشل أي
+ *  رفع (وبيمسح اللي اترفع عشان ميبقاش يتيم). */
+async function uploadPostImages(uid: string, uris: string[]): Promise<string[] | null> {
+  const paths: string[] = [];
+  try {
+    for (let i = 0; i < uris.length; i++) {
+      const uploadUri = await compressImage(uris[i], { maxSide: 1080, quality: 0.8 });
+      const res = await fetch(uploadUri);
+      const blob = await res.blob();
+      const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
+      const path = `${uid}/${Date.now()}_${i}.${ext}`;
+      const { error } = await supabase.storage
+        .from('post-media')
+        .upload(path, blob, { contentType: blob.type || 'image/jpeg' });
+      if (error) throw new Error('upload_failed');
+      paths.push(path);
+    }
+    return paths;
+  } catch {
+    if (paths.length) {
+      await supabase.storage.from('post-media').remove(paths);
+    }
+    return null;
+  }
 }
 
 export default function ComposePost() {
@@ -28,8 +61,12 @@ export default function ComposePost() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const [body, setBody] = useState('');
+  // صور البوست: لحد 10 صور (صورة واحدة بتفضل على المسار القديم بالظبط،
+  // وأكتر من صورة بيترفعوا لـ post-media + صفوف post_media).
+  const [imageUris, setImageUris] = useState<string[]>([]);
+  // الفويس: مرفق واحد بس في البوست — الصور والفويس بيلغوا بعض.
   const [mediaUri, setMediaUri] = useState<string | null>(null);
-  const [mediaType, setMediaType] = useState<'image' | 'voice' | null>(null);
+  const [mediaType, setMediaType] = useState<'voice' | null>(null);
   const [voiceDuration, setVoiceDuration] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   // الاستطلاع: سؤال اختياري + خيارين لحد 4
@@ -45,9 +82,35 @@ export default function ComposePost() {
   const [recording, setRecording] = useState(false);
 
   const clearMedia = () => {
+    setImageUris([]);
     setMediaUri(null);
     setMediaType(null);
     setVoiceDuration(null);
+  };
+
+  /** اختيار صور (لحد 10 إجمالي) — اختيار متعدد من مكتبة الصور */
+  const pickPhotos = async () => {
+    if (imageUris.length >= MAX_POST_PHOTOS) {
+      appAlert(t('common.error'), `الحد الأقصى ${MAX_POST_PHOTOS} صور في البوست`);
+      return;
+    }
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return;
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsMultipleSelection: true,
+      selectionLimit: MAX_POST_PHOTOS - imageUris.length,
+      quality: 0.7,
+    });
+    if (res.canceled) return;
+    const uris = res.assets.map((a) => a.uri).filter((u) => u.length > 0);
+    if (uris.length) {
+      // الصور بتلغي الفويس
+      setMediaUri(null);
+      setMediaType(null);
+      setVoiceDuration(null);
+      setImageUris((prev) => [...prev, ...uris].slice(0, MAX_POST_PHOTOS));
+    }
   };
 
   const startVoice = async () => {
@@ -57,6 +120,8 @@ export default function ComposePost() {
       return;
     }
     try {
+      // الفويس بيلغي الصور
+      setImageUris([]);
       await recorder.prepareToRecordAsync();
       recorder.record();
       setRecording(true);
@@ -81,6 +146,38 @@ export default function ComposePost() {
     }
   };
 
+  /** نشر بوست متعدد الصور: رفع الكل الأول، وبعدين إنشاء البوست من غير
+   *  media_path، وبعدين صف post_media لكل صورة (position 0..n). لو إنشاء
+   *  البوست فشل، الملفات المرفوعة بتتمسح. */
+  const submitMulti = async (
+    poll: { question: string; options: string[] } | null,
+  ): Promise<{ ok: boolean; reason?: string }> => {
+    const { data: session } = await supabase.auth.getSession();
+    const uid = session.session?.user.id;
+    if (!uid) return { ok: false, reason: 'not_authenticated' };
+    const paths = await uploadPostImages(uid, imageUris);
+    if (!paths) return { ok: false, reason: 'upload_failed' };
+    const res = await createPost(body.trim(), null, null, null, poll);
+    if (!res.ok || !res.id) {
+      await supabase.storage.from('post-media').remove(paths);
+      return { ok: false, reason: res.reason ?? 'error' };
+    }
+    const { error: mediaErr } = await supabase.from('post_media').insert(
+      paths.map((p, i) => ({
+        post_id: res.id,
+        media_path: p,
+        media_type: 'image',
+        position: i,
+      })),
+    );
+    if (mediaErr) {
+      // البوست اتنشر من غير صور — امسح الملفات وبلّغ المستخدم
+      await supabase.storage.from('post-media').remove(paths);
+      return { ok: false, reason: 'media_rows_failed' };
+    }
+    return { ok: true };
+  };
+
   const submit = async () => {
     if (body.trim().length < 1) {
       appAlert(t('common.error'), t('timeline.empty'));
@@ -91,14 +188,18 @@ export default function ComposePost() {
       appAlert(t('common.error'), t('timeline.pollNeedTwo'));
       return;
     }
+    const poll = pollOn ? { question: pollQuestion.trim(), options } : null;
     setBusy(true);
-    const res = await createPost(
-      body.trim(),
-      mediaUri,
-      mediaType,
-      voiceDuration,
-      pollOn ? { question: pollQuestion.trim(), options } : null,
-    );
+    const res =
+      imageUris.length > 1
+        ? await submitMulti(poll)
+        : await createPost(
+            body.trim(),
+            imageUris[0] ?? mediaUri,
+            imageUris.length === 1 ? 'image' : mediaType,
+            voiceDuration,
+            poll,
+          );
     setBusy(false);
     if (res.ok) {
       appAlert('✓', t('timeline.posted'), [
@@ -112,6 +213,10 @@ export default function ComposePost() {
       appAlert(t('common.error'), 'تعذّر رفع الملف — اتأكد من النت وحاول تاني');
     } else if (res.reason === 'not_authenticated') {
       appAlert(t('common.error'), 'انتهت جلستك — سجّل دخولك من جديد وحاول تاني');
+    } else if (res.reason === 'media_rows_failed') {
+      appAlert(t('common.error'), 'تم نشر البوست بس الصور متحفظتش — حاول تاني', [
+        { text: t('common.ok'), onPress: () => router.back() },
+      ]);
     } else {
       appAlert(t('common.error'), 'حصل خطأ غير متوقع — حاول تاني');
     }
@@ -132,20 +237,39 @@ export default function ComposePost() {
           <TextInput
             style={styles.input}
             value={body}
-            onChangeText={(v) => setBody(v.slice(0, 500))}
+            onChangeText={(v) => setBody(v.slice(0, POST_BODY_LIMIT))}
             placeholder={t('timeline.placeholder')}
             placeholderTextColor={colors.faint}
             multiline
             autoFocus
           />
-          <Text style={styles.counter}>{body.length}/500</Text>
+          <Text style={styles.counter}>{body.length}/{POST_BODY_LIMIT}</Text>
 
-          {mediaUri && mediaType === 'image' ? (
+          {imageUris.length === 1 ? (
             <View>
-              <Image source={{ uri: mediaUri }} style={styles.preview} />
-              <TouchableOpacity onPress={clearMedia}>
+              <Image source={{ uri: imageUris[0] }} style={styles.preview} />
+              <TouchableOpacity onPress={() => setImageUris([])}>
                 <Text style={styles.remove}>{t('timeline.removePhoto')}</Text>
               </TouchableOpacity>
+            </View>
+          ) : null}
+          {imageUris.length > 1 ? (
+            <View style={styles.thumbsRow}>
+              {imageUris.map((uri, i) => (
+                <View key={`${uri}-${i}`} style={styles.thumbWrap}>
+                  <Image source={{ uri }} style={styles.thumb} />
+                  <TouchableOpacity
+                    style={styles.thumbX}
+                    onPress={() =>
+                      setImageUris(imageUris.filter((_, j) => j !== i))
+                    }>
+                    <Ionicons name="close-circle" size={22} color={colors.danger} />
+                  </TouchableOpacity>
+                  <Text style={styles.thumbCount}>
+                    {i + 1}/{imageUris.length}
+                  </Text>
+                </View>
+              ))}
             </View>
           ) : null}
           {mediaUri && mediaType === 'voice' ? (
@@ -161,18 +285,12 @@ export default function ComposePost() {
           ) : null}
 
           <View style={styles.attachRow}>
-            <TouchableOpacity
-              style={styles.attachBtn}
-              onPress={async () => {
-                const uri = await pickPostImage();
-                if (uri) {
-                  setMediaUri(uri);
-                  setMediaType('image');
-                  setVoiceDuration(null);
-                }
-              }}>
+            <TouchableOpacity style={styles.attachBtn} onPress={() => void pickPhotos()}>
               <Ionicons name="image-outline" size={22} color={colors.primaryBright} />
-              <Text style={styles.attachText}>{t('timeline.photo')}</Text>
+              <Text style={styles.attachText}>
+                {t('timeline.photo')}
+                {imageUris.length > 0 ? ` (${imageUris.length}/${MAX_POST_PHOTOS})` : ''}
+              </Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.attachBtn}
@@ -286,6 +404,31 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderRadius: radius.lg,
     marginTop: spacing.md,
     backgroundColor: colors.surfaceLight,
+  },
+  thumbsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+  },
+  thumbWrap: { width: 104, height: 104, position: 'relative' },
+  thumb: {
+    width: 104,
+    height: 104,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceLight,
+  },
+  thumbX: { position: 'absolute', top: -8, end: -8 },
+  thumbCount: {
+    position: 'absolute',
+    bottom: 4,
+    start: 6,
+    color: colors.white,
+    fontSize: fonts.sizes.xs,
+    fontWeight: '700',
+    textShadowColor: 'rgba(0,0,0,0.8)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
   remove: { color: colors.danger, fontSize: fonts.sizes.sm, marginTop: spacing.sm },
   voiceRow: {

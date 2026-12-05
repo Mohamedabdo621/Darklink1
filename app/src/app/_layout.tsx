@@ -8,7 +8,6 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import AppDialog from '../components/AppDialog';
 import { AppLockGate } from '../components/AppLockGate';
 import { ErrorBoundary } from '../components/ErrorBoundary';
-import SplashIntro from '../components/SplashIntro';
 import { WebShell } from '../components/WebShell';
 import UpdateScreen from '../components/UpdateScreen';
 import i18n, { initI18n } from '../i18n';
@@ -22,11 +21,6 @@ function ThemedRoot() {
   const { colors, resolved } = useTheme();
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
-  // الفيديو الافتتاحي: مرة واحدة عند فتح التطبيق من البرد بس —
-  // على الويب مفيش فيديو أصلًا (SplashIntro.web.tsx بيرجع null،
-  // وشاشة التحميل الخفيفة في index.tsx هي اللي بتظهر)، فالحالة
-  // بتبدأ false على الويب. على الموبايل بتفضل true زي ما هي.
-  const [showIntro, setShowIntro] = useState(Platform.OS !== 'web');
   /** مفتاح إعادة بناء شجرة التنقل: تغيير اللغة بيقلب I18nManager.isRTL
    *  (عن طريق applyDirection في setLanguage) لكن ريأكت نيتف مبيعيدش
    *  تخطيط الشاشات الحالية — تغيير المفتاح ده بيعيد بناء الـ Stack
@@ -37,8 +31,7 @@ function ThemedRoot() {
   useEffect(() => {
     // i18n.init بيطلع 'initialized' (+ 'languageChanged') — إعادة بناء
     // الـ Stack هنا بتضمن إن اتجاه الواجهة (RTL) يتطبّق من أول فتحة
-    // حتى لو اللغة اتحمّلت بعد أول رسمة (الفيديو الافتتاحي مغطي
-    // الشاشة في اللحظة دي أصلًا).
+    // حتى لو اللغة اتحمّلت بعد أول رسمة.
     const bump = () => setDirectionKey((k) => k + 1);
     i18n.on('languageChanged', bump);
     i18n.on('initialized', bump);
@@ -92,17 +85,14 @@ function ThemedRoot() {
       ) : null}
       <AppDialog />
       <AppLockGate />
-      {showIntro ? <SplashIntro onDone={() => setShowIntro(false)} /> : null}
     </>
   );
 }
 
 export default function RootLayout() {
-  // مفيش شاشة انتظار هنا خالص: الشجرة بتتركّب فورًا والفيديو الافتتاحي
-  // (SplashIntro جوه ThemedRoot) هو أول حاجة بتظهر على البارد — i18n
-  // بتتحمّل في الخلفية وراه (الفيديو ملوش لغة أصلًا)، ولما تخلص بنسمح
-  // بالتنقل من الإشعارات. الشاشة السودا + السبينر اللي كانوا هنا
-  // (حوالي ثانية بين السبلاش والفيديو) اتشالوا نهائيًا.
+  // مفيش شاشة انتظار هنا خالص: الشجرة بتتركّب فورًا والتطبيق بيفتح
+  // على المحتوى على طول — الفيديو الافتتاحي اتشال (2026-12-05).
+  // i18n بتتحمّل في الخلفية، ولما تخلص بنسمح بالتنقل من الإشعارات.
   useEffect(() => {
     initI18n().finally(() => {
       // التنقل من الإشعارات مسموح فقط بعد اكتمال التحميل

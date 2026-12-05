@@ -60,7 +60,7 @@ const STORY_MS = 5000;
 
 /** عارض قصص مستخدم واحد: تقدم تلقائي + تنقل باللمس */
 export default function StoryViewer() {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
@@ -274,6 +274,15 @@ export default function StoryViewer() {
 
   const mine = current.user_id === me?.id;
 
+  /** تعليق القصة — عمود stories.caption (مش في نوع Story لسه) */
+  const caption = (current as Story & { caption?: string | null }).caption ?? null;
+
+  /** فتح قائمة اللي عجبتهم القصة */
+  const openLikers = () => {
+    if (!current) return;
+    router.push({ pathname: '/likers', params: { type: 'story', id: current.id } });
+  };
+
   const onDelete = () => {
     appAlert(t('stories.delete'), t('stories.deleteConfirm'), [
       { text: t('common.cancel'), style: 'cancel' },
@@ -383,10 +392,18 @@ export default function StoryViewer() {
           <Text style={styles.loading}>…</Text>
         )
       ) : (
-        <LinearGradient colors={resolved === 'classic' ? [...gradients.classicGold] : [...gradients.button]} style={styles.textBox}>
+        <LinearGradient colors={[...gradients.button]} style={styles.textBox}>
           <Text style={styles.storyText}>{current.body}</Text>
         </LinearGradient>
       )}
+
+      {/* تعليق قصة الصورة — فوق الصورة وتحت شريط التفاعل، واللمس بيعدّي
+          من تحته (pointerEvents none) عشان التنقل بالضغطة يفضل شغال */}
+      {current.type === 'image' && caption ? (
+        <View style={styles.captionWrap} pointerEvents="none">
+          <Text style={styles.captionText}>{caption}</Text>
+        </View>
+      ) : null}
 
       {/* مناطق اللمس للتنقل — ضغطة سريعة يمين/شمال بتنقّل، وضغطة مطولة
           في أي حتة بتوقف الستوري والشريط لحد ما تسيب إيدك (زي واتساب).
@@ -444,19 +461,25 @@ export default function StoryViewer() {
               </TouchableOpacity>
               <View style={styles.barBtn}>
                 <Ionicons name="heart" size={22} color={colors.danger} />
-                <Text style={styles.barBtnText}>{stats?.likes ?? 0}</Text>
+                <TouchableOpacity onPress={openLikers} hitSlop={6}>
+                  <Text style={styles.barBtnText}>{stats?.likes ?? 0}</Text>
+                </TouchableOpacity>
               </View>
             </>
           ) : (
             <>
-              <TouchableOpacity style={styles.barBtn} onPress={() => void onToggleLike()}>
-                <Ionicons
-                  name={liked ? 'heart' : 'heart-outline'}
-                  size={24}
-                  color={liked ? colors.danger : colors.white}
-                />
-                <Text style={styles.barBtnText}>{likesCount}</Text>
-              </TouchableOpacity>
+              <View style={styles.barBtn}>
+                <TouchableOpacity onPress={() => void onToggleLike()} hitSlop={6}>
+                  <Ionicons
+                    name={liked ? 'heart' : 'heart-outline'}
+                    size={24}
+                    color={liked ? colors.danger : colors.white}
+                  />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={openLikers} hitSlop={6}>
+                  <Text style={styles.barBtnText}>{likesCount}</Text>
+                </TouchableOpacity>
+              </View>
               <TouchableOpacity style={styles.barBtn} onPress={() => setSheet('comments')}>
                 <Ionicons name="chatbubble-outline" size={22} color={colors.white} />
                 <Text style={styles.barBtnText}>{comments.length}</Text>
@@ -619,6 +642,24 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fonts.weights.bold,
     textAlign: 'center',
     lineHeight: 34,
+  },
+  /** تعليق قصة الصورة — فوق الصورة وفوق شريط التفاعل السفلي */
+  captionWrap: {
+    position: 'absolute',
+    start: spacing.md,
+    end: spacing.md,
+    bottom: 96,
+    alignItems: 'center',
+  },
+  captionText: {
+    color: colors.white,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+    textAlign: 'center',
+    lineHeight: 24,
+    textShadowColor: 'rgba(0,0,0,0.85)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
   },
   // userSelect: none عشان المتصفح ما يبدأش تحديد نص / قائمة ضغطة مطولة
   // ويسرق اللمسة من الـ responder

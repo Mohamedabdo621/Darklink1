@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Animated,
   I18nManager,
-  Image,
   Platform,
   StyleSheet,
   Switch,
@@ -11,8 +10,6 @@ import {
   TextInput,
   Pressable,
   View,
-  useWindowDimensions,
-  type ImageStyle,
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
@@ -23,9 +20,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useTheme } from '../contexts/ThemeContext';
 import {
-  classicShadowGlow,
-  classicShadowGlowSoft,
-  classicTextGlow,
   fonts,
   gradients,
   lightShadowGlow,
@@ -68,48 +62,12 @@ export function Screen({
   style?: ViewStyle;
   title?: string;
 }) {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  // ملء كامل + زحزحة شمال: نفس الصورة (من غير أي ملف جديد) — تكبير
-  // خفيف (15%) وإزاحة 5% من عرض الشاشة شمال، فالزاوية الشمال فوق
-  // تبقى مغطية بالصورة نفسها والقص يبقى من اليمين بس؛ والتكبير
-  // بيضمن مفيش أي فراغ أسود على أي طرف (شريط الحالة/الإيماءات/الجوانب).
-  const { width: winW } = useWindowDimensions();
-  const BG_ZOOM = 1.15;
-  const BG_SHIFT_X = winW * 0.05;
   return (
     <SafeAreaView style={[styles.screen, style]}>
-      {/* الخلفية الموحّدة لكل التطبيق (فاتحة/غامقة حسب الثيم) — الصورة
-          نفسها فيها التوهّج والدوائر الخافتة، فمفيش أي طبقات فوقها.
-          الكلاسيك: لون سادة من غير أي صورة خلفية. */}
-      {resolved === 'classic' ? null : (
-      <Image
-        source={
-          resolved === 'light'
-            ? require('../assets/chat-bg-light.jpg')
-            : require('../assets/chat-bg-dark.jpg')
-        }
-        // زخرفية بس — مينفعش تاكل أي كليك: على الويب هي position:fixed
-        // وبتغطي الشاشة كلها، فلو اترسمت فوق أي عنصر (زي الشريط الجانبي)
-        // الكليك بيروح لها بدل العنصر.
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            width: '100%',
-            height: '100%',
-            transform: [{ scale: BG_ZOOM }, { translateX: -BG_SHIFT_X }],
-          },
-          // على الويب الخلفية ثابتة في الشاشة (position:fixed) فالمحتوى
-          // بيسكرول فوقها زي ما كان؛ من غيرها كانت هتتمدد بطول الصفحة
-          // كلها وتتكبّر ~2x على الصفحات الطويلة.
-          Platform.OS === 'web'
-            ? ({ position: 'fixed' } as unknown as ImageStyle)
-            : null,
-        ]}
-        resizeMode="cover"
-      />
-      )}
+      {/* خلفية سادة بلون الثيم (أسود/أبيض) — من غير أي صورة خلفية
+          أو توهج؛ التصميم الجديد مسطّح حسب الصورة المرجعية. */}
       <FadeIn>
         {title ? (
           <View style={styles.header}>
@@ -141,10 +99,10 @@ export function Logo({ size = 40 }: { size?: number }) {
   return (
     <View style={{ alignItems: 'center' }}>
       <Text style={[styles.logo, { fontSize: size }]}>
-        DARK<Text style={[styles.logoAccent, resolved === 'light' ? lightTextGlow : resolved === 'classic' ? classicTextGlow : textGlow]}>LINK</Text>
+        DARK<Text style={[styles.logoAccent, resolved === 'light' ? lightTextGlow : textGlow]}>LINK</Text>
       </Text>
       <LinearGradient
-        colors={resolved === 'classic' ? [...gradients.classicGold] : [...gradients.neon]}
+        colors={[...gradients.neon]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 0 }}
         style={styles.logoLine}
@@ -164,7 +122,7 @@ export function GradientRing({
   const { colors, resolved } = useTheme();
   return (
     <LinearGradient
-      colors={resolved === 'classic' ? [...gradients.classicGold] : [...gradients.rainbow]}
+      colors={[...gradients.rainbow]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={{
@@ -174,11 +132,7 @@ export function GradientRing({
         padding: 3,
         alignItems: 'center',
         justifyContent: 'center',
-        ...(resolved === 'light'
-          ? lightShadowGlow
-          : resolved === 'classic'
-            ? classicShadowGlow
-            : shadowGlow),
+        ...(resolved === 'light' ? lightShadowGlow : shadowGlow),
       }}>
       <View
         style={{
@@ -315,11 +269,9 @@ export function NeonButton({
         style={{ opacity: hovered && Platform.OS === 'web' ? 0.92 : 1 }}>
         <LinearGradient
           colors={
-            resolved === 'classic'
-              ? [...gradients.classicGold]
-              : variant === 'gold'
-                ? [...gradients.gold]
-                : [...gradients.button]
+            variant === 'gold'
+              ? [...gradients.gold]
+              : [...gradients.button]
           }
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
@@ -328,14 +280,10 @@ export function NeonButton({
             variant === 'gold'
               ? resolved === 'light'
                 ? lightShadowGlowSoft
-                : resolved === 'classic'
-                  ? classicShadowGlowSoft
-                  : shadowGlowSoft
+                : shadowGlowSoft
               : resolved === 'light'
                 ? lightShadowGlow
-                : resolved === 'classic'
-                  ? classicShadowGlow
-                  : shadowGlow,
+                : shadowGlow,
           ]}>
           <LinearGradient
             colors={[...gradients.glassSheen]}
