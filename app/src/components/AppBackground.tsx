@@ -13,8 +13,8 @@ export function AppBackground() {
     <Image
       source={
         resolved === 'light'
-          ? require('../assets/bg-aurora-light.jpg')
-          : require('../assets/bg-aurora-dark.jpg')
+          ? require('../../assets/bg-aurora-light.jpg')
+          : require('../../assets/bg-aurora-dark.jpg')
       }
       style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]}
       resizeMode="cover"
