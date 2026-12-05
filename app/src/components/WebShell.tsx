@@ -46,7 +46,7 @@ type NavItem = {
 
 const NAV_ITEMS: NavItem[] = [
   { key: 'home', href: '/(tabs)/home', icon: 'home-outline', iconActive: 'home', labelKey: 'tabs.home' },
-  { key: 'timeline', href: '/(tabs)/timeline', icon: 'newspaper-outline', iconActive: 'newspaper', labelKey: 'tabs.timeline' },
+  { key: 'discover', href: '/(tabs)/discover', icon: 'compass-outline', iconActive: 'compass', labelKey: 'tabs.discover', matchPrefixes: ['/user/'] },
   { key: 'chats', href: '/(tabs)/chats', icon: 'chatbubbles-outline', iconActive: 'chatbubbles', labelKey: 'tabs.chats', matchPrefixes: ['/chat/'] },
   { key: 'notifications', href: '/notifications', icon: 'notifications-outline', iconActive: 'notifications', labelKey: 'notifications.title' },
   { key: 'store', href: '/store', icon: 'storefront-outline', iconActive: 'storefront', labelKey: 'store.title', matchPrefixes: ['/manual-pay', '/my-orders', '/transfer'] },
@@ -54,8 +54,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 const MORE_ITEMS: NavItem[] = [
-  { key: 'discover', href: '/(tabs)/discover', icon: 'compass-outline', iconActive: 'compass', labelKey: 'tabs.discover', matchPrefixes: ['/user/'] },
-  { key: 'wallet', href: '/(tabs)/wallet', icon: 'diamond-outline', iconActive: 'diamond', labelKey: 'tabs.wallet' },
+  { key: 'create', href: '/(tabs)/create', icon: 'add-circle-outline', iconActive: 'add-circle', labelKey: 'tabs.create', matchPrefixes: ['/compose-post'] },
   { key: 'ai', href: '/ai-chat', icon: 'sparkles-outline', iconActive: 'sparkles', labelKey: 'ai.title' },
 ];
 

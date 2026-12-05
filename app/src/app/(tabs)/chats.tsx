@@ -13,7 +13,6 @@ import {
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { useTranslation } from 'react-i18next';
 import { LinearGradient } from 'expo-linear-gradient';
 import Swipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -38,11 +37,13 @@ import type { PublicProfile } from '../../lib/types';
 import {
   fetchConversations,
   fetchLastMessage,
+  fetchMessageRequests,
   fetchUnreadCount,
   hideConversation,
   resolveIdentityThread,
   toggleConversationFlag,
 } from '../../services/chat';
+import type { MessageRequestRow } from '../../services/chat';
 import { avatarSignedUrl } from '../../services/profile';
 import { blockUser, fetchPublicProfile } from '../../services/social';
 import {
@@ -213,8 +214,19 @@ export default function Chats() {
   const [rows, setRows] = useState<ChatRow[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
+  /** فلتر القايمة زي الصورة: الكل / غير مقروءة / الطلبات.
+   *  الطلبات ليها مصدر حقيقي: RPC ‏get_message_requests (هجرة
+   *  20261205080001) — العدّاد على الحبّة هو عدد الصفوف الراجعة
+   *  فعلًا، مش رقم مزيّف. */
+  const [filter, setFilter] = useState<'all' | 'unread' | 'requests'>('all');
+  /** طلبات المحادثة المعلّقة (أنا المستلم) — null = لسه متحملتش؛
+   *  [] بعد التحميل = مفيش طلبات فعلًا. الصورة بتتحلّ لرابط موقّع
+   *  وقت الجلب (نفس نمط صفوف المحادثات). */
+  const [requests, setRequests] = useState<(MessageRequestRow & { avatar: string | null })[] | null>(null);
+  const searchInputRef = useRef<{ focus: () => void } | null>(null);
   /** كاش أولي + خنق إعادة الجلب (60 ثانية) — نفس نمط home. */
   const lastLoadRef = useRef(0);
+  const lastRequestsLoadRef = useRef(0);
   const loadingRef = useRef(false);
   const networkLoadedRef = useRef(false);
   /** مرآة الصفوف الحالية — تحديث الرقم بيقراها من غير ما يغيّر
@@ -324,6 +336,89 @@ export default function Chats() {
     }
   }, [me]);
 
+  /** جلب طلبات المحادثة المعلّقة من RPC ‏get_message_requests —
+   *  نفس خنق 60 ثانية بتاع القايمة؛ force=true للسحب للتحديث
+   *  والرسايل الجديدة. فشل الجلب بيخلي القيمة القديمة (أو [] لو
+   *  لسه متحملتش ولا مرة) فالحبّة متفضلش هياكل للأبد. */
+  const loadRequests = useCallback(async (force = false) => {
+    if (!me) return;
+    if (!force && isCacheFresh(lastRequestsLoadRef.current, TAB_CACHE_TTL_MS)) return;
+    try {
+      const data = await withTimeout(
+        fetchMessageRequests(20),
+        ROW_FETCH_TIMEOUT_MS,
+        'requests',
+      );
+      const mapped = await Promise.all(
+        data.map(async (r) => ({
+          ...r,
+          avatar: await withTimeout(
+            avatarSignedUrl(r.avatar_url),
+            ROW_FETCH_TIMEOUT_MS,
+            'avatar',
+          ).catch(() => null),
+        })),
+      );
+      setRequests(mapped);
+      lastRequestsLoadRef.current = Date.now();
+    } catch {
+      // فشل/مهلة — الصفوف القديمة بتفضل؛ ولو أول مرة، حالة فاضية
+      setRequests((prev) => prev ?? []);
+    }
+  }, [me]);
+
+  /** معاينة صف طلب — نفس تسميات أنواع الرسايل بتاعة صفوف المحادثات
+   *  (صوت/صورة/فيديو/هدية)؛ النص بييجي من معاينة الـ RPC نفسه. */
+  const requestPreview = useCallback(
+    (r: MessageRequestRow): string => {
+      switch (r.last_message_type) {
+        case 'voice':
+          return t('chats.voiceNote');
+        case 'image':
+          return t('chats.photo');
+        case 'video':
+          return t('chats.video');
+        case 'gift':
+          return t('chats.gift');
+        default:
+          return r.last_message_preview ?? '';
+      }
+    },
+    [t],
+  );
+
+  /** صفوف الطلبات على شكل ChatRow — عشان تتعرض بنفس واجهة صفوف
+   *  المحادثات (الاسم، الصورة، المعاينة، الوقت) من غير واجهة تانية. */
+  const requestRows = useMemo<ChatRow[]>(
+    () =>
+      (requests ?? []).map((r) => ({
+        conversationId: r.conversation_id,
+        otherId: r.peer_id,
+        scope: r.scope,
+        other: {
+          id: r.peer_id,
+          shown_name: r.shown_name,
+          username: r.username,
+          avatar_url: r.avatar_url,
+          bio: null,
+          identity_mode: r.scope === 'anonymous' ? 'anonymous' : 'public',
+          is_vip: r.is_vip,
+          created_at: r.created_at,
+        } as PublicProfile,
+        avatar: r.avatar,
+        preview: requestPreview(r),
+        time: r.last_message_at ? formatTimeAr(r.last_message_at) : '',
+        sortTime: r.last_message_at ?? r.created_at,
+        unread: 0,
+        mine: false,
+        pinned: false,
+        muted: false,
+      })),
+    [requests, requestPreview],
+  );
+  /** عدد الطلبات الحقيقي — هو اللي بيظهر عدّاد على حبّة الطلبات. */
+  const requestsCount = requests?.length ?? 0;
+
   const load = useCallback(async (force = false) => {
     if (!me) return;
     if (loadingRef.current) return;
@@ -334,10 +429,19 @@ export default function Chats() {
     const myScope = me.identity_mode === 'anonymous' ? 'anonymous' : 'public';
     try {
     const convs = await withTimeout(fetchConversations(me.id), ROW_FETCH_TIMEOUT_MS, 'conversations');
+    // طلبات معلّقة موجّهة لي متظهرش في «الكل» ولا «غير مقروءة» — مكانها
+    // حبّة الطلبات بس (مصدرها RPC ‏get_message_requests). طلباتي أنا
+    // (requested_by = أنا) بتفضل ظاهرة عشان أقدر أكتب فيها، والمحادثات
+    // المقبولة/القديمة (request_status غير pending أو requested_by فاضي)
+    // مش بتتأثر. الفلترة على مستوى المحادثة قبل التجميع بالطرف: لو
+    // لنفس الطرف خيط مقبول وخيط طلب معلّق، المقبول بس هو اللي يظهر.
+    const inboxConvs = convs.filter(
+      (c) => !(c.request_status === 'pending' && c.requested_by && c.requested_by !== me.id),
+    );
     // تجميع حسب الطرف التاني: شات الهوية الحالية هو اللي بيتعرض؛
     // لو لسه متعملش، الصف بيظهر فاضي والضغطة بتنشئه.
     const byPeer = new Map<string, typeof convs>();
-    for (const c of convs) {
+    for (const c of inboxConvs) {
       const otherId = c.user_a === me.id ? c.user_b : c.user_a;
       const arr = byPeer.get(otherId) ?? [];
       arr.push(c);
@@ -435,11 +539,19 @@ export default function Chats() {
   useFocusEffect(
     useCallback(() => {
       load();
+      loadRequests();
       // الرقم بيتحدث حتى لو القايمة نفسها جاية من الكاش (60 ثانية):
       // القراية حصلت من جوه الشات والكاش لسه فيه الرقم القديم.
       void refreshUnreadCounts();
-    }, [load, refreshUnreadCounts]),
+    }, [load, loadRequests, refreshUnreadCounts]),
   );
+
+  // فتح حبّة الطلبات بيجدّد الطلبات (لو الخنق سامح) — عشان العدّاد
+  // يبقى طازج من غير ما نستنى رجوع التركيز.
+  const onRequestsPress = () => {
+    setFilter('requests');
+    void loadRequests();
+  };
 
   useEffect(() => {
     if (!me) return;
@@ -450,20 +562,28 @@ export default function Chats() {
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'messages' },
-        // رسالة جديدة = تحديث مقصود: لازم يعدّي الخنق فورًا
-        () => load(true),
+        // رسالة جديدة = تحديث مقصود: لازم يعدّي الخنق فورًا — وممكن
+        // تكون طلب جديد، فالطلبات بتتجدّد مع القايمة.
+        () => {
+          load(true);
+          void loadRequests(true);
+        },
       )
       .subscribe();
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [me, load]);
+  }, [me, load, loadRequests]);
 
   const onRefresh = async () => {
     setRefreshing(true);
     try {
       // مهلة قصوى: السهم ميفضلش معلق لو طلب شبكة وقف
-      await withTimeout(load(true), REFRESH_TIMEOUT_MS, 'refresh');
+      await withTimeout(
+        Promise.all([load(true), loadRequests(true)]),
+        REFRESH_TIMEOUT_MS,
+        'refresh',
+      );
     } catch {
       // المهلة خلصت أو التحميل فشل — السهم يتطفى في finally
     } finally {
@@ -493,6 +613,16 @@ export default function Chats() {
     );
     if (isDesktopWeb) setSelectedId(cid);
     else router.push({ pathname: '/chat/[id]', params: { id: cid } });
+  };
+
+  /** فتح طلب محادثة — بمعرّف الشات نفسه مباشرة، مش بحلّ خيط الهوية:
+   *  الطلب ليه نطاقه الخاص (اللي بعت فيه الطالب)، وresolveIdentityThread
+   *  ممكن يرجّع خيط تاني بنطاق هويتي الحالية. حارس الخادم بيسمح
+   *  للمستلم يقرا الطلب (الرد بس اللي محظور لحد القبول). */
+  const openRequest = (item: ChatRow) => {
+    if (!item.conversationId) return;
+    if (isDesktopWeb) setSelectedId(item.conversationId);
+    else router.push({ pathname: '/chat/[id]', params: { id: item.conversationId } });
   };
 
   /** ديسكتوب: الشات المضمّن اتحلّ لشات تاني — ثبّت الدالة عشان
@@ -644,14 +774,6 @@ export default function Chats() {
     }
   };
 
-  const onMenu = () => {
-    appAlert('', undefined, [
-      { text: t('home.settings'), onPress: () => router.push('/settings') },
-      { text: t('tabs.profile'), onPress: () => router.push('/(tabs)/profile') },
-      { text: t('common.cancel'), style: 'cancel' },
-    ]);
-  };
-
   const onRowLongPress = (item: ChatRow) => {
     appAlert(item.other?.shown_name ?? '', undefined, [
       {
@@ -666,50 +788,61 @@ export default function Chats() {
     ]);
   };
 
-  /** بحث بالاسم في المحادثات — الكتم هنا هو نفسه muted_for في القاعدة
-   *  (بيتكتم من القائمة الطويلة أو من جوه الشات)، والـ 🔇 باينة جنب
-   *  الاسم؛ الكتم ده هو اللي بيوقف إشعارات الدفع كمان (الخادم بيقرأه). */
+  /** بحث بالاسم في المحادثات + فلتر الكل/غير مقروءة/الطلبات — الكتم
+   *  هنا هو نفسه muted_for في القاعدة (بيتكتم من القائمة الطويلة أو
+   *  من جوه الشات)، والـ 🔇 باينة جنب الاسم؛ الكتم ده هو اللي بيوقف
+   *  إشعارات الدفع كمان (الخادم بيقرأه). الكل/غير مقروءة مفيهاش
+   *  طلبات معلّقة موجّهة لي أصلًا (متفلترة في load) — الطلبات هنا بس. */
+  const unreadTotal = useMemo(
+    () => (rows ?? []).filter((r) => r.unread > 0).length,
+    [rows],
+  );
   const filtered = useMemo(() => {
+    // الطلبات مصدرها RPC مش صفوف القايمة — بتتفلتر بالبحث زيها.
+    const base = filter === 'requests' ? requestRows : (rows ?? []);
     const q = query.trim().toLowerCase();
-    if (!q) return rows ?? [];
-    return (rows ?? []).filter((r) =>
-      (r.other?.shown_name ?? '').toLowerCase().includes(q),
-    );
-  }, [rows, query]);
+    const byQuery = !q
+      ? base
+      : base.filter((r) => (r.other?.shown_name ?? '').toLowerCase().includes(q));
+    if (filter === 'unread') return byQuery.filter((r) => r.unread > 0);
+    return byQuery;
+  }, [rows, requestRows, query, filter]);
 
   // جسم القايمة (هيدر + بحث + صفوف) — بيتشارك بين عرض الموبايل
   // (جوه Screen) وعرض الديسكتوب (عمود القايمة في الـ master-detail).
   const listBody = (
     <>
-      {/* هيدر زجاجي زي الصورة المرجعية: بيت + DARKLINK + بحث + ⋮ */}
-      <View style={styles.headerPill}>
-        <BlurView
-          intensity={resolved === 'light' ? 20 : 32}
-          tint={resolved === 'light' ? 'light' : 'dark'}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
-        <TouchableOpacity onPress={() => router.push('/(tabs)/home')} hitSlop={8}>
-          <Ionicons name="home-outline" size={22} color={colors.text} />
+      {/* هيدر زي الصورة: عنوان "Messages" (آخر حرفين بنفسجي) + بحث + إنشاء */}
+      <View style={styles.headerRow}>
+        <Text style={styles.titleBig}>
+          {t('chats.title').slice(0, -2)}
+          <Text style={styles.titleBigAccent}>{t('chats.title').slice(-2)}</Text>
+        </Text>
+        <View style={{ flex: 1 }} />
+        <TouchableOpacity
+          onPress={() => searchInputRef.current?.focus()}
+          hitSlop={8}
+          style={styles.headerIcon}>
+          <Ionicons name="search-outline" size={24} color={colors.text} />
         </TouchableOpacity>
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <Logo size={18} />
-        </View>
-        <TouchableOpacity onPress={() => router.push('/(tabs)/discover')} hitSlop={8}>
-          <Ionicons name="search-outline" size={22} color={colors.text} />
-        </TouchableOpacity>
-        <TouchableOpacity onPress={onMenu} hitSlop={8}>
-          <Ionicons name="ellipsis-vertical" size={22} color={colors.text} />
+        <TouchableOpacity
+          onPress={() => router.push('/(tabs)/discover')}
+          hitSlop={8}
+          style={styles.headerIcon}>
+          <Ionicons name="create-outline" size={24} color={colors.text} />
         </TouchableOpacity>
       </View>
       {/* بحث في المحادثات */}
       <View style={styles.searchBox}>
         <Ionicons name="search-outline" size={18} color={colors.muted} />
         <TextInput
+          ref={(r) => {
+            searchInputRef.current = r;
+          }}
           style={styles.searchInput}
           value={query}
           onChangeText={setQuery}
-          placeholder={t('discover.searchPlaceholder')}
+          placeholder={t('chats.searchConversations')}
           placeholderTextColor={colors.faint}
           returnKeyType="search"
         />
@@ -718,6 +851,68 @@ export default function Chats() {
             <Ionicons name="close-circle" size={18} color={colors.muted} />
           </TouchableOpacity>
         ) : null}
+      </View>
+      {/* فلاتر: الكل / غير مقروءة / الطلبات */}
+      <View style={styles.filterRow}>
+        <TouchableOpacity
+          style={[styles.filterPill, filter === 'all' && styles.filterPillActive]}
+          onPress={() => setFilter('all')}
+          activeOpacity={0.85}>
+          <Ionicons
+            name="chatbubbles"
+            size={16}
+            color={filter === 'all' ? '#fff' : colors.text}
+          />
+          <Text
+            style={[styles.filterText, filter === 'all' && styles.filterTextActive]}>
+            {t('chats.all')}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.filterPill, filter === 'unread' && styles.filterPillActive]}
+          onPress={() => setFilter('unread')}
+          activeOpacity={0.85}>
+          <View
+            style={[
+              styles.filterDot,
+              { backgroundColor: filter === 'unread' ? '#fff' : colors.primaryBright },
+            ]}
+          />
+          <Text
+            style={[styles.filterText, filter === 'unread' && styles.filterTextActive]}>
+            {t('chats.unread')}
+            {unreadTotal > 0 ? ` (${unreadTotal})` : ''}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.filterPill, filter === 'requests' && styles.filterPillActive]}
+          onPress={onRequestsPress}
+          activeOpacity={0.85}>
+          <Ionicons
+            name="people"
+            size={16}
+            color={filter === 'requests' ? '#fff' : colors.text}
+          />
+          <Text
+            style={[styles.filterText, filter === 'requests' && styles.filterTextActive]}>
+            {t('chats.requests')}
+          </Text>
+          {requestsCount > 0 ? (
+            <View
+              style={[
+                styles.requestsBadge,
+                filter === 'requests' && styles.requestsBadgeActive,
+              ]}>
+              <Text
+                style={[
+                  styles.requestsBadgeText,
+                  filter === 'requests' && styles.requestsBadgeTextActive,
+                ]}>
+                {requestsCount}
+              </Text>
+            </View>
+          ) : null}
+        </TouchableOpacity>
       </View>
       <FlatList
         data={filtered}
@@ -730,13 +925,33 @@ export default function Chats() {
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingBottom: isDesktopWeb ? 0 : Platform.OS === 'web' ? 86 : 0 }}
         ListEmptyComponent={
-          rows === null ? (
+          filter === 'requests' ? (
+            requests === null ? (
+              <SkeletonList rows={6} />
+            ) : (
+              <Text style={styles.empty}>{t('chats.requestsEmpty')}</Text>
+            )
+          ) : rows === null ? (
             <SkeletonList rows={6} />
           ) : (
             <Text style={styles.empty}>
               {query ? 'لا توجد نتائج مطابقة' : t('chats.empty')}
             </Text>
           )
+        }
+        ListFooterComponent={
+          // شريط الخصوصية أسفل القايمة — زي الصورة
+          <TouchableOpacity
+            style={styles.privacyBanner}
+            onPress={() => router.push('/trust-center')}
+            activeOpacity={0.85}>
+            <Ionicons name="shield-checkmark-outline" size={26} color={colors.primaryBright} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.privacyTitle}>{t('chats.privacyTitle')}</Text>
+              <Text style={styles.privacySub}>{t('chats.privacySub')}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={colors.muted} />
+          </TouchableOpacity>
         }
         renderItem={({ item }) => (
           <Swipeable
@@ -789,6 +1004,8 @@ export default function Chats() {
       <Pressable
         style={({ pressed }) => [
           styles.row,
+          // الصف اللي فيه رسايل متقريتش بياخد تظليل بنفسجي خفيف — زي الصورة
+          item.unread > 0 && styles.rowUnread,
           // على الديسكتوب: الصف المختار باين، والـ hover بيفتّح الصف (ويب بس)
           isDesktopWeb && selectedId === item.conversationId && styles.rowSelected,
           hoveredId === chatRowKey(item) && Platform.OS === 'web' && styles.rowHover,
@@ -799,17 +1016,7 @@ export default function Chats() {
           setHoveredId((cur) => (cur === chatRowKey(item) ? null : cur))
         }
         onLongPress={() => onRowLongPress(item)}
-        onPress={() => void openRow(item)}>
-        {/* صف إزاز: البلور تحت والمحتوى فوقه — من غير elevation
-            (الـ elevation مع خلفية شفافة بيرسم مستطيل معتم على أندرويد).
-            زراير السحب اللي ورا الصف مخفية عند الراحة (opacity = progress)
-            فمبتظهرش من خلال الإزاز. */}
-        <BlurView
-          intensity={resolved === 'light' ? 20 : 32}
-          tint={resolved === 'light' ? 'light' : 'dark'}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
+        onPress={() => void (filter === 'requests' ? openRequest(item) : openRow(item))}>
         <View style={{ alignItems: 'flex-end', gap: 5 }}>
           <Text style={styles.time}>{item.time}</Text>
           {item.unread > 0 ? (
@@ -843,6 +1050,16 @@ export default function Chats() {
           </Swipeable>
         )}
       />
+      {/* زرار إنشاء محادثة عائم — بنفسجي، زي الصورة */}
+      {!isDesktopWeb ? (
+        <TouchableOpacity
+          style={styles.fab}
+          onPress={() => router.push('/(tabs)/discover')}
+          activeOpacity={0.85}
+          accessibilityLabel={t('chats.newChat')}>
+          <Ionicons name="create-outline" size={28} color="#fff" />
+        </TouchableOpacity>
+      ) : null}
     </>
   );
 
@@ -888,20 +1105,84 @@ export default function Chats() {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  /** هيدر زجاجي مستدير زي الصورة المرجعية */
-  headerPill: {
+  /** هيدر القايمة: عنوان كبير + أيقونات — زي الصورة */
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  titleBig: {
+    color: colors.text,
+    fontSize: 32,
+    fontWeight: fonts.weights.black,
+  },
+  titleBigAccent: { color: '#7C3AED' },
+  headerIcon: { width: 40, alignItems: 'center' },
+  filterRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  filterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.surfaceLight,
+    borderRadius: radius.full,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+  },
+  filterPillActive: { backgroundColor: '#7C3AED' },
+  filterText: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.medium },
+  filterTextActive: { color: '#fff', fontWeight: fonts.weights.bold },
+  filterDot: { width: 8, height: 8, borderRadius: 4 },
+  /** عدّاد الطلبات على الحبّة — دايرة بنفسجي برقم أبيض زي الصورة؛
+   *  والحبّة النشطة بنفسجي فالدايرة بتقلب أبيض برقم بنفسجي عشان
+   *  تفضل مقروءة. الرقم حقيقي (عدد الصفوف الراجعة من الـ RPC). */
+  requestsBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#7C3AED',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  requestsBadgeActive: { backgroundColor: '#fff' },
+  requestsBadgeText: { color: '#fff', fontSize: fonts.sizes.xs, fontWeight: '700' },
+  requestsBadgeTextActive: { color: '#7C3AED' },
+  /** زرار إنشاء محادثة عائم */
+  fab: {
+    position: 'absolute',
+    // فوق الشريط السفلي العائم (62px + مسافاته) — زي الصورة
+    bottom: 96,
+    end: 16,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#7C3AED',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#7C3AED',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+    elevation: 6,
+    zIndex: 5,
+  },
+  /** شريط الخصوصية أسفل القايمة */
+  privacyBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    marginVertical: spacing.md,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
-    backgroundColor: colors.tabBar,
-    overflow: 'hidden',
+    backgroundColor: colors.surfaceLight,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    marginTop: spacing.lg,
   },
+  privacyTitle: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
+  privacySub: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
@@ -938,16 +1219,15 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     paddingVertical: 12,
-    paddingHorizontal: spacing.md,
-    marginVertical: 6,
+    paddingHorizontal: spacing.sm,
+    marginVertical: 2,
     borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
-    // إزاز خفيف — البلور نفسه عنصر BlurView جوه الصف. آمن دلوقتي
-    // لأن زراير السحب مخفية عند الراحة (opacity = progress) فمش
-    // بتبان من خلال الصف؛ ومفيش elevation (بيرسم مستطيل معتم).
-    backgroundColor: colors.glass,
+    backgroundColor: 'transparent',
     overflow: 'hidden',
+  },
+  /** الصف اللي فيه رسايل متقريتش: تظليل بنفسجي خفيف — زي الصورة */
+  rowUnread: {
+    backgroundColor: 'rgba(124, 58, 237, 0.12)',
   },
   /** الصف المختار في الـ master-detail على الديسكتوب */
   rowSelected: {

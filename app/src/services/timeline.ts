@@ -26,6 +26,20 @@ export async function fetchTrending(): Promise<TrendingPost[]> {
   return data as TrendingPost[];
 }
 
+/** فيد "من أجلك" — RPC المخصّص get_timeline_for_you (باك-إند، migration
+ *  20261205080002 — نفس شكل صفوف get_timeline، والـ score الداخلي
+ *  مبيوصلش للعميل). بيرجع null لو الـ RPC مش موجود لسه (قبل تطبيق
+ *  الهجرة)، فالواجهة تقع على get_timeline العادي.
+ *  null ≠ فاضي: الفاضي بيرجع [] من الـ RPC نفسه. */
+export async function fetchForYou(before?: string): Promise<Post[] | null> {
+  const { data, error } = await supabase.rpc('get_timeline_for_you', {
+    p_before: before ?? null,
+    p_limit: 20,
+  });
+  if (error || !data) return null;
+  return data as Post[];
+}
+
 export interface PollDraft {
   question: string;
   options: string[];

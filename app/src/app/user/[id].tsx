@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
-import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { I18nManager, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import { appAlert, appPrompt } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -11,9 +12,10 @@ import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { giftEmoji, giftImage } from '../../lib/giftAssets';
-import type { PublicProfile } from '../../lib/types';
+import type { Post, PublicProfile } from '../../lib/types';
 import { getOrCreateConversation } from '../../services/chat';
 import { fetchUserLevel } from '../../services/economy';
+import { fetchFollowing, fetchTimeline, postMediaUrl, toggleFollow } from '../../services/timeline';
 import { recordProfileVisit } from '../../services/features';
 import { avatarSignedUrl } from '../../services/profile';
 import {
@@ -26,6 +28,7 @@ import {
   type ReceivedGiftSummary,
 } from '../../services/social';
 import { fonts, radius, spacing } from '../../theme';
+import { supabase } from '../../lib/supabase';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -42,6 +45,12 @@ export default function UserProfile() {
   const [seenText, setSeenText] = useState<string | null>(null);
   const [level, setLevel] = useState<number | null>(null);
   const [loaded, setLoaded] = useState(false);
+  // REDESIGN 2026-12-05 — حالة المتابعة + منشورات المستخدم للشبكة
+  const [following, setFollowing] = useState(false);
+  const [postsCount, setPostsCount] = useState<number | null>(null);
+  const [userPosts, setUserPosts] = useState<Post[]>([]);
+  const [savedPosts, setSavedPosts] = useState<Post[]>([]);
+  const [tab, setTab] = useState<'grid' | 'saved'>('grid');
 
   const load = useCallback(async () => {
     if (!id || !me) return;
@@ -66,6 +75,38 @@ export default function UserProfile() {
     setGifts(g);
     setBlocked(b);
     setLevel(anonView ? null : await fetchUserLevel(u.id));
+    if (!anonView) {
+      try {
+        const fl = await fetchFollowing(me.id);
+        setFollowing(fl.some((x) => x.user_id === u.id));
+      } catch {
+        // تجاهل — زرار المتابعة بيفضل "تابِع"
+      }
+      try {
+        const c = await supabase
+          .from('posts')
+          .select('id', { count: 'exact', head: true })
+          .eq('author_id', u.id);
+        setPostsCount(c.count ?? null);
+      } catch {
+        // تجاهل
+      }
+      // منشورات المستخدم للشبكة: أول صفحة من الفيد العام ومفلترة عليه
+      // (مفيش RPC لمنشورات مستخدم معيّن لسه — باك-إند)
+      try {
+        const tl = await fetchTimeline(undefined, 'all', null);
+        setUserPosts(tl.filter((x) => x.author_id === u.id));
+      } catch {
+        // تجاهل
+      }
+      if (me.id === u.id) {
+        try {
+          setSavedPosts(await fetchTimeline(undefined, 'saved'));
+        } catch {
+          // تجاهل
+        }
+      }
+    }
     setAvatar(anonView ? null : await avatarSignedUrl(u.avatar_url));
     recordProfileVisit(u.id);
     if (u.last_seen_at) {
@@ -118,6 +159,23 @@ export default function UserProfile() {
   // والهدايا كلها مخفية عشان محدش يعرف مين ده. أنا بشوف ملفي كامل عادي.
   const anonView = me.id !== user.id && user.identity_mode === 'anonymous';
 
+  const onFollow = async () => {
+    const res = await toggleFollow(user.id);
+    if (res.ok && res.following !== undefined) setFollowing(res.following);
+    else if (res.ok) setFollowing((v) => !v);
+  };
+
+  const onMenu = () => {
+    appAlert(user.shown_name, undefined, [
+      {
+        text: blocked ? t('userProfile.unblock') : t('userProfile.block'),
+        onPress: () => void toggleBlock(),
+      },
+      { text: t('userProfile.report'), onPress: () => report() },
+      { text: t('common.cancel'), style: 'cancel' },
+    ]);
+  };
+
   const startChat = async () => {
     const cid = await getOrCreateConversation(user.id, me.identity_mode);
     if (!cid) {
@@ -150,96 +208,216 @@ export default function UserProfile() {
     );
   };
 
+  const isMine = me.id === user.id;
+  const joined = new Date(user.created_at).toLocaleDateString(
+    I18nManager.isRTL ? 'ar-EG' : 'en-US',
+    { month: 'short', year: 'numeric' },
+  );
+  const gridPosts = tab === 'grid' ? userPosts : savedPosts;
+
   return (
-    <Screen title={user.shown_name}>
+    <Screen>
       <ScrollView showsVerticalScrollIndicator={false}>
-        <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
+        {/* الغلاف — تدرج بنفسجي مؤقت (مفيش حقل غلاف في القاعدة لسه) */}
+        <View style={styles.coverWrap}>
+          <LinearGradient
+            colors={['#7C3AED', '#4C1D95', '#1E1033']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.cover}
+          />
           <TouchableOpacity
-            activeOpacity={avatar ? 0.7 : 1}
-            onPress={() => {
-              if (avatar && !anonView) {
-                router.push({
-                  pathname: '/media-viewer',
-                  params: { url: avatar, type: 'image' },
-                });
-              }
-            }}>
-            <Avatar uri={avatar} name={user.shown_name} size={104} />
+            onPress={() => router.back()}
+            hitSlop={8}
+            style={styles.coverBack}>
+            <Ionicons name="chevron-back" size={22} color="#fff" />
           </TouchableOpacity>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md }}>
-            <Text style={[styles.name, { marginTop: 0 }]}>{user.shown_name}</Text>
-            {!anonView && user.follows_me ? (
-              <View style={styles.followsYouBadge}>
-                <Text style={styles.followsYouText}>يتابعك</Text>
+          <TouchableOpacity onPress={onMenu} hitSlop={8} style={styles.coverMenu}>
+            <Ionicons name="ellipsis-horizontal" size={22} color="#fff" />
+          </TouchableOpacity>
+        </View>
+        <View style={styles.headRow}>
+          <View style={styles.avatarRing}>
+            <TouchableOpacity
+              activeOpacity={avatar ? 0.7 : 1}
+              onPress={() => {
+                if (avatar && !anonView) {
+                  router.push({
+                    pathname: '/media-viewer',
+                    params: { url: avatar, type: 'image' },
+                  });
+                }
+              }}>
+              <Avatar uri={avatar} name={user.shown_name} size={104} />
+            </TouchableOpacity>
+            {!anonView && user.is_vip ? (
+              <View style={styles.verifiedBadge}>
+                <Ionicons name="checkmark" size={14} color="#fff" />
               </View>
             ) : null}
           </View>
-          {!anonView && user.username ? (
-            <Text style={{ color: colors.faint }}>@{user.username}</Text>
-          ) : null}
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
-            <Chip
-              label={
-                user.identity_mode === 'anonymous'
-                  ? `🕶 ${t('common.anonymous')}`
-                  : `🌐 ${t('common.public')}`
-              }
-            />
-            {!anonView && user.is_vip ? <Chip label="👑 VIP" gold /> : null}
-            {!anonView && level ? <Chip label={`⭐ ${t('level.level')} ${level}`} /> : null}
+          <View style={{ flex: 1, paddingTop: spacing.md }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={styles.name} numberOfLines={1}>
+                {user.shown_name}
+                {!anonView && user.is_vip ? ' 👑' : ''}
+              </Text>
+              {!anonView && user.follows_me ? (
+                <View style={styles.followsYouBadge}>
+                  <Text style={styles.followsYouText}>يتابعك</Text>
+                </View>
+              ) : null}
+            </View>
+            {!anonView && user.username ? (
+              <Text style={{ color: colors.faint }}>@{user.username}</Text>
+            ) : null}
           </View>
-          {/* عدّادات المتابعة — دوسة بتفتح قائمة الأسماء */}
-          {!anonView ? (
-          <View style={styles.followRow}>
+        </View>
+        {!anonView && user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
+        {!anonView ? (
+          <View style={styles.metaRow}>
+            <Ionicons name="calendar-outline" size={15} color={colors.muted} />
+            <Text style={styles.metaText}>
+              {t('profile.joined')} {joined}
+            </Text>
+          </View>
+        ) : null}
+        {!anonView && seenText ? (
+          <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: spacing.sm }}>
+            {seenText}
+          </Text>
+        ) : null}
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
+          <Chip
+            label={
+              user.identity_mode === 'anonymous'
+                ? `🕶 ${t('common.anonymous')}`
+                : `🌐 ${t('common.public')}`
+            }
+          />
+          {!anonView && user.is_vip ? <Chip label="👑 VIP" gold /> : null}
+          {!anonView && level ? <Chip label={`⭐ ${t('level.level')} ${level}`} /> : null}
+        </View>
+        {!anonView && user.interests?.length ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              gap: 6,
+              marginTop: spacing.sm,
+            }}>
+            {user.interests.map((k) => (
+              <Chip key={k} label={t(`interests.${k}`)} />
+            ))}
+          </View>
+        ) : null}
+
+        {/* إحصائيات */}
+        {!anonView ? (
+          <View style={styles.statsRow}>
+            <View style={styles.stat}>
+              <Text style={styles.statNum}>{postsCount !== null ? postsCount : '—'}</Text>
+              <Text style={styles.statLabel}>{t('profile.posts')}</Text>
+            </View>
             <TouchableOpacity
-              style={styles.followStat}
+              style={styles.stat}
               onPress={() =>
                 router.push({
                   pathname: '/follow-list',
                   params: { userId: user.id, type: 'followers' },
                 })
               }>
-              <Text style={styles.followNum}>
+              <Text style={styles.statNum}>
                 {user.followers_count !== undefined ? user.followers_count : '—'}
               </Text>
-              <Text style={styles.followLabel}>المتابعون</Text>
+              <Text style={styles.statLabel}>{t('profile.followers')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={styles.followStat}
+              style={styles.stat}
               onPress={() =>
                 router.push({
                   pathname: '/follow-list',
                   params: { userId: user.id, type: 'following' },
                 })
               }>
-              <Text style={styles.followNum}>
+              <Text style={styles.statNum}>
                 {user.following_count !== undefined ? user.following_count : '—'}
               </Text>
-              <Text style={styles.followLabel}>يتابع</Text>
+              <Text style={styles.statLabel}>{t('profile.following')}</Text>
             </TouchableOpacity>
           </View>
-          ) : null}
-          {!anonView && seenText ? (
-            <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: spacing.sm }}>
-              {seenText}
-            </Text>
-          ) : null}
-          {!anonView && user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
-          {!anonView && user.interests?.length ? (
-            <View
-              style={{
-                flexDirection: 'row',
-                flexWrap: 'wrap',
-                gap: 6,
-                justifyContent: 'center',
-                marginTop: spacing.sm,
-              }}>
-              {user.interests.map((k) => (
-                <Chip key={k} label={t(`interests.${k}`)} />
+        ) : null}
+
+        {/* أزرار الإجراءات: تابِع / رسالة / هدية — زي الصورة */}
+        {!isMine ? (
+          <View style={styles.actionsRow}>
+            <TouchableOpacity
+              style={[styles.followBtn, following && styles.followBtnActive]}
+              onPress={() => void onFollow()}
+              activeOpacity={0.85}>
+              <Ionicons
+                name="person-add-outline"
+                size={18}
+                color={following ? colors.text : '#fff'}
+              />
+              <Text
+                style={[styles.followBtnText, following && { color: colors.text }]}>
+                {following ? t('discover.following') : t('discover.follow')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.msgBtn} onPress={() => void startChat()} activeOpacity={0.85}>
+              <Ionicons name="chatbubble-outline" size={18} color={colors.text} />
+              <Text style={styles.msgBtnText}>{t('profile.sendMessage')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.giftBtn}
+              onPress={() =>
+                router.push({ pathname: '/gift-picker', params: { userId: user.id } })
+              }
+              activeOpacity={0.85}>
+              <Ionicons name="gift-outline" size={22} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {/* تبويبا الشبكة / المحفوظ — مفيش ريلز. المحفوظ لملفي أنا بس. */}
+        {!anonView ? (
+          <View style={styles.tabRow}>
+            <TouchableOpacity
+              style={[styles.tabBtn, tab === 'grid' && styles.tabBtnActive]}
+              onPress={() => setTab('grid')}>
+              <Ionicons
+                name="grid-outline"
+                size={22}
+                color={tab === 'grid' ? colors.primaryBright : colors.muted}
+              />
+            </TouchableOpacity>
+            {isMine ? (
+              <TouchableOpacity
+                style={[styles.tabBtn, tab === 'saved' && styles.tabBtnActive]}
+                onPress={() => setTab('saved')}>
+                <Ionicons
+                  name="bookmark-outline"
+                  size={22}
+                  color={tab === 'saved' ? colors.primaryBright : colors.muted}
+                />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+        {!anonView ? (
+          gridPosts.length > 0 ? (
+            <View style={styles.grid}>
+              {gridPosts.map((p) => (
+                <UserGridCell key={p.id} post={p} />
               ))}
             </View>
-          ) : null}
-        </View>
+          ) : (
+            <Text style={styles.empty}>
+              {tab === 'grid' ? t('timeline.noPosts') : t('profile.noSaved')}
+            </Text>
+          )
+        ) : null}
 
         {/* الكود العام للحساب (A-1…) — دوسة بتنسخه */}
         {!anonView && user.public_code ? (
@@ -301,30 +479,19 @@ export default function UserProfile() {
         ) : null}
 
         <View style={{ gap: spacing.md, marginTop: spacing.xl }}>
-          <NeonButton
-            title={t('profile.sendMessage')}
-            icon="chatbubble-outline"
-            onPress={startChat}
-          />
-          <NeonButton
-            title={t('profile.sendGift')}
-            icon="gift-outline"
-            variant="gold"
-            onPress={() =>
-              router.push({ pathname: '/gift-picker', params: { userId: user.id } })
-            }
-          />
-          <NeonButton
-            title={t('transfer.title')}
-            icon="swap-horizontal-outline"
-            variant="ghost"
-            onPress={() =>
-              router.push({
-                pathname: '/transfer',
-                params: { userId: user.id, name: user.shown_name },
-              })
-            }
-          />
+          {!isMine ? (
+            <NeonButton
+              title={t('transfer.title')}
+              icon="swap-horizontal-outline"
+              variant="ghost"
+              onPress={() =>
+                router.push({
+                  pathname: '/transfer',
+                  params: { userId: user.id, name: user.shown_name },
+                })
+              }
+            />
+          ) : null}
         </View>
 
         <GlowCard style={{ marginTop: spacing.lg, marginBottom: spacing.xl }}>
@@ -350,6 +517,44 @@ export default function UserProfile() {
   );
 }
 
+/** خلية شبكة ملف المستخدم: صورة + عدّاد لايك؛ النصي بيظهر نصّه */
+function UserGridCell({ post }: { post: Post }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (post.media_type === 'image' && post.media_path) {
+      postMediaUrl(post.media_path).then((u) => {
+        if (live) setUrl(u);
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [post.media_path, post.media_type]);
+  return (
+    <TouchableOpacity
+      style={styles.gridCell}
+      onPress={() => router.push({ pathname: '/post/[id]', params: { id: post.id } })}
+      activeOpacity={0.85}>
+      {url ? (
+        <Image source={{ uri: url }} style={styles.gridImg} resizeMode="cover" />
+      ) : (
+        <View style={[styles.gridImg, styles.gridTextCell]}>
+          <Text style={styles.gridText} numberOfLines={4}>
+            {post.body}
+          </Text>
+        </View>
+      )}
+      <View style={styles.gridLike}>
+        <Ionicons name="heart-outline" size={13} color="#fff" />
+        <Text style={styles.gridLikeText}>{post.likes_count}</Text>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   notFound: {
     color: colors.muted,
@@ -369,7 +574,149 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     color: colors.text,
     fontSize: fonts.sizes.xxl,
     fontWeight: fonts.weights.black,
+  },
+  coverWrap: { marginHorizontal: -spacing.lg, marginTop: -spacing.md, position: 'relative' },
+  cover: { height: 190, width: '100%' },
+  coverBack: {
+    position: 'absolute',
+    top: 12,
+    start: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coverMenu: {
+    position: 'absolute',
+    top: 12,
+    end: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headRow: {
+    flexDirection: 'row',
+    gap: spacing.md,
+    marginTop: -52,
+  },
+  avatarRing: {
+    borderWidth: 3,
+    borderColor: '#7C3AED',
+    borderRadius: 999,
+    padding: 3,
+    backgroundColor: colors.bg,
+  },
+  verifiedBadge: {
+    position: 'absolute',
+    bottom: 2,
+    end: 2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#7C3AED',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: colors.bg,
+  },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: spacing.sm },
+  metaText: { color: colors.muted, fontSize: fonts.sizes.sm },
+  statsRow: {
+    flexDirection: 'row',
+    marginTop: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  stat: { flex: 1, alignItems: 'center' },
+  statNum: { color: colors.text, fontSize: fonts.sizes.xl, fontWeight: fonts.weights.black },
+  statLabel: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+  actionsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
     marginTop: spacing.md,
+    alignItems: 'center',
+  },
+  followBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#7C3AED',
+    borderRadius: radius.lg,
+    paddingVertical: 12,
+  },
+  followBtnActive: { backgroundColor: colors.surfaceLight, borderWidth: 1, borderColor: colors.stroke },
+  followBtnText: { color: '#fff', fontWeight: fonts.weights.bold, fontSize: fonts.sizes.md },
+  msgBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+    borderRadius: radius.lg,
+    paddingVertical: 12,
+  },
+  msgBtnText: { color: colors.text, fontWeight: fonts.weights.bold, fontSize: fonts.sizes.md },
+  giftBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabRow: {
+    flexDirection: 'row',
+    marginTop: spacing.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.stroke,
+  },
+  tabBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: spacing.md,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  tabBtnActive: { borderBottomColor: '#7C3AED' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 3, marginTop: 3 },
+  gridCell: { width: '32.6%', aspectRatio: 1, borderRadius: 4, overflow: 'hidden' },
+  gridImg: { width: '100%', height: '100%' },
+  gridTextCell: {
+    backgroundColor: colors.surfaceLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.sm,
+  },
+  gridText: { color: colors.text, fontSize: fonts.sizes.sm, textAlign: 'center' },
+  gridLike: {
+    position: 'absolute',
+    bottom: 6,
+    start: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderRadius: radius.full,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  gridLikeText: { color: '#fff', fontSize: fonts.sizes.xs, fontWeight: '700' },
+  empty: {
+    color: colors.muted,
+    textAlign: 'center',
+    marginTop: spacing.xl,
+    fontSize: fonts.sizes.md,
   },
   /** شارة «يتابعك» — بتظهر جنب الاسم لما صاحب الملف بيتابعني */
   followsYouBadge: {
@@ -394,9 +741,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   followLabel: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
   bio: {
-    color: colors.muted,
+    color: colors.text,
     fontSize: fonts.sizes.md,
-    textAlign: 'center',
     marginTop: spacing.md,
     lineHeight: 22,
   },

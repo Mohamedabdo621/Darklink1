@@ -47,30 +47,35 @@ export interface ThemePalette {
   glowBottom: string;
 }
 
+/** REDESIGN 2026-12-05 (Alex: pixel-faithful to the 5 mockups) — Dark =
+ *  pure black #000000 with purple primary #7C3AED / #8B5CF6 sampled from
+ *  the screenshots (bg #000000–#040404, pill/follow #7C3AED-range).
+ *  Light = same layout, white bg, dark text, same purple primary.
+ *  Classic (gold) is kept untouched as a separate option. */
 export const darkColors: ThemePalette = {
-  bg: '#030014',
-  bgDeep: '#02000a',
-  surface: '#0d0221',
-  surfaceLight: '#170736',
+  bg: '#000000',
+  bgDeep: '#000000',
+  surface: '#121214',
+  surfaceLight: '#1E1E22',
   // زجاج: خلفية شفافة + حد فاتح — فوق أي خلفية متوهجة
   glass: 'rgba(255, 255, 255, 0.06)',
-  glassStrong: 'rgba(255, 255, 255, 0.09)',
-  glassBorder: 'rgba(255, 255, 255, 0.12)',
-  glassBorderStrong: 'rgba(232, 121, 249, 0.35)',
-  card: 'rgba(168, 85, 247, 0.08)',
-  stroke: 'rgba(168, 85, 247, 0.30)',
-  primary: '#a855f7',
-  primaryBright: '#c084fc',
-  primaryCalm: '#7e6ba8',
-  accent: '#e879f9',
-  magenta: '#d946ef',
-  pink: '#f472b6',
-  violet: '#7c3aed',
+  glassStrong: 'rgba(255, 255, 255, 0.10)',
+  glassBorder: 'rgba(255, 255, 255, 0.10)',
+  glassBorderStrong: 'rgba(124, 58, 237, 0.45)',
+  card: '#16161A',
+  stroke: 'rgba(124, 58, 237, 0.35)',
+  primary: '#7C3AED',
+  primaryBright: '#8B5CF6',
+  primaryCalm: '#7C3AED',
+  accent: '#A855F7',
+  magenta: '#D946EF',
+  pink: '#EC4899',
+  violet: '#7C3AED',
   cyan: '#22d3ee',
   gold: '#fbbf24',
-  text: '#f5efff',
-  muted: '#b3a1d1',
-  faint: '#7a6a96',
+  text: '#FFFFFF',
+  muted: '#A1A1AA',
+  faint: '#71717A',
   danger: '#fb4d6d',
   dangerSoft: 'rgba(251, 77, 109, 0.80)',
   success: '#34d399',
@@ -78,51 +83,50 @@ export const darkColors: ThemePalette = {
   onPrimary: '#ffffff',
   /** الشريط السفلي معتم تمامًا — الشفاف كان بيخلّي المحتوى اللي بيسكرول
    *  تحته (زي بوستر الدعوة) يبان من وراه ويضعّف وضوح الأيقونات والنص */
-  tabBar: '#0d0218',
+  tabBar: '#000000',
   glowTop: 'rgba(124,58,237,0.28)',
   glowMid: 'rgba(34,211,238,0.10)',
   glowBottom: 'rgba(217,70,239,0.18)',
 };
 
-/** الوضع الفاتح: أبيض-لافندر، نص بنفسجي غامق، نفس التدرج البنفسجي للأزرار.
- * التوهجات هنا أعمق وأكثر تشبعًا (بنفسجي/وردي فقط، بلا سماوي باهت) عشان
- * الخلفية تقرأ DARKLINK مش صفحة بيضاء عامة.
- * الأسطح (بطاقات/شريط علوي/شريط تبويبات) رصاصي هادي مش أبيض ناصع —
- * طلب أليكس 2026-11-27: الأبيض كان صارخ على الخلفية الزجاجية. */
+/** REDESIGN 2026-12-05 — الوضع الفاتح لنفس التصميم: خلفية بيضاء، نص
+ *  بنفسجي-غامق جدًا (#17112A — تباين 15:1 على الأبيض)، ونفس البنفسجي
+ *  #7C3AED للأزرار والشارات. الأسطح بيضاء/رمادي فاتح جدًا، مش لافندر
+ *  مشبّع، عشان النص يفضل مقروء بوضوح. */
 export const lightColors: ThemePalette = {
-  bg: '#faf7ff',
-  bgDeep: '#f3eefe',
-  surface: '#dcd9e4',
-  surfaceLight: '#ece2fb',
-  glass: 'rgba(124, 58, 237, 0.08)',
-  glassStrong: 'rgba(124, 58, 237, 0.12)',
-  glassBorder: 'rgba(124, 58, 237, 0.20)',
-  glassBorderStrong: 'rgba(168, 85, 247, 0.45)',
-  card: 'rgba(124, 58, 237, 0.09)',
-  stroke: 'rgba(124, 58, 237, 0.28)',
-  primary: '#a855f7',
-  primaryBright: '#9333ea',
-  primaryCalm: '#7e6ba8',
-  accent: '#c026d3',
-  magenta: '#d946ef',
-  pink: '#db2777',
-  violet: '#7c3aed',
+  bg: '#FFFFFF',
+  bgDeep: '#F4F2F7',
+  surface: '#F5F3F8',
+  surfaceLight: '#ECE8F1',
+  glass: 'rgba(124, 58, 237, 0.06)',
+  glassStrong: 'rgba(124, 58, 237, 0.10)',
+  glassBorder: 'rgba(124, 58, 237, 0.15)',
+  glassBorderStrong: 'rgba(124, 58, 237, 0.40)',
+  card: '#FFFFFF',
+  stroke: 'rgba(124, 58, 237, 0.25)',
+  primary: '#7C3AED',
+  primaryBright: '#7C3AED',
+  primaryCalm: '#7C3AED',
+  accent: '#9333EA',
+  magenta: '#C026D3',
+  pink: '#DB2777',
+  violet: '#7C3AED',
   cyan: '#0891b2',
-  gold: '#d97706',
-  text: '#2a0a4a',
-  muted: '#6b5a8a',
-  faint: '#9a8ab5',
+  gold: '#B45309',
+  text: '#17112A',
+  muted: '#5E5470',
+  faint: '#8B819E',
   danger: '#e11d48',
   dangerSoft: 'rgba(225, 29, 72, 0.80)',
   success: '#059669',
   white: '#ffffff',
   onPrimary: '#ffffff',
-  tabBar: '#dcd9e4',
+  tabBar: '#FFFFFF',
   /** توهجات خلفية الشاشة — في الفاتح أخف بكتير من الغامق عشان الدواير
    *  الباستيل كانت بتعدّي على الكروت والنص وتضعّف التباين. */
-  glowTop: 'rgba(124,58,237,0.15)',
-  glowMid: 'rgba(217,70,239,0.06)',
-  glowBottom: 'rgba(192,38,211,0.12)',
+  glowTop: 'rgba(124,58,237,0.10)',
+  glowMid: 'rgba(217,70,239,0.05)',
+  glowBottom: 'rgba(192,38,211,0.08)',
 };
 
 /** الوضع الكلاسيك الداكن: أسود فاخر (#0B0B0B) + ذهبي لامع (#D4AF37) —

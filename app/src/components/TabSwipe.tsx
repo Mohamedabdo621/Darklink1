@@ -19,16 +19,18 @@ let lastNavTarget = '';
 // في material-top-tabs — يعمل مع Tabs المدمج في expo-router)
 // الترتيب LTR زي الشريط نفسه (الرئيسية شمال): السحب شمال بيروح
 // للتبويب اللي على اليمين، والسحب يمين بيرجع للي على الشمال.
-const ORDER = ['home', 'timeline', 'discover', 'chats', 'wallet', 'profile'] as const;
+const ORDER = ['home', 'discover', 'create', 'chats', 'profile'] as const;
 
 export function TabSwipe({
   current,
   children,
 }: {
-  current: (typeof ORDER)[number];
+  // 'timeline'/'wallet' لسه مسارات موجودة (مش في الشريط) — السحب منها
+  // بيتعامل كأنها الرئيسية
+  current: (typeof ORDER)[number] | 'timeline' | 'wallet';
   children: React.ReactNode;
 }) {
-  const idx = ORDER.indexOf(current);
+  const idx = Math.max(0, ORDER.indexOf(current as (typeof ORDER)[number]));
   const go = (dir: 1 | -1) => {
     // صف محادثة بيتسحب دلوقتي — السحبة دي للصف مش للتبويبات
     if (isTabSwipeLocked()) return;

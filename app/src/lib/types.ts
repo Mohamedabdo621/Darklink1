@@ -144,6 +144,12 @@ export interface Conversation {
   hidden_for: string[];
   pinned_for: string[];
   muted_for: string[];
+  /** طلب محادثة (هجرة 20261205080001): 'pending' لحد ما المستلم
+   *  يقبل/يرفض، و'accepted' هو الافتراضي لكل المحادثات القديمة
+   *  والجروبات. اختياري عشان صفوف الكاش القديمة مفيهاش العمودين. */
+  request_status?: 'pending' | 'accepted' | 'declined';
+  /** اللي بدأ المحادثة (صاحب الطلب) — null للمحادثات القديمة */
+  requested_by?: string | null;
 }
 
 /** تجميع تفاعلات رسالة واحدة للعرض */

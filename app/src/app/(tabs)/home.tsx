@@ -1,11 +1,27 @@
+// REDESIGN 2026-12-05 — الرئيسية زي الصورة 1 بالظبط:
+// لوجو DARKLINK + بحث + جرس، تبويب حبوب "من أجلك / أتابَعهم"، صف
+// قصص بحلقات بنفسجي، وفيد منشورات (المجتمع اندمج هنا — مفيش تبويب
+// مجتمع منفصل). المحفظة/المكافأة اليومية/الاختصارات اتنقلت للملف
+// الشخصي. "من أجلك" بيحاول RPC المخصّص get_timeline_for_you ولو مش
+// موجود لسه بيقع على get_timeline العادي (شوف fetchForYou).
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
-import { Chip, GlowCard, Logo, NeonButton, Screen } from '../../components/ui';
+import { Logo, Screen } from '../../components/ui';
 import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import PostCard from '../../components/PostCard';
@@ -13,32 +29,20 @@ import {
   WebPageScroll,
   useWebWindowScrollEndReached,
 } from '../../components/WebPageScroll';
-import { useIsDesktopWeb } from '../../lib/useWebLayout';
-import { fetchTimeline } from '../../services/timeline';
+import { fetchForYou, fetchTimeline } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
-import { appAlert } from '../../lib/dialog';
-import { supabase } from '../../lib/supabase';
-import { shownNameOf, type Post, type PublicProfile, type Story, type Wallet } from '../../lib/types';
+import type { Post, PublicProfile, Story } from '../../lib/types';
 import {
-  checkAchievements,
-  claimDailyReward,
-  fetchDailyStatus,
   fetchStories,
-  type DailyStatus,
 } from '../../services/features';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
 import { fetchUnreadNotifications } from '../../services/wallet';
-import {
-  TAB_CACHE_TTL_MS,
-  isCacheFresh,
-  readTabCache,
-  writeTabCache,
-} from '../../lib/tabCache';
-import { fonts, radius, spacing, textGlow } from '../../theme';
+import { fonts, gradients, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
+
 interface StoryGroup {
   userId: string;
   user: PublicProfile | null;
@@ -47,253 +51,239 @@ interface StoryGroup {
   mine: boolean;
 }
 
+type FeedTab = 'forYou' | 'following';
+
 export default function Home() {
-  const { colors } = useTheme();
-  const isDesktopWeb = useIsDesktopWeb();
+  const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile } = useAuth();
-  const [wallet, setWallet] = useState<Wallet | null>(null);
-  const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
-  const [daily, setDaily] = useState<DailyStatus | null>(null);
-  const [claiming, setClaiming] = useState(false);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
-  /** أول تحميل اكتمل؟ — قبلها مفيش أي رقم/حالة بتتعرض (لا "0 جواهر" ولا
-   *  "استلمت ✓" كاذبة): هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
-   *  ظاهرة لحد ما الجديد ييجي (مفيش وميض هياكل مع كل رجوع للصفحة). */
-  const [firstLoaded, setFirstLoaded] = useState(false);
-  /** كاش أولي + خنق إعادة الجلب: آخر تحميل ناجح من الشبكة (أو من الكاش
-   *  المحفوظ) — الجلب من الشبكة مبيتكررش قبل 60 ثانية إلا بتحديث
-   *  مقصود (سحب/مطالبة/إعادة محاولة). loadingRef بيمنع تحميلين
-   *  متزامنين لما تأثير التركيب والتركيز يضربوا مع بعض عند الفتح. */
-  const lastLoadRef = useRef(0);
-  const loadingRef = useRef(false);
-  const networkLoadedRef = useRef(false);
-
-  type HomeCache = {
-    wallet: Wallet | null;
-    avatar: string | null;
-    unreadNotifs: number;
-    daily: DailyStatus | null;
-    storyGroups: StoryGroup[];
-  };
-  const cacheKey = profile ? `tabcache:home:${profile.id}` : null;
-
-  // استرجاع الكاش عند توفّر البروفايل: البيانات المحفوظة بتظهر فورًا
-  // (من غير هياكل) والتحديث بييجي في الخلفية من load(). الحارس بيمنع
-  // كاش قديم يغطّي على بيانات شبكة أحدث لو الجلب خلص الأول.
-  useEffect(() => {
-    if (!profile || !cacheKey) return;
-    let live = true;
-    readTabCache<HomeCache>(cacheKey).then((c) => {
-      if (!live || !c || networkLoadedRef.current) return;
-      setWallet(c.data.wallet);
-      setAvatar(c.data.avatar);
-      setUnreadNotifs(c.data.unreadNotifs);
-      setDaily(c.data.daily);
-      setStoryGroups(c.data.storyGroups);
-      lastLoadRef.current = c.savedAt;
-      setFirstLoaded(true);
-    });
-    return () => {
-      live = false;
-    };
-  }, [profile, cacheKey]);
-
-  const load = useCallback(async (force = false) => {
-    if (!profile) return;
-    if (loadingRef.current) return;
-    if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
-    loadingRef.current = true;
-    try {
-    const { data } = await supabase
-      .from('wallets')
-      .select('*')
-      .eq('user_id', profile.id)
-      .single();
-    const walletData = (data as Wallet | null) ?? null;
-    if (walletData) setWallet(walletData);
-    const avatarUrl = await avatarSignedUrl(profile.avatar_url);
-    setAvatar(avatarUrl);
-    const unread = await fetchUnreadNotifications(profile.id);
-    setUnreadNotifs(unread);
-    const dailyStatus = await fetchDailyStatus();
-    setDaily(dailyStatus);
-    // الستوري: تجميع حسب المستخدم
-    const stories = await fetchStories();
-    const byUser = new Map<string, Story[]>();
-    for (const s of stories) {
-      const arr = byUser.get(s.user_id) ?? [];
-      arr.push(s);
-      byUser.set(s.user_id, arr);
-    }
-    const groups: StoryGroup[] = [];
-    for (const [uid, arr] of byUser) {
-      const pub = uid === profile.id ? null : await fetchPublicProfile(uid);
-      groups.push({
-        userId: uid,
-        user: pub,
-        avatar: await avatarSignedUrl(
-          uid === profile.id ? profile.avatar_url : (pub?.avatar_url ?? null),
-        ),
-        count: arr.length,
-        mine: uid === profile.id,
-      });
-    }
-    groups.sort((a, b) => Number(b.mine) - Number(a.mine));
-    setStoryGroups(groups);
-    // إنجازات جديدة؟
-    const fresh = await checkAchievements();
-    if (fresh.length) {
-      appAlert(
-        t('achievements.unlocked'),
-        fresh.map((k) => '• ' + t(`achievements.${k}`)).join('\n'),
-      );
-    }
-    setFirstLoaded(true);
-    lastLoadRef.current = Date.now();
-    networkLoadedRef.current = true;
-    if (cacheKey) {
-      await writeTabCache(cacheKey, {
-        wallet: walletData,
-        avatar: avatarUrl,
-        unreadNotifs: unread,
-        daily: dailyStatus,
-        storyGroups: groups,
-      } satisfies HomeCache);
-    }
-    } finally {
-      loadingRef.current = false;
-    }
-  }, [profile, t, cacheKey]);
-
-  const onClaim = async () => {
-    setClaiming(true);
-    const res = await claimDailyReward();
-    setClaiming(false);
-    if (res?.claimed) {
-      appAlert(
-        t('home.dailyTitle'),
-        `${t('home.dailyGot')} ${res.amount} 💎 — ${res.streak} ${t('home.streakDays')}`,
-      );
-      load(true);
-    }
-  };
-
-  // جلب مسبق: الشاشة دي بتتركّب على البارد والفيديو الافتتاحي لسه
-  // شغال (~2.2 ثانية) — فالجلب بيبدأ ورا الفيديو والبيانات بتكون
-  // جاهزة (أو شبه جاهزة) لما يخلص. حارس التحميل المتزامن بيمنع
-  // ازدواج مع useFocusEffect اللي بيضرب هو كمان عند التركيب.
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [load]),
-  );
-
-  // فيد المجتمع على الرئيسية — ويب بس: الرئيسية بقت صفحة طويلة واحدة
-  // (تحية → مكافأة يومية → اختصارات → الذكاء الاصطناعي → منشورات
-  // المجتمع) بتحميل لا نهائي على سكرول الصفحة. على الموبايل مفيش أي
-  // تغيير: المنشورات بتفضل في شاشة «المجتمع» بس.
-  const [feedPosts, setFeedPosts] = useState<Post[]>([]);
+  const [storiesLoaded, setStoriesLoaded] = useState(false);
+  const [feedTab, setFeedTab] = useState<FeedTab>('forYou');
+  const [posts, setPosts] = useState<Post[]>([]);
   const [feedBusy, setFeedBusy] = useState(false);
   const [feedDone, setFeedDone] = useState(false);
   const [feedLoaded, setFeedLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const feedLoadingRef = useRef(false);
-  const loadFeed = useCallback(async (before?: string) => {
-    if (feedLoadingRef.current) return;
-    feedLoadingRef.current = true;
-    setFeedBusy(true);
-    try {
-      const rows = await fetchTimeline(before, 'all', null);
-      if (rows.length < 20) setFeedDone(true);
-      setFeedPosts((prev) => (before ? [...prev, ...rows] : rows));
-      setFeedLoaded(true);
-    } finally {
-      setFeedBusy(false);
-      feedLoadingRef.current = false;
-    }
-  }, []);
+  const lastLoadRef = useRef(0);
+  const tabRef = useRef(feedTab);
   useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    void loadFeed();
-  }, [loadFeed]);
+    tabRef.current = feedTab;
+  }, [feedTab]);
+
+  const loadStories = useCallback(async () => {
+    if (!profile) return;
+    try {
+      const stories = await fetchStories();
+      const byUser = new Map<string, Story[]>();
+      for (const s of stories) {
+        const arr = byUser.get(s.user_id) ?? [];
+        arr.push(s);
+        byUser.set(s.user_id, arr);
+      }
+      const groups: StoryGroup[] = [];
+      for (const [uid, arr] of byUser) {
+        const pub = uid === profile.id ? null : await fetchPublicProfile(uid);
+        groups.push({
+          userId: uid,
+          user: pub,
+          avatar: await avatarSignedUrl(
+            uid === profile.id ? profile.avatar_url : (pub?.avatar_url ?? null),
+          ),
+          count: arr.length,
+          mine: uid === profile.id,
+        });
+      }
+      groups.sort((a, b) => Number(b.mine) - Number(a.mine));
+      setStoryGroups(groups);
+    } finally {
+      setStoriesLoaded(true);
+    }
+  }, [profile]);
+
+  const loadFeed = useCallback(
+    async (before?: string, replace = true) => {
+      if (feedLoadingRef.current) return;
+      feedLoadingRef.current = true;
+      if (replace) setFeedBusy(true);
+      try {
+        let rows: Post[];
+        if (tabRef.current === 'forYou') {
+          const fy = await fetchForYou(before);
+          rows = fy ?? (await fetchTimeline(before, 'all', null));
+        } else {
+          rows = await fetchTimeline(before, 'friends', null);
+        }
+        if (rows.length < 20) setFeedDone(true);
+        else setFeedDone(false);
+        setPosts((prev) => (replace ? rows : [...prev, ...rows]));
+        setFeedLoaded(true);
+        lastLoadRef.current = Date.now();
+      } finally {
+        setFeedBusy(false);
+        feedLoadingRef.current = false;
+      }
+    },
+    [],
+  );
+
+  const loadAll = useCallback(
+    async (force = false) => {
+      if (!profile) return;
+      if (!force && Date.now() - lastLoadRef.current < 60000 && feedLoaded) return;
+      setUnreadNotifs(await fetchUnreadNotifications(profile.id));
+      await loadStories();
+      await loadFeed(undefined, true);
+    },
+    [profile, feedLoaded, loadStories, loadFeed],
+  );
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadAll();
+    }, [loadAll]),
+  );
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await loadFeed(undefined, true);
+      await loadStories();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadFeed, loadStories]);
+
+  const switchTab = useCallback(
+    (tab: FeedTab) => {
+      if (tab === feedTab) return;
+      setFeedTab(tab);
+      tabRef.current = tab;
+      setPosts([]);
+      setFeedDone(false);
+      setFeedLoaded(false);
+      void loadFeed(undefined, true);
+    },
+    [feedTab, loadFeed],
+  );
+
+  // تحميل لا نهائي على سكرول الصفحة — ويب بس
   useWebWindowScrollEndReached(
     useCallback(() => {
-      if (feedDone || feedBusy || feedPosts.length === 0) return;
-      void loadFeed(feedPosts[feedPosts.length - 1]?.created_at);
-    }, [feedDone, feedBusy, feedPosts, loadFeed]),
+      if (feedDone || feedBusy || posts.length === 0) return;
+      void loadFeed(posts[posts.length - 1]?.created_at, false);
+    }, [feedDone, feedBusy, posts, loadFeed]),
     Platform.OS === 'web',
   );
 
   if (!profile) return <Screen>{null}</Screen>;
 
-  const name = shownNameOf(profile);
-  // مجموعتي أنا (لو عندي ستوريهات) — بتظهر أول واحد في الصف
   const myGroup = storyGroups.find((g) => g.mine);
+  const firstStoryGroup = storyGroups[0];
 
-  return (
-    <TabSwipe current="home">
-      <Screen>
-      <WebPageScroll showsVerticalScrollIndicator={false}>
-        <View
-          style={[
-            styles.header,
-            // على ديسكتوب الويب بس: الشريط العلوي بيثبت فوق والصفحة
-            // بتسكرول تحته — من غيره كان بيختفي مع السكرول. خلفية معتمة
-            // + zIndex عشان المحتوى اللي بيعدّي تحته ميبانش من خلاله
-            // ولا يغطيه (الأخوات اللي بعده في الـ DOM بتترسم فوقه
-            // من غير zIndex صريح).
-            isDesktopWeb
-              ? ({
-                  position: 'sticky',
-                  top: 0,
-                  zIndex: 10,
-                  backgroundColor: colors.bg,
-                  marginVertical: 0,
-                  paddingVertical: spacing.md,
-                } as unknown as ViewStyle)
-              : null,
-          ]}>
-          <View style={{ width: 40 }} />
-          <Logo size={24} />
+  const header = (
+    <>
+      <View style={styles.header}>
+        <Logo size={24} />
+        <View style={{ flex: 1 }} />
+        <TouchableOpacity
+          onPress={() => router.push('/(tabs)/discover')}
+          hitSlop={8}
+          style={styles.headerIcon}>
+          <Ionicons name="search-outline" size={24} color={colors.text} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => router.push('/notifications')}
+          hitSlop={8}
+          style={styles.headerIcon}>
+          <Ionicons name="notifications-outline" size={24} color={colors.text} />
+          {unreadNotifs > 0 ? (
+            <View style={styles.bellBadge}>
+              <Text style={{ color: '#fff', fontSize: 9, fontWeight: '700' }}>
+                {unreadNotifs > 99 ? '99+' : unreadNotifs}
+              </Text>
+            </View>
+          ) : null}
+        </TouchableOpacity>
+      </View>
+
+      {/* تبويب حبوب: من أجلك / أتابَعهم — زي الصورة */}
+      <View style={styles.pillRow}>
+        <TouchableOpacity
+          style={styles.pillWrap}
+          onPress={() => switchTab('forYou')}
+          activeOpacity={0.85}>
+          {feedTab === 'forYou' ? (
+            <LinearGradient
+              colors={resolved === 'classic' ? [...gradients.classicGold] : ['#7C3AED', '#9333EA']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.pillActive}>
+              <Text style={styles.pillActiveText}>{t('home.forYou')}</Text>
+            </LinearGradient>
+          ) : (
+            <View style={styles.pillInactive}>
+              <Text style={styles.pillInactiveText}>{t('home.forYou')}</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.pillWrap}
+          onPress={() => switchTab('following')}
+          activeOpacity={0.85}>
+          {feedTab === 'following' ? (
+            <LinearGradient
+              colors={resolved === 'classic' ? [...gradients.classicGold] : ['#7C3AED', '#9333EA']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.pillActive}>
+              <Text style={styles.pillActiveText}>{t('home.following')}</Text>
+            </LinearGradient>
+          ) : (
+            <View style={styles.pillInactive}>
+              <Text style={styles.pillInactiveText}>{t('home.following')}</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+      </View>
+
+      {/* صف القصص */}
+      <View style={styles.storiesHead}>
+        <Text style={styles.storiesTitle}>{t('home.stories')}</Text>
+        {firstStoryGroup ? (
           <TouchableOpacity
-            onPress={() => router.push('/notifications')}
-            style={styles.bell}>
-            <Ionicons name="notifications-outline" size={24} color={colors.text} />
-            {/* الشارة بتظهر بس بعد ما عدد غير المقروء يتحمل فعلًا:
-                قبلها 0 مش معناها "مفيش إشعارات" — معناها "لسه متحملش".
-                والعدد بيتصفّر بجد لما تفتح صفحة الإشعارات (هي اللي بتعلّم
-                الكل كمقروء)، فمقارنة لقطتين قبل/بعد فتحها مش اختلاف ثيم. */}
-            {firstLoaded && unreadNotifs > 0 ? (
-              <View style={styles.bellBadge}>
-                <Text style={{ color: colors.white, fontSize: 9, fontWeight: '700' }}>
-                  {unreadNotifs}
-                </Text>
-              </View>
-            ) : null}
+            onPress={() =>
+              router.push({
+                pathname: '/story-viewer',
+                params: { userId: firstStoryGroup.userId },
+              })
+            }
+            hitSlop={8}>
+            <Text style={styles.seeAll}>
+              {t('home.seeAll')} {'›'}
+            </Text>
           </TouchableOpacity>
+        ) : null}
+      </View>
+      {!storiesLoaded ? (
+        <View style={{ flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md }}>
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} width={68} height={68} borderRadius={34} />
+          ))}
         </View>
-
-        {/* شريط الستوري */}
-        {!firstLoaded ? (
-          <View style={{ flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md }}>
-            {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} width={68} height={68} borderRadius={34} />
-            ))}
-          </View>
-        ) : (
+      ) : (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           style={{ marginBottom: spacing.md }}
           contentContainerStyle={{ gap: spacing.md, paddingVertical: 2 }}>
-          {/* "قصتي": لو عندي ستوريهات الدوس عليها يفتح الستوري بتاعي (وضع المالك)،
-              ولو مفيش يفتح إنشاء قصة جديدة — وعلامة + بتضيف قصة جديدة على طول */}
           <TouchableOpacity
             style={styles.storyItem}
             onPress={() =>
@@ -304,17 +294,17 @@ export default function Home() {
                   })
                 : router.push('/story-new')
             }>
-            <View>
-              <Avatar uri={avatar} name={name} size={72} />
+            <View style={styles.storyRing}>
+              <Avatar uri={myGroup?.avatar ?? null} name={shownName(profile)} size={62} />
               <TouchableOpacity
                 style={styles.storyPlus}
                 onPress={() => router.push('/story-new')}>
-                <Text style={{ color: colors.onPrimary, fontSize: 13, fontWeight: '700' }}>
-                  +
-                </Text>
+                <Text style={{ color: '#fff', fontSize: 14, fontWeight: '700' }}>+</Text>
               </TouchableOpacity>
             </View>
-            <Text style={styles.storyLabel}>{t('home.yourStory')}</Text>
+            <Text style={styles.storyLabel} numberOfLines={1}>
+              {t('home.yourStory')}
+            </Text>
           </TouchableOpacity>
           {storyGroups
             .filter((g) => !g.mine)
@@ -328,245 +318,113 @@ export default function Home() {
                     params: { userId: g.userId },
                   })
                 }>
-                <Avatar uri={g.avatar} name={g.user?.shown_name} size={72} />
+                <View style={styles.storyRing}>
+                  <Avatar uri={g.avatar} name={g.user?.shown_name} size={62} />
+                </View>
                 <Text style={styles.storyLabel} numberOfLines={1}>
                   {g.user?.shown_name ?? '—'}
                 </Text>
               </TouchableOpacity>
             ))}
         </ScrollView>
-        )}
+      )}
+    </>
+  );
 
-        <GlowCard style={styles.identityCard}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-            <Avatar uri={avatar} name={name} size={68} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-                {t('home.welcome')}
-              </Text>
-              <Text style={styles.name}>{name}</Text>
-              <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
-                @{profile.anonymous_alias}
-              </Text>
-            </View>
-            <View style={{ gap: 6, alignItems: 'flex-end' }}>
-              <Chip
-                label={
-                  profile.identity_mode === 'anonymous'
-                    ? `🕶 ${t('common.anonymous')}`
-                    : `🌐 ${t('common.public')}`
-                }
-              />
-              {profile.is_vip ? <Chip label="👑 VIP" gold /> : null}
-            </View>
-          </View>
-        </GlowCard>
+  const renderPost = (post: Post) => (
+    <PostCard
+      key={post.id}
+      post={post}
+      currentUserId={profile.id}
+      isAdmin={profile.is_admin}
+      onChanged={(updated) =>
+        setPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+      }
+      onDeleted={(deletedId) => setPosts((prev) => prev.filter((p) => p.id !== deletedId))}
+      onOpenComments={(p) =>
+        router.push({
+          pathname: '/post/[id]',
+          params: { id: p.id },
+        })
+      }
+    />
+  );
 
-        <GlowCard style={styles.walletCard}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ionicons name="diamond" size={15} color={colors.accent} />
-            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-              {t('home.balance')}
-            </Text>
-          </View>
-          {!firstLoaded ? (
-            <Skeleton width="45%" height={34} borderRadius={8} style={{ marginTop: 8 }} />
-          ) : (
-            <Text style={styles.balance}>
-              {wallet?.balance ?? 0}{' '}
-              <Text style={{ fontSize: fonts.sizes.md, color: colors.accent }}>
-                {t('common.gems')}
-              </Text>
-            </Text>
-          )}
-        </GlowCard>
-
-        {/* المكافأة اليومية — تحذير: daily بيبدأ null، والنص القديم كان
-            بيعتبر أي قيمة غير claimable = "استلمت ✓"، فأثناء التحميل
-            أو لو الـ RPC فشل كانت البطاقة بتقول "استلمت" من غير ما
-            يتستلم حاجة (ده سبب اختلاف الفاتح/الغامق: لقطة قبل وبعد
-            اكتمال الجلب، مش بيانات مختلفة حسب الثيم — الـ RPC خادمي
-            وملوش أي علاقة بالثيم). دلوقتي: هيكل أثناء التحميل، ولو
-            الجلب فشل بعد التحميل بتظهر "تعذّر التحميل" مع إعادة محاولة،
-            ومفيش حكم "استلمت" إلا لما daily_status يرجع claimable=false. */}
-        <GlowCard style={styles.walletCard}>
-          {!firstLoaded ? (
-            <View style={{ gap: 10 }}>
-              <Skeleton width="60%" height={16} borderRadius={8} />
-              <Skeleton width="40%" height={14} borderRadius={7} />
-            </View>
-          ) : daily === null ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-              <Ionicons name="gift-outline" size={30} color={colors.accent} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold }}>
-                  {t('home.dailyTitle')}
-                </Text>
-                <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
-                  تعذّر تحميل الحالة — دوس لإعادة المحاولة
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => void load(true)} hitSlop={8}>
-                <Ionicons name="refresh-outline" size={24} color={colors.primaryBright} />
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-            <Ionicons name="gift-outline" size={30} color={colors.accent} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold }}>
-                {t('home.dailyTitle')}
-              </Text>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
-                {daily && daily.streak > 0
-                  ? `🔥 ${daily.streak} ${t('home.streakDays')} — `
-                  : ''}
-                {daily?.claimable
-                  ? `+${daily.next_amount} 💎`
-                  : t('home.dailyClaimed')}
-              </Text>
-            </View>
-          </View>
-          {daily?.claimable ? (
-            <View style={{ marginTop: spacing.md }}>
-              <NeonButton
-                title={t('home.dailyClaim')}
-                onPress={onClaim}
-                loading={claiming}
-              />
-            </View>
-          ) : null}
-            </>
-          )}
-        </GlowCard>
-
-        <Text style={styles.sectionTitle}>{t('home.shortcuts')}</Text>
-        <View style={styles.grid}>
-          <Shortcut
-            icon="compass"
-            label={t('tabs.discover')}
-            onPress={() => router.push('/(tabs)/discover')}
-          />
-          <Shortcut
-            icon="chatbubbles"
-            label={t('tabs.chats')}
-            onPress={() => router.push('/(tabs)/chats')}
-          />
-          <Shortcut
-            icon="pencil"
-            label={t('home.editProfile')}
-            onPress={() => router.push('/edit-profile')}
-          />
-          <Shortcut
-            icon="settings"
-            label={t('home.settings')}
-            onPress={() => router.push('/settings')}
-          />
-          <Shortcut
-            icon="person"
-            label={t('tabs.profile')}
-            onPress={() => router.push('/(tabs)/profile')}
-          />
-          <Shortcut
-            icon="trophy"
-            label={t('home.leaderboard')}
-            onPress={() => router.push('/leaderboard')}
-          />
-          <Shortcut
-            icon="sparkles"
-            label={t('ai.title')}
-            onPress={() => router.push('/ai-chat')}
-          />
-        </View>
+  return (
+    <TabSwipe current="home">
+      <Screen>
         {Platform.OS === 'web' ? (
-          <View style={{ marginTop: spacing.xl }}>
-            <Text style={styles.sectionTitle}>{t('timeline.title')}</Text>
+          <WebPageScroll showsVerticalScrollIndicator={false}>
+            {header}
             {!feedLoaded ? (
               <>
                 <SkeletonPost />
                 <SkeletonPost />
               </>
             ) : (
-              feedPosts.map((post) => (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  currentUserId={profile.id}
-                  isAdmin={profile.is_admin}
-                  onChanged={(updated) =>
-                    setFeedPosts((prev) =>
-                      prev.map((p) => (p.id === updated.id ? updated : p)),
-                    )
-                  }
-                  onDeleted={(deletedId) =>
-                    setFeedPosts((prev) =>
-                      prev.filter((p) => p.id !== deletedId),
-                    )
-                  }
-                  onOpenComments={(p) =>
-                    router.push({
-                      pathname: '/post/[id]',
-                      params: { id: p.id },
-                    })
-                  }
-                />
-              ))
+              posts.map(renderPost)
             )}
             {feedBusy && feedLoaded ? <SkeletonPost /> : null}
-          </View>
-        ) : null}
-        {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
-            المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
-        <View style={{ height: Platform.OS === 'web' ? 86 : 0 }} />
-      </WebPageScroll>
-    </Screen>
+            {feedLoaded && posts.length === 0 ? (
+              <Text style={styles.empty}>{t('timeline.noPosts')}</Text>
+            ) : null}
+            <View style={{ height: 86 }} />
+          </WebPageScroll>
+        ) : (
+          <FlatList
+            data={posts}
+            keyExtractor={(p) => p.id}
+            ListHeaderComponent={header}
+            renderItem={({ item }) => renderPost(item)}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
+            }
+            onEndReached={() => {
+              if (!feedDone && !feedBusy && posts.length > 0) {
+                void loadFeed(posts[posts.length - 1]?.created_at, false);
+              }
+            }}
+            onEndReachedThreshold={0.4}
+            ListEmptyComponent={
+              !feedLoaded ? (
+                <>
+                  <SkeletonPost />
+                  <SkeletonPost />
+                </>
+              ) : (
+                <Text style={styles.empty}>{t('timeline.noPosts')}</Text>
+              )
+            }
+            ListFooterComponent={
+              feedBusy && feedLoaded ? (
+                <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
+              ) : undefined
+            }
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingBottom: spacing.xl }}
+          />
+        )}
+      </Screen>
     </TabSwipe>
   );
 }
 
-function Shortcut({
-  icon,
-  label,
-  onPress,
-}: {
-  icon: string;
-  label: string;
-  onPress: () => void;
-}) {
-  const { colors, resolved } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  // بلاطة زجاجية واحدة (نفس نظام GlowCard): BlurView فوق خلفية شفافة،
-  // من غير أي ظل/elevation — الـ elevation مع خلفية شفافة على أندرويد
-  // كان بيرسم مستطيل صلب (مربعات بيضاء في الفاتح / غامقة في الداكن).
-  return (
-    <TouchableOpacity onPress={onPress} style={styles.shortcut}>
-      <BlurView
-        intensity={resolved === 'light' ? 20 : 32}
-        tint={resolved === 'light' ? 'light' : 'dark'}
-        style={StyleSheet.absoluteFill}
-      />
-      <View style={styles.shortcutContent}>
-        <Ionicons name={icon as never} size={28} color={colors.primaryBright} />
-        <Text style={styles.shortcutLabel}>{label}</Text>
-      </View>
-    </TouchableOpacity>
-  );
+function shownName(profile: { display_name: string | null; anonymous_alias: string }) {
+  return profile.display_name ?? profile.anonymous_alias;
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     marginVertical: spacing.md,
   },
-  bell: { width: 40, alignItems: 'center' },
+  headerIcon: { width: 40, alignItems: 'center' },
   bellBadge: {
     position: 'absolute',
-    top: -4,
+    top: -2,
     end: 2,
-    backgroundColor: colors.danger,
+    backgroundColor: '#7C3AED',
     borderRadius: 9,
     minWidth: 17,
     height: 17,
@@ -574,16 +432,51 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
+  pillRow: {
+    flexDirection: 'row',
+    gap: spacing.md,
+    marginBottom: spacing.lg,
+  },
+  pillWrap: { flex: 1 },
+  pillActive: {
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillActiveText: { color: '#fff', fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
+  pillInactive: {
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: colors.surfaceLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillInactiveText: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.medium },
+  storiesHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.sm,
+  },
+  storiesTitle: { color: colors.text, fontSize: fonts.sizes.xl, fontWeight: fonts.weights.bold },
+  seeAll: { color: colors.text, fontSize: fonts.sizes.md },
   storyItem: { alignItems: 'center', width: 68 },
-  storyAvatar: { width: 54, height: 54, borderRadius: 27 },
+  // حلقة بنفسجي حوالين صورة القصة — زي الصورة
+  storyRing: {
+    borderWidth: 2.5,
+    borderColor: '#7C3AED',
+    borderRadius: 999,
+    padding: 2,
+  },
   storyPlus: {
     position: 'absolute',
     bottom: -2,
     end: -2,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: colors.primary,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#7C3AED',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
@@ -595,44 +488,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: 5,
     textAlign: 'center',
   },
-  identityCard: { marginBottom: spacing.md },
-  avatar: { width: 56, height: 56, borderRadius: 28 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
+  empty: {
+    color: colors.muted,
+    textAlign: 'center',
+    marginTop: spacing.xl,
+    fontSize: fonts.sizes.md,
   },
-  name: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
-  walletCard: { marginBottom: spacing.lg },
-  balance: {
-    color: colors.text,
-    fontSize: fonts.sizes.hero,
-    fontWeight: fonts.weights.black,
-    marginTop: 4,
-    ...textGlow,
-  },
-  sectionTitle: {
-    color: colors.text,
-    fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
-    marginBottom: spacing.md,
-  },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  shortcut: {
-    width: '30%',
-    backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.lg,
-    overflow: 'hidden',
-  },
-  shortcutContent: {
-    position: 'relative',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  shortcutLabel: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
 });
