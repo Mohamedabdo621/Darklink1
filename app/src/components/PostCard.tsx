@@ -39,6 +39,7 @@ import {
   votePoll,
 } from '../services/timeline';
 import { fonts, radius, spacing } from '../theme';
+import { setTabSwipeLocked } from '../lib/tabSwipeLock';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -172,6 +173,38 @@ export default function PostCard({
   // والكارت (16×2)؛ onLayout بيصححها لأي سياق تاني (زي صفحة البوست).
   const [carouselWidth, setCarouselWidth] = useState(
     () => Dimensions.get('window').width - 64,
+  );
+  // سحب التبويبات (TabSwipe) بيقرا سحبة الكاروسيل على إنها سحبة تبويب
+  // وبينقلك لتبويب تاني — نفس تعارض صفوف المحادثات، ونفس الحل
+  // (tabSwipeLock): القفل من أول لمسة للكاروسيل، والفتح لما السحب
+  // يستقر (onMomentumScrollEnd) أو بعد مهلة قصيرة من رفع الإيد،
+  // عشان onEnd بتاع الـ Fling بيتنده لحظة الرفع. أمان: الفك عند
+  // فك الكومبوننت عشان القفل ميفضلش معلّق لو خرجت من الشاشة.
+  const carouselUnlockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lockCarouselSwipe = useCallback(() => {
+    if (carouselUnlockTimer.current) {
+      clearTimeout(carouselUnlockTimer.current);
+      carouselUnlockTimer.current = null;
+    }
+    setTabSwipeLocked(true);
+  }, []);
+  const unlockCarouselSwipe = useCallback(() => {
+    if (carouselUnlockTimer.current) {
+      clearTimeout(carouselUnlockTimer.current);
+    }
+    carouselUnlockTimer.current = setTimeout(() => {
+      setTabSwipeLocked(false);
+      carouselUnlockTimer.current = null;
+    }, 250);
+  }, []);
+  useEffect(
+    () => () => {
+      if (carouselUnlockTimer.current) {
+        clearTimeout(carouselUnlockTimer.current);
+      }
+      setTabSwipeLocked(false);
+    },
+    [],
   );
 
   // دخول ناعم للبوست الجديد
@@ -517,7 +550,10 @@ export default function PostCard({
             {mediaUrls.length > 1 ? (
               <View
                 style={styles.carouselWrap}
-                onLayout={(e) => setCarouselWidth(e.nativeEvent.layout.width)}>
+                onLayout={(e) => setCarouselWidth(e.nativeEvent.layout.width)}
+                onTouchStart={lockCarouselSwipe}
+                onTouchEnd={unlockCarouselSwipe}
+                onTouchCancel={unlockCarouselSwipe}>
                 <FlatList
                   data={mediaUrls}
                   horizontal
@@ -530,6 +566,7 @@ export default function PostCard({
                         Math.round(e.nativeEvent.contentOffset.x / carouselWidth),
                       );
                     }
+                    setTabSwipeLocked(false);
                   }}
                   renderItem={({ item, index }) => {
                     if (!item) return null;
