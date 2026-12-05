@@ -36,47 +36,6 @@ export async function fetchConversations(myId: string): Promise<Conversation[]> 
   return all.filter((c) => !(c.hidden_for ?? []).includes(myId));
 }
 
-/** صف طلب محادثة — زي ما بيرجّعه get_message_requests (هجرة
- *  20261205080001_message_requests.sql): الطلبات المعلّقة اللي أنا
- *  مستلمها، مع معاينة آخر رسالة. الـ RPC بيرجع jsonb (مصفوفة). */
-export interface MessageRequestRow {
-  conversation_id: string;
-  scope: 'public' | 'anonymous';
-  created_at: string;
-  last_message_at: string | null;
-  peer_id: string;
-  shown_name: string;
-  username: string | null;
-  avatar_url: string | null;
-  is_vip: boolean;
-  last_message_preview: string | null;
-  last_message_type: string | null;
-}
-
-/** طلبات المحادثة المعلّقة (أنا المستلم) — RPC ‏get_message_requests.
- *  بيرجع [] لو مفيش طلبات أو لو الـ RPC فشل/مش مطبّق لسه. */
-export async function fetchMessageRequests(limit = 20): Promise<MessageRequestRow[]> {
-  const { data, error } = await supabase.rpc('get_message_requests', {
-    p_limit: limit,
-  });
-  if (error || !data) return [];
-  return data as MessageRequestRow[];
-}
-
-/** قبول/رفض طلب محادثة (المستلم بس) — RPC ‏respond_message_request.
- *  بيرجع true لو اتنفذ؛ false لو فشل (مش مستلم، الطلب مش معلّق...). */
-export async function respondMessageRequest(
-  conversationId: string,
-  accept: boolean,
-): Promise<boolean> {
-  const { data, error } = await supabase.rpc('respond_message_request', {
-    p_conversation: conversationId,
-    p_accept: accept,
-  });
-  if (error || !data) return false;
-  return (data as { ok?: boolean }).ok === true;
-}
-
 /** إخفاء المحادثة من قائمتي فقط (حذف من القائمة — ليست حذفًا فعليًا) */
 export async function hideConversation(conversationId: string): Promise<boolean> {
   const { error } = await supabase.rpc('hide_conversation', {

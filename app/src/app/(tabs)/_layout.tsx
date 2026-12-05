@@ -19,48 +19,21 @@ import type { ThemeColors } from '../../theme';
 // شريط تبويبات سفلي زجاجي بأيقونات خطية متوهجة (ستايل Muse)
 // (مبني على Tabs المدمج في expo-router/ui — بديل material-top-tabs الذي كان
 // يفشل عند التسجيل: Couldn't register the navigator)
-// REDESIGN 2026-12-05 — 5 تبويبات بس زي الصور: الرئيسية، اكتشف،
-// إنشاء (+) في النص، المحادثات، حسابي. المجتمع اندمج في الرئيسية
-// والمحفظة بقت جوّه الملف الشخصي (ملفات timeline.tsx و wallet.tsx
-// لسه موجودة كمسارات، بس مش في الشريط).
 const TABS = [
   { name: 'home', href: '/(tabs)/home', icon: 'home-outline', iconFocused: 'home', labelKey: 'tabs.home' },
+  { name: 'timeline', href: '/(tabs)/timeline', icon: 'newspaper-outline', iconFocused: 'newspaper', labelKey: 'tabs.timeline' },
   { name: 'discover', href: '/(tabs)/discover', icon: 'compass-outline', iconFocused: 'compass', labelKey: 'tabs.discover' },
-  { name: 'create', href: '/(tabs)/create', icon: 'add', iconFocused: 'add', labelKey: 'tabs.create', center: true },
   { name: 'chats', href: '/(tabs)/chats', icon: 'chatbubbles-outline', iconFocused: 'chatbubbles', labelKey: 'tabs.chats' },
+  { name: 'wallet', href: '/(tabs)/wallet', icon: 'diamond-outline', iconFocused: 'diamond', labelKey: 'tabs.wallet' },
   { name: 'profile', href: '/(tabs)/profile', icon: 'person-outline', iconFocused: 'person', labelKey: 'tabs.profile' },
 ] as const;
 
 const TabButton = forwardRef<
   any,
-  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number; center?: boolean }
->(function TabButton({ icon, iconFocused, label, badge, center, isFocused, ...props }, ref) {
+  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number }
+>(function TabButton({ icon, iconFocused, label, badge, isFocused, ...props }, ref) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  // زرار الإنشاء في النص: مربع بنفسجي مستدير بعلامة + بيضا — زي الصورة
-  if (center) {
-    return (
-      <Pressable
-        ref={ref}
-        {...props}
-        onPress={(e) => {
-          Haptics.selectionAsync().catch(() => {});
-          props.onPress?.(e);
-        }}
-        style={styles.tab}>
-        <View style={styles.createBtn}>
-          <Ionicons name="add" size={30} color="#ffffff" />
-        </View>
-        <Text
-          style={[
-            styles.label,
-            { color: isFocused ? colors.primaryBright : colors.muted },
-          ]}>
-          {label}
-        </Text>
-      </Pressable>
-    );
-  }
   return (
     <Pressable
       ref={ref}
@@ -221,7 +194,6 @@ export default function TabsLayout() {
                   iconFocused={tab.iconFocused}
                   label={t(tab.labelKey)}
                   badge={tab.name === 'chats' ? unreadChats : 0}
-                  center={'center' in tab && tab.center === true}
                 />
               </TabTrigger>
             ))}
@@ -267,21 +239,6 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
       : {}),
   },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
-  // زرار الإنشاء: مربع بنفسجي #7C3AED مستدير (14px) بعلامة + بيضا،
-  // زي الصورة — نفس اللون في الفاتح والغامق، وظل بنفسجي خفيف.
-  createBtn: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
-    backgroundColor: '#7C3AED',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#7C3AED',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
-    shadowRadius: 10,
-    elevation: 6,
-  },
   iconWrap: { position: 'relative' },
   // شارة عدد الرسايل غير المقروءة على أيقونة المحادثات — نص أبيض على
   // بنفسجي التطبيق (ذهبي + نص غامق في الثيم الكلاسيك)، بحد من لون

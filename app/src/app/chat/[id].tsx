@@ -41,7 +41,6 @@ import {
 import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
 import { EMOJI_QUICK, loadQuickEmoji, saveQuickEmoji } from '../../lib/quickEmoji';
 import { loadDataSaver } from '../../lib/dataSaver';
-import { downloadMedia, fileNameFromPath } from '../../lib/mediaDownload';
 import { useComposerBottomMargin } from '../../lib/composerKeyboardMargin';
 import {
   editMessage,
@@ -58,7 +57,6 @@ import {
   rateLimitMessage,
   REACTION_EMOJIS,
   resolveIdentityThread,
-  respondMessageRequest,
   sendMediaMessage,
   sendTextMessage,
   sendVoiceMessage,
@@ -223,6 +221,16 @@ export default function ChatScreen({
   // والكيبورد مقفول (فوق شريط التنقل بتاع الجهاز).
   const composerMarginStyle = useComposerBottomMargin(insets.bottom + 8);
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  /** توهج نيون خفيف (فاتح: ظل بنفسجي أهدى — الغامق: توهج كامل زي المرجع) */
+  const glowSoft = useMemo(
+    () =>
+      resolved === 'light'
+        ? lightShadowGlowSoft
+        : resolved === 'classic'
+          ? classicShadowGlowSoft
+          : shadowGlowSoft,
+    [resolved],
+  );
   const { t, i18n } = useTranslation();
   const { id: paramId, via } = useLocalSearchParams<{ id: string; via?: string }>();
   const conversationId = conversationIdProp ?? paramId;
@@ -243,15 +251,6 @@ export default function ChatScreen({
   const [animGift, setAnimGift] = useState<{ nameKey: string; title: string } | null>(null);
   const [text, setText] = useState('');
   const [blockedByMe, setBlockedByMe] = useState(false);
-  /** حالة طلب المحادثة (هجرة 20261205080001) — null = لسه متحملتش؛
-   *  'accepted' هو الافتراضي للمحادثات القديمة والجروبات */
-  const [requestStatus, setRequestStatus] = useState<
-    'pending' | 'accepted' | 'declined' | null
-  >(null);
-  /** اللي بدأ المحادثة (صاحب الطلب) — null للمحادثات القديمة */
-  const [requestedBy, setRequestedBy] = useState<string | null>(null);
-  /** قبول/رفض جارٍ — الأزرار بتتقفل لحد ما الـ RPC يرد */
-  const [respondingRequest, setRespondingRequest] = useState(false);
   const [sending, setSending] = useState(false);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const inputRef = useRef<any>(null);
@@ -401,21 +400,6 @@ export default function ChatScreen({
   /** إذن المايك — بيتطلب مرة واحدة عند فتح الشات وبيتخزّن هنا،
    *  فالضغطة مش بتستناه كل مرة (كان جزء من تأخير بدء التسجيل) */
   const recPermRef = useRef<boolean | null>(null);
-
-  /** طلب معلّق موجّه لي: أقدر أقرا بس — الرد محظور على الخادم
-   *  (messages_request_guard) لحد القبول، فالكمبوزر بيتقفل والبانر
-   *  هو اللي بيقبل/يرفض. الطالب نفسه بيكتب عادي في طلبه. */
-  const isPendingRequestForMe =
-    requestStatus === 'pending' && requestedBy !== null && requestedBy !== me?.id;
-  /** المستلم هو الوحيد اللي يقدر يقبل/يرفض — الطالب مبيشوفش البانر */
-  const isRequestRecipient = requestedBy !== null && requestedBy !== me?.id;
-  const showRequestBanner =
-    (requestStatus === 'pending' || requestStatus === 'declined') &&
-    isRequestRecipient;
-  /** الكمبوزر مقفول: معلّق للمستلم، أو مرفوض لأي طرف (الحارس بيمنع
-   *  أي رسالة جديدة لحد ما المستلم يقبل — والقبول بعد الرفض مسموح) */
-  const requestBlocksComposer =
-    isPendingRequestForMe || requestStatus === 'declined';
 
   const failSend = () => appAlert(t('common.error'), t('chat.blockedNotice'));
 
@@ -834,28 +818,11 @@ export default function ChatScreen({
       const oid = conv.user_a === me.id ? conv.user_b : conv.user_a;
       setOtherId(oid);
       setConvScope(conv.scope === 'anonymous' ? 'anonymous' : 'public');
-      // حالة طلب المحادثة (هجرة 20261205080001) — 'accepted' افتراضي
-      // للمحادثات القديمة والجروبات (العمودين مش موجودين فيها أصلًا).
-      const reqStatus = (conv.request_status ?? 'accepted') as
-        | 'pending'
-        | 'accepted'
-        | 'declined';
-      const reqBy = (conv.requested_by ?? null) as string | null;
-      setRequestStatus(reqStatus);
-      setRequestedBy(reqBy);
-      // طلب معلّق/مرفوض موجّه لي: متحوّلش لشات هويتي — الطلب نفسه
-      // هو اللي لازم يتفتح (المستلم يقراه ويقبل/يرفض من البانر)؛
-      // من غير الاستثناء ده الحلّ الصارم كان هيطيّر المستلم من الطلب
-      // لشات تاني بنطاق هويته والبانر ماكانش هيظهر أبدًا.
-      const isRequestForMe =
-        (reqStatus === 'pending' || reqStatus === 'declined') &&
-        reqBy !== null &&
-        reqBy !== me.id;
       // حلّ الشات الصحيح لهوية الفاتح (صارم): مجهول → شات مجهول،
       // عام → الشات العام — إلا لو جاي من إشعار: الضغطة على إشعار
       // بتفتح الشات اللي الرسالة فيه على طول (المستخدم ضغط عشان
       // يشوف رسالة معينة). فشل الـ RPC = افتح الشات المطلوب عادي.
-      if (via !== 'notification' && !isRequestForMe) {
+      if (via !== 'notification') {
         const resolved = await resolveIdentityThread(oid, me.identity_mode);
         if (resolved && resolved !== conversationId) {
           if (conversationIdProp) onConversationResolved?.(resolved);
@@ -1369,7 +1336,6 @@ export default function ChatScreen({
           onMediaPress={handleMediaPress}
           onLongPress={onLongPress}
           onQuotePress={jumpToMessage}
-          onReplyPress={startReply}
           highlighted={highlightId === item.id}
           dataSaver={dataSaver}
           forceLoad={!!loadedIds[item.id]}
@@ -1502,29 +1468,9 @@ export default function ChatScreen({
     setEditText(v);
   };
 
-  /** قبول/رفض طلب محادثة (المستلم بس — RPC ‏respond_message_request) —
-   *  بعدها بيعيد تحميل الشات: القبول بيفتح الكمبوزر (ولو شات الهوية
-   *  مختلف، load بتحوّل له حسب القاعدة الصارمة)، والرفض بيحوّل البانر
-   *  لحالة "مرفوض" مع إمكانية القبول لاحقًا (الـ RPC بيسمح بيه). */
-  const respondRequest = async (accept: boolean) => {
-    if (!conversationId || respondingRequest) return;
-    setRespondingRequest(true);
-    const ok = await respondMessageRequest(conversationId, accept);
-    setRespondingRequest(false);
-    if (!ok) {
-      appAlert(t('common.error'), t('chat.requestFailed'));
-      return;
-    }
-    await load();
-  };
-
   /** إرسال نص — clearComposer بيمسح صندوق الكتابة والمسودة (إرسال عادي)،
    *  ولو false بيسيب اللي مكتوب زي ما هو (إيموجي سريع) */
   const sendTextBody = async (body: string, clearComposer: boolean) => {
-    // الكمبوزر مقفول أصلًا في الواجهة لما الطلب معلّق/مرفوض — ده
-    // حماية إضافية (الحارس على الخادم بيرفض الكتابة برضه) عشان
-    // الإرسال ميوصلش لخطأ ولا يتحط في قائمة الأوفلاين على الفاضي.
-    if (requestBlocksComposer) return;
     if (!body.trim() || sending) return;
     const replyId = replyTo?.id ?? null;
     if (clearComposer) {
@@ -2047,10 +1993,7 @@ export default function ChatScreen({
               params: { id: other?.public_code ?? otherId },
             })
           }>
-          <View style={{ position: 'relative' }}>
-            <Avatar uri={otherAvatar} name={otherScopedName || undefined} size={38} />
-            {otherOnline ? <View style={styles.onlineDot} /> : null}
-          </View>
+          <Avatar uri={otherAvatar} name={otherScopedName || undefined} size={38} />
           <View>
             <Text style={styles.headerName} numberOfLines={1} ellipsizeMode="tail">
               {otherScopedName || '...'}
@@ -2071,21 +2014,24 @@ export default function ChatScreen({
             ) : null}
           </View>
         </TouchableOpacity>
-        {/* المكالمات مش موجودة في DARKLINK (v1.0.0: "no calls") — الأيقونات
-            باهتة ومعطّلة، والضغطة بتقول "قريبًا" بس، من غير ما تبني أي
-            مكالمة. البحث في الشات اتنقل لقايمة الـ ⋮. */}
-        <TouchableOpacity
-          onPress={() => appAlert(t('chat.callsComingSoon'))}
-          hitSlop={8}
-          style={{ opacity: 0.45 }}>
-          <Ionicons name="call-outline" size={22} color={colors.text} />
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => appAlert(t('chat.callsComingSoon'))}
-          hitSlop={8}
-          style={{ opacity: 0.45 }}>
-          <Ionicons name="videocam-outline" size={24} color={colors.text} />
-        </TouchableOpacity>
+        <GlassIconButton
+          name="search-outline"
+          size={20}
+          circular
+          onPress={() => {
+            setSearchOpen((v) => !v);
+            if (searchOpen) setSearchQuery('');
+          }}
+        />
+        <GlassIconButton
+          name="gift-outline"
+          size={20}
+          circular
+          onPress={() =>
+            otherId &&
+            router.push({ pathname: '/gift-picker', params: { userId: otherId } })
+          }
+        />
         <GlassIconButton
           name="ellipsis-vertical"
           size={22}
@@ -2182,7 +2128,7 @@ export default function ChatScreen({
       />
 
       {/* شريط الرد (اقتباس) */}
-      {replyTo && phase === 'idle' && !blockedByMe && !requestBlocksComposer ? (
+      {replyTo && phase === 'idle' && !blockedByMe ? (
         <View style={styles.replyBar}>
           <View style={{ flex: 1 }}>
             {/* النهار: الاسم بلون بنفسجي غامق (#9333ea) بدل accent الفاتح — الشريط نفسه يفضل شفاف */}
@@ -2210,54 +2156,10 @@ export default function ChatScreen({
         </View>
       ) : null}
 
-      {/* بانر طلب المحادثة — للمستلم بس: قبول بنفسجي / رفض، والرفض
-          ممكن يتراجع عنه بالقبول لاحقًا (الـ RPC بيسمح بالقبول بعد
-          الرفض). الطالب مبيشوفش البانر — هو بيكتب في طلبه عادي. */}
-      {showRequestBanner ? (
-        <View style={styles.requestBanner}>
-          <Text style={styles.requestBannerTitle}>
-            {requestStatus === 'declined'
-              ? t('chat.requestDeclinedTitle')
-              : t('chat.requestTitle')}
-          </Text>
-          <Text style={styles.requestBannerBody}>
-            {requestStatus === 'declined'
-              ? t('chat.requestDeclinedBody')
-              : t('chat.requestBody')}
-          </Text>
-          <View style={styles.requestBannerActions}>
-            <TouchableOpacity
-              style={[styles.requestBtn, styles.requestAcceptBtn]}
-              onPress={() => void respondRequest(true)}
-              disabled={respondingRequest}
-              activeOpacity={0.85}>
-              <Text style={styles.requestAcceptText}>{t('chat.requestAccept')}</Text>
-            </TouchableOpacity>
-            {requestStatus === 'pending' ? (
-              <TouchableOpacity
-                style={[styles.requestBtn, styles.requestDeclineBtn]}
-                onPress={() => void respondRequest(false)}
-                disabled={respondingRequest}
-                activeOpacity={0.85}>
-                <Text style={styles.requestDeclineText}>{t('chat.requestDecline')}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        </View>
-      ) : null}
-
       {/* منطقة الإدخال */}
       {blockedByMe ? (
         <View style={styles.blockedBar}>
           <Text style={{ color: colors.danger }}>{t('chat.blockedNotice')}</Text>
-        </View>
-      ) : requestBlocksComposer ? (
-        <View style={styles.blockedBar}>
-          <Text style={{ color: colors.muted, textAlign: 'center' }}>
-            {isPendingRequestForMe
-              ? t('chat.requestReplyHint')
-              : t('chat.requestDeclinedHint')}
-          </Text>
         </View>
       ) : phase === 'tap' ? (
         <View style={styles.tapRecorder}>
@@ -2402,9 +2304,23 @@ export default function ChatScreen({
                 <Ionicons name="trash-outline" size={26} color={colors.danger} />
               </Reanimated.View>
             ) : null}
-            {/* زرار + الزجاجي اتشال — أزرار الإرفاق بقت جوّه شريط الكتابة
-                نفسه زي الصورة (مشبك/صورة/هدية)، وبيختفي وقت التسجيل/التحرير */}
-            <View style={styles.inputWrap}>
+            {/* زرار + زجاجي دائري (بدل 📎) — نفس وظيفة الإرفاق،
+                بس بالشكل المرجعي؛ بيختفي وقت التسجيل/التحرير */}
+            {phase === 'idle' && !editing ? (
+              <GlassIconButton
+                name="add"
+                size={24}
+                circular
+                onPress={() => setAttachOpen((v) => !v)}
+              />
+            ) : null}
+            <View style={[styles.inputWrap, glowSoft]}>
+              <BlurView
+                intensity={resolved === 'light' ? 20 : 32}
+                tint={resolved === 'light' ? 'light' : 'dark'}
+                pointerEvents="none"
+                style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
+              />
               {phase === 'recording' ? (
                 <View style={styles.recIndicator}>
                   <PulseDot />
@@ -2451,33 +2367,6 @@ export default function ChatScreen({
                     style={styles.input}
                     multiline
                   />
-                  {/* أزرار الإرفاق جوّه الشريط — زي الصورة: مشبك (قايمة
-                      الإرفاق) / صورة (المكتبة) / هدية — بتختفي وقت التحرير */}
-                  {!editing ? (
-                    <>
-                      <TouchableOpacity
-                        onPress={() => setAttachOpen((v) => !v)}
-                        hitSlop={8}>
-                        <Ionicons name="attach-outline" size={22} color={colors.muted} />
-                      </TouchableOpacity>
-                      <TouchableOpacity onPress={() => void onAttach()} hitSlop={8}>
-                        <Ionicons name="image-outline" size={22} color={colors.muted} />
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => {
-                          setAttachOpen(false);
-                          if (otherId) {
-                            router.push({
-                              pathname: '/gift-picker',
-                              params: { userId: otherId },
-                            });
-                          }
-                        }}
-                        hitSlop={8}>
-                        <Ionicons name="gift-outline" size={22} color={colors.muted} />
-                      </TouchableOpacity>
-                    </>
-                  ) : null}
                 </>
               )}
             </View>
@@ -2679,15 +2568,6 @@ export default function ChatScreen({
         onRequestClose={() => setMenuOpen(false)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setMenuOpen(false)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
-            <TouchableOpacity
-              style={styles.sheetRow}
-              onPress={() => {
-                setMenuOpen(false);
-                setSearchOpen(true);
-              }}>
-              <GlassIconChip name="search-outline" />
-              <Text style={styles.sheetRowText}>{t('chat.menuSearch')}</Text>
-            </TouchableOpacity>
             <TouchableOpacity
               style={styles.sheetRow}
               onPress={() => {
@@ -2901,8 +2781,6 @@ const MessageBubble = React.memo(function MessageBubble({
   onMediaPress,
   onLongPress,
   onQuotePress,
-  /** الرد على الرسالة (سهم الرد جنب الصورة المستلمة) */
-  onReplyPress,
   highlighted,
   dataSaver,
   forceLoad,
@@ -2926,8 +2804,6 @@ const MessageBubble = React.memo(function MessageBubble({
   onLongPress: (m: Message) => void;
   /** الضغطة على اقتباس الرد — بتنطّ للرسالة الأصلية (زي واتساب) */
   onQuotePress?: (replyToId: string) => void;
-  /** الرد على الرسالة (سهم الرد جنب الصورة المستلمة) */
-  onReplyPress?: (m: Message) => void;
   /** متظللة بعد النطّ ليها من اقتباس (وميض ذهبي مؤقت) */
   highlighted?: boolean;
   /** توفير البيانات: الصورة متنزلش تلقائيًا لحد ما المستخدم يدوس عليها */
@@ -3210,42 +3086,10 @@ const MessageBubble = React.memo(function MessageBubble({
                   <Text style={styles.mediaTime}>{metaText}</Text>
                 </TouchableOpacity>
               ) : mediaUrl ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <TouchableOpacity onPress={() => onMediaPress(mediaUrl, 'image')}>
-                    <Image source={{ uri: mediaUrl }} style={styles.mediaImg} resizeMode="cover" />
-                    <Text style={styles.mediaTime}>{metaText}</Text>
-                    {/* زرار تنزيل فوق الصورة — زي الصورة 5 */}
-                    <TouchableOpacity
-                      style={styles.mediaDownload}
-                      hitSlop={8}
-                      onPress={async (e) => {
-                        e.stopPropagation?.();
-                        const res = await downloadMedia(
-                          mediaUrl,
-                          fileNameFromPath(m.media_path ?? 'darklink-image.jpg'),
-                        );
-                        appAlert(
-                          res === 'ok' ? '✓' : t('common.error'),
-                          res === 'ok'
-                            ? t('chat.downloaded')
-                            : res === 'permission'
-                              ? t('chat.downloadFailed')
-                              : t('chat.downloadFailed'),
-                        );
-                      }}>
-                      <Ionicons name="download-outline" size={20} color="#fff" />
-                    </TouchableOpacity>
-                  </TouchableOpacity>
-                  {/* سهم الرد جنب الصورة المستلمة — زي الصورة 5 */}
-                  {!mine && onReplyPress ? (
-                    <TouchableOpacity
-                      style={styles.mediaReply}
-                      hitSlop={8}
-                      onPress={() => onReplyPress(m)}>
-                      <Ionicons name="return-up-forward-outline" size={22} color={colors.text} />
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
+                <TouchableOpacity onPress={() => onMediaPress(mediaUrl, 'image')}>
+                  <Image source={{ uri: mediaUrl }} style={styles.mediaImg} resizeMode="cover" />
+                  <Text style={styles.mediaTime}>{metaText}</Text>
+                </TouchableOpacity>
               ) : (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Ionicons name="image-outline" size={18} color={colors.muted} />
@@ -3448,18 +3292,6 @@ const makeStyles = (colors: ThemeColors) => {
     justifyContent: 'center',
   },
   headerName: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  /** نقطة خضرا على الأفاتار في الهيدر لما الطرف التاني متصل — زي الصورة */
-  onlineDot: {
-    position: 'absolute',
-    bottom: 0,
-    end: 0,
-    width: 11,
-    height: 11,
-    borderRadius: 6,
-    backgroundColor: '#22C55E',
-    borderWidth: 2,
-    borderColor: colors.bg,
-  },
   statusTyping: { color: colors.accent, fontSize: fonts.sizes.xs, marginTop: 1 },
   /** «متصل الآن» في هيدر الشات — من الثيم مش لون ثابت: أخضر غامق
    *  في النهار (واضح على الزجاج الفاتح ومريح للعين) وأخضر ساطع
@@ -3620,12 +3452,11 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'flex-end',
     gap: 6,
   },
-  /** المستلمة: رمادي غامق سادة (#1E1E22 في الداكن) بحد خفيف وذيل
-   *  مدوّر ناعم — زي الصورة */
+  /** المستلمة: زجاجية بحد نيون وذيل مدوّر ناعم — نفس لغة التطبيق */
   bubbleOther: {
-    backgroundColor: colors.surfaceLight,
+    backgroundColor: colors.glass,
     borderWidth: 1,
-    borderColor: colors.glassBorder,
+    borderColor: colors.glassBorderStrong,
     borderBottomStartRadius: 6,
     // الرسالة الطويلة كانت بتفضل سطر واحد أعرض من الشاشة وبتتقصّ
     // (الأفاتار جنبها في صف، والفقاعة مبتتقلصش) — flexShrink بيخليها
@@ -3692,29 +3523,6 @@ const makeStyles = (colors: ThemeColors) => {
     borderColor: colors.gold,
     borderRadius: radius.md,
   },
-  /** زرار تنزيل الصورة فوق الوسيط — زي الصورة 5 */
-  mediaDownload: {
-    position: 'absolute',
-    top: 8,
-    end: 8,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  /** سهم الرد جنب الصورة المستلمة — زي الصورة 5 */
-  mediaReply: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.surfaceLight,
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   giftImg: { width: 92, height: 92, borderRadius: radius.md },
   videoTile: {
     backgroundColor: '#1c0733',
@@ -3760,16 +3568,15 @@ const makeStyles = (colors: ThemeColors) => {
     // فبيتغطى وبيبان مش موجود — البلور لازم يبقى تحت الكتابة مش فوقها
     zIndex: 1,
   },
-  /** شريط الكتابة: حبّة واحدة من غير أي إطار — زي الصورة: الإيموجي +
-   *  حقل بلا صندوق (بس خط المؤشر |) + أزرار الإرفاق، والميك البنفسجي
-   *  برّه الشريط. */
+  /** حقل الكتابة الدائري: زجاجي بحد نيون وتوهج خفيف — زي المرجع */
   inputWrap: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 0,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorderStrong,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
   },
@@ -3982,54 +3789,6 @@ const makeStyles = (colors: ThemeColors) => {
     backgroundColor: colors.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.stroke,
-  },
-  /** بانر طلب المحادثة (للمستلم): عنوان + وصف + قبول بنفسجي / رفض —
-   *  فوق الكمبوزر مباشرة زي شريط الحظر (نفس الخلفية والحد العلوي) */
-  requestBanner: {
-    backgroundColor: colors.card,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.stroke,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    gap: spacing.sm,
-  },
-  requestBannerTitle: {
-    color: colors.text,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-    textAlign: 'center',
-  },
-  requestBannerBody: {
-    color: colors.muted,
-    fontSize: fonts.sizes.sm,
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  requestBannerActions: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: spacing.md,
-    marginTop: spacing.xs,
-  },
-  requestBtn: {
-    minWidth: 110,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 10,
-    borderRadius: radius.full,
-    alignItems: 'center',
-  },
-  /** القبول بلون الثيم الأساسي — بنفسجي في الداكن/النهار، ذهبي في الكلاسيك */
-  requestAcceptBtn: { backgroundColor: colors.primary },
-  requestDeclineBtn: { backgroundColor: colors.surfaceLight },
-  requestAcceptText: {
-    color: colors.onPrimary,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-  },
-  requestDeclineText: {
-    color: colors.text,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
   },
   });
 };
