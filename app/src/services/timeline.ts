@@ -1,6 +1,7 @@
 import * as ImagePicker from 'expo-image-picker';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
+import { readLocalFileBytes } from '../lib/localFile';
 import type { FollowUser, Post, PostComment, ReferralStats, TrendingPost } from '../lib/types';
 
 export type TimelineFilter = 'all' | 'friends' | 'trending' | 'saved' | 'mine' | 'tag';
@@ -53,13 +54,16 @@ export async function createPost(
         mediaType === 'image'
           ? await compressImage(mediaUri, { maxSide: 1080, quality: 0.8 })
           : mediaUri;
-      const res = await fetch(uploadUri);
-      const blob = await res.blob();
+      // بايتات حقيقية من الملف — fetch().blob() بيرجع الملف المحلي
+      // كنص (text/plain) فالرفع كان بيحفظ نص بدل الصورة.
+      const bytes = await readLocalFileBytes(uploadUri);
       const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
       mediaPath = `${uid}/${Date.now()}.${ext}`;
+      const contentType =
+        mediaType === 'video' ? 'video/mp4' : mediaType === 'voice' ? 'audio/mp4' : 'image/jpeg';
       const { error } = await supabase.storage
         .from('post-media')
-        .upload(mediaPath, blob, { contentType: blob.type || 'image/jpeg' });
+        .upload(mediaPath, bytes, { contentType });
       if (error) return { ok: false, reason: 'upload_failed' };
     } catch {
       return { ok: false, reason: 'upload_failed' };

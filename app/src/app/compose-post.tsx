@@ -15,6 +15,7 @@ import { GlowCard, NeonButton, Screen } from '../components/ui';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
+import { readLocalFileBytes } from '../lib/localFile';
 import { useAuth } from '../contexts/AuthContext';
 import { createPost } from '../services/timeline';
 import { fonts, radius, spacing } from '../theme';
@@ -38,13 +39,14 @@ async function uploadPostImages(uid: string, uris: string[]): Promise<string[] |
   try {
     for (let i = 0; i < uris.length; i++) {
       const uploadUri = await compressImage(uris[i], { maxSide: 1080, quality: 0.8 });
-      const res = await fetch(uploadUri);
-      const blob = await res.blob();
+      // بايتات حقيقية من الملف — fetch().blob() بيرجع الملف المحلي
+      // كنص (text/plain) فالرفع كان بيحفظ نص بدل صورة JPEG.
+      const bytes = await readLocalFileBytes(uploadUri);
       const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
       const path = `${uid}/${Date.now()}_${i}.${ext}`;
       const { error } = await supabase.storage
         .from('post-media')
-        .upload(path, blob, { contentType: blob.type || 'image/jpeg' });
+        .upload(path, bytes, { contentType: 'image/jpeg' });
       if (error) throw new Error('upload_failed');
       paths.push(path);
     }
