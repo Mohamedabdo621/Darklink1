@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { compressImage } from '../lib/compressImage';
 import { createImageStory, createTextStory } from '../services/stories';
 import { fonts, radius, spacing } from '../theme';
@@ -22,6 +23,7 @@ export default function StoryNew() {
   const [busy, setBusy] = useState(false);
   // قصة صورة: الصورة المختارة + التعليق (caption) قبل النشر
   const [imageUri, setImageUri] = useState<string | null>(null);
+  const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
   const [caption, setCaption] = useState('');
 
   if (!me) return <Screen>{null}</Screen>;
@@ -55,17 +57,52 @@ export default function StoryNew() {
     if (!perm.granted) return;
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
+      // قص 9:16 من الاختيار نفسه (أندرويد) — والقص البرمجي قبل الرفع
+      // بيضمن المقاس على كل المنصات (على iOS قص المعاينة مربع دايمًا).
+      allowsEditing: true,
+      aspect: [9, 16],
       quality: 0.85,
     });
     if (res.canceled || !res.assets[0]) return;
     setImageUri(res.assets[0].uri);
+    setImageSize({ width: res.assets[0].width, height: res.assets[0].height });
   };
 
   const postImage = async () => {
     if (!imageUri) return;
     setBusy(true);
+    // قص مركزي 9:16 قبل الرفع — بيضمن إن الصورة تملا شاشة العارض
+    // على كل المنصات حتى لو قص المعاينة اتخطى (على iOS القص مربع).
+    // أي فشل هنا بيكمل بالصورة الأصلية — القص عمره ما يكسر رفع.
+    let uploadUri = imageUri;
+    if (imageSize && imageSize.width > 0 && imageSize.height > 0) {
+      const target = 9 / 16;
+      const ratio = imageSize.width / imageSize.height;
+      if (Math.abs(ratio - target) > 0.01) {
+        let cropW = imageSize.width;
+        let cropH = imageSize.height;
+        let ox = 0;
+        let oy = 0;
+        if (ratio > target) {
+          cropW = Math.round(imageSize.height * target);
+          ox = Math.round((imageSize.width - cropW) / 2);
+        } else {
+          cropH = Math.round(imageSize.width / target);
+          oy = Math.round((imageSize.height - cropH) / 2);
+        }
+        try {
+          const cropped = await ImageManipulator.manipulate(imageUri)
+            .crop({ originX: ox, originY: oy, width: cropW, height: cropH })
+            .renderAsync();
+          const saved = await cropped.saveAsync({ format: SaveFormat.JPEG });
+          uploadUri = saved.uri || imageUri;
+        } catch {
+          uploadUri = imageUri;
+        }
+      }
+    }
     // ضغط قبل الرفع: أطول ضلع 1080 @ 80% — والضغط بيرجع الأصلي لو فشل.
-    const uri = await compressImage(imageUri, { maxSide: 1080, quality: 0.8 });
+    const uri = await compressImage(uploadUri, { maxSide: 1080, quality: 0.8 });
     const ok = await createImageStory(me.id, uri, caption, frozen);
     setBusy(false);
     if (ok) router.back();
@@ -111,6 +148,7 @@ export default function StoryNew() {
           <TouchableOpacity
             onPress={() => {
               setImageUri(null);
+              setImageSize(null);
               setCaption('');
             }}
             style={{ marginTop: spacing.sm, alignSelf: 'center' }}>
@@ -153,9 +191,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: I18nManager.isRTL ? 'right' : 'left',
     marginBottom: spacing.md,
   },
+  /** معاينة بنفس مقاس الستوري 9:16 — بعرض أصغر عشان شاشة النشر
+      مش بتسكرول (معاينة بعرض كامل 9:16 كانت هتزق زرار النشر برّه الشاشة) */
   preview: {
-    width: '100%',
-    height: 260,
+    width: '64%',
+    aspectRatio: 9 / 16,
+    alignSelf: 'center',
     borderRadius: radius.lg,
     backgroundColor: colors.surfaceLight,
     marginBottom: spacing.md,

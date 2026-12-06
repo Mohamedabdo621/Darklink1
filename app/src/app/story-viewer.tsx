@@ -355,9 +355,18 @@ export default function StoryViewer() {
 
   return (
     <GestureDetector gesture={dismissPan}>
-      <Reanimated.View style={[styles.root, { paddingTop: insets.top }, dismissStyle]}>
-      {/* أشرطة التقدم — الحالية بتمتلئ مع الوقت، اللي فاتت ممتلئة، واللي جاية فاضية */}
-      <View style={styles.bars}>
+      <Reanimated.View style={[styles.root, dismissStyle]}>
+      {/* الهيدر فوق الوسائط — أشرطة التقدم + الاسم/الوقت/الأزرار عايمة فوق
+          الستوري نفسها (مش واخدة مكان من التخطيط)، مع تدرّج معتم من فوق
+          عشان تتقري على أي صورة. الطبقة دي فوق مناطق اللمس (zIndex). */}
+      <View style={[styles.headerOverlay, { paddingTop: insets.top }]}>
+        <LinearGradient
+          colors={['rgba(0,0,0,0.6)', 'rgba(0,0,0,0)']}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+        {/* أشرطة التقدم — الحالية بتمتلئ مع الوقت، اللي فاتت ممتلئة، واللي جاية فاضية */}
+        <View style={styles.bars}>
         {stories.map((s, i) => (
           <View key={s.id} style={styles.barTrack}>
             {i < idx ? (
@@ -392,10 +401,11 @@ export default function StoryViewer() {
         ) : null}
         <GlassIconButton name="close" size={20} inverse onPress={() => router.back()} />
       </View>
+      </View>
 
       {current.type === 'image' ? (
         mediaUrl ? (
-          <Image source={{ uri: mediaUrl }} style={styles.image} resizeMode="contain" />
+          <Image source={{ uri: mediaUrl }} style={styles.image} resizeMode="cover" />
         ) : (
           <Text style={styles.loading}>…</Text>
         )
@@ -420,7 +430,7 @@ export default function StoryViewer() {
           بيرفض يسلّم اللمسة (onResponderTerminationRequest false) فالإيقاف
           بيفضل شغال طول ما الإصبع على الشاشة — نفس إصلاح المايك. */}
       <View
-        style={styles.tapStart}
+        style={[styles.tapStart, { top: insets.top + 80 }]}
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
         onResponderTerminationRequest={() => false}
@@ -429,7 +439,7 @@ export default function StoryViewer() {
         onResponderTerminate={holdTerminate}
       />
       <View
-        style={styles.tapCenter}
+        style={[styles.tapCenter, { top: insets.top + 80 }]}
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
         onResponderTerminationRequest={() => false}
@@ -438,7 +448,7 @@ export default function StoryViewer() {
         onResponderTerminate={holdTerminate}
       />
       <View
-        style={styles.tapEnd}
+        style={[styles.tapEnd, { top: insets.top + 80 }]}
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
         onResponderTerminationRequest={() => false}
@@ -454,6 +464,13 @@ export default function StoryViewer() {
         onLayout={(e) => {
           bottomBarTopRef.current = e.nativeEvent.layout.y;
         }}>
+        {/* تدرّج سفلي بدل الشريط الغامق الثابت — الأزرار تتقري
+            فوق الصورة من غير ما تقطعها */}
+        <LinearGradient
+          colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.6)']}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
         <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 10 }]}>
           {mine ? (
             <>
@@ -610,8 +627,8 @@ function PersonAvatar({
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  root: { flex: 1, backgroundColor: 'transparent' },
-  bars: { flexDirection: 'row', gap: 4, paddingHorizontal: spacing.sm },
+  root: { flex: 1, backgroundColor: '#000' },
+  bars: { flexDirection: 'row', gap: 4, paddingHorizontal: spacing.sm, marginTop: spacing.xs },
   barTrack: {
     flex: 1,
     height: 3,
@@ -620,6 +637,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     overflow: 'hidden',
   },
   barFill: { height: '100%', backgroundColor: colors.white },
+  /** الهيدر فوق الوسائط — عايم فوق الستوري (مش واخد مكان من التخطيط) */
+  headerOverlay: {
+    position: 'absolute',
+    top: 0,
+    start: 0,
+    end: 0,
+    zIndex: 10,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -635,11 +660,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   name: { color: colors.white, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
   time: { color: 'rgba(255,255,255,0.7)', fontSize: fonts.sizes.xs },
   image: { flex: 1, width: '100%' },
-  loading: { color: colors.white, textAlign: 'center', marginTop: 200 },
+  loading: { flex: 1, color: colors.white, textAlign: 'center', textAlignVertical: 'center' },
+  /** قصة نصية بملء الشاشة — نفس التدرج، من غير هوامش أو حواف مدورة */
   textBox: {
     flex: 1,
-    margin: spacing.md,
-    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
     padding: spacing.xl,
@@ -671,18 +695,17 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   // userSelect: none عشان المتصفح ما يبدأش تحديد نص / قائمة ضغطة مطولة
   // ويسرق اللمسة من الـ responder
-  tapStart: { position: 'absolute', start: 0, top: 110, bottom: 0, width: '35%', userSelect: 'none' },
-  tapCenter: { position: 'absolute', left: '35%', right: '35%', top: 110, bottom: 0, userSelect: 'none' },
-  tapEnd: { position: 'absolute', end: 0, top: 110, bottom: 0, width: '35%', userSelect: 'none' },
+  tapStart: { position: 'absolute', start: 0, top: 0, bottom: 0, width: '35%', userSelect: 'none' },
+  tapCenter: { position: 'absolute', left: '35%', right: '35%', top: 0, bottom: 0, userSelect: 'none' },
+  tapEnd: { position: 'absolute', end: 0, top: 0, bottom: 0, width: '35%', userSelect: 'none' },
   /** شريط التفاعل السفلي — فوق مناطق اللمس (بيترسم بعدها) */
-  bottomBarWrap: { position: 'absolute', start: 0, end: 0, bottom: 0 },
+  bottomBarWrap: { position: 'absolute', start: 0, end: 0, bottom: 0, zIndex: 10 },
   bottomBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingTop: spacing.sm,
-    backgroundColor: 'rgba(0,0,0,0.45)',
   },
   barBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4 },
   barBtnText: {
