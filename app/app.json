@@ -57,7 +57,19 @@
         {
           "color": "#a855f7",
           "icon": "./assets/notification-icon.png",
-          "largeIcon": "./assets/icon.png"
+          "largeIcon": "./assets/icon.png",
+          "sounds": [
+            "./assets/sounds/sound-1-calm.wav",
+            "./assets/sounds/sound-2-pop.wav",
+            "./assets/sounds/sound-3-rising.wav",
+            "./assets/sounds/sound-4-wa-classic.wav",
+            "./assets/sounds/sound-5-wa-pop.wav",
+            "./assets/sounds/sound-6-wa-trio.wav",
+            "./assets/sounds/sound-7-bird.wav",
+            "./assets/sounds/sound-8-bell.wav",
+            "./assets/sounds/sound-9-knock.wav",
+            "./assets/sounds/sound-10-sparkle.wav"
+          ]
         }
       ],
       "expo-secure-store",

@@ -34,9 +34,14 @@ import {
 import { loadDataSaver, setDataSaver } from '../lib/dataSaver';
 import { setLanguage } from '../i18n';
 import { supabase } from '../lib/supabase';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import {
+  getNotificationSound,
   isNotificationVibrationEnabled,
+  NOTIFICATION_SOUNDS,
+  setNotificationSound,
   setNotificationVibrationEnabled,
+  type NotificationSound,
 } from '../services/push';
 import {
   fetchBlockedUsers,
@@ -61,6 +66,20 @@ const NOTIF_TYPES: { key: NotificationType; label: string; desc: string }[] = [
   { key: 'security', label: 'الأمان', desc: 'تنبيهات أمان مهمة' },
   { key: 'app_update', label: 'تحديثات التطبيق', desc: 'لما ينزل تحديث جديد' },
 ];
+
+/** مفاتيح أسماء أصوات الإشعارات في locales (settings.notifSound1..10). */
+const SOUND_LABEL_KEYS = [
+  'settings.notifSound1',
+  'settings.notifSound2',
+  'settings.notifSound3',
+  'settings.notifSound4',
+  'settings.notifSound5',
+  'settings.notifSound6',
+  'settings.notifSound7',
+  'settings.notifSound8',
+  'settings.notifSound9',
+  'settings.notifSound10',
+] as const;
 
 const WALLPAPER_OPTIONS: { key: ChatWallpaper; label: string }[] = [
   // اختيار واحد بس — حسب الثيم (افتراضي). الفاتحة/الغامقة/بدون خلفية
@@ -103,6 +122,14 @@ export default function Settings() {
   // اهتزاز خفيف عند وصول إشعار — مفتاح محلي للجهاز (افتراضي شغال).
   // الصوت شغال دايمًا من غير مفتاح (قرار Alex).
   const [vibrateOn, setVibrateOn] = React.useState(true);
+  // صوت الإشعار المختار — الافتراضي #4 «الكلاسيك».
+  const [soundFile, setSoundFile] = React.useState(
+    'sound-4-wa-classic.wav',
+  );
+  // معاينة الصوت في المنتقي — مشغّل واحد لكل الأصوات.
+  const previewPlayer = useAudioPlayer();
+  const previewStatus = useAudioPlayerStatus(previewPlayer);
+  const [previewId, setPreviewId] = React.useState<number | null>(null);
   // التخزين: حجم الكاش (ملفات مؤقتة في Paths.cache) + حجم بيانات
   // AsyncStorage المحلية (تقدير: طول النصوص × 2 بايت تقريبًا).
   const [cacheBytes, setCacheBytes] = React.useState<number | null>(null);
@@ -137,6 +164,7 @@ export default function Settings() {
       setSaverOn(await loadDataSaver());
       setWallpaper(await loadChatWallpaper());
       setVibrateOn(await isNotificationVibrationEnabled());
+      setSoundFile(await getNotificationSound());
       try {
         const raw = await AsyncStorage.getItem(NOTIF_PREFS_KEY);
         if (raw) {
@@ -232,6 +260,41 @@ export default function Settings() {
     setVibrateOn(v);
     await setNotificationVibrationEnabled(v);
   };
+
+  /** اختيار صوت الإشعار — بيتسجّل محليًا وعلى الخادم (عشان
+   *  push-send يبعت بيه)، وبيتطبق من أول إشعار بعده. */
+  const onPickSound = async (file: string) => {
+    setSoundFile(file);
+    await setNotificationSound(file, profile?.id);
+  };
+
+  /** معاينة صوت من المنتقي — دوس تاني على نفس الصوت يوقفه. */
+  const playPreview = (s: NotificationSound) => {
+    try {
+      if (previewId === s.id && previewStatus.playing) {
+        previewPlayer.pause();
+        setPreviewId(null);
+        return;
+      }
+      previewPlayer.replace(s.asset);
+      previewPlayer.play();
+      setPreviewId(s.id);
+    } catch {
+      // تجاهل — المعاينة اختيارية
+    }
+  };
+
+  // لما المعاينة تخلص، شيل علامة التشغيل من الصف
+  React.useEffect(() => {
+    if (
+      previewId !== null &&
+      !previewStatus.playing &&
+      previewStatus.didJustFinish
+    ) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPreviewId(null);
+    }
+  }, [previewStatus.playing, previewStatus.didJustFinish, previewId]);
 
   const onPickWallpaper = async (w: ChatWallpaper) => {
     setWallpaper(w);
@@ -513,6 +576,53 @@ export default function Settings() {
               onChange={(v) => void onToggleVibrate(v)}
             />
           </View>
+          <Text
+            style={{
+              color: colors.muted,
+              fontSize: fonts.sizes.sm,
+              fontWeight: '700',
+              marginTop: spacing.md,
+              marginBottom: spacing.sm,
+            }}>
+            {t('settings.notifSound')}
+          </Text>
+          {NOTIFICATION_SOUNDS.map((s) => (
+            <TouchableOpacity
+              key={s.id}
+              style={styles.row}
+              onPress={() => void onPickSound(s.file)}>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: spacing.sm,
+                  flex: 1,
+                }}>
+                <GlassIconChip
+                  name={
+                    soundFile === s.file
+                      ? 'checkmark-circle'
+                      : 'ellipse-outline'
+                  }
+                  size={14}
+                />
+                <Text
+                  style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                  {t(SOUND_LABEL_KEYS[s.id - 1])}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => playPreview(s)} hitSlop={8}>
+                <GlassIconChip
+                  name={
+                    previewId === s.id && previewStatus.playing
+                      ? 'pause-outline'
+                      : 'play-outline'
+                  }
+                  size={14}
+                />
+              </TouchableOpacity>
+            </TouchableOpacity>
+          ))}
         </GlowCard>
 
         <View style={styles.sectionRow}>

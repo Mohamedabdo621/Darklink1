@@ -55,13 +55,37 @@ Deno.serve(async (req) => {
     .single();
   if (!notif) return json({ ok: true, skipped: "notif gone" });
 
-  // لغة المستلم + توكنات أجهزته
+  // لغة المستلم + توكنات أجهزته + صوت الإشعار المختار
   const { data: recipient } = await admin
     .from("profiles")
-    .select("language, notif_disabled")
+    .select("language, notif_disabled, notif_sound")
     .eq("id", notif.user_id)
     .single();
   const lang = recipient?.language === "en" ? "en" : "ar";
+
+  // صوت الإشعار المختار — قايمة مسموحة (ملفات .wav المحزومة في
+  // التطبيق)؛ أي قيمة برّه القايمة بترجع للافتراضي #4 «الكلاسيك».
+  // القناة لازم تطابق قنوات التطبيق (src/services/push.ts):
+  // darklink-notifications-<رقم الصوت>.
+  const SOUND_FILES = [
+    "sound-1-calm.wav",
+    "sound-2-pop.wav",
+    "sound-3-rising.wav",
+    "sound-4-wa-classic.wav",
+    "sound-5-wa-pop.wav",
+    "sound-6-wa-trio.wav",
+    "sound-7-bird.wav",
+    "sound-8-bell.wav",
+    "sound-9-knock.wav",
+    "sound-10-sparkle.wav",
+  ];
+  const soundFile = SOUND_FILES.includes(
+    (recipient as { notif_sound?: string } | null)?.notif_sound ?? "",
+  )
+    ? ((recipient as { notif_sound?: string }).notif_sound as string)
+    : "sound-4-wa-classic.wav";
+  const soundNum = soundFile.match(/^sound-(\d+)-/)?.[1] ?? "4";
+  const channelId = `darklink-notifications-${soundNum}`;
 
   // تفضيلات الإشعارات: لو المستلم عطّل نوع الإشعار ده من الإعدادات،
   // منبعتش Push (صف الإشعار نفسه في notifications بيتسجّل عادي —
@@ -177,11 +201,13 @@ Deno.serve(async (req) => {
     to: t.token,
     title,
     body,
-    sound: "default",
+    // الصوت المختار (ملف .wav — شغال على أندرويد وiOS؛ الـ mp3
+    // مبيشتغلش كصوت إشعار على iOS). الصوت شغال دايمًا من غير مفتاح.
+    sound: soundFile,
     // قناة أندرويد — لازم تطابق NOTIFICATION_CHANNEL_ID في
-    // التطبيق (src/services/push.ts): اهتزاز خفيف + صوت النظام
-    // الافتراضي. القناة بتتإنشى عند بدء التطبيق.
-    channelId: "darklink-notifications",
+    // التطبيق (src/services/push.ts): اهتزاز خفيف + صوت الملف.
+    // القناة بتتإنشى عند بدء التطبيق.
+    channelId,
     // فئة الرد من الإشعار (زر "رد" مع حقل نص) — للرسائل النصية فقط
     // بدون شرطة في الاسم: Expo تحذر أن '-' في معرّف الفئة قد يمنع
     // ظهور الأزرار على أندرويد — والتطبيق يسجّل نفس الاسم.
