@@ -213,25 +213,25 @@ Deno.serve(async (req) => {
   const segs = path.split("/");
   const isChatBucket = bucket === "chat-media" || bucket === "voice-notes";
 
-  // هل المرسل ده أنا أو هويتي المجهولة (shadow)؟ — الشات المجهول
-  // بيبعت بالـ shadow id مش بالـ uid الحقيقي.
+  // هل المرسل ده أنا أو هويتي الشبح (ghost_id)؟ — الشات الشبح
+  // بيبعت بالـ ghost_id مش بالـ uid الحقيقي.
   async function isOwnSender(senderId: string): Promise<boolean> {
     if (senderId === uid) return true;
     const { data } = await admin
-      .from("profiles")
-      .select("is_shadow, owner_id")
-      .eq("id", senderId)
+      .from("ghost_identities")
+      .select("owner_id")
+      .eq("ghost_id", senderId)
       .maybeSingle();
-    return !!data?.is_shadow && data.owner_id === uid;
+    return (data as { owner_id?: string } | null)?.owner_id === uid;
   }
 
-  // كل هوياتي (أنا + الـ shadows بتاعتي) — لفحص عضوية المحادثات.
+  // كل هوياتي (أنا + الشبح بتاعي) — لفحص عضوية المحادثات.
   async function myIdentityIds(): Promise<string[]> {
     const { data } = await admin
-      .from("profiles")
-      .select("id")
-      .or(`id.eq.${uid},owner_id.eq.${uid}`);
-    const ids = (data ?? []).map((r: { id: string }) => r.id);
+      .from("ghost_identities")
+      .select("ghost_id")
+      .eq("owner_id", uid);
+    const ids = [uid, ...((data ?? []) as { ghost_id: string }[]).map((r) => r.ghost_id)];
     return ids.length ? ids : [uid];
   }
 

@@ -77,56 +77,69 @@ Deno.serve(async (req) => {
   if (!tokens?.length) return json({ ok: true, skipped: "no tokens" });
 
   // اسم عرض المرسل (إن وجد) — يتبع نطاق المحادثة لا هوية المرسل الحالية:
-  // في محادثة مجهولة يظهر الاسم المستعار دائمًا.
+  // في محادثة شبح يظهر الاسم الشبحي فقط، ونص عام من غير محتوى الرسالة.
   const payload = (notif.payload ?? {}) as Record<string, unknown>;
   let senderName = "";
   let avatarImage: string | undefined;
-  // نطاق المحادثة (عام/مجهول) — يحدد الاسم المعروض وعلامة 🕶 في العنوان
+  // نطاق المحادثة (عام/شبح) — يحدد الاسم المعروض وعلامة 🕶 في العنوان
   // وما إذا كانت صورة المرسل تُرفق أصلًا.
   let convScope = "public";
   const senderId = (payload.sender_id ?? payload.from_user_id) as
     | string
     | undefined;
   if (senderId) {
-    const { data: sender } = await admin
-      .from("profiles")
-      .select("identity_mode, share_info, share_photo, display_name, anonymous_alias, language, avatar_url")
-      .eq("id", senderId)
-      .single();
-    if (sender) {
-      const convId0 = payload.conversation_id as string | undefined;
-      if (convId0) {
-        const { data: conv } = await admin
-          .from("conversations")
-          .select("scope")
-          .eq("id", convId0)
-          .single();
-        convScope = conv?.scope === "anonymous" ? "anonymous" : "public";
-        senderName =
-          convScope === "anonymous"
-            ? sender.anonymous_alias
-            : shownName(sender as ProfileRow);
-      } else {
-        senderName = shownName(sender as ProfileRow);
-      }
-      // صورة المرسل كأيقونة كبيرة في الإشعار: رابط موقّع 1 ساعة من
-      // حاوية avatars الخاصة (service_role يتجاوز RLS). عند الفشل أو
-      // غياب الصورة لا نرسل صورة فينطبق الأيقونة الاحتياطية.
-      // لا تُرفق الصورة أبدًا في الشات المجهول، ولا لو المرسل مخفي
-      // صورته (share_photo=false) — وإلا الإشعار نفسه يكشف هويته.
-      const avatarPath =
-        convScope === "anonymous" ||
-        (sender as ProfileRow).share_photo === false
-          ? null
-          : (sender as ProfileRow).avatar_url;
-      if (avatarPath) {
-        if (avatarPath.startsWith("http")) {
-          avatarImage = avatarPath;
+    // المرسل الشبح: sender_id هو الـ ghost_id — الاسم من
+    // ghost_identities (service_role)، ومن غير صورة أبدًا.
+    const { data: ghost } = await admin
+      .from("ghost_identities")
+      .select("ghost_alias")
+      .eq("ghost_id", senderId)
+      .maybeSingle();
+    if (ghost) {
+      senderName = (ghost as { ghost_alias?: string }).ghost_alias ?? "";
+      convScope = "ghost";
+    } else {
+      const { data: sender } = await admin
+        .from("profiles")
+        .select("identity_mode, share_info, share_photo, display_name, anonymous_alias, language, avatar_url")
+        .eq("id", senderId)
+        .single();
+      if (sender) {
+        const convId0 = payload.conversation_id as string | undefined;
+        if (convId0) {
+          const { data: conv } = await admin
+            .from("conversations")
+            .select("scope, is_ghost")
+            .eq("id", convId0)
+            .single();
+          convScope =
+            conv?.is_ghost || conv?.scope === "ghost" ? "ghost" : "public";
+          senderName =
+            convScope === "ghost"
+              ? sender.anonymous_alias
+              : shownName(sender as ProfileRow);
         } else {
-          const { data: signed } = await admin.storage
-            .from("avatars")
-            .createSignedUrl(avatarPath, 3600);
-          if (signed?.signedUrl) avatarImage = signed.signedUrl;
+          senderName = shownName(sender as ProfileRow);
+        }
+        // صورة المرسل كأيقونة كبيرة في الإشعار: رابط موقّع 1 ساعة من
+        // حاوية avatars الخاصة (service_role يتجاوز RLS). عند الفشل أو
+        // غياب الصورة لا نرسل صورة فينطبق الأيقونة الاحتياطية.
+        // لا تُرفق الصورة أبدًا في الشات الشبح، ولا لو المرسل مخفي
+        // صورته (share_photo=false) — وإلا الإشعار نفسه يكشف هويته.
+        const avatarPath =
+          convScope === "ghost" ||
+          (sender as ProfileRow).share_photo === false
+            ? null
+            : (sender as ProfileRow).avatar_url;
+        if (avatarPath) {
+          if (avatarPath.startsWith("http")) {
+            avatarImage = avatarPath;
+          } else {
+            const { data: signed } = await admin.storage
+              .from("avatars")
+              .createSignedUrl(avatarPath, 3600);
+            if (signed?.signedUrl) avatarImage = signed.signedUrl;
+          }
         }
       }
     }
@@ -154,13 +167,18 @@ Deno.serve(async (req) => {
   }[lang];
   const [title0, body0] =
     (L as Record<string, string[]>)[notif.type] ?? L.fallback;
-  // علامة الهوية في العنوان (اختيار أليكس 2026-12-01): الشات المجهول
+  // علامة الهوية في العنوان (اختيار أليكس 2026-12-01): الشات الشبح
   // عنوانه 🕶، والعام يفضل زي ما هو.
   let title = title0;
-  if (convScope === "anonymous" && title0.includes(" ")) {
+  if (convScope === "ghost" && title0.includes(" ")) {
     title = "🕶 " + title0.slice(title0.indexOf(" ") + 1);
   }
   let body = body0;
+
+  // رسالة نصية جديدة: نعرض نص الرسالة نفسه في الإشعار
+  // ("الاسم: نص الرسالة"، مقصوص ~110 حرف) — إلا في الشات الشبح:
+  // هناك النص العام فقط (الاسم الشبحي + "أرسل لك رسالة") من غير أي
+  // محتوى، عشان الإشعار نفسه ميسرّبش حاجة عن الشبح.
 
   // رسالة نصية جديدة: نعرض نص الرسالة نفسه في الإشعار
   // ("الاسم: نص الرسالة"، مقصوص ~110 حرف).
@@ -168,7 +186,7 @@ Deno.serve(async (req) => {
   // conversation_id و sender_id فقط — فنجلب أحدث رسالة نصية من المرسل
   // في نفس المحادثة (وهي عمليًا الرسالة التي أشعلت الزناد).
   // لو الرسالة مش نصية (صورة/فيديو) أو لم تُجلب، نبقي النص العام.
-  if (notif.type === "new_message") {
+  if (notif.type === "new_message" && convScope !== "ghost") {
     const convId = payload.conversation_id as string | undefined;
     if (convId) {
       let q = admin
