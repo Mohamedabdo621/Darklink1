@@ -10,11 +10,10 @@ export interface PostContext {
 }
 
 export const DARKLINK_LINKS = {
-  // Direct APK download via Internet Archive (verified 200).
-  // Replace the IA file with the new APK under the SAME filename
-  // (app-release.apk) so this link stays unchanged — only the SHA-256
-  // in RELEASE_DETAILS below changes (update it from the uploaded file).
-  apkRelease: 'https://archive.org/download/darklink-apk/app-release.apk',
+  // Direct APK download from the latest Expo (EAS) build artifact.
+  // Each new EAS build gets a new artifact URL — update this link
+  // (and the size + SHA-256 in RELEASE_DETAILS below) after every build.
+  apkRelease: 'https://expo.dev/artifacts/eas/ozPJftn2GrQ46x4EeKyp1Xpj41ZFGoWKUUYN7rMdQ6s.apk',
   telegram: 'https://t.me/darklink_app',
   instagram: 'https://www.instagram.com/darklink.app',
   supportEmail: 'Darklinksupport@gmail.com',
@@ -91,10 +90,9 @@ export const RELEASE_DETAILS = {
   statusText: 'متاحة دلوقتي للتحميل',
   date: '6 ديسمبر 2026',
   platform: 'أندرويد (APK)',
-  size: '~141MB',
-  // TODO: حدّث الحجم والبصمة من ملف الـ APK الجديد بعد رفعه على
-  // Internet Archive (نفس الاسم app-release.apk) وقبل النشر.
-  sha256: 'f89647339b1793659a390d290d9dafe885310dbbcf7d1aa749aa6c68e1cc3697',
+  size: '~140MB',
+  // EAS build 080e80b8 — v1.0.0 (versionCode 8), 147,037,388 bytes.
+  sha256: 'adc15722dac2bef2191a5b9718fc73b2ec6d97494c77fcf816a70672b1412f87',
 };
 
 export const PRIVACY_CLAUSES = [
