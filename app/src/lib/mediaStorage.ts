@@ -23,8 +23,7 @@ type MediaBucket =
   | 'post-media'
   | 'stories'
   | 'chat-media'
-  | 'voice-notes'
-  | 'payment-proofs';
+  | 'voice-notes';
 
 /** طلب رابط موقّع من media-sign — بيرجع null لو مفيش صلاحية أو فشل الطلب. */
 async function signMedia(

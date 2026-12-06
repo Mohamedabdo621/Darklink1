@@ -2,44 +2,11 @@ import { supabase } from '../lib/supabase';
 import type { PublicProfile, Story } from '../lib/types';
 import { fetchPublicProfile } from './social';
 
-// ---------------- المكافأة اليومية ----------------
-
-export interface DailyStatus {
-  claimable: boolean;
-  streak: number;
-  next_amount: number;
-}
-
-export async function fetchDailyStatus(): Promise<DailyStatus | null> {
-  const { data, error } = await supabase.rpc('daily_status');
-  if (error || !data) return null;
-  return data as DailyStatus;
-}
-
-export interface ClaimResult {
-  claimed: boolean;
-  amount?: number;
-  streak?: number;
-  reason?: string;
-}
-
-export async function claimDailyReward(): Promise<ClaimResult | null> {
-  const { data, error } = await supabase.rpc('claim_daily_reward');
-  if (error || !data) return null;
-  return data as ClaimResult;
-}
-
 // ---------------- الإنجازات ----------------
+// (المكافأة اليومية ولوحة الشرف اتشالوا 2026-12-06 مع إزالة
+// المحفظة والهدايا؛ check_achievements المعاد كتابته بيرجّع social_5 بس.)
 
-export const ACHIEVEMENT_KEYS = [
-  'first_gift_sent',
-  'first_gift_received',
-  'gifts_10',
-  'vip_member',
-  'streak_7',
-  'gems_1000',
-  'social_5',
-] as const;
+export const ACHIEVEMENT_KEYS = ['social_5'] as const;
 
 export async function fetchMyAchievements(myId: string): Promise<string[]> {
   const { data } = await supabase
@@ -54,40 +21,6 @@ export async function checkAchievements(): Promise<string[]> {
   const { data, error } = await supabase.rpc('check_achievements');
   if (error || !data) return [];
   return (data as { key: string }[]).map((r) => r.key);
-}
-
-// ---------------- لوحة الشرف ----------------
-
-export interface LeaderRow {
-  user_id: string;
-  total: number;
-  gifts: number;
-  profile: PublicProfile | null;
-}
-
-export async function fetchLeaderboard(): Promise<{
-  givers: LeaderRow[];
-  receivers: LeaderRow[];
-}> {
-  const { data, error } = await supabase.rpc('gift_leaderboard');
-  if (error || !data) return { givers: [], receivers: [] };
-  const raw = data as {
-    givers: { user_id: string; total: number; gifts: number }[];
-    receivers: { user_id: string; total: number; gifts: number }[];
-  };
-  const enrich = async (
-    rows: { user_id: string; total: number; gifts: number }[],
-  ): Promise<LeaderRow[]> => {
-    const out: LeaderRow[] = [];
-    for (const r of rows) {
-      out.push({ ...r, profile: await fetchPublicProfile(r.user_id) });
-    }
-    return out;
-  };
-  return {
-    givers: await enrich(raw.givers ?? []),
-    receivers: await enrich(raw.receivers ?? []),
-  };
 }
 
 // ---------------- الستوري ----------------
@@ -163,7 +96,6 @@ export interface StoryViewerRow {
   user_id: string;
   shown_name: string;
   avatar_url: string | null;
-  is_vip: boolean;
   viewed_at: string;
 }
 
@@ -182,7 +114,6 @@ export interface StoryComment {
   created_at: string;
   shown_name: string;
   avatar_url: string | null;
-  is_vip: boolean;
 }
 
 export async function recordStoryView(storyId: string): Promise<void> {

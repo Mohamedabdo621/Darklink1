@@ -96,7 +96,6 @@ export interface StoryViewerRow {
   user_id: string;
   shown_name: string;
   avatar_url: string | null;
-  is_vip: boolean;
   viewed_at: string;
 }
 
@@ -115,7 +114,6 @@ export interface StoryComment {
   created_at: string;
   shown_name: string;
   avatar_url: string | null;
-  is_vip: boolean;
   is_mine?: boolean;
   identity_scope?: 'public' | 'ghost';
 }

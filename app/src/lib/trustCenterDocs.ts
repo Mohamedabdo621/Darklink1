@@ -1,7 +1,7 @@
 // GENERATED from privacy-safety-simple-drafts.md — do not hand-edit.
 // Regenerate: python3 ~/workspace/goals/darklink-social-app/hidden_files/gen-trust-docs.py
 // DARKLINK's own simplified safety system (no legal framing), approved by Alex 2026-12-01.
-export type TrustDocId = 'privacy' | 'terms' | 'community' | 'wallet' | 'ai' | 'deletion';
+export type TrustDocId = 'privacy' | 'terms' | 'community' | 'ai' | 'deletion';
 
 export const TRUST_DOCS: Record<TrustDocId, { ar: string; en: string }> = {
   privacy: {
@@ -13,14 +13,12 @@ DARKLINK تطبيق تواصل اجتماعي للتعارف والدردشة و
 - **بيانات حسابك:** إيميلك، اسم المستخدم، الاسم المعروض أو الاسم المستعار، تاريخ ميلادك، النوع (اختياري)، النبذة والاهتمامات (اختياري)، صورتك (اختياري).
 - **اللي بتنشره وبتبعته:** رسايلك (نص وصوت وصور)، منشوراتك وتعليقاتك وقصصك وتفاعلاتك، إعادة النشر والحفظ والمتابعة، ومحادثاتك مع مساعد DARKLINK الذكي.
 - **عشان الأمان:** سجلات الدخول، تقارير الأخطاء، البلاغات اللي بتبعتها أو بتتبعت ضدك، وسجلات إجراءات الإدارة.
-- **لو اشتريت جواهر يدوي:** بنحتفظ بسجل الطلب (المبلغ والطريقة) وصورة إثبات التحويل. مش بنطلب بيانات بطاقات بنكية أبدًا.
-- **الإشعارات:** رمز خاص بجهازك عشان نبعتلك إشعارات الرسايل والهدايا. تقدر توقفها من إعدادات جهازك.
+- **الإشعارات:** رمز خاص بجهازك عشان نبعتلك إشعارات الرسايل. تقدر توقفها من إعدادات جهازك.
 
 ## 3. بنستخدم بياناتك ليه؟
 - عشان التطبيق يشتغل: الحساب والدردشة والنشر والإشعارات.
 - عشان نحافظ على أمان المجتمع: نمنع الإساءة والاحتيال والمحتوى المخالف.
 - عشان نرد على شكاواك وطلباتك في الدعم.
-- عشان نأكد طلبات الشراء اليدوي.
 - عشان نصلّح الأخطاء ونحسّن التطبيق.
 - مش بنستخدم بياناتك في إعلانات، ومش بنبيعها لأي حد.
 
@@ -68,14 +66,12 @@ If you have any question about your data: **Darklinksupport@gmail.com**.
 - **Your account:** your email, username, display name or alias, date of birth, gender (optional), bio and interests (optional), your photo (optional).
 - **What you post and send:** your messages (text, voice, media), posts, comments, stories, reactions, reposts, saves, follows, and your chats with the DARKLINK AI assistant.
 - **For safety:** sign-in records, error reports, reports you send or that are sent against you, and moderation action records.
-- **If you buy gems manually:** we keep the order record (amount and method) and the transfer-proof image you upload. We never ask for bank card details.
-- **Notifications:** a token for your device so we can send you message and gift notifications. You can stop them from your device settings.
+- **Notifications:** a token for your device so we can send you message notifications. You can stop them from your device settings.
 
 ## 3. Why do we use your data?
 - So the app works: accounts, chat, posting, notifications.
 - To keep the community safe: stopping abuse, fraud, and rule-breaking content.
 - To answer your complaints and requests in support.
-- To confirm manual purchase orders.
 - To fix bugs and improve the app.
 - We do not use your data for ads, and we do not sell it to anyone.
 
@@ -139,22 +135,16 @@ Only with the services that run the app:
 - لما بتنشر حاجة، انت بتسمح لـ DARKLINK إنه يعرضها ويخزنها جوه التطبيق بس، عشان التطبيق يشتغل (يعني يعرضها للناس اللي انت سامح لهم يشوفوها). والسماح ده بينتهي لما تمسح المحتوى.
 - لازم تكون مالك حقوق اللي بتنشره. ومن حقنا نشيل أي محتوى مخالف من غير إشعار.
 
-## 5. الجواهر والمدفوعات
-- الجواهر واشتراك VIP حاجات افتراضية جوه التطبيق بس، ملهاش قيمة فلوس، ومش بتتبدل بفلوس ولا بتتنقل بين الحسابات.
-- الدفع حاليًا يدوي: حوّل عن طريق Vodafone Cash أو Etisalat Cash، وارفع صورة إثبات التحويل، والإدارة هتراجع وتفعّل الجواهر. الأسعار بالجنيه زي ما ظاهرة في المتجر.
-- لو الدفع من متجر التطبيقات بقى متاح، هتمشي شروط المتجر على الشراء من خلاله.
-
-## 6. الإيقاف والحظر
+## 5. الإيقاف والحظر
 - من حقنا نحذرك أو نقيّد حسابك أو نوقفه مؤقتًا أو نهائيًا، من غير إشعار، لو خالفت القواعد دي أو أضريت بالمجتمع.
 - لو اتوقفت، هتشوف شاشة بتقولك السبب والمدة (لو فيه مدة)، وتقدر تعترض من شاشة الدعم في التطبيق أو بإيميل الدعم.
-- الحساب الموقوف بيفقد جواهره ومزايا VIP من غير استرداد.
 
-## 7. مسؤوليتنا ومسؤوليتك
+## 6. مسؤوليتنا ومسؤوليتك
 - بنبذل جهدنا عشان التطبيق يفضل شغال، بس مش بنقدر نوعد إنه مش هيقف أبدًا أو هيبقى من غير أخطاء.
 - احنا مش مسؤولين عن تصرفات المستخدمين أو محتواهم أو أي تعامل بينك وبينهم. تعاملك مع الناس التانيين على مسؤوليتك.
 - لو خالفت القواعد دي أو محتواك سبب مشكلة، انت اللي تتحمل النتيجة.
 
-## 8. التغييرات
+## 7. التغييرات
 - ممكن نحدّث القواعد دي، وهننشر النسخة الجديدة هنا بتاريخها.
 - **النسخة: 1.0 — التاريخ: 1 ديسمبر 2026.**`,
     en: `## 1. Your agreement
@@ -179,22 +169,16 @@ Only with the services that run the app:
 - When you post something, you allow DARKLINK to show it and store it inside the app only, so the app can work (meaning: show it to the people you allow to see it). That permission ends when you delete the content.
 - You must own the rights to what you post. We may remove any rule-breaking content without telling you first.
 
-## 5. Gems and payments
-- Gems and VIP are virtual things inside the app only. They have no money value, cannot be turned into money, and cannot move between accounts.
-- Payment is manual right now: transfer with Vodafone Cash or Etisalat Cash, upload a transfer-proof image, and our team reviews it and activates the gems. Prices are in Egyptian pounds (EGP) as shown in the store.
-- When app-store payment becomes available, the store's rules will apply to purchases made through it.
-
-## 6. Suspension and bans
+## 5. Suspension and bans
 - We may warn you, limit your account, or suspend it for a while or for good, without telling you first, if you break these rules or harm the community.
 - If you are suspended, you will see a screen telling you the reason and the duration (if there is one), and you can appeal from the support screen in the app or by support email.
-- A suspended account loses its gems and VIP benefits without refund.
 
-## 7. Our responsibility and yours
+## 6. Our responsibility and yours
 - We do our best to keep the app working, but we cannot promise it will never stop or never have errors.
 - We are not responsible for what users do or post, or for any dealings between you and them. How you deal with other people is your responsibility.
 - If you break these rules or your content causes a problem, you carry the result.
 
-## 8. Changes
+## 7. Changes
 - We may update these rules, and we will post the new version here with its date.
 - **Version: 1.0 — Date: 1 December 2026.**`,
   },
@@ -256,66 +240,6 @@ Do not post or send: sexual content without consent or that exploits children; h
 - We may update these guidelines, and we will post the new version with its date.
 - **Version: 1.0 — Date: 1 December 2026.**`,
   },
-  wallet: {
-    ar: `## 1. الجواهر
-- الجواهر عملة افتراضية جوه التطبيق بس. بتشتريها أو بتكسبها (من الإحالات والمكافآت وأكواد الهدايا).
-- الجواهر ملهاش قيمة فلوس: مش بتتبدل بفلوس، ومش بتتنقل بين الحسابات، ومش بتترد بعد استخدامها.
-- الجواهر بتضيع لو حذفت حسابك أو اتوقف، من غير استرداد.
-
-## 2. الشراء والدفع اليدوي
-- الشراء حاليًا يدوي: حوّل عن طريق **Vodafone Cash أو Etisalat Cash** للرقم اللي ظاهر في المتجر، وارفع صورة إثبات التحويل، والإدارة هتراجع طلبك وتفعّل الجواهر.
-- الأسعار بالجنيه زي ما ظاهرة في المتجر وقت الشراء.
-- لو التفعيل اتأخر، كلّم الدعم من شاشة الدعم مع رقم الطلب وصورة الإثبات.
-- لو الدفع من متجر التطبيقات بقى متاح، هتمشي شروط المتجر على الشراء من خلاله.
-
-## 3. اشتراك VIP
-- بتشتري VIP بالجواهر لمدة محددة، بمزاياه زي ما ظاهرة في المتجر (زي الشارة المميزة).
-- مش بيتجدد لوحده؛ تقدر تجدده بالجواهر قبل ما يخلص.
-- لما VIP يخلص أو حسابك يتوقف، المزايا بتضيع من غير استرداد.
-
-## 4. الهدايا
-- إرسال الهدايا بيكلف جواهر حسب سعر كل هدية. والهدايا اللي بتستلمها بتظهر في ملفك (إلا لو حسابك مجهول أو خفيتها).
-- الهدايا ملهاش قيمة فلوس ومش بتتبدل بفلوس ومش بتترد بعد إرسالها.
-
-## 5. الإحالات وأكواد الهدايا
-- لما صاحبك يسجل بكود دعوتك، انت بتاخد **50 جوهرة** وهو بياخد **25 جوهرة**، بحد أقصى **10 مكافآت في اليوم**.
-- أكواد الهدايا صالحة لحد تاريخ انتهائها، واستخدام واحد لكل حساب إلا لو مكتوب غير كده.
-- اللعب في الإحالات أو الأكواد (زي الحسابات الوهمية) بيلغي المكافآت وبيوقف الحساب.
-
-## 6. الاحتيال والاسترداد
-- إثباتات التحويل المزيفة، أو استغلال ثغرات، أو بيع الجواهر برّه التطبيق — كل ده بيوقف حسابك وبيصادر رصيدك من غير استرداد.
-- مفيش استرداد للجواهر أو VIP بعد التفعيل، إلا لو قررنا غير كده. ولو دفعت وموصلكش حاجة، كلّم الدعم بإثبات الدفع وهنراجع طلبك.
-- **النسخة: 1.0 — التاريخ: 1 ديسمبر 2026.**`,
-    en: `## 1. Gems
-- Gems are a virtual currency inside the app only. You buy them or earn them (from referrals, rewards, and gift codes).
-- Gems have no money value: they cannot be turned into money, cannot move between accounts, and cannot be refunded after you use them.
-- Gems are lost if you delete your account or it gets suspended, without refund.
-
-## 2. Buying and manual payment
-- Buying is manual right now: transfer with **Vodafone Cash or Etisalat Cash** to the number shown in the store, upload a transfer-proof image, and our team reviews your order and activates the gems.
-- Prices are in Egyptian pounds (EGP) as shown in the store at the time of purchase.
-- If activation is late, contact support from the support screen with your order number and proof image.
-- When app-store payment becomes available, the store's rules will apply to purchases made through it.
-
-## 3. VIP subscription
-- You buy VIP with gems for a set time, with the benefits shown in the store (like the special badge).
-- It does not renew on its own; you can renew it with gems before it ends.
-- When VIP ends or your account is suspended, the benefits are lost without refund.
-
-## 4. Gifts
-- Sending gifts costs gems, based on each gift's price. Gifts you receive show on your profile (unless your account is anonymous or you hid them).
-- Gifts have no money value, cannot be turned into money, and cannot be refunded after you send them.
-
-## 5. Referrals and gift codes
-- When a friend signs up with your invite code, you get **50 gems** and they get **25 gems**, up to **10 rewards per day**.
-- Gift codes work until their expiry date, one use per account unless stated otherwise.
-- Playing with referrals or codes (like fake accounts) cancels the rewards and suspends the account.
-
-## 6. Fraud and refunds
-- Fake transfer proofs, using bugs, or selling gems outside the app — all of that suspends your account and takes your balance, without refund.
-- No refund for gems or VIP after activation, unless we decide otherwise. If you paid and got nothing, contact support with your payment proof and we will review your order.
-- **Version: 1.0 — Date: 1 December 2026.**`,
-  },
   ai: {
     ar: `## 1. إيه هو DARKLINK AI؟
 - مساعد ذكاء اصطناعي جوه التطبيق بيجاوب على أسئلتك وبيساعدك تفهم مزايا التطبيق وتستخدمها، بالعربي أو بالإنجليزي.
@@ -374,10 +298,10 @@ Do not post or send: sexual content without consent or that exploits children; h
 - لو حسابك موقوف ومش قادر تدخل، ابعتلنا على Darklinksupport@gmail.com عشان تطلب الحذف.
 
 ## 2. إيه اللي بيتمسح؟
-لما تأكد الحذف، بيتمسح نهائيًا من حسابك: ملفك (الاسم والصورة والنبذة)، رسايلك (نص وصوت وصور)، منشوراتك وتعليقاتك، قصصك، تفاعلاتك ومتابعاتك، محفظتك وجواهرك واشتراك VIP، محادثاتك مع مساعد الذكاء الاصطناعي، وتذاكر الدعم بتاعتك.
+لما تأكد الحذف، بيتمسح نهائيًا من حسابك: ملفك (الاسم والصورة والنبذة)، رسايلك (نص وصوت وصور)، منشوراتك وتعليقاتك، قصصك، تفاعلاتك ومتابعاتك، محادثاتك مع مساعد الذكاء الاصطناعي، وتذاكر الدعم بتاعتك.
 
 ## 3. إيه اللي ممكن يفضل؟
-- ممكن نحتفظ بسجلات إدارية من غير اسمك (زي سجل إجراءات الإدارة) وطلبات الدفع، للمدة اللي نحتاجها عشان الأمان، من غير أي بيانات تعرّف بيك.
+- ممكن نحتفظ بسجلات إدارية من غير اسمك (زي سجل إجراءات الإدارة)، للمدة اللي نحتاجها عشان الأمان، من غير أي بيانات تعرّف بيك.
 - مش بنحتفظ بنسخة من محتواك بعد الحذف.
 
 ## 4. الحذف نهائي
@@ -385,7 +309,6 @@ Do not post or send: sexual content without consent or that exploits children; h
 - مفيش خيار إيقاف مؤقت حاليًا — الحذف النهائي هو الخيار الوحيد.
 
 ## 5. قبل ما تحذف
-- استخدم جواهرك الأول — مش هتترد بعد الحذف.
 - لو عايز نسخة من بياناتك، اطلبها من الدعم (Darklinksupport@gmail.com) قبل الحذف، وهنرد خلال 6 أيام عمل.
 - **النسخة: 1.0 — التاريخ: 1 ديسمبر 2026.**`,
     en: `## 1. How do you delete your account?
@@ -393,10 +316,10 @@ Do not post or send: sexual content without consent or that exploits children; h
 - If your account is suspended and you cannot sign in, email Darklinksupport@gmail.com to ask for deletion.
 
 ## 2. What is deleted?
-When you confirm the deletion, the following are deleted for good from your account: your profile (name, photo, and bio); your messages (text, voice, and media); your posts and comments; your stories; your reactions and follows; your wallet, gems, and VIP subscription; your chats with the AI assistant; and your support tickets.
+When you confirm the deletion, the following are deleted for good from your account: your profile (name, photo, and bio); your messages (text, voice, and media); your posts and comments; your stories; your reactions and follows; your chats with the AI assistant; and your support tickets.
 
 ## 3. What may stay?
-- We may keep admin records without your name (like the admin action log) and payment orders, for as long as we need them for safety, without any data that identifies you.
+- We may keep admin records without your name (like the admin action log), for as long as we need them for safety, without any data that identifies you.
 - We do not keep a copy of your content after deletion.
 
 ## 4. Deletion is final
@@ -404,7 +327,6 @@ When you confirm the deletion, the following are deleted for good from your acco
 - There is no pause option right now — final deletion is the only option.
 
 ## 5. Before you delete
-- Use your gems first — they will not be refunded after deletion.
 - If you want a copy of your data, ask support (Darklinksupport@gmail.com) before deleting, and we will reply within 6 working days.
 - **Version: 1.0 — Date: 1 December 2026.**`,
   },

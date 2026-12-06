@@ -1,19 +1,10 @@
 import { supabase } from '../lib/supabase';
 
 // ---------------- الإنجازات ----------------
-// ملاحظة: معظم مفاتيح الإنجازات مشتقة من الاقتصاد (هدايا/جواهر/VIP/يومي)؛
-// المفتاح الوحيد الخالي من الجواهر هو social_5. هذا الملف ينقل الواجهة
-// كما هي دون تغيير سلوك؛ قرار بقاء/إزالة الإنجازات يأتي في مرحلة لاحقة.
+// بعد الإزالة (2026-12-06): المفتاح الوحيد الباقي هو social_5 —
+// الـ RPC المعاد كتابته check_achievements مبقاش يرجّع غيره.
 
-export const ACHIEVEMENT_KEYS = [
-  'first_gift_sent',
-  'first_gift_received',
-  'gifts_10',
-  'vip_member',
-  'streak_7',
-  'gems_1000',
-  'social_5',
-] as const;
+export const ACHIEVEMENT_KEYS = ['social_5'] as const;
 
 export async function fetchMyAchievements(myId: string): Promise<string[]> {
   const { data } = await supabase

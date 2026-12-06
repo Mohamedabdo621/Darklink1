@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
-import type { FollowUser, Post, PostComment, ReferralStats, TrendingPost } from '../lib/types';
+import type { FollowUser, Post, PostComment, TrendingPost } from '../lib/types';
 
 export type TimelineFilter = 'all' | 'friends' | 'trending' | 'saved' | 'mine' | 'tag';
 
@@ -275,10 +275,4 @@ export async function reportPost(
   });
   if (error) return { ok: false };
   return data as { ok: boolean; reports?: number };
-}
-
-export async function fetchMyReferralStats(): Promise<ReferralStats | null> {
-  const { data, error } = await supabase.rpc('my_referral_stats');
-  if (error || !data) return null;
-  return data as ReferralStats;
 }

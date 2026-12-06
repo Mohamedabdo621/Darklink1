@@ -21,9 +21,6 @@ export interface Profile {
   /** الجنس — اختياري */
   gender: 'male' | 'female' | 'prefer_not_to_say' | null;
   last_seen_at: string | null;
-  is_vip: boolean;
-  vip_until: string | null;
-  vip_tier: 'silver' | 'gold' | null;
   is_admin: boolean;
   is_suspended: boolean;
   /** سبب الإيقاف — يظهر في شاشة "حسابك موقوف" (عمود اختياري) */
@@ -62,7 +59,6 @@ export interface PublicProfile {
   avatar_url: string | null;
   bio: string | null;
   identity_mode: IdentityMode;
-  is_vip: boolean;
   interests?: string[];
   last_seen_at?: string | null;
   /** معرف الحساب العام: 14 رقم للعرض (بيوصل من RPC بعد تطبيق هجرة v1.6.0) */
@@ -86,57 +82,6 @@ export interface FollowUser {
   avatar_url: string | null;
   /** الكود العام للحساب (A-1…) — للتنقل للملف بالكود بدل الـ UUID */
   public_code?: string | null;
-}
-
-export interface Wallet {
-  user_id: string;
-  balance: number;
-  updated_at: string;
-}
-
-export type TransactionType =
-  | 'purchase' | 'gift_sent' | 'gift_received' | 'bonus' | 'refund' | 'vip'
-  | 'transfer_sent' | 'transfer_received';
-
-export interface Transaction {
-  id: string;
-  user_id: string;
-  amount: number;
-  type: TransactionType;
-  status: 'pending' | 'completed' | 'sandbox_verified' | 'failed' | 'refunded';
-  reference_id: string | null;
-  created_at: string;
-}
-
-export interface GemPackage {
-  id: string;
-  name_key: string;
-  gems: number;
-  price_egp: number;
-  play_product_id: string | null;
-  active: boolean;
-  sort: number;
-}
-
-export interface Gift {
-  id: string;
-  name_key: string;
-  asset: string;
-  price_gems: number;
-  active: boolean;
-  sort: number;
-  seasonal?: boolean;
-  available_until?: string | null;
-}
-
-export interface GiftSend {
-  id: string;
-  sender_id: string;
-  receiver_id: string;
-  gift_id: string;
-  price_gems: number;
-  conversation_id: string | null;
-  created_at: string;
 }
 
 export interface Conversation {
@@ -181,7 +126,7 @@ export interface Story {
   identity_scope?: 'public' | 'ghost';
 }
 
-export type MessageType = 'text' | 'image' | 'video' | 'file' | 'voice' | 'gift';
+export type MessageType = 'text' | 'image' | 'video' | 'file' | 'voice';
 
 /** معاينة مختصرة للرسالة الأصلية عند الرد عليها (اقتباس) */
 export interface ReplyPreview {
@@ -202,7 +147,6 @@ export interface Message {
   voice_duration: number | null;
   /** مسار صورة الغلاف (أول فريم) للفيديو في chat-media — null للقديم */
   thumbnail_path?: string | null;
-  gift_send_id: string | null;
   is_deleted: boolean;
   read_at: string | null;
   reply_to_id: string | null;
@@ -220,7 +164,7 @@ export interface Message {
 }
 
 export type NotificationType =
-  | 'new_message' | 'voice_note' | 'gift_received' | 'purchase_success'
+  | 'new_message' | 'voice_note'
   | 'account' | 'security' | 'app_update'
   | 'post_like' | 'post_comment';
 
@@ -268,7 +212,6 @@ export interface Post {
   author_avatar_url?: string | null;
   /** نطاق هوية الكاتب وقت النشر: 'public' أو 'ghost' */
   identity_scope?: 'public' | 'ghost';
-  is_vip: boolean;
   likes_count: number;
   comments_count: number;
   liked_by_me: boolean;
@@ -304,7 +247,6 @@ export interface TrendingPost {
   author_avatar_url?: string | null;
   /** نطاق هوية الكاتب وقت النشر (هجرة الهوية المجهولة) */
   identity_scope?: 'public' | 'ghost';
-  is_vip: boolean;
   likes_count: number;
   comments_count: number;
   liked_by_me: boolean;
@@ -318,26 +260,9 @@ export interface PostComment {
   created_at: string;
   shown_name: string;
   avatar_url: string | null;
-  is_vip: boolean;
   /** التعليق ده بتاعي؟ — من الخادم (لازم لتعليقات الشبح بعد الرجوع للعام) */
   is_mine?: boolean;
   identity_scope?: 'public' | 'ghost';
-}
-
-export interface ReferralStats {
-  code: string;
-  invited: number;
-  gems_earned: number;
-  rewards_today: number;
-}
-
-export interface ReferralRow {
-  referrer_id: string;
-  referred_id: string;
-  rewarded: boolean;
-  created_at: string;
-  referrer_name: string;
-  referred_name: string;
 }
 
 export interface PostReportRow {

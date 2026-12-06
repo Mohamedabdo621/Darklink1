@@ -1,13 +1,6 @@
 import { supabase } from '../lib/supabase';
 import type { PublicProfile } from '../lib/types';
 
-export interface ReceivedGiftSummary {
-  name_key: string;
-  asset: string;
-  price_gems: number;
-  total: number;
-}
-
 const PAGE = 20;
 
 /** الكود العام للحساب: حروف-أرقام (A-1، B-27، AB-3…) — غير حساس لحالة الأحرف */
@@ -50,12 +43,6 @@ export async function fetchPublicProfile(userId: string): Promise<PublicProfile 
   const { data, error } = await supabase.rpc('get_public_profile', { target: key });
   if (error || !data) return null;
   return data as PublicProfile;
-}
-
-export async function fetchReceivedGifts(userId: string): Promise<ReceivedGiftSummary[]> {
-  const { data, error } = await supabase.rpc('get_received_gifts', { target: userId });
-  if (error) return [];
-  return (data ?? []) as ReceivedGiftSummary[];
 }
 
 export async function blockUser(myId: string, otherId: string): Promise<boolean> {

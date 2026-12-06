@@ -39,7 +39,6 @@ export async function fetchMyVisitors(myId: string): Promise<VisitRow[]> {
           avatar_url: null,
           bio: null,
           identity_mode: 'ghost',
-          is_vip: false,
           created_at: '',
         },
         visited_at: r.visited_at,

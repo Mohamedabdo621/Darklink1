@@ -1,15 +1,13 @@
 import { supabase } from '../lib/supabase';
-import { resolveMediaUrl } from '../lib/mediaStorage';
-import type { PostReportRow, ReferralRow } from '../lib/types';
+import type { PostReportRow } from '../lib/types';
 
 // ---------------- لوحة الإدارة (كل الدوال محمية خادميًا بـ is_admin) --------
+// (أقسام المحفظة/الهدايا/الدفع/البرومو/الدعوات/المسابقة اتشالت
+// 2026-12-06 مع إزالة المحفظة والهدايا؛ RPCs بتاعتها اتحذفت.)
 
 export interface AdminStats {
   users_total: number;
   users_today: number;
-  pending_orders: number;
-  gems_sold_today: number;
-  gifts_today: number;
   open_reports: number;
 }
 
@@ -19,69 +17,18 @@ export async function fetchAdminStats(): Promise<AdminStats | null> {
   return data as AdminStats;
 }
 
-export interface PaymentOrder {
-  id: string;
-  user_id: string;
-  gems: number;
-  bonus_gems: number;
-  amount_egp: number;
-  method: 'vodafone' | 'etisalat';
-  sender_phone: string;
-  proof_path: string | null;
-  code: string;
-  status: string;
-  reject_reason: string | null;
-  created_at: string;
-  user_name?: string;
-  package_key?: string;
-}
-
-export async function fetchAdminOrders(
-  status: 'pending' | 'approved' | 'rejected',
-): Promise<PaymentOrder[]> {
-  const { data, error } = await supabase.rpc('admin_list_orders', {
-    p_status: status,
-  });
-  if (error || !data) return [];
-  return data as PaymentOrder[];
-}
-
-export async function reviewPayment(
-  orderId: string,
-  approve: boolean,
-  reason?: string,
-): Promise<boolean> {
-  const { data, error } = await supabase.rpc('admin_review_payment', {
-    p_order: orderId,
-    p_approve: approve,
-    p_reason: reason ?? null,
-  });
-  if (error) return false;
-  return (data as { ok?: boolean })?.ok !== false;
-}
-
 export interface AdminUser {
   id: string;
   shown_name: string;
   email: string;
-  is_vip: boolean;
   is_suspended: boolean;
   created_at: string;
-  balance: number;
 }
 
 export async function searchAdminUsers(q: string): Promise<AdminUser[]> {
   const { data, error } = await supabase.rpc('admin_search_users', { q });
   if (error || !data) return [];
   return data as AdminUser[];
-}
-
-export async function grantGems(userId: string, amount: number): Promise<boolean> {
-  const { error } = await supabase.rpc('admin_grant_gems', {
-    p_user: userId,
-    p_amount: amount,
-  });
-  return !error;
 }
 
 export async function setSuspended(
@@ -189,74 +136,6 @@ export async function setAdminConfig(key: string, value: string): Promise<boolea
     p_value: value,
   });
   return !error;
-}
-
-export interface PromoCode {
-  code: string;
-  kind: 'gems' | 'vip_days';
-  value: number;
-  max_uses: number;
-  used_count: number;
-  expires_at: string | null;
-  active: boolean;
-  created_at: string;
-}
-
-export async function fetchAdminPromos(): Promise<PromoCode[]> {
-  const { data, error } = await supabase.rpc('admin_list_promos');
-  if (error || !data) return [];
-  return data as PromoCode[];
-}
-
-export async function createPromo(
-  code: string,
-  kind: 'gems' | 'vip_days',
-  value: number,
-  maxUses: number,
-): Promise<boolean> {
-  const { error } = await supabase.rpc('admin_create_promo', {
-    p_code: code,
-    p_kind: kind,
-    p_value: value,
-    p_max_uses: maxUses,
-    p_expires_at: null,
-  });
-  return !error;
-}
-
-export async function setPromoActive(code: string, active: boolean): Promise<boolean> {
-  const { error } = await supabase.rpc('admin_set_promo_active', {
-    p_code: code,
-    p_active: active,
-  });
-  return !error;
-}
-
-export async function awardContest(): Promise<{
-  ok: boolean;
-  reason?: string;
-  prize?: number;
-  winner?: string;
-}> {
-  const { data, error } = await supabase.rpc('admin_award_contest');
-  if (error || !data) return { ok: false, reason: 'error' };
-  return data as { ok: boolean; reason?: string; prize?: number; winner?: string };
-}
-
-/** رابط موقع لصورة إثبات التحويل (للأدمن أو صاحب الطلب) */
-export async function proofSignedUrl(path: string | null): Promise<string | null> {
-  if (!path) return null;
-  // B2 للجديد (بادئة b2/) وSupabase للقديم.
-  return await resolveMediaUrl('payment-proofs', path);
-}
-
-/** مين دعا مين (للأدمن) */
-export async function fetchAdminReferrals(): Promise<ReferralRow[]> {
-  const { data, error } = await supabase.rpc('admin_list_referrals', {
-    p_limit: 50,
-  });
-  if (error || !data) return [];
-  return data as ReferralRow[];
 }
 
 /** بلاغات البوستات (للأدمن) */
