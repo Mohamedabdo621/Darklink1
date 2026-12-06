@@ -1,0 +1,475 @@
+// DARKLINK — التشفير الطرف-لطرف، المرحلة 1 (E2EE stage 1)
+//
+// المكتبة: tweetnacl (pure JS، متوافقة مع NaCl) + tweetnacl-util.
+// ليه مش libsodium-wrappers؟ libsodium-wrappers مبنية على WebAssembly،
+// وHermes (محرك React Native) مفيهوش WebAssembly أصلًا — فالمكتبة مش
+// هتشتغل على الموبايل. البديل الأصلي (react-native-libsodium) وحدة
+// native بـ C++/JSI بتغيّر مسار البناء (prebuild + Gradle) وبتكسر
+// Expo Go — فالمرحلة 1 بتستخدم tweetnacl: نفس المنحنى (Curve25519،
+// وهو نفس X25519) ونفس التصميم، باختلاف واحد موثّق: XSalsa20-Poly1305
+// بدل XChaCha20-Poly1305 (نفس عائلة NaCl، nonce 24 بايت في الحالتين).
+//
+// التصميم (المرحلة 1 — بلا ratchet، بلا forward secrecy لكل رسالة):
+// - لكل هوية (الملف العام + الشبح) زوج مفاتيح X25519 خاص بيها.
+//   المفتاح الخاص في SecureStore بس، عمره ما بيطلع من الموبايل.
+//   المفتاح العام على الخادم في جدول e2ee_keys.
+// - لكل محادثة مفتاح مشترك واحد = ECDH (خاصّي + عامّ الطرف التاني)
+//   + اشتقاق بـ SHA-512 مع domain separation ("darklink-e2ee-v1").
+//   المفتاح المشترك بيتخزن على الجهاز بس (SecureStore + كاش ذاكرة).
+//   هوية الطرف التاني "الفعّالة" بتيجي من RPC
+//   conversation_peer_identity: في محادثة الشبح الـ ghost_id بتاع
+//   الطرف التاني (هو اللي بيبعت بيه)، وإلا معرّف ملفه — وفك الرسايل
+//   الواصلة بيستخدم sender_id نفسه لنفس السبب.
+// - الرسايل القديمة (نص عادي) بتفضل مقروءة للأبد؛ الجديدة المشفرة
+//   بتتعرف من عمود enc_version=1 + الظرف (envelope) في body.
+// - الوسائط: بايتات الملف بتتشفر قبل الرفع بمفتاح عشوائي لكل ملف،
+//   والمفتاح نفسه بيسافر جوه body الرسالة المشفر.
+// - مفيش نسخة احتياطية للمفاتيح في المرحلة 1: إعادة التثبيت أو موبايل
+//   جديد = زوج مفاتيح جديد، والرسايل المشفرة القديمة مش هتتقرا.
+import * as SecureStore from 'expo-secure-store';
+import * as Crypto from 'expo-crypto';
+import { File, Paths, Directory } from 'expo-file-system';
+import { Platform } from 'react-native';
+import nacl from 'tweetnacl';
+import { decodeBase64, encodeBase64, encodeUTF8, decodeUTF8 } from 'tweetnacl-util';
+import { supabase } from './supabase';
+
+// العشوائية: Hermes مفيهوش crypto.getRandomValues مضمون —
+// expo-crypto بيدّي بايتات عشوائية آمنة (sync) على كل المنصات.
+nacl.setPRNG((x: Uint8Array, n: number) => {
+  const r = Crypto.getRandomBytes(n);
+  x.set(r);
+});
+
+const SK_PREFIX = 'darklink:e2ee:sk:';
+const SECRET_PREFIX = 'darklink:e2ee:secret:';
+const KDF_LABEL = 'darklink-e2ee-v1';
+
+/** ظرف رسالة نصية/وسائط مشفرة — JSON في عمود body */
+export interface E2EEEnvelope {
+  v: 1;
+  /** nonce 24 بايت، base64 */
+  n: string;
+  /** النص المشفر (box.after: XSalsa20-Poly1305 + 16 بايت tag)، base64 */
+  c: string;
+}
+
+/** مفتاح ملف وسائط — بيسافر جوه body الرسالة المشفرة */
+export interface MediaKeyPayload {
+  /** مفتاح الوسائط 32 بايت، base64 */
+  k: string;
+  /** nonce 24 بايت، base64 */
+  n: string;
+}
+
+export type E2EEChatMode =
+  | 'encrypted'
+  | 'team'
+  | 'no-key';
+
+export interface E2EEChatState {
+  mode: E2EEChatMode;
+  /** الطرف التاني عنده مفتاح عام ولا لسه */
+  peerHasKey: boolean;
+}
+
+// ---------------- كاش ذاكرة (بيتمسح مع إغلاق التطبيق) ----------------
+
+const peerKeyCache = new Map<string, string | null>();
+const teamCache = new Map<string, boolean>();
+const secretCache = new Map<string, Uint8Array>();
+const conversationPeerCache = new Map<string, string | null>();
+/** هويات اترفع مفتاحها العام في الجلسة دي — عشان ensureMyKeypair
+ *  ميرفعش مع كل إرسال (الرفع مرة واحدة لكل جلسة كفاية). */
+const uploadedPublicKeys = new Set<string>();
+
+/** مسح كاش الذاكرة بس (عند تسجيل الخروج) — مفاتيح SecureStore بتفضل. */
+export function purgeE2EEMemory(): void {
+  peerKeyCache.clear();
+  teamCache.clear();
+  secretCache.clear();
+  conversationPeerCache.clear();
+}
+
+async function secureGet(key: string): Promise<string | null> {
+  try {
+    if (Platform.OS === 'web') return null;
+    return await SecureStore.getItemAsync(key);
+  } catch {
+    return null;
+  }
+}
+
+async function secureSet(key: string, value: string): Promise<void> {
+  try {
+    if (Platform.OS === 'web') return;
+    await SecureStore.setItemAsync(key, value);
+  } catch {
+    // فشل التخزين الآمن — المفتاح هيفضل في الذاكرة للجلسة دي بس
+  }
+}
+
+async function secureDelete(key: string): Promise<void> {
+  try {
+    if (Platform.OS === 'web') return;
+    await SecureStore.deleteItemAsync(key);
+  } catch {
+    // التجاهل آمن
+  }
+}
+
+// ---------------- زوج المفاتيح ----------------
+
+/** المفتاح العام (base64) لهوية — null لو لسه متولّدش أو فشل. */
+export async function getMyPublicKey(identityId: string): Promise<string | null> {
+  const secretB64 = await secureGet(SK_PREFIX + identityId);
+  if (!secretB64) return null;
+  try {
+    const kp = nacl.box.keyPair.fromSecretKey(decodeBase64(secretB64));
+    return encodeBase64(kp.publicKey);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * يضمن وجود زوج مفاتيح للهوية: لو موجود بيرجع المفتاح العام، ولو مش
+ * موجود بيولّد واحد، يحفظ الخاص في SecureStore، ويرفع العام للخادم.
+ * بترجع null لو فشل — المتصل يكمل عادي (الرسايل هتتبعت نص عادي).
+ */
+export async function ensureMyKeypair(identityId: string): Promise<string | null> {
+  if (!identityId) return null;
+  try {
+    const existing = await getMyPublicKey(identityId);
+    if (existing) {
+      // المفتاح العام لازم يبقى على الخادم برضه (ممكن يكون اتولّد
+      // قبل ما يترفع لو الرفع فشل قبل كده) — upsert مرة واحدة لكل
+      // جلسة، مش مع كل استدعاء (الإرسال بينده ensure كتير).
+      if (!uploadedPublicKeys.has(identityId)) {
+        uploadedPublicKeys.add(identityId);
+        await supabase
+          .from('e2ee_keys')
+          .upsert({ identity_id: identityId, public_key: existing });
+      }
+      return existing;
+    }
+    const kp = nacl.box.keyPair();
+    await secureSet(SK_PREFIX + identityId, encodeBase64(kp.secretKey));
+    const pub = encodeBase64(kp.publicKey);
+    uploadedPublicKeys.add(identityId);
+    const { error } = await supabase
+      .from('e2ee_keys')
+      .upsert({ identity_id: identityId, public_key: pub });
+    if (error) return pub; // الخاص محفوظ محليًا؛ الرفع هيتعاد المرة الجاية
+    return pub;
+  } catch {
+    return null;
+  }
+}
+
+/** المفتاح العام لطرف تاني (من جدول e2ee_keys) — null لو لسه معندوش. */
+export async function getPeerPublicKey(identityId: string): Promise<string | null> {
+  if (!identityId) return null;
+  if (peerKeyCache.has(identityId)) return peerKeyCache.get(identityId) ?? null;
+  try {
+    const { data } = await supabase
+      .from('e2ee_keys')
+      .select('public_key')
+      .eq('identity_id', identityId)
+      .maybeSingle();
+    const pub = (data as { public_key?: string } | null)?.public_key ?? null;
+    peerKeyCache.set(identityId, pub);
+    return pub;
+  } catch {
+    return null;
+  }
+}
+
+/** true لو الهوية دي حساب فريق DARKLINK (السيرفر هو اللي يعرف —
+ *  الفريق بيتعرف بالإيميل اللي فيه ‎+team، والتطبيق مبيشوفش الإيميل). */
+export async function isTeamIdentity(identityId: string): Promise<boolean> {
+  if (!identityId) return false;
+  if (teamCache.has(identityId)) return teamCache.get(identityId) ?? false;
+  try {
+    const { data } = await supabase.rpc('is_team_identity', { p_id: identityId });
+    const v = data === true;
+    teamCache.set(identityId, v);
+    return v;
+  } catch {
+    return false;
+  }
+}
+
+/** الطرف التاني في محادثة (غير هويتي) — null لو فشل الجلب.
+ *  بيتنادى على RPC conversation_peer_identity (SECURITY DEFINER):
+ *  في محادثة الشبح بيرجّع الـ ghost_id بتاع الطرف التاني (هو اللي
+ *  بيبعت بيه وبيتشفر بيه)، وإلا معرّف ملفه. */
+export async function getConversationPeer(
+  conversationId: string,
+  myIdentityId: string,
+): Promise<string | null> {
+  const cached = conversationPeerCache.get(conversationId);
+  if (cached !== undefined) return cached;
+  try {
+    const { data } = await supabase.rpc('conversation_peer_identity', {
+      p_conversation: conversationId,
+    });
+    const peer = (data as string | null) ?? null;
+    conversationPeerCache.set(conversationId, peer);
+    return peer;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------- المفتاح المشترك ----------------
+
+function deriveSecret(rawShared: Uint8Array): Uint8Array {
+  // اشتقاق بمجال منفصل: SHA-512(shared || label) وأول 32 بايت مفتاح.
+  const label = decodeUTF8(KDF_LABEL);
+  const input = new Uint8Array(rawShared.length + label.length);
+  input.set(rawShared, 0);
+  input.set(label, rawShared.length);
+  return nacl.hash(input).slice(0, 32);
+}
+
+/**
+ * المفتاح المشترك لمحادثة (خاصّي + عامّ الطرف التاني) — null لو الطرف
+ * التاني لسه معندوش مفتاح عام أو أنا لسه معنديش زوج مفاتيح.
+ * بيتخزن في SecureStore (على الجهاز بس) بعد أول اشتقاق.
+ * peerIdentityId: هوية الطرف التاني الفعّالة — لو متبعتتش بتتجاب
+ * من المحادثة (RPC). فك الرسايل الواصلة بيبعت sender_id هنا، لأن
+ * المرسل هو اللي بيحدد الهوية اللي اتشفر بيها.
+ */
+export async function getSharedSecret(
+  conversationId: string,
+  myIdentityId: string,
+  peerIdentityId?: string | null,
+): Promise<Uint8Array | null> {
+  const peerId =
+    peerIdentityId ?? (await getConversationPeer(conversationId, myIdentityId));
+  if (!peerId) return null;
+  const cacheKey = `${conversationId}:${myIdentityId}:${peerId}`;
+  const mem = secretCache.get(cacheKey);
+  if (mem) return mem;
+  try {
+    const stored = await secureGet(SECRET_PREFIX + conversationId);
+    if (stored) {
+      const s = decodeBase64(stored);
+      secretCache.set(cacheKey, s);
+      return s;
+    }
+    const mySecretB64 = await secureGet(SK_PREFIX + myIdentityId);
+    if (!mySecretB64) return null;
+    const peerPub = await getPeerPublicKey(peerId);
+    if (!peerPub) return null;
+    const raw = nacl.box.before(decodeBase64(peerPub), decodeBase64(mySecretB64));
+    const secret = deriveSecret(raw);
+    secretCache.set(cacheKey, secret);
+    await secureSet(SECRET_PREFIX + conversationId, encodeBase64(secret));
+    return secret;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------- تشفير/فك النص ----------------
+
+export function isE2EEEnvelopeBody(body: string | null | undefined): boolean {
+  if (!body) return false;
+  if (!body.startsWith('{"v":1,"n":"')) return false;
+  try {
+    const parsed = JSON.parse(body) as Partial<E2EEEnvelope>;
+    return parsed.v === 1 && typeof parsed.n === 'string' && typeof parsed.c === 'string';
+  } catch {
+    return false;
+  }
+}
+
+/** تشفير نص بالمفتاح المشترك — بيرجع الظرف JSON (أو null لو فشل). */
+export function encryptText(secret: Uint8Array, plaintext: string): string | null {
+  try {
+    const nonce = nacl.randomBytes(24);
+    const cipher = nacl.box.after(decodeUTF8(plaintext), nonce, secret);
+    const env: E2EEEnvelope = {
+      v: 1,
+      n: encodeBase64(nonce),
+      c: encodeBase64(cipher),
+    };
+    return JSON.stringify(env);
+  } catch {
+    return null;
+  }
+}
+
+/** فك ظرف — null لو الظرف مش سليم أو الـ tag فشل (رسالة تالفة/مفتاح غلط). */
+export function decryptText(secret: Uint8Array, body: string): string | null {
+  try {
+    const parsed = JSON.parse(body) as E2EEEnvelope;
+    if (parsed.v !== 1 || !parsed.n || !parsed.c) return null;
+    const plain = nacl.box.open.after(
+      decodeBase64(parsed.c),
+      decodeBase64(parsed.n),
+      secret,
+    );
+    if (!plain) return null;
+    return encodeUTF8(plain);
+  } catch {
+    return null;
+  }
+}
+
+// ---------------- تشفير/فك الوسائط ----------------
+
+/** تشفير بايتات ملف قبل الرفع — مفتاح عشوائي جديد لكل ملف. */
+export function encryptMediaBytes(bytes: Uint8Array): {
+  ciphertext: Uint8Array;
+  payload: MediaKeyPayload;
+} {
+  const key = nacl.randomBytes(32);
+  const nonce = nacl.randomBytes(24);
+  const ciphertext = nacl.secretbox(bytes, nonce, key);
+  return {
+    ciphertext,
+    payload: { k: encodeBase64(key), n: encodeBase64(nonce) },
+  };
+}
+
+export function decryptMediaBytes(
+  ciphertext: Uint8Array,
+  payload: MediaKeyPayload,
+): Uint8Array | null {
+  try {
+    const plain = nacl.secretbox.open(
+      ciphertext,
+      decodeBase64(payload.n),
+      decodeBase64(payload.k),
+    );
+    return plain ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** فك مفتاح الوسائط من body الرسالة المشفرة — null لو فشل. */
+export function mediaKeyFromEnvelope(
+  secret: Uint8Array,
+  body: string | null,
+): MediaKeyPayload | null {
+  if (!body) return null;
+  const json = decryptText(secret, body);
+  if (!json) return null;
+  try {
+    const parsed = JSON.parse(json) as Partial<MediaKeyPayload>;
+    if (typeof parsed.k !== 'string' || typeof parsed.n !== 'string') return null;
+    return { k: parsed.k, n: parsed.n };
+  } catch {
+    return null;
+  }
+}
+
+// ---------------- حالة تشفير المحادثة ----------------
+
+/**
+ * حالة تشفير محادثة 1:1 من وجهة نظر المرسل: مشفرة، ولا شات فريق
+ * (مش مشفر بالتصميم — الفريق بيقرا الرسايل من الخادم)، ولا الطرف
+ * التاني لسه معندوش مفتاح (فالرسالة هتتبعت نص عادي).
+ */
+export async function getConversationE2EEState(
+  conversationId: string,
+  myIdentityId: string,
+  peerId: string | null,
+): Promise<E2EEChatState> {
+  if (peerId && (await isTeamIdentity(peerId))) {
+    return { mode: 'team', peerHasKey: false };
+  }
+  await ensureMyKeypair(myIdentityId);
+  const peerHasKey = peerId ? (await getPeerPublicKey(peerId)) !== null : false;
+  if (!peerHasKey) return { mode: 'no-key', peerHasKey: false };
+  return { mode: 'encrypted', peerHasKey: true };
+}
+
+// ---------------- مسح أسرار الشبح عند الرجوع للعام ----------------
+
+/**
+ * مسح أسرار الشبح من الجهاز عند التبديل للعام: المفتاح الخاص للهوية
+ * الشبح + المفاتيح المشتركة لمحادثات الشبح (محادثات الشبح نفسها
+ * بتتمسح من الخادم في نفس التبديل، فالمفاتيح دي مبقاش ليها لازمة).
+ */
+export async function clearGhostE2EESecrets(
+  ghostIdentityId: string | null,
+  ghostConversationIds: string[],
+): Promise<void> {
+  for (const cid of ghostConversationIds) {
+    for (const key of [...secretCache.keys()]) {
+      if (key.startsWith(`${cid}:`)) secretCache.delete(key);
+    }
+    await secureDelete(SECRET_PREFIX + cid);
+  }
+  if (ghostIdentityId) {
+    await secureDelete(SK_PREFIX + ghostIdentityId);
+    peerKeyCache.delete(ghostIdentityId);
+  }
+  conversationPeerCache.clear();
+}
+
+// ---------------- كاش ملفات الوسائط المفكوكة ----------------
+
+const decryptedBlobUrls = new Map<string, string>();
+
+function decryptedCacheFile(messageId: string, ext: string): File {
+  return new File(Paths.cache, 'e2ee', `${messageId}.${ext}`);
+}
+
+/** مسح كل ملفات الوسائط المفكوكة (نص عادي على القرص) — عند تبديل
+ *  الهوية أو تسجيل الخروج. */
+export async function clearDecryptedMediaCache(): Promise<void> {
+  for (const url of decryptedBlobUrls.values()) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // التجاهل آمن
+    }
+  }
+  decryptedBlobUrls.clear();
+  if (Platform.OS === 'web') return;
+  try {
+    const dir = new Directory(Paths.cache, 'e2ee');
+    if (dir.exists) dir.delete();
+  } catch {
+    // التجاهل آمن — ملفات الكاش هتتمسح مع الكاش
+  }
+}
+
+/**
+ * كتابة بايتات مفكوكة لملف كاش (native) أو Blob URL (web) —
+ * بيرجع الـ uri اللي يتعرض/يتشغل منه، أو null لو فشل.
+ */
+export async function writeDecryptedFile(
+  messageId: string,
+  ext: string,
+  bytes: Uint8Array,
+): Promise<string | null> {
+  try {
+    if (Platform.OS === 'web') {
+      const cached = decryptedBlobUrls.get(messageId);
+      if (cached) return cached;
+      const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart]));
+      decryptedBlobUrls.set(messageId, url);
+      return url;
+    }
+    const file = decryptedCacheFile(messageId, ext);
+    if (file.exists && file.size > 0) return file.uri;
+    try {
+      file.parentDirectory.create();
+    } catch {
+      // المجلد موجود أصلًا
+    }
+    const writer = file.writableStream().getWriter();
+    await writer.write(bytes as unknown as Uint8Array<ArrayBufferLike>);
+    await writer.close();
+    return file.uri;
+  } catch {
+    return null;
+  }
+}
