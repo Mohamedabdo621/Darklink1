@@ -227,19 +227,8 @@ Deno.serve(async (req) => {
     .eq("lang", lang)
     .eq("is_active", true);
   const kb = pickKb((kbRows ?? []) as KbRow[], message, 2);
-  // بلا مطابقة: ثبّت إجابة الميزات كأرضية افتراضية حتى لا يخترع النموذج
-  // ميزات غير موجودة (مثل محادثات جماعية) — مصدر واحد للحقيقة هو الجدول.
-  let kbFinal = kb;
-  if (kbFinal.length === 0) {
-    const { data: feat } = await admin
-      .from("ai_knowledge")
-      .select("topic, answer, keywords")
-      .eq("topic", "features")
-      .eq("lang", lang)
-      .eq("is_active", true)
-      .maybeSingle();
-    if (feat) kbFinal = [feat as KbRow];
-  }
+  // بلا مطابقة: لا تُحقن أي معرفة — السؤال عام، والمساعد يجيب من معرفته العامة.
+  const kbFinal = kb;
   const kbBlock = kbFinal.length
     ? "\n\nمعلومات من قاعدة معرفة التطبيق (استخدمها للإجابة، ولا تخترع غيرها):\n" +
       kbFinal.map((k) => `- [${k.topic}]: ${k.answer}`).join("\n")
@@ -429,3 +418,4 @@ Deno.serve(async (req) => {
     remaining_today: Math.max(0, dailyLimit - newCount),
   });
 });
+
