@@ -155,6 +155,8 @@ export default function PostCard({
   const [dataSaver, setDataSaver] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
   const lastTap = useRef(0);
+  // مؤقت فتح عارض الصور — بيتأجل بعد مهلة الدبل-تاب عشان الضغطتين يعملوا لايك
+  const viewerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // حفظ / متابعة / استطلاع / تعديل — حالة محلية بتتزامن مع onChanged
   const [saved, setSaved] = useState(post.saved_by_me);
   const [following, setFollowing] = useState(post.following_author);
@@ -201,6 +203,9 @@ export default function PostCard({
     () => () => {
       if (carouselUnlockTimer.current) {
         clearTimeout(carouselUnlockTimer.current);
+      }
+      if (viewerTimer.current) {
+        clearTimeout(viewerTimer.current);
       }
       setTabSwipeLocked(false);
     },
@@ -282,6 +287,30 @@ export default function PostCard({
     };
   }, [mediaList, dataSaver, imgLoaded]);
 
+  // صور قابلة للعرض بس — أي رابط فشل توقيعه بيتشال من الكاروسيل
+  // عشان ميطلعش صفحة سوداء، ولو مفيش ولا صورة بتحمل مفيش منطقة وسائط أصلًا.
+  const visibleMedia = useMemo(
+    () =>
+      mediaUrls
+        .map((url, i) => ({ url, type: mediaList[i]?.type ?? null }))
+        .filter((m): m is { url: string; type: string | null } => !!m.url),
+    [mediaUrls, mediaList],
+  );
+
+  // عناصر عارض الصور (صور + فيديو بس — الفويس مالوش عارض)
+  const viewerItems = useMemo(() => {
+    if (visibleMedia.length > 0) {
+      return visibleMedia.map((m) => ({
+        url: m.url,
+        type: m.type === 'video' ? 'video' : 'image',
+      }));
+    }
+    if (mediaUrl && post.media_type && post.media_type !== 'voice') {
+      return [{ url: mediaUrl, type: post.media_type === 'video' ? 'video' : 'image' }];
+    }
+    return [];
+  }, [visibleMedia, mediaUrl, post.media_type]);
+
   const burst = useCallback(() => {
     bigHeart.setValue(0);
     floaters.forEach((v) => v.setValue(0));
@@ -328,6 +357,48 @@ export default function PostCard({
       lastTap.current = now;
     }
   }, [liked, burst, doLike]);
+
+  // فتح عارض الصور: ضغطة واحدة بتفتح العارض بعد مهلة الدبل-تاب،
+  // وضغطتين بيلغوا الفتح وبيعملوا لايك زي الأول.
+  const openViewer = useCallback(
+    (index: number) => {
+      if (viewerItems.length === 0) return;
+      router.push({
+        pathname: '/media-viewer',
+        params: {
+          photos: JSON.stringify(viewerItems),
+          index: String(Math.min(index, viewerItems.length - 1)),
+        },
+      });
+    },
+    [viewerItems],
+  );
+  const handlePhotoPress = useCallback(
+    (index: number) => {
+      const now = Date.now();
+      if (now - lastTap.current < 300) {
+        lastTap.current = 0;
+        if (viewerTimer.current) {
+          clearTimeout(viewerTimer.current);
+          viewerTimer.current = null;
+        }
+        if (!liked) {
+          burst();
+          doLike();
+        } else {
+          burst();
+        }
+      } else {
+        lastTap.current = now;
+        if (viewerTimer.current) clearTimeout(viewerTimer.current);
+        viewerTimer.current = setTimeout(() => {
+          viewerTimer.current = null;
+          openViewer(index);
+        }, 320);
+      }
+    },
+    [liked, burst, doLike, openViewer],
+  );
 
   const onShare = useCallback(async () => {
     await Share.share({
@@ -550,7 +621,7 @@ export default function PostCard({
                 </Text>
               </TouchableOpacity>
             ) : null}
-            {mediaUrls.length > 1 ? (
+            {visibleMedia.length > 1 ? (
               <View
                 style={styles.carouselWrap}
                 onLayout={(e) => setCarouselWidth(e.nativeEvent.layout.width)}
@@ -558,7 +629,7 @@ export default function PostCard({
                 onTouchEnd={unlockCarouselSwipe}
                 onTouchCancel={unlockCarouselSwipe}>
                 <FlatList
-                  data={mediaUrls}
+                  data={visibleMedia}
                   horizontal
                   pagingEnabled
                   showsHorizontalScrollIndicator={false}
@@ -571,27 +642,27 @@ export default function PostCard({
                     }
                     setTabSwipeLocked(false);
                   }}
-                  renderItem={({ item, index }) => {
-                    if (!item) return null;
-                    return (
-                      <View style={{ width: carouselWidth || undefined }}>
-                        {mediaList[index]?.type === 'video' ? (
-                          <CarouselVideo url={item} />
-                        ) : (
-                          <Image
-                            source={{ uri: item }}
-                            style={[styles.postImg, { marginTop: 0 }]}
-                            contentFit="cover"
-                            cachePolicy="memory-disk"
-                            recyclingKey={item}
-                          />
-                        )}
-                      </View>
-                    );
-                  }}
+                  renderItem={({ item, index }) => (
+                    <TouchableOpacity
+                      activeOpacity={1}
+                      onPress={() => handlePhotoPress(index)}
+                      style={{ width: carouselWidth || undefined }}>
+                      {item.type === 'video' ? (
+                        <CarouselVideo url={item.url} />
+                      ) : (
+                        <Image
+                          source={{ uri: item.url }}
+                          style={[styles.postImg, { marginTop: 0 }]}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          recyclingKey={item.url}
+                        />
+                      )}
+                    </TouchableOpacity>
+                  )}
                 />
                 <View style={styles.carouselDots}>
-                  {mediaUrls.map((_, i) => (
+                  {visibleMedia.map((_, i) => (
                     <View
                       key={i}
                       style={[styles.carouselDot, i === carouselIndex && styles.carouselDotActive]}
@@ -599,24 +670,42 @@ export default function PostCard({
                   ))}
                 </View>
               </View>
-            ) : (
-              <>
-                {mediaUrl && post.media_type === 'image' ? (
+            ) : visibleMedia.length === 1 ? (
+              <TouchableOpacity activeOpacity={1} onPress={() => handlePhotoPress(0)}>
+                {visibleMedia[0].type === 'video' ? (
+                  <CarouselVideo url={visibleMedia[0].url} />
+                ) : (
                   <Image
-                    source={{ uri: mediaUrl }}
+                    source={{ uri: visibleMedia[0].url }}
                     style={styles.postImg}
                     contentFit="cover"
                     cachePolicy="memory-disk"
-                    recyclingKey={mediaUrl}
+                    recyclingKey={visibleMedia[0].url}
                   />
+                )}
+              </TouchableOpacity>
+            ) : (
+              <>
+                {mediaUrl && post.media_type === 'image' ? (
+                  <TouchableOpacity activeOpacity={1} onPress={() => handlePhotoPress(0)}>
+                    <Image
+                      source={{ uri: mediaUrl }}
+                      style={styles.postImg}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
+                      recyclingKey={mediaUrl}
+                    />
+                  </TouchableOpacity>
                 ) : null}
                 {mediaUrl && post.media_type === 'video' ? (
-                  <VideoView
-                    player={player}
-                    style={styles.postVideo}
-                    nativeControls
-                    contentFit="cover"
-                  />
+                  <TouchableOpacity activeOpacity={1} onPress={() => handlePhotoPress(0)}>
+                    <VideoView
+                      player={player}
+                      style={styles.postVideo}
+                      nativeControls
+                      contentFit="cover"
+                    />
+                  </TouchableOpacity>
                 ) : null}
               </>
             )}
