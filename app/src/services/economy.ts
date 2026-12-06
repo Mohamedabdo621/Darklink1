@@ -1,4 +1,6 @@
 import { supabase } from '../lib/supabase';
+import { readLocalFileBytes } from '../lib/localFile';
+import { uploadMedia } from '../lib/mediaStorage';
 import type { PaymentOrder } from './admin';
 
 // ---------------- الدفع اليدوي (جانب المستخدم) ----------------
@@ -17,12 +19,12 @@ export async function uploadProof(
   localUri: string,
 ): Promise<string | null> {
   const path = `${myId}/${Date.now()}.jpg`;
-  const res = await fetch(localUri);
-  const blob = await res.blob();
-  const { error } = await supabase.storage
-    .from('payment-proofs')
-    .upload(path, blob, { contentType: 'image/jpeg', upsert: false });
-  return error ? null : path;
+  // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
+  // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
+  const bytes = await readLocalFileBytes(localUri);
+  // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
+  const stored = await uploadMedia('payment-proofs', path, bytes, 'image/jpeg');
+  return stored;
 }
 
 export async function createPaymentOrder(

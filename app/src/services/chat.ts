@@ -1,5 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
+import { readLocalFileBytes } from '../lib/localFile';
+import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
 import type { Conversation, Message, ReplyPreview, Story } from '../lib/types';
 
 export async function getOrCreateConversation(
@@ -311,13 +313,13 @@ export async function uploadChatFile(
       contentType.startsWith('image/')
         ? await compressImage(localUri, { maxSide: 1080, quality: 0.8 })
         : localUri;
-    const res = await fetch(uploadUri);
-    const blob = await res.blob();
-    const { error } = await supabase.storage
-      .from(bucket)
-      .upload(path, blob, { contentType, upsert: false });
-    if (error) return null;
-    return path;
+    // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
+    // صور البوستات) فالرفع كان ممكن يحفظ نص بدل الملف.
+    const bytes = await readLocalFileBytes(uploadUri);
+    // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
+    const stored = await uploadMedia(bucket, path, bytes, contentType);
+    if (!stored) return null;
+    return stored;
   } catch {
     return null;
   }
@@ -329,7 +331,7 @@ export async function deleteChatFile(
   bucket: 'chat-media' | 'voice-notes',
   path: string,
 ): Promise<void> {
-  await supabase.storage.from(bucket).remove([path]);
+  await deleteMedia(bucket, path);
 }
 
 export function sendMediaMessage(
@@ -447,8 +449,9 @@ export async function mediaSignedUrl(
   const key = `${bucket}:${path}`;
   const hit = mediaCache.get(key);
   if (hit && Date.now() - hit.at < 50 * 60 * 1000) return hit.url;
-  const { data } = await supabase.storage.from(bucket).createSignedUrl(path, 3600);
-  if (!data?.signedUrl) return null;
-  mediaCache.set(key, { url: data.signedUrl, at: Date.now() });
-  return data.signedUrl;
+  // B2 للجديد (بادئة b2/) وSupabase للقديم — نفس الكاش.
+  const url = await resolveMediaUrl(bucket, path);
+  if (!url) return null;
+  mediaCache.set(key, { url, at: Date.now() });
+  return url;
 }

@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { resolveMediaUrl } from '../lib/mediaStorage';
 import type { PostReportRow, ReferralRow } from '../lib/types';
 
 // ---------------- لوحة الإدارة (كل الدوال محمية خادميًا بـ is_admin) --------
@@ -245,10 +246,8 @@ export async function awardContest(): Promise<{
 /** رابط موقع لصورة إثبات التحويل (للأدمن أو صاحب الطلب) */
 export async function proofSignedUrl(path: string | null): Promise<string | null> {
   if (!path) return null;
-  const { data } = await supabase.storage
-    .from('payment-proofs')
-    .createSignedUrl(path, 3600);
-  return data?.signedUrl ?? null;
+  // B2 للجديد (بادئة b2/) وSupabase للقديم.
+  return await resolveMediaUrl('payment-proofs', path);
 }
 
 /** مين دعا مين (للأدمن) */

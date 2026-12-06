@@ -1,4 +1,6 @@
 import { supabase } from '../lib/supabase';
+import { readLocalFileBytes } from '../lib/localFile';
+import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
 import type { PublicProfile, Story } from '../lib/types';
 
 // ---------------- الستوري ----------------
@@ -32,18 +34,18 @@ export async function createImageStory(
   caption?: string | null,
 ): Promise<boolean> {
   const path = `${myId}/${Date.now()}.jpg`;
-  const res = await fetch(localUri);
-  const blob = await res.blob();
-  const { error: upErr } = await supabase.storage
-    .from('stories')
-    .upload(path, blob, { contentType: 'image/jpeg', upsert: false });
-  if (upErr) return false;
+  // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
+  // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
+  const bytes = await readLocalFileBytes(localUri);
+  // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
+  const stored = await uploadMedia('stories', path, bytes, 'image/jpeg');
+  if (!stored) return false;
   const { error } = await supabase
     .from('stories')
     .insert({
       user_id: myId,
       type: 'image',
-      media_path: path,
+      media_path: stored,
       caption: caption?.trim() ? caption.trim() : null,
     });
   return !error;
@@ -52,7 +54,7 @@ export async function createImageStory(
 export async function deleteStory(story: Story): Promise<boolean> {
   const { error } = await supabase.from('stories').delete().eq('id', story.id);
   if (story.media_path) {
-    await supabase.storage.from('stories').remove([story.media_path]);
+    await deleteMedia('stories', story.media_path);
   }
   return !error;
 }
@@ -62,10 +64,11 @@ export async function storySignedUrl(path: string | null): Promise<string | null
   if (!path) return null;
   const hit = storyUrlCache.get(path);
   if (hit && Date.now() - hit.at < 50 * 60 * 1000) return hit.url;
-  const { data } = await supabase.storage.from('stories').createSignedUrl(path, 3600);
-  if (!data?.signedUrl) return null;
-  storyUrlCache.set(path, { url: data.signedUrl, at: Date.now() });
-  return data.signedUrl;
+  // B2 للجديد (بادئة b2/) وSupabase للقديم — نفس الكاش.
+  const url = await resolveMediaUrl('stories', path);
+  if (!url) return null;
+  storyUrlCache.set(path, { url, at: Date.now() });
+  return url;
 }
 
 // ---------------- تفاعلات الستوري: مشاهدات + قلوب + تعليقات ----------------
