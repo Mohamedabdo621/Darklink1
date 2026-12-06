@@ -69,6 +69,9 @@ export default function StoryViewer() {
   const [stories, setStories] = useState<Story[]>([]);
   const [idx, setIdx] = useState(0);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  // أبعاد الصورة الفعلية — مربوطة بمعرّف القصة عشان أبعاد قصة قديمة
+  // متتسربش للجديدة (من غير setState متزامن جوه الـ effect).
+  const [imgSize, setImgSize] = useState<{ id: string; width: number; height: number } | null>(null);
   const [name, setName] = useState('');
   const [avatar, setAvatar] = useState<string | null>(null);
   // تفاعلات الستوري: قلب + تعليقات + إحصائيات المالك
@@ -89,7 +92,7 @@ export default function StoryViewer() {
   // سحب لتحت للخروج من الاستوري (زي واتساب): الشاشة بتنزل مع الصباع
   // وبتبهت؛ الإفلات بعد ربع الشاشة (أو بسرعة كافية لتحت) بيقفلها،
   // وقبل كده بترجع مكانها بنابض.
-  const { height: winH } = useWindowDimensions();
+  const { width: winW, height: winH } = useWindowDimensions();
   const dragY = useSharedValue(0);
   const dismissDragRef = useRef(false);
   const dismissStartYRef = useRef(0);
@@ -166,7 +169,21 @@ export default function StoryViewer() {
     let live = true;
     if (current?.type === 'image') {
       storySignedUrl(current.media_path).then((u) => {
-        if (live) setMediaUrl(u);
+        if (!live) return;
+        setMediaUrl(u);
+        // أبعاد الصورة الفعلية — لو معرفناهاش، الافتراضي الآمن هو
+        // العرض الكامل جوه الشاشة (من غير أي جزء يعدي برّه).
+        if (u) {
+          Image.getSize(
+            u,
+            (w, h) => {
+              if (live) setImgSize({ id: current.id, width: w, height: h });
+            },
+            () => {
+              if (live) setImgSize(null);
+            },
+          );
+        }
       });
     } else {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -285,6 +302,14 @@ export default function StoryViewer() {
   /** تعليق القصة — عمود stories.caption (مش في نوع Story لسه) */
   const caption = (current as Story & { caption?: string | null }).caption ?? null;
 
+  /** هل الصورة مقصوصة على مقاس الشاشة بالظبط؟ الجديدة كده فبتملا
+   *  الشاشة من الحافة للحافة من غير أي جزء يعدي برّه؛ والقديمة
+   *  (نسبة مختلفة) بتتعرض كاملة جوه الشاشة (contain) من غير قص. */
+  const screenAspect = winW / winH;
+  const imgAspect =
+    imgSize && imgSize.id === current.id ? imgSize.width / imgSize.height : null;
+  const exactFit = imgAspect !== null && Math.abs(imgAspect - screenAspect) <= 0.01;
+
   /** فتح قائمة اللي عجبتهم القصة */
   const openLikers = () => {
     if (!current) return;
@@ -339,7 +364,7 @@ export default function StoryViewer() {
   const onReplyDM = async () => {
     if (!current || !me || !commentText.trim()) return;
     const body = commentText.trim();
-    const convId = await getOrCreateConversation(current.user_id, me.identity_mode);
+    const convId = await getOrCreateConversation(current.user_id);
     if (!convId) {
       appAlert(t('common.error'), t('common.error'));
       return;
@@ -405,7 +430,7 @@ export default function StoryViewer() {
 
       {current.type === 'image' ? (
         mediaUrl ? (
-          <Image source={{ uri: mediaUrl }} style={styles.image} resizeMode="cover" />
+          <Image source={{ uri: mediaUrl }} style={styles.image} resizeMode={exactFit ? 'cover' : 'contain'} />
         ) : (
           <Text style={styles.loading}>…</Text>
         )
@@ -562,7 +587,6 @@ export default function StoryViewer() {
                       <View style={{ flex: 1 }}>
                         <Text style={styles.personName}>
                           {v.shown_name}
-                          {v.is_vip ? ' 👑' : ''}
                         </Text>
                         <Text style={styles.personTime}>{formatTimeAr(v.viewed_at)}</Text>
                       </View>
@@ -583,7 +607,6 @@ export default function StoryViewer() {
                     <View style={{ flex: 1 }}>
                       <Text style={styles.personName}>
                         {c.shown_name}
-                        {c.is_vip ? ' 👑' : ''}
                       </Text>
                       <Text style={styles.personBody}>{c.body}</Text>
                       <Text style={styles.personTime}>{formatTimeAr(c.created_at)}</Text>

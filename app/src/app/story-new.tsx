@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -13,40 +14,60 @@ import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
+
+/** قص مركزي لنسبة أبعاد معينة — بيرمي خطأ لو فشل (مفيش رجوع صامت للأصل). */
+async function cropToAspect(
+  uri: string,
+  width: number,
+  height: number,
+  target: number,
+): Promise<{ uri: string; width: number; height: number }> {
+  if (!(width > 0 && height > 0)) throw new Error('bad image size');
+  const ratio = width / height;
+  if (Math.abs(ratio - target) <= 0.01) return { uri, width, height };
+  let cropW = width;
+  let cropH = height;
+  let ox = 0;
+  let oy = 0;
+  if (ratio > target) {
+    cropW = Math.round(height * target);
+    ox = Math.round((width - cropW) / 2);
+  } else {
+    cropH = Math.round(width / target);
+    oy = Math.round((height - cropH) / 2);
+  }
+  const cropped = await ImageManipulator.manipulate(uri)
+    .crop({ originX: ox, originY: oy, width: cropW, height: cropH })
+    .renderAsync();
+  const saved = await cropped.saveAsync({ format: SaveFormat.JPEG });
+  if (!saved.uri) throw new Error('crop failed');
+  return { uri: saved.uri, width: cropW, height: cropH };
+}
+
 /** إنشاء قصة جديدة (نصية أو صورة) — تختفي بعد ٢٤ ساعة */
 export default function StoryNew() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { width: winW, height: winH } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile: me, activeIdentityId } = useAuth();
+  const { profile: me } = useAuth();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   // قصة صورة: الصورة المختارة + التعليق (caption) قبل النشر
   const [imageUri, setImageUri] = useState<string | null>(null);
-  const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
   const [caption, setCaption] = useState('');
 
   if (!me) return <Screen>{null}</Screen>;
 
-  const frozen = me.identity_mode === 'ghost'
-    ? { identity_scope: 'ghost' as const, shown_name: me.ghost_alias ?? null, folderId: activeIdentityId }
-    : {
-        identity_scope: 'public' as const,
-        shown_name:
-          me.identity_mode === 'public' && me.share_info
-            ? (me.display_name ?? me.anonymous_alias)
-            : me.anonymous_alias,
-        folderId: activeIdentityId,
-      };
+  /** نسبة أبعاد الشاشة — الصورة بتتقص عليها قبل الرفع عشان تملا
+   *  شاشة العارض من الحافة للحافة من غير أي جزء يعدي برّه الشاشة. */
+  const screenAspect = winW / winH;
 
   const postText = async () => {
     if (!text.trim()) return;
-    if (me.identity_mode === 'ghost' && !me.ghost_alias) {
-      appAlert(t('common.error'), 'اختار اسم للشبح الأول من تعديل الملف');
-      return;
-    }
     setBusy(true);
-    const ok = await createTextStory(me.id, text, frozen);
+    const ok = await createTextStory(me.id, text);
     setBusy(false);
     if (ok) router.back();
     else appAlert(t('common.error'), t('common.error'));
@@ -57,57 +78,67 @@ export default function StoryNew() {
     if (!perm.granted) return;
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      // قص 9:16 من الاختيار نفسه (أندرويد) — والقص البرمجي قبل الرفع
-      // بيضمن المقاس على كل المنصات (على iOS قص المعاينة مربع دايمًا).
+      // إطار القص بنفس نسبة الشاشة — اللي بيتقص هنا هو اللي هيتنشر.
       allowsEditing: true,
-      aspect: [9, 16],
+      aspect: [Math.round(winW), Math.round(winH)],
       quality: 0.85,
     });
     if (res.canceled || !res.assets[0]) return;
-    setImageUri(res.assets[0].uri);
-    setImageSize({ width: res.assets[0].width, height: res.assets[0].height });
+    const asset = res.assets[0];
+    // قص فوري على مقاس الشاشة — المعاينة بتعرض الصورة النهائية بالظبط
+    // زي ما هتتنشر؛ لو القص فشل بنوقف هنا (مفيش رفع للأصل من غير قص).
+    try {
+      const cropped = await cropToAspect(asset.uri, asset.width, asset.height, screenAspect);
+      setImageUri(cropped.uri);
+    } catch {
+      appAlert(t('common.error'), 'تعذّر قصّ الصورة — جرّب صورة أخرى');
+    }
   };
 
   const postImage = async () => {
     if (!imageUri) return;
     setBusy(true);
-    // قص مركزي 9:16 قبل الرفع — بيضمن إن الصورة تملا شاشة العارض
-    // على كل المنصات حتى لو قص المعاينة اتخطى (على iOS القص مربع).
-    // أي فشل هنا بيكمل بالصورة الأصلية — القص عمره ما يكسر رفع.
-    let uploadUri = imageUri;
-    if (imageSize && imageSize.width > 0 && imageSize.height > 0) {
-      const target = 9 / 16;
-      const ratio = imageSize.width / imageSize.height;
-      if (Math.abs(ratio - target) > 0.01) {
-        let cropW = imageSize.width;
-        let cropH = imageSize.height;
-        let ox = 0;
-        let oy = 0;
-        if (ratio > target) {
-          cropW = Math.round(imageSize.height * target);
-          ox = Math.round((imageSize.width - cropW) / 2);
-        } else {
-          cropH = Math.round(imageSize.width / target);
-          oy = Math.round((imageSize.height - cropH) / 2);
-        }
-        try {
-          const cropped = await ImageManipulator.manipulate(imageUri)
-            .crop({ originX: ox, originY: oy, width: cropW, height: cropH })
-            .renderAsync();
-          const saved = await cropped.saveAsync({ format: SaveFormat.JPEG });
-          uploadUri = saved.uri || imageUri;
-        } catch {
-          uploadUri = imageUri;
-        }
-      }
-    }
-    // ضغط قبل الرفع: أطول ضلع 1080 @ 80% — والضغط بيرجع الأصلي لو فشل.
-    const uri = await compressImage(uploadUri, { maxSide: 1080, quality: 0.8 });
-    const ok = await createImageStory(me.id, uri, caption, frozen);
+    // ضغط قبل الرفع: أطول ضلع 1080 @ 80% — مع الحفاظ على نسبة الأبعاد.
+    const uri = await compressImage(imageUri, { maxSide: 1080, quality: 0.8 });
+    const ok = await createImageStory(me.id, uri, caption);
     setBusy(false);
     if (ok) router.back();
     else appAlert(t('common.error'), t('common.error'));
   };
+
+  const cancelImage = () => {
+    setImageUri(null);
+    setCaption('');
+  };
+
+  // محرر صورة الستوري — ملء الشاشة زي إنستجرام: الصورة النهائية
+  // (مقصوصة على مقاس الشاشة) بتملا الشاشة، والتعليق وزرار النشر
+  // فوقها — اللي شايفه هنا هو اللي هيتنشر بالظبط.
+  if (imageUri) {
+    return (
+      <View style={styles.editorRoot}>
+        <Image source={{ uri: imageUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        <View style={[styles.editorTop, { paddingTop: insets.top + spacing.sm }]}>
+          <TouchableOpacity onPress={cancelImage} hitSlop={10} style={styles.editorClose}>
+            <Text style={styles.editorCloseText}>✕</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={[styles.editorBottom, { paddingBottom: insets.bottom + spacing.md }]}>
+          {/* تعليق قصة الصورة: من غير أي صندوق أو إطار — بس خط المؤشر | زي واتساب */}
+          <TextInput
+            value={caption}
+            onChangeText={(v) => setCaption(v.slice(0, 200))}
+            placeholder="اكتب تعليقًا على القصة…"
+            placeholderTextColor="rgba(255,255,255,0.6)"
+            style={styles.editorCaption}
+            multiline
+            maxLength={200}
+          />
+          <NeonButton title={t('stories.post')} onPress={postImage} loading={busy} />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <Screen>
@@ -131,41 +162,13 @@ export default function StoryNew() {
       <NeonButton title={t('stories.post')} onPress={postText} loading={busy} />
 
       <View style={{ height: spacing.lg }} />
-      {imageUri ? (
-        <View>
-          <Image source={{ uri: imageUri }} style={styles.preview} />
-          {/* تعليق القصة: من غير أي صندوق أو إطار — بس خط المؤشر | زي واتساب */}
-          <TextInput
-            value={caption}
-            onChangeText={(v) => setCaption(v.slice(0, 200))}
-            placeholder="اكتب تعليقًا على القصة…"
-            placeholderTextColor={colors.faint}
-            style={styles.captionInput}
-            multiline
-            maxLength={200}
-          />
-          <NeonButton title={t('stories.post')} onPress={postImage} loading={busy} />
-          <TouchableOpacity
-            onPress={() => {
-              setImageUri(null);
-              setImageSize(null);
-              setCaption('');
-            }}
-            style={{ marginTop: spacing.sm, alignSelf: 'center' }}>
-            <Text style={{ color: colors.danger, fontSize: fonts.sizes.sm }}>
-              إزالة الصورة
-            </Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <NeonButton
-          title={t('stories.imageStory')}
-          icon="image-outline"
-          onPress={pickImage}
-          loading={busy}
-          variant="ghost"
-        />
-      )}
+      <NeonButton
+        title={t('stories.imageStory')}
+        icon="image-outline"
+        onPress={pickImage}
+        loading={busy}
+        variant="ghost"
+      />
     </Screen>
   );
 }
@@ -191,28 +194,47 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: I18nManager.isRTL ? 'right' : 'left',
     marginBottom: spacing.md,
   },
-  /** معاينة بنفس مقاس الستوري 9:16 — بعرض أصغر عشان شاشة النشر
-      مش بتسكرول (معاينة بعرض كامل 9:16 كانت هتزق زرار النشر برّه الشاشة) */
-  preview: {
-    width: '64%',
-    aspectRatio: 9 / 16,
-    alignSelf: 'center',
-    borderRadius: radius.lg,
-    backgroundColor: colors.surfaceLight,
-    marginBottom: spacing.md,
+  /** محرر صورة الستوري — ملء الشاشة */
+  editorRoot: { flex: 1, backgroundColor: '#000' },
+  editorTop: {
+    position: 'absolute',
+    top: 0,
+    start: 0,
+    end: 0,
+    flexDirection: 'row',
+    paddingHorizontal: spacing.md,
   },
-  /** تعليق قصة الصورة: من غير أي صندوق أو إطار — النص على الخلفية مباشرة
-   *  وبس خط المؤشر | زي واتساب (نفس نمط كومبوزر البوست). */
-  captionInput: {
-    color: colors.text,
+  editorClose: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editorCloseText: { color: colors.white, fontSize: 18, fontWeight: fonts.weights.bold },
+  editorBottom: {
+    position: 'absolute',
+    start: 0,
+    end: 0,
+    bottom: 0,
+    paddingHorizontal: spacing.md,
+    gap: spacing.sm,
+  },
+  /** تعليق قصة الصورة فوق الصورة: من غير أي صندوق أو إطار — النص
+   *  على الصورة مباشرة وبس خط المؤشر | زي واتساب (نفس نمط كومبوزر البوست). */
+  editorCaption: {
+    color: colors.white,
     fontSize: fonts.sizes.md,
     lineHeight: 23,
     minHeight: 48,
     textAlignVertical: 'top',
     textAlign: I18nManager.isRTL ? 'right' : 'left',
-    marginBottom: spacing.md,
+    textShadowColor: 'rgba(0,0,0,0.85)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
     outlineWidth: 0,
     outlineStyle: 'none' as 'solid',
-    ...( { caretColor: colors.text } as unknown as object ),
+    ...( { caretColor: colors.white } as unknown as object ),
   },
 });
