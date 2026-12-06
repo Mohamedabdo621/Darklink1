@@ -567,7 +567,6 @@ export default function PostCard({
                 }>
                 <Text style={styles.name} numberOfLines={1}>
                   {post.shown_name}
-                  {post.is_vip ? ' 👑' : ''}
                 </Text>
               </TouchableOpacity>
               {post.follows_me ? (
