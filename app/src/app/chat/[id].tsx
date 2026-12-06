@@ -41,6 +41,8 @@ import { EMOJI_QUICK, loadQuickEmoji, saveQuickEmoji } from '../../lib/quickEmoj
 import { loadDataSaver } from '../../lib/dataSaver';
 import { useComposerBottomMargin } from '../../lib/composerKeyboardMargin';
 import {
+  decryptMessageRows,
+  decryptedMediaUri,
   editMessage,
   fetchGhostMessages,
   fetchHiddenMessageIds,
@@ -49,6 +51,7 @@ import {
   fetchReactions,
   fetchReplyPreview,
   fetchStoryPreviews,
+  getChatE2EEState,
   getLastChatSendError,
   hideMessageForMe,
   markConversationRead,
@@ -239,6 +242,9 @@ export default function ChatScreen({
   /** شريط الإرفاق الزجاجي (صورة/كاميرا) — بيتفتح من زرار + */
   const [attachOpen, setAttachOpen] = useState(false);
   const [otherId, setOtherId] = useState<string | null>(null);
+  /** حالة تشفير المحادثة للافتة فوق الرسايل: مشفرة / فريق (مش مشفرة)
+   *  / الطرف التاني لسه معندوش مفتاح — null لحد ما تتجاب */
+  const [e2eeMode, setE2eeMode] = useState<'encrypted' | 'team' | 'no-key' | null>(null);
   /** الستوريهات الأصلية لردود الستوري — null للّي اتمسحت، وغياب
    *  المفتاح يعني لسه متجابتش (عشان المعاينة متظهرش "انتهت" بالغلط). */
   const [storyMap, setStoryMap] = useState<Record<string, Story | null>>({});
@@ -781,8 +787,10 @@ export default function ChatScreen({
       .eq('is_pinned', true)
       .order('created_at', { ascending: false })
       .limit(5);
-    if (data) setPinnedList(data as Message[]);
-  }, [conversationId]);
+    if (data) {
+      setPinnedList(await decryptMessageRows(data as Message[], activeIdentityId));
+    }
+  }, [conversationId, activeIdentityId]);
 
   const load = useCallback(async () => {
     if (!conversationId || !me) return;
@@ -805,6 +813,11 @@ export default function ChatScreen({
             : conv.user_a;
       setOtherId(oid);
       setConvScope(conv.is_ghost || conv.scope === 'ghost' ? 'ghost' : 'public');
+      // E2EE: حالة تشفير المحادثة للافتة فوق الرسايل (في الخلفية —
+      // الفشل هنا مش بيوقف تحميل الشات).
+      void getChatE2EEState(conversationId, activeIdentityId).then((s) =>
+        setE2eeMode(s.mode),
+      );
       // حلّ الشات الصحيح لهوية الفاتح (صارم): مجهول → شات مجهول،
       // عام → الشات العام — إلا لو جاي من إشعار: الضغطة على إشعار
       // بتفتح الشات اللي الرسالة فيه على طول (المستخدم ضغط عشان
@@ -850,8 +863,8 @@ export default function ChatScreen({
     }
     // محادثة شبح: القراءة من الـ RPC المقنّع مش الجدول الخام.
     const msgs = (conv?.is_ghost || conv?.scope === 'ghost')
-      ? await fetchGhostMessages(conversationId)
-      : await fetchMessages(conversationId);
+      ? await fetchGhostMessages(conversationId, activeIdentityId)
+      : await fetchMessages(conversationId, activeIdentityId);
     // استبعد الرسايل اللي المستخدم خفاها لنفسه ("الحذف لدي")
     const hidden = await fetchHiddenMessageIds(
       me.id,
@@ -1012,32 +1025,38 @@ export default function ChatScreen({
         },
         (payload) => {
           const row = (payload.new ?? payload.old) as Message;
-          setMessages((prev) => {
+          // E2EE: الرسالة الواصلة لحظيًا بتتفك قبل العرض (والقديمة
+          // النص العادي بتعدّي زي ما هي) — وإلا الظرف المشفر كان
+          // هيظهر في الفقاعة.
+          void decryptMessageRows([row], activeIdentityId).then(([dec]) => {
+            const r = dec ?? row;
+            setMessages((prev) => {
+              if (payload.eventType === 'INSERT') {
+                // رسالة خفيتها لنفسي ("الحذف لدي") ما ترجعش تظهر من الاشتراك
+                if (hiddenIdsRef.current.has(r.id)) return prev;
+                if (prev.some((m) => m.id === r.id)) return prev;
+                return [r, ...prev];
+              }
+              return prev.map((m) => (m.id === r.id ? r : m));
+            });
             if (payload.eventType === 'INSERT') {
-              // رسالة خفيتها لنفسي ("الحذف لدي") ما ترجعش تظهر من الاشتراك
-              if (hiddenIdsRef.current.has(row.id)) return prev;
-              if (prev.some((m) => m.id === row.id)) return prev;
-              return [row, ...prev];
+              loadStoryInfo([r]);
+              if (!isMyIdentityId(r.sender_id)) {
+                markConversationRead(conversationId);
+                // ردّ فعلًا: الطرف التاني بطل يكتب
+                setTyping(false);
+              }
+              if (r.reply_to_id) {
+                fetchReplyPreview(r.reply_to_id, activeIdentityId).then((p) => {
+                  if (p) {
+                    setMessages((prev) =>
+                      prev.map((x) => (x.id === r.id ? { ...x, reply_preview: p } : x)),
+                    );
+                  }
+                });
+              }
             }
-            return prev.map((m) => (m.id === row.id ? (payload.new as Message) : m));
           });
-          if (payload.eventType === 'INSERT') {
-            loadStoryInfo([row]);
-            if (!isMyIdentityId(row.sender_id)) {
-              markConversationRead(conversationId);
-              // ردّ فعلًا: الطرف التاني بطل يكتب
-              setTyping(false);
-            }
-            if (row.reply_to_id) {
-              fetchReplyPreview(row.reply_to_id).then((p) => {
-                if (p) {
-                  setMessages((prev) =>
-                    prev.map((x) => (x.id === row.id ? { ...x, reply_preview: p } : x)),
-                  );
-                }
-              });
-            }
-          }
         },
       )
       .subscribe();
@@ -1080,6 +1099,8 @@ export default function ChatScreen({
   const snippetFor = useCallback(
     (m: ReplyPreview | Message): string => {
       if (m.is_deleted) return t('chats.deleted');
+      // اقتباس من رسالة فكها فشل: الظرف المشفر مبيظهرش.
+      if ((m as Message).decryptFailed) return t('chat.decryptFailed');
       switch (m.type) {
         case 'voice':
           return t('chats.voiceNote');
@@ -1244,7 +1265,11 @@ export default function ChatScreen({
         const real = pool.filter((x): x is Message => !('localId' in x));
         const oldest = real[real.length - 1];
         if (!oldest || !conversationId) break;
-        const older = await fetchMessagesBefore(conversationId, oldest.created_at);
+        const older = await fetchMessagesBefore(
+          conversationId,
+          oldest.created_at,
+          activeIdentityId,
+        );
         const visible = older.filter((m) => !hiddenIdsRef.current.has(m.id));
         if (!visible.length) break;
         pool = [...pool, ...visible];
@@ -1263,7 +1288,7 @@ export default function ChatScreen({
       highlightTimerRef.current = setTimeout(() => setHighlightId(null), 1600);
       listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.5 });
     },
-    [pending, messages, conversationId, t],
+    [pending, messages, conversationId, t, activeIdentityId],
   );
 
   /** شريط الرسايل المثبتة: دمج المثبتات المجلبة عند الفتح مع المثبتات
@@ -1281,12 +1306,20 @@ export default function ChatScreen({
       .slice(0, 5);
   }, [pinnedList, messages]);
 
-  /** نتائج البحث في الرسايل النصية المحمّلة — الأقدم أولًا */
+  /** نتائج البحث في الرسايل النصية المحمّلة — الأقدم أولًا.
+   *  البحث على النص المفكوك على الجهاز (الرسايل المشفرة بتتفك عند
+   *  الجلب)؛ واللي فكها فشل مبتظهرش في النتايج (نصها ظرف مشفر). */
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
     return messages
-      .filter((m) => m.type === 'text' && !m.is_deleted && (m.body ?? '').toLowerCase().includes(q))
+      .filter(
+        (m) =>
+          m.type === 'text' &&
+          !m.is_deleted &&
+          !m.decryptFailed &&
+          (m.body ?? '').toLowerCase().includes(q),
+      )
       .sort((a, b) => a.created_at.localeCompare(b.created_at));
   }, [searchQuery, messages]);
 
@@ -1321,6 +1354,7 @@ export default function ChatScreen({
         <MessageBubble
           m={item}
           mine={mine}
+          myId={activeIdentityId}
           avatarUri={!mine ? otherAvatar : undefined}
           avatarName={!mine ? (otherScopedName || undefined) : undefined}
           story={item.story_id ? storyMap[item.story_id] : undefined}
@@ -1398,6 +1432,7 @@ export default function ChatScreen({
       dataSaver,
       loadedIds,
       isMyIdentityId,
+      activeIdentityId,
       voiceQueueIds,
       nameFor,
       snippetFor,
@@ -1768,9 +1803,12 @@ export default function ChatScreen({
     if (path) {
       // الفيديو بس: صورة غلاف من أول فريم — بتترفع جنب الفيديو وبتتخزن
       // في thumbnail_path عشان الفقاعة تعرضها. أي فشل هنا مبيمنعش
-      // الإرسال — الفيديو بيتبعت من غير غلاف (البلاطة الغامقة زي قبل كده)
+      // الإرسال — الفيديو بيتبعت من غير غلاف (البلاطة الغامقة زي قبل كده).
+      // E2EE: في الشات المشفر مفيش غلاف أصلًا — الغلاف العادي كان
+      // هيسرّب أول فريم من الفيديو المشفر.
       let thumbnailPath: string | null = null;
-      if (isVideo) {
+      const encState = await getChatE2EEState(targetId, activeIdentityId);
+      if (isVideo && encState.mode !== 'encrypted') {
         try {
           const thumb = await VideoThumbnails.getThumbnailAsync(asset.uri, {
             quality: 0.7,
@@ -1783,6 +1821,8 @@ export default function ChatScreen({
             thumb.uri,
             'jpg',
             'image/jpeg',
+            // الغلاف صورة عادية دايمًا (مبتتعملش أصلًا في الشات المشفر).
+            { encrypt: false },
           );
         } catch {
           thumbnailPath = null;
@@ -1858,13 +1898,23 @@ export default function ChatScreen({
 
   const sheetReport = (m: Message) => {
     setActionMsg(null);
+    // E2EE: الإبلاغ عن رسالة مشفرة بيبعت نصها المفكوك مع البلاغ —
+    // من غيره الإدارة مش هتقدر تراجعها. الموافقة صريحة في نص
+    // الحوار نفسه قبل ما المستخدم يكتب السبب.
+    const content =
+      m.wasEncrypted && m.type === 'text' && !m.decryptFailed && !m.is_deleted
+        ? (m.body ?? null)
+        : null;
+    const promptMessage =
+      t('userProfile.reportReason') +
+      (content ? `\n\n${t('chat.reportIncludesContent')}` : '');
     appPrompt(
       t('userProfile.report'),
-      t('userProfile.reportReason'),
+      promptMessage,
       t('common.send'),
       async (reason) => {
         if (!reason?.trim()) return;
-        if (await reportUser(me.id, m.sender_id, reason.trim(), m.id)) {
+        if (await reportUser(me.id, m.sender_id, reason.trim(), m.id, content)) {
           appAlert('✓', t('userProfile.reportSent'));
         }
       },
@@ -2024,6 +2074,17 @@ export default function ChatScreen({
       </View>
 
       {/* بحث داخل الشات + شريط الرسايل المثبتة */}
+      {/* E2EE: لافتة حالة التشفير — مشفرة / فريق (مش مشفرة) /
+          الطرف التاني لسه معندوش مفتاح */}
+      {e2eeMode ? (
+        <Text style={styles.e2eeBanner}>
+          {e2eeMode === 'encrypted'
+            ? t('chat.encryptedBanner')
+            : e2eeMode === 'team'
+              ? t('chat.notEncryptedTeam')
+              : t('chat.notEncryptedNoKey')}
+        </Text>
+      ) : null}
       {searchOpen ? (
         <View style={styles.searchRow}>
           <TextInput
@@ -2071,7 +2132,11 @@ export default function ChatScreen({
                 onPress={() => void jumpToMessage(m.id)}
                 style={styles.pinnedChip}>
                 <Text numberOfLines={1} style={styles.pinnedChipText}>
-                  {m.type === 'text' && m.body ? m.body : `📎 ${m.type}`}
+                  {m.type === 'text' && m.body
+                    ? m.decryptFailed
+                      ? t('chat.decryptFailed')
+                      : m.body
+                    : `📎 ${m.type}`}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -2720,6 +2785,7 @@ function SwipeReplyArrow({
 const MessageBubble = React.memo(function MessageBubble({
   m,
   mine,
+  myId,
   avatarUri,
   avatarName,
   story,
@@ -2738,6 +2804,8 @@ const MessageBubble = React.memo(function MessageBubble({
 }: {
   m: Message;
   mine: boolean;
+  /** هويتي الفعّالة — لفك الوسائط المشفرة بالمفتاح المشترك */
+  myId: string;
   /** أفاتار الطرف التاني — بيظهر جنب الفقاعات المستلمة زي الصورة المرجعية */
   avatarUri?: string | null;
   avatarName?: string;
@@ -2773,8 +2841,11 @@ const MessageBubble = React.memo(function MessageBubble({
   );
   const { t } = useTranslation();
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
-  /** رابط صورة غلاف الفيديو — null للفيديوهات القديمة (من غير غلاف) */
+  /** رابط صورة غلاف الفيديو — null للفيديوهات القديمة (من غير غلاف)
+   *  وللفيديوهات المشفرة (مفيش غلاف عادي أصلًا) */
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
+  /** رابط الفويس المفكوك (ملف محلي) — للرسايل الصوتية المشفرة بس */
+  const [voiceUri, setVoiceUri] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -2785,18 +2856,19 @@ const MessageBubble = React.memo(function MessageBubble({
       };
     }
     if ((m.type === 'image' || m.type === 'video') && m.media_path) {
-      mediaSignedUrl('chat-media', m.media_path).then((u) => {
+      // المشفرة بتتفك لملف محلي، والعادية رابط موقّع زي قبل كده.
+      decryptedMediaUri(m, myId).then((u) => {
         if (live) setMediaUrl(u);
       });
     }
     return () => {
       live = false;
     };
-  }, [m.type, m.media_path, dataSaver, forceLoad]);
+  }, [m, m.type, m.media_path, m.id, m.enc_version, dataSaver, forceLoad, myId]);
 
   useEffect(() => {
     let live = true;
-    if (m.type === 'video' && m.thumbnail_path) {
+    if (m.type === 'video' && m.thumbnail_path && (m.enc_version ?? 0) !== 1) {
       mediaSignedUrl('chat-media', m.thumbnail_path).then((u) => {
         if (live) setThumbUrl(u);
       });
@@ -2804,7 +2876,21 @@ const MessageBubble = React.memo(function MessageBubble({
     return () => {
       live = false;
     };
-  }, [m.type, m.thumbnail_path]);
+  }, [m.type, m.thumbnail_path, m.enc_version]);
+
+  // الفويس المشفر: فكّه لملف محلي قبل التشغيل (VoiceBubble بياخد
+  // الرابط المفكوك؛ من غيره كان هيشغّل بايتات مشفرة).
+  useEffect(() => {
+    let live = true;
+    if (m.type === 'voice' && (m.enc_version ?? 0) === 1) {
+      decryptedMediaUri(m, myId).then((u) => {
+        if (live) setVoiceUri(u);
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [m, m.type, m.enc_version, m.id, myId]);
 
   /** رابط صورة الستوري الأصلية لرد الستوري (صورة بس) */
   const [storyThumbUrl, setStoryThumbUrl] = useState<string | null>(null);
@@ -2943,11 +3029,19 @@ const MessageBubble = React.memo(function MessageBubble({
           <Text style={styles.deleted}>🚫 {t('chats.deleted')}</Text>
         ) : m.type === 'text' ? (
           <>
-            <Text style={[styles.msgText, mine && { color: colors.onPrimary }]}>{m.body}</Text>
-            {(() => {
-              const url = extractUrl(m.body);
-              return url ? <LinkPreview url={url} mine={mine} /> : null;
-            })()}
+            {m.decryptFailed ? (
+              <Text style={[styles.msgText, { color: colors.muted }]}>
+                {t('chat.decryptFailed')}
+              </Text>
+            ) : (
+              <>
+                <Text style={[styles.msgText, mine && { color: colors.onPrimary }]}>{m.body}</Text>
+                {(() => {
+                  const url = extractUrl(m.body);
+                  return url ? <LinkPreview url={url} mine={mine} /> : null;
+                })()}
+              </>
+            )}
           </>
         ) : m.type === 'voice' ? (
           <VoiceBubble
@@ -2957,6 +3051,8 @@ const MessageBubble = React.memo(function MessageBubble({
             waveform={m.waveform}
             mine={mine}
             queue={voiceQueue}
+            decryptedUri={voiceUri}
+            encrypted={(m.enc_version ?? 0) === 1}
           />
         ) : null}
         <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.7 }]}>
@@ -3201,6 +3297,14 @@ const makeStyles = (colors: ThemeColors) => {
     borderColor: colors.stroke,
     borderRadius: radius.md,
     backgroundColor: colors.card,
+  },
+  /** لافتة حالة التشفير فوق الرسايل — سطر صغير هادي في النص */
+  e2eeBanner: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    textAlign: 'center',
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.xs,
   },
   pinnedBarTitle: {
     color: colors.text,
