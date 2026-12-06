@@ -1,4 +1,4 @@
-import { registerSignedUrlClearer } from '../lib/ghost';
+import { registerSignedUrlClearer } from '../lib/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
@@ -56,8 +56,8 @@ export async function decryptMessageRow(
   if (m.is_deleted || (m.enc_version ?? 0) !== 1 || !m.body || !myIdentityId) {
     return m;
   }
-  // هوية الطرف التاني اللي اتشفر بيها: المرسل نفسه للرسايل الواصلة
-  // (في شات الشبح المرسل بيبعت بهوية الشبح)، والمحادثة لرسايلي.
+  // هوية الطرف التاني اللي اتشفر بيها: المرسل نفسه للرسايل الواصلة،
+  // والمحادثة لرسايلي.
   const peerId = m.sender_id === myIdentityId ? undefined : m.sender_id;
   const secret = await getSharedSecret(m.conversation_id, myIdentityId, peerId);
   if (!secret) return { ...m, wasEncrypted: true, decryptFailed: true };
@@ -137,57 +137,13 @@ export async function getChatE2EEState(
 
 export async function getOrCreateConversation(
   otherId: string,
-  scope?: 'public' | 'ghost',
 ): Promise<string | null> {
   const { data, error } = await supabase.rpc('get_or_create_conversation', {
     other: otherId,
-    p_scope: scope ?? 'public',
+    p_scope: 'public',
   });
   if (error) return null;
   return data as string;
-}
-
-/** حلّ شات زوج حسب هوية الفاتح (صارم): مجهول → الشات المجهول
- *  (بينشئ لو مش موجود)، عام → الشات العام الأصلي. بلا استثناء
- *  للرسايل غير المقروءة — كل هوية ليها صندوق منفصل. يرجع null
- *  لو فشل الـ RPC (والمتصل يفتح/يبعت في الشات المفتوح أصلًا). */
-export async function resolveIdentityThread(
-  otherId: string,
-  myScope: 'public' | 'ghost',
-): Promise<string | null> {
-  return getOrCreateConversation(otherId, myScope);
-}
-
-export interface GhostConversationRow {
-  id: string;
-  is_ghost: boolean;
-  other_user_id: string;
-  last_message_at: string | null;
-  created_at: string;
-  last_type: string | null;
-  last_preview: string | null;
-  unread_count: number;
-  my_alias: string | null;
-}
-
-/** قايمة محادثات الشبح — مقنّعة من الخادم: الطرف التاني بـ id
- *  الحقيقي (أنا عارفه)، وأنا بـ ghost_id + alias بس. */
-export async function listGhostConversations(): Promise<GhostConversationRow[]> {
-  const { data, error } = await supabase.rpc('list_ghost_conversations');
-  if (error || !data) return [];
-  return data as GhostConversationRow[];
-}
-
-/** رسايل محادثة شبح — مقنّعة من الخادم (sender_alias للمرسل الشبح). */
-export async function fetchGhostMessages(
-  conversationId: string,
-  myIdentityId?: string | null,
-): Promise<Message[]> {
-  const { data, error } = await supabase.rpc('fetch_ghost_messages', {
-    p_conversation: conversationId,
-  });
-  if (error || !data) return [];
-  return decryptMessageRows(data as Message[], myIdentityId);
 }
 
 export async function fetchConversations(myId: string): Promise<Conversation[]> {

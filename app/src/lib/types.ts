@@ -1,5 +1,5 @@
 // DARKLINK — أنواع البيانات المشتركة (تطابق مخطط قاعدة البيانات)
-export type IdentityMode = 'ghost' | 'public';
+export type IdentityMode = 'public';
 export type Language = 'ar' | 'en';
 
 export interface Profile {
@@ -36,24 +36,17 @@ export interface Profile {
   public_id?: number | null;
   /** الكود العام للحساب: حرف-رقم (A-1…) — هو المعرّف الظاهر في الواجهة */
   public_code?: string | null;
-  /** اسم الشبح اللي اختاره المستخدم — null لحد ما يختار واحد */
-  ghost_alias?: string | null;
-  /** معرّف هوية الشبح (uuid ثابت لكل حساب) — هو اللي بيتخزن
-   *  كطرف/مرسل في محادثات الشبح بدل الـ id الحقيقي */
-  ghost_id?: string;
-  /** آخر مرة اتغيّر فيها اسم الشبح (كولداون 30 يوم) */
-  ghost_alias_changed_at?: string | null;
   created_at: string;
   updated_at: string;
 }
 
-/** ما يراه الآخرون فقط — لا يحتوي أي بيانات حقيقية للحسابات المجهولة */
+/** ما يراه الآخرون فقط */
 export interface PublicProfile {
   id: string;
   shown_name: string;
   /** الاسم العام — مقيّد من الخادم (public + share_info)؛ لتثبيت الاسم على نطاق المحادثة */
   display_name?: string | null;
-  /** الاسم المستعار — ظاهر دائمًا؛ هو الاسم في المحادثات المجهولة */
+  /** الاسم المستعار — ظاهر دائمًا */
   anonymous_alias?: string | null;
   username: string | null;
   avatar_url: string | null;
@@ -90,11 +83,8 @@ export interface Conversation {
   id: string;
   user_a: string;
   user_b: string;
-  /** نطاق المحادثة: 'public' أو 'ghost' — نفس الزوج ممكن يكون
-   *  عنده محادثتين منفصلتين بنطاقين مختلفين */
-  scope: 'public' | 'ghost';
-  /** true لو المحادثة شبح — الطرف الشبح متخزن بـ ghost_id مش id حقيقي */
-  is_ghost?: boolean;
+  /** نطاق المحادثة — دائمًا 'public' */
+  scope: 'public';
   last_message_at: string;
   created_at: string;
   hidden_for: string[];
@@ -120,12 +110,12 @@ export interface Story {
   expires_at: string;
   /** تُملأ من العميل بعد الجلب — الستوري خلصت مدتها (24 ساعة) ولا لأ */
   expired?: boolean;
-  /** لقطة مجمّدة لاسم الكاتب — من الخادم لو هجرة الهوية المجهولة أضافتها */
+  /** لقطة مجمّدة لاسم الكاتب — من الخادم */
   shown_name?: string | null;
-  /** لقطة مجمّدة لصورة الكاتب — من الخادم لو هجرة الهوية المجهولة أضافتها */
+  /** لقطة مجمّدة لصورة الكاتب — من الخادم */
   author_avatar_url?: string | null;
-  /** نطاق هوية الكاتب وقت النشر: 'public' أو 'ghost' */
-  identity_scope?: 'public' | 'ghost';
+  /** نطاق هوية الكاتب وقت النشر — دائمًا 'public' */
+  identity_scope?: 'public';
 }
 
 export type MessageType = 'text' | 'image' | 'video' | 'file' | 'voice';
@@ -189,18 +179,12 @@ export interface AppNotification {
   created_at: string;
 }
 
-/** الاسم المعروض لأي مستخدم حسب وضع هويته وإعدادات المشاركة.
- *  مع scope اختياري: الوضع الفعّال هو scope لو اتبعت، وإلا identity_mode
- *  الحالي — فالاسم بيتثبّت على نطاق المحادثة مش على الوضع الحالي.
- *  من غير scope السلوك مطابق لما كان عليه. */
+/** الاسم المعروض لأي مستخدم حسب إعدادات المشاركة: الاسم المعروض
+ *  لو مشاركة المعلومات مفعّلة، وإلا الاسم المستعار. */
 export function shownNameOf(
-  p: Pick<Profile, 'identity_mode' | 'share_info' | 'display_name' | 'anonymous_alias'>,
-  scope?: 'public' | 'ghost',
+  p: Pick<Profile, 'share_info' | 'display_name' | 'anonymous_alias'>,
 ): string {
-  const mode = scope ?? p.identity_mode;
-  return mode === 'public' && p.share_info && p.display_name
-    ? p.display_name
-    : p.anonymous_alias;
+  return p.share_info && p.display_name ? p.display_name : p.anonymous_alias;
 }
 
 export interface Post {
@@ -220,10 +204,10 @@ export interface Post {
   shown_name: string;
   username: string | null;
   avatar_url: string | null;
-  /** لقطة مجمّدة جديدة لصورة الكاتب (هجرة الهوية المجهولة) — بديل avatar_url لو وصل */
+  /** لقطة مجمّدة جديدة لصورة الكاتب — بديل avatar_url لو وصل */
   author_avatar_url?: string | null;
-  /** نطاق هوية الكاتب وقت النشر: 'public' أو 'ghost' */
-  identity_scope?: 'public' | 'ghost';
+  /** نطاق هوية الكاتب وقت النشر — دائمًا 'public' */
+  identity_scope?: 'public';
   likes_count: number;
   comments_count: number;
   liked_by_me: boolean;
@@ -235,7 +219,7 @@ export interface Post {
   follows_me?: boolean;
   saved_by_me: boolean;
   following_author: boolean;
-  /** البوست ده بتاعي؟ — بييجي من الخادم (لازم لبوستات الشبح بعد الرجوع للعام) */
+  /** البوست ده بتاعي؟ — بييجي من الخادم */
   is_mine?: boolean;
   repost_body: string | null;
   repost_media_path: string | null;
@@ -255,10 +239,10 @@ export interface TrendingPost {
   created_at: string;
   shown_name: string;
   avatar_url: string | null;
-  /** لقطة مجمّدة جديدة لصورة الكاتب (هجرة الهوية المجهولة) — بديل avatar_url لو وصل */
+  /** لقطة مجمّدة جديدة لصورة الكاتب — بديل avatar_url لو وصل */
   author_avatar_url?: string | null;
-  /** نطاق هوية الكاتب وقت النشر (هجرة الهوية المجهولة) */
-  identity_scope?: 'public' | 'ghost';
+  /** نطاق هوية الكاتب وقت النشر — دائمًا 'public' */
+  identity_scope?: 'public';
   likes_count: number;
   comments_count: number;
   liked_by_me: boolean;
@@ -272,9 +256,9 @@ export interface PostComment {
   created_at: string;
   shown_name: string;
   avatar_url: string | null;
-  /** التعليق ده بتاعي؟ — من الخادم (لازم لتعليقات الشبح بعد الرجوع للعام) */
+  /** التعليق ده بتاعي؟ — من الخادم */
   is_mine?: boolean;
-  identity_scope?: 'public' | 'ghost';
+  identity_scope?: 'public';
 }
 
 export interface PostReportRow {

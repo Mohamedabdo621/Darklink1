@@ -31,7 +31,6 @@ export function WebBrandPanel() {
   const { t } = useTranslation();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const features: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
-    { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
     { icon: 'chatbubbles-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
   ];
   return (

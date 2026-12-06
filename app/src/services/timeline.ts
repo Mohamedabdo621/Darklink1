@@ -1,5 +1,5 @@
 import * as ImagePicker from 'expo-image-picker';
-import { registerSignedUrlClearer } from '../lib/ghost';
+import { registerSignedUrlClearer } from '../lib/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
@@ -41,9 +41,7 @@ export async function createPost(
   voiceDuration?: number | null,
   poll?: PollDraft | null,
   repostOf?: string | null,
-  /** نطاق هوية الكاتب — بيتحفظ لقطة identity_scope في البوست */
-  scope?: 'public' | 'ghost',
-  /** مجلد الوسائط — الـ ghost_id في وضع الشبح (مش الـ id الحقيقي) */
+  /** مجلد الوسائط — معرّف الكاتب */
   folderId?: string,
 ): Promise<{ ok: boolean; id?: string; reason?: string }> {
   const { data: session } = await supabase.auth.getSession();
@@ -86,12 +84,11 @@ export async function createPost(
     p_poll: pollJson,
     p_repost_of: repostOf ?? null,
   };
-  // نطاق الهوية بيتبعت لو هجرة الهوية المجهولة نشرت p_scope؛ لو الـ RPC
-  // لسه بالشكل القديم (PGRST202) بنعيد المحاولة من غيره عشان النشر
-  // ميفشلش لحد ما الهجرة تتطبق.
+  // نطاق الهوية دائمًا 'public'. لو الـ RPC لسه بالشكل القديم
+  // (PGRST202) بنعيد المحاولة من غيره عشان النشر ميفشلش.
   let { data, error } = await supabase.rpc('create_post', {
     ...baseArgs,
-    p_scope: scope ?? 'public',
+    p_scope: 'public',
   });
   if (
     error &&

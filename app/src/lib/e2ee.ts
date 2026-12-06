@@ -10,16 +10,14 @@
 // بدل XChaCha20-Poly1305 (نفس عائلة NaCl، nonce 24 بايت في الحالتين).
 //
 // التصميم (المرحلة 1 — بلا ratchet، بلا forward secrecy لكل رسالة):
-// - لكل هوية (الملف العام + الشبح) زوج مفاتيح X25519 خاص بيها.
+// - لكل مستخدم زوج مفاتيح X25519 خاص بيه.
 //   المفتاح الخاص في SecureStore بس، عمره ما بيطلع من الموبايل.
 //   المفتاح العام على الخادم في جدول e2ee_keys.
 // - لكل محادثة مفتاح مشترك واحد = ECDH (خاصّي + عامّ الطرف التاني)
 //   + اشتقاق بـ SHA-512 مع domain separation ("darklink-e2ee-v1").
 //   المفتاح المشترك بيتخزن على الجهاز بس (SecureStore + كاش ذاكرة).
-//   هوية الطرف التاني "الفعّالة" بتيجي من RPC
-//   conversation_peer_identity: في محادثة الشبح الـ ghost_id بتاع
-//   الطرف التاني (هو اللي بيبعت بيه)، وإلا معرّف ملفه — وفك الرسايل
-//   الواصلة بيستخدم sender_id نفسه لنفس السبب.
+//   هوية الطرف التاني بتيجي من RPC conversation_peer_identity —
+//   وفك الرسايل الواصلة بيستخدم sender_id نفسه لنفس السبب.
 // - الرسايل القديمة (نص عادي) بتفضل مقروءة للأبد؛ الجديدة المشفرة
 //   بتتعرف من عمود enc_version=1 + الظرف (envelope) في body.
 // - الوسائط: بايتات الملف بتتشفر قبل الرفع بمفتاح عشوائي لكل ملف،
@@ -109,15 +107,6 @@ async function secureSet(key: string, value: string): Promise<void> {
   }
 }
 
-async function secureDelete(key: string): Promise<void> {
-  try {
-    if (Platform.OS === 'web') return;
-    await SecureStore.deleteItemAsync(key);
-  } catch {
-    // التجاهل آمن
-  }
-}
-
 // ---------------- زوج المفاتيح ----------------
 
 /** المفتاح العام (base64) لهوية — null لو لسه متولّدش أو فشل. */
@@ -201,9 +190,8 @@ export async function isTeamIdentity(identityId: string): Promise<boolean> {
 }
 
 /** الطرف التاني في محادثة (غير هويتي) — null لو فشل الجلب.
- *  بيتنادى على RPC conversation_peer_identity (SECURITY DEFINER):
- *  في محادثة الشبح بيرجّع الـ ghost_id بتاع الطرف التاني (هو اللي
- *  بيبعت بيه وبيتشفر بيه)، وإلا معرّف ملفه. */
+ *  بيتنادى على RPC conversation_peer_identity (SECURITY DEFINER)
+ *  وبيرجّع معرّف ملف الطرف التاني (هو اللي بيبعت بيه وبيتشفر بيه). */
 export async function getConversationPeer(
   conversationId: string,
   myIdentityId: string,
@@ -389,30 +377,6 @@ export async function getConversationE2EEState(
   return { mode: 'encrypted', peerHasKey: true };
 }
 
-// ---------------- مسح أسرار الشبح عند الرجوع للعام ----------------
-
-/**
- * مسح أسرار الشبح من الجهاز عند التبديل للعام: المفتاح الخاص للهوية
- * الشبح + المفاتيح المشتركة لمحادثات الشبح (محادثات الشبح نفسها
- * بتتمسح من الخادم في نفس التبديل، فالمفاتيح دي مبقاش ليها لازمة).
- */
-export async function clearGhostE2EESecrets(
-  ghostIdentityId: string | null,
-  ghostConversationIds: string[],
-): Promise<void> {
-  for (const cid of ghostConversationIds) {
-    for (const key of [...secretCache.keys()]) {
-      if (key.startsWith(`${cid}:`)) secretCache.delete(key);
-    }
-    await secureDelete(SECRET_PREFIX + cid);
-  }
-  if (ghostIdentityId) {
-    await secureDelete(SK_PREFIX + ghostIdentityId);
-    peerKeyCache.delete(ghostIdentityId);
-  }
-  conversationPeerCache.clear();
-}
-
 // ---------------- كاش ملفات الوسائط المفكوكة ----------------
 
 const decryptedBlobUrls = new Map<string, string>();
@@ -421,8 +385,7 @@ function decryptedCacheFile(messageId: string, ext: string): File {
   return new File(Paths.cache, 'e2ee', `${messageId}.${ext}`);
 }
 
-/** مسح كل ملفات الوسائط المفكوكة (نص عادي على القرص) — عند تبديل
- *  الهوية أو تسجيل الخروج. */
+/** مسح كل ملفات الوسائط المفكوكة (نص عادي على القرص) — عند تسجيل الخروج. */
 export async function clearDecryptedMediaCache(): Promise<void> {
   for (const url of decryptedBlobUrls.values()) {
     try {

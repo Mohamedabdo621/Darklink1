@@ -1,4 +1,4 @@
-import { registerSignedUrlClearer } from '../lib/ghost';
+import { registerSignedUrlClearer } from '../lib/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
@@ -25,7 +25,6 @@ export async function fetchStories(): Promise<Story[]> {
 export async function createTextStory(
   myId: string,
   body: string,
-  frozen?: { identity_scope: 'public' | 'ghost'; shown_name: string | null },
 ): Promise<boolean> {
   const { error } = await supabase
     .from('stories')
@@ -33,8 +32,8 @@ export async function createTextStory(
       user_id: myId,
       type: 'text',
       body: body.trim(),
-      identity_scope: frozen?.identity_scope ?? 'public',
-      shown_name: frozen?.shown_name ?? null,
+      identity_scope: 'public',
+      shown_name: null,
       author_avatar_url: null,
     });
   return !error;
@@ -44,11 +43,8 @@ export async function createImageStory(
   myId: string,
   localUri: string,
   caption?: string | null,
-  frozen?: { identity_scope: 'public' | 'ghost'; shown_name: string | null; folderId?: string },
 ): Promise<boolean> {
-  // الوسائط بتتخزن تحت مجلد الهوية الفعّالة (ghost_id في وضع الشبح)،
-  // لكن user_id بيفضل الـ id الحقيقي + الاسم المجمّد (نمط الشبح للستوري).
-  const path = `${frozen?.folderId ?? myId}/${Date.now()}.jpg`;
+  const path = `${myId}/${Date.now()}.jpg`;
   // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
   // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
   const bytes = await readLocalFileBytes(localUri);
@@ -62,8 +58,8 @@ export async function createImageStory(
       type: 'image',
       media_path: stored,
       caption: caption?.trim() ? caption.trim() : null,
-      identity_scope: frozen?.identity_scope ?? 'public',
-      shown_name: frozen?.shown_name ?? null,
+      identity_scope: 'public',
+      shown_name: null,
       author_avatar_url: null,
     });
   return !error;
@@ -115,7 +111,7 @@ export interface StoryComment {
   shown_name: string;
   avatar_url: string | null;
   is_mine?: boolean;
-  identity_scope?: 'public' | 'ghost';
+  identity_scope?: 'public';
 }
 
 export async function recordStoryView(storyId: string): Promise<void> {
