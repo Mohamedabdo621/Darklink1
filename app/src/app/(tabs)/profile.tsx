@@ -19,7 +19,6 @@ import { fetchTimeline } from '../../services/timeline';
 import { fetchPublicProfile } from '../../services/social';
 import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
-import { ACHIEVEMENT_KEYS, fetchMyAchievements } from '../../services/achievements';
 import { avatarSignedUrl } from '../../services/profile';
 import { fonts, radius, spacing } from '../../theme';
 
@@ -31,7 +30,6 @@ export default function ProfileTab() {
   const { t } = useTranslation();
   const { profile, activeIdentityId } = useAuth();
   const [avatar, setAvatar] = useState<string | null>(null);
-  const [achievements, setAchievements] = useState<string[]>([]);
   const [myLevel, setMyLevel] = useState<MyLevel | null>(null);
   const [myPosts, setMyPosts] = useState<Post[]>([]);
   /** عدّادات المتابعة — بتيجي من get_public_profile (null لحد ما الهجرة تتطبق) */
@@ -74,7 +72,6 @@ export default function ProfileTab() {
   const load = useCallback(async () => {
     if (!profile) return;
     setAvatar(await avatarSignedUrl(profile.avatar_url));
-    setAchievements(await fetchMyAchievements(profile.id));
     setMyLevel(await fetchMyLevel());
     setMyPosts((await fetchTimeline(undefined, 'mine')).slice(0, 3));
     const pub = await fetchPublicProfile(profile.id);
@@ -320,29 +317,6 @@ export default function ProfileTab() {
           ) : null}
         </GlowCard>
 
-        {/* الإنجازات */}
-        <View style={styles.sectionTitleRow}>
-          <GlassIconChip name="trophy-outline" size={15} color={colors.gold} />
-          <Text style={[styles.sectionTitle, { marginTop: 0, marginBottom: 0 }]}>
-            {t('achievements.title')}
-          </Text>
-        </View>
-        <View style={styles.achGrid}>
-          {ACHIEVEMENT_KEYS.map((k) => {
-            const has = achievements.includes(k);
-            return (
-              <View key={k} style={[styles.achItem, !has && { opacity: 0.35 }]}>
-                <Ionicons
-                  name={has ? 'trophy' : 'lock-closed-outline'}
-                  size={24}
-                  color={has ? colors.gold : colors.muted}
-                />
-                <Text style={styles.achLabel}>{t(`achievements.${k}`)}</Text>
-              </View>
-            );
-          })}
-        </View>
-
         <View style={{ gap: spacing.md, marginTop: spacing.lg, marginBottom: spacing.xl }}>
           <NeonButton
             title={t('profile.editProfile')}
@@ -465,24 +439,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     marginTop: spacing.lg,
     marginBottom: spacing.md,
-  },
-  achGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  achItem: {
-    width: '31%',
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.md,
-    paddingHorizontal: 4,
-    alignItems: 'center',
-    gap: 5,
-  },
-  achLabel: {
-    color: colors.text,
-    fontSize: fonts.sizes.xs,
-    textAlign: 'center',
-    lineHeight: 15,
   },
   levelBarBg: {
     height: 8,

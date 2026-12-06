@@ -316,11 +316,6 @@ export const ar = {
     decryptFailed: 'الرسالة دي مش قادرة تتقرا — المفتاح ضاع أو الرسالة تالفة',
     reportIncludesContent: 'هيتبعت نص الرسالة دي مع البلاغ عشان الإدارة تقدر تراجعها.',
   },
-  achievements: {
-    title: 'الإنجازات',
-    unlocked: 'إنجاز جديد!',
-    social_5: 'اجتماعي — ٥ محادثات',
-  },
   stories: {
     newText: 'اكتب قصة نصية...',
     textStory: 'قصة نصية',
@@ -860,11 +855,6 @@ export const en: typeof ar = {
     notEncryptedNoKey: 'Messages here are not encrypted yet — the other person hasn’t opened the new version',
     decryptFailed: 'This message couldn’t be read — the key was lost or the message is damaged',
     reportIncludesContent: 'The text of this message will be sent with the report so our team can review it.',
-  },
-  achievements: {
-    title: 'Achievements',
-    unlocked: 'New achievement!',
-    social_5: 'Social — 5 conversations',
   },
   stories: {
     newText: 'Write a text story…',

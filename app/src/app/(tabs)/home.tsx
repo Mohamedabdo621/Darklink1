@@ -17,9 +17,7 @@ import {
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fetchTimeline } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
-import { appAlert } from '../../lib/dialog';
 import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
-import { checkAchievements } from '../../services/achievements';
 import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
@@ -150,14 +148,6 @@ export default function Home() {
     }
     groups.sort((a, b) => Number(b.mine) - Number(a.mine));
     setStoryGroups(groups);
-    // إنجازات جديدة؟
-    const fresh = await checkAchievements();
-    if (fresh.length) {
-      appAlert(
-        t('achievements.unlocked'),
-        fresh.map((k) => '• ' + t(`achievements.${k}`)).join('\n'),
-      );
-    }
     setFirstLoaded(true);
     lastLoadRef.current = Date.now();
     networkLoadedRef.current = true;
@@ -171,7 +161,7 @@ export default function Home() {
     } finally {
       loadingRef.current = false;
     }
-  }, [profile, t, cacheKey, isMyIdentityId]);
+  }, [profile, cacheKey, isMyIdentityId]);
 
   // جلب مسبق: الشاشة دي بتتركّب على البارد والفيديو الافتتاحي لسه
   // شغال (~2.2 ثانية) — فالجلب بيبدأ ورا الفيديو والبيانات بتكون
