@@ -6,7 +6,7 @@ import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
 import type { FollowUser, Post, PostComment, TrendingPost } from '../lib/types';
 
-export type TimelineFilter = 'all' | 'friends' | 'trending' | 'saved' | 'mine' | 'tag';
+export type TimelineFilter = 'all' | 'friends' | 'trending' | 'saved' | 'mine' | 'tag' | 'foryou';
 
 export async function fetchTimeline(
   before?: string,

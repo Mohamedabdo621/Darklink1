@@ -38,12 +38,13 @@ import type { ThemeColors } from '../../theme';
 
 const TABS: { key: TimelineFilter; label: string }[] = [
   { key: 'all', label: 'timeline.filterAll' },
+  { key: 'foryou', label: 'timeline.filterForYou' },
   { key: 'friends', label: 'timeline.filterFriends' },
   { key: 'trending', label: 'timeline.filterTrending' },
   { key: 'saved', label: 'timeline.filterSaved' },
 ];
 
-// صفحة المجتمع — تبويبات (الكل/أصدقائي/الرائج/محفوظ) + شريط الرائج اليوم
+// صفحة المجتمع — تبويبات (الكل/لك/أصدقائي/الرائج/محفوظ) + شريط الرائج اليوم
 // + تحديث بالسحب لتحت، وزرار منشور جديد عايم، وفلترة بالهاشتاج
 export default function Timeline() {
   const { colors, resolved } = useTheme();
@@ -111,7 +112,10 @@ export default function Timeline() {
       if (!before) setFirstLoaded(true);
       if (rows.length < 20) setTimelineDone(true);
       if (before) {
-        setPosts((prev) => [...prev, ...rows]);
+        // إزالة التكرار: مع الترتيب الشخصي ممكن بوست من الصفحة الأولى
+        // يظهر تاني في التانية (أقدم من المؤشر لكن نقطته عالية) — منمنعش
+        // ظهوره مرتين في القايمة.
+        setPosts((prev) => [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))]);
       } else {
         setPosts(rows);
         setTimelineDone(rows.length < 20);
