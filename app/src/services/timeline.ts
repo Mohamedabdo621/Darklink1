@@ -23,6 +23,17 @@ export async function fetchTimeline(
   return data as Post[];
 }
 
+/** بوست واحد برقمه بنفس شكل صف get_timeline — لصفحة التفاصيل لما
+ *  البوست مش في التايم لاين بتاع المستخدم (زي البوست الأصلي من
+ *  إعادة نشر). بترجع null لو البوست اتحذف أو مخفي أو محظور. */
+export async function fetchPost(postId: string): Promise<Post | null> {
+  const { data, error } = await supabase.rpc('get_post', {
+    p_post: postId,
+  });
+  if (error || !data) return null;
+  return data as Post;
+}
+
 export async function fetchTrending(): Promise<TrendingPost[]> {
   const { data, error } = await supabase.rpc('get_trending', { p_limit: 3 });
   if (error || !data) return [];

@@ -414,6 +414,7 @@ export const ar = {
     removeVoice: 'إزالة الفويس',
     voicePermission: 'محتاج إذن المايك عشان تسجّل فويس',
     userNotFound: 'المستخدم ده مش موجود',
+    postDeleted: 'البوست ده اتحذف',
   },
   camera: {
     needPermission: 'الكاميرا محتاجة إذن',
@@ -954,6 +955,7 @@ export const en: typeof ar = {
     removeVoice: 'Remove voice',
     voicePermission: 'Microphone permission is needed to record voice',
     userNotFound: 'This user does not exist',
+    postDeleted: 'This post was deleted',
   },
   camera: {
     needPermission: 'Camera permission needed',

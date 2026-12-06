@@ -720,21 +720,27 @@ export default function PostCard({
               </View>
             ) : null}
             {post.repost_of ? (
-              <View style={styles.repostCard}>
-                <Text style={styles.repostName}>{post.repost_author_name ?? ''}</Text>
-                {post.repost_body ? (
-                  <Text style={styles.repostBody} numberOfLines={4}>{post.repost_body}</Text>
-                ) : null}
-                {repostImgUrl ? (
-                  <Image
-                    source={{ uri: repostImgUrl }}
-                    style={styles.repostImg}
-                    contentFit="cover"
-                    cachePolicy="memory-disk"
-                    recyclingKey={repostImgUrl}
-                  />
-                ) : null}
-              </View>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() =>
+                  router.push({ pathname: '/post/[id]', params: { id: post.repost_of } })
+                }>
+                <View style={styles.repostCard}>
+                  <Text style={styles.repostName}>{post.repost_author_name ?? ''}</Text>
+                  {post.repost_body ? (
+                    <Text style={styles.repostBody} numberOfLines={4}>{post.repost_body}</Text>
+                  ) : null}
+                  {repostImgUrl ? (
+                    <Image
+                      source={{ uri: repostImgUrl }}
+                      style={styles.repostImg}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
+                      recyclingKey={repostImgUrl}
+                    />
+                  ) : null}
+                </View>
+              </TouchableOpacity>
             ) : null}
             <View pointerEvents="none" style={styles.burstLayer}>
               <Animated.View

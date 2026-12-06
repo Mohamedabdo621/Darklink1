@@ -12,6 +12,7 @@ import { supabase } from '../../lib/supabase';
 import { avatarSignedUrl } from '../../services/profile';
 import {
   addPostComment,
+  fetchPost,
   fetchPostComments,
   fetchTimeline,
   postMediaUrl,
@@ -65,6 +66,7 @@ export default function PostDetail() {
   const { profile, activeIdentityId, isMyIdentityId } = useAuth();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [post, setPost] = useState<Post | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [postAvatar, setPostAvatar] = useState<string | null>(null);
   const [imgUrl, setImgUrl] = useState<string | null>(null);
   const [comments, setComments] = useState<CommentRow[]>([]);
@@ -78,7 +80,11 @@ export default function PostDetail() {
   const load = useCallback(async () => {
     if (!id) return;
     const rows = await fetchTimeline();
-    const found = rows.find((p) => p.id === id) ?? null;
+    let found = rows.find((p) => p.id === id) ?? null;
+    // البوست مش في التايم لاين بتاعي (زي البوست الأصلي من إعادة نشر
+    // لكاتب مش بتابعه) — جيبه مباشرة برقمه. لو مش موجود خالص
+    // (اتحذف) بيفضل null والواجهة بتعرض حالة الحذف.
+    if (!found) found = await fetchPost(id);
     setPost(found);
     // صورة الكاتب لقطة مجمّدة (author_avatar_url الجديد، وavatar_url بديل)
     setPostAvatar(await avatarSignedUrl(found?.author_avatar_url ?? found?.avatar_url ?? null));
@@ -93,6 +99,7 @@ export default function PostDetail() {
       }
     }
     setAvatars(urls);
+    setLoaded(true);
   }, [id]);
 
   useFocusEffect(
@@ -245,7 +252,20 @@ export default function PostDetail() {
           </GlowCard>
         ) : null}
 
-        <Text style={styles.section}>{t('timeline.comments')}</Text>
+        {loaded && !post ? (
+          <GlowCard>
+            <View style={{ alignItems: 'center', paddingVertical: spacing.lg }}>
+              <Ionicons name="trash-outline" size={32} color={colors.muted} />
+              <Text style={[styles.body, { marginTop: spacing.sm, color: colors.muted }]}>
+                {t('timeline.postDeleted')}
+              </Text>
+            </View>
+          </GlowCard>
+        ) : null}
+
+        {post ? (
+          <>
+            <Text style={styles.section}>{t('timeline.comments')}</Text>
         {comments
           .filter((c) => !c.parent_comment_id)
           .map((c) => (
@@ -280,6 +300,8 @@ export default function PostDetail() {
           />
           <NeonButton title={t('timeline.send')} onPress={submit} loading={busy} />
         </View>
+          </>
+        ) : null}
         <View style={{ height: spacing.xxl }} />
       </ScrollView>
     </Screen>
