@@ -1,7 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -18,7 +18,8 @@ import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, uploadMedia } from '../lib/mediaStorage';
 import { useAuth } from '../contexts/AuthContext';
-import { createPost } from '../services/timeline';
+import { createPost, fetchPost, postMediaUrl } from '../services/timeline';
+import type { Post } from '../lib/types';
 import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -64,6 +65,31 @@ export default function ComposePost() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { activeIdentityId } = useAuth();
+  // إعادة نشر بتعليق: رقم البوست الأصلي من الـ route (بييجي من زرار
+  // إعادة النشر في PostCard). من غيره دي شاشة كتابة بوست عادية.
+  const { repostOf } = useLocalSearchParams<{ repostOf?: string }>();
+  const repostId =
+    typeof repostOf === 'string' && repostOf.length > 0 ? repostOf : undefined;
+  const [original, setOriginal] = useState<Post | null>(null);
+  const [originalLoaded, setOriginalLoaded] = useState(false);
+  const [originalImg, setOriginalImg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!repostId) return;
+    let cancelled = false;
+    (async () => {
+      const found = await fetchPost(repostId);
+      if (cancelled) return;
+      setOriginal(found);
+      setOriginalLoaded(true);
+      if (found?.media_path && found.media_type === 'image') {
+        setOriginalImg(await postMediaUrl(found.media_path));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [repostId]);
   const [body, setBody] = useState('');
   // صور البوست: لحد 10 صور (صورة واحدة بتفضل على المسار القديم بالظبط،
   // وأكتر من صورة بيترفعوا لـ post-media + صفوف post_media).
@@ -161,7 +187,7 @@ export default function ComposePost() {
     if (!uid) return { ok: false, reason: 'not_authenticated' };
     const paths = await uploadPostImages(activeIdentityId, imageUris);
     if (!paths) return { ok: false, reason: 'upload_failed' };
-    const res = await createPost(body.trim(), null, null, null, poll, undefined, activeIdentityId);
+    const res = await createPost(body.trim(), null, null, null, poll, repostId, activeIdentityId);
     if (!res.ok || !res.id) {
       await Promise.all(paths.map((p) => deleteMedia('post-media', p)));
       return { ok: false, reason: res.reason ?? 'error' };
@@ -183,6 +209,11 @@ export default function ComposePost() {
   };
 
   const submit = async () => {
+    // البوست الأصلي اتحذف بعد ما اتفتحت الشاشة — النشر ممنوع.
+    if (repostId && originalLoaded && !original) {
+      appAlert(t('common.error'), t('timeline.postDeleted'));
+      return;
+    }
     if (body.trim().length < 1) {
       appAlert(t('common.error'), t('timeline.empty'));
       return;
@@ -203,7 +234,7 @@ export default function ComposePost() {
             imageUris.length === 1 ? 'image' : mediaType,
             voiceDuration,
             poll,
-            undefined,
+            repostId,
             activeIdentityId,
           );
     setBusy(false);
@@ -238,8 +269,34 @@ export default function ComposePost() {
           <Ionicons name="arrow-back" size={24} color={colors.text} />
           <Text style={styles.backText}>{t('common.back')}</Text>
         </TouchableOpacity>
-        <Text style={styles.title}>{t('timeline.compose')}</Text>
+        <Text style={styles.title}>{repostId ? t('timeline.quoteRepost') : t('timeline.compose')}</Text>
         <GlowCard>
+          {repostId ? (
+            originalLoaded && original ? (
+              <View style={styles.quoteCard}>
+                <Text style={styles.quoteName}>{original.shown_name}</Text>
+                {original.body ? (
+                  <Text style={styles.quoteBody} numberOfLines={4}>{original.body}</Text>
+                ) : null}
+                {original.repost_body ? (
+                  <Text style={styles.quoteBody} numberOfLines={4}>{original.repost_body}</Text>
+                ) : null}
+                {originalImg ? (
+                  <Image source={{ uri: originalImg }} style={styles.quoteImg} />
+                ) : null}
+                {original.media_type === 'video' ? (
+                  <Text style={styles.quoteMeta}>{t('timeline.video')}</Text>
+                ) : null}
+                {original.media_type === 'voice' ? (
+                  <Text style={styles.quoteMeta}>{t('timeline.voice')}</Text>
+                ) : null}
+              </View>
+            ) : originalLoaded ? (
+              <View style={styles.quoteCard}>
+                <Text style={styles.quoteDeleted}>{t('timeline.postDeleted')}</Text>
+              </View>
+            ) : null
+          ) : null}
           <TextInput
             style={styles.input}
             value={body}
@@ -404,6 +461,26 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     ...( { caretColor: colors.text } as unknown as object ),
   },
   counter: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: I18nManager.isRTL ? 'left' : 'right', marginTop: 4 },
+  /** بطاقة البوست الأصلي المضمّنة في إعادة النشر بتعليق — للعرض فقط. */
+  quoteCard: {
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  quoteName: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
+  quoteBody: { color: colors.muted, fontSize: fonts.sizes.md, lineHeight: 22, marginTop: 4 },
+  quoteImg: {
+    width: '100%',
+    height: 180,
+    borderRadius: radius.md,
+    marginTop: spacing.sm,
+    backgroundColor: colors.surfaceLight,
+  },
+  quoteMeta: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: spacing.sm },
+  quoteDeleted: { color: colors.danger, fontSize: fonts.sizes.md, fontWeight: '700' },
   preview: {
     width: '100%',
     height: 220,

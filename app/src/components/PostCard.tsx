@@ -34,7 +34,6 @@ import {
   toggleFollow,
   togglePinPost,
   togglePostLike,
-  toggleRepost,
   toggleSavePost,
   votePoll,
 } from '../services/timeline';
@@ -145,9 +144,10 @@ export default function PostCard({
   const { t, i18n } = useTranslation();
   const [liked, setLiked] = useState(post.liked_by_me);
   const [likes, setLikes] = useState(post.likes_count);
-  // إعادة النشر عدّاد — نفس نمط اللايك: حالة محلية بتتزامن مع onChanged
-  const [reposted, setReposted] = useState(post.reposted_by_me);
-  const [reposts, setReposts] = useState(post.reposts_count);
+  // إعادة النشر بقت بتعليق بس — مفيش تبديل محلي للعدّاد هنا؛
+  // القيمتين من البوست نفسه وبيتحدثوا مع onChanged / إعادة تحميل الفيد.
+  const reposted = post.reposted_by_me;
+  const reposts = post.reposts_count;
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [repostImgUrl, setRepostImgUrl] = useState<string | null>(null);
@@ -406,21 +406,12 @@ export default function PostCard({
     });
   }, [post]);
 
-  const doRepost = useCallback(async () => {
-    const wasReposted = reposted;
-    setReposted(!wasReposted);
-    setReposts((n) => n + (wasReposted ? -1 : 1));
-    const res = await toggleRepost(post.id);
-    if (res.ok && res.reposted !== undefined) {
-      setReposted(res.reposted);
-      if (res.reposts_count !== undefined) setReposts(res.reposts_count);
-      onChanged({
-        ...post,
-        reposted_by_me: res.reposted,
-        reposts_count: res.reposts_count ?? reposts,
-      });
-    }
-  }, [reposted, post, reposts, onChanged]);
+  /** إعادة النشر دايمًا بتعليق: بيفتح شاشة الكتابة والبوست الأصلي
+   *  مضمّن جواها. مفيش إعادة نشر فوري من غير تعليق — العدّاد بيزيد
+   *  لما النشر يتم (الـ RPC بيسجّل صف في post_reposts). */
+  const openQuoteRepost = useCallback(() => {
+    router.push({ pathname: '/compose-post', params: { repostOf: post.id } });
+  }, [post.id]);
 
   const doSave = useCallback(async () => {
     const res = await toggleSavePost(post.id);
@@ -831,7 +822,7 @@ export default function PostCard({
             <Ionicons name="chatbubble-outline" size={24} color={colors.text} />
             <Text style={styles.actionCount}>{post.comments_count}</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => void doRepost()} style={styles.actionBtn}>
+          <TouchableOpacity onPress={openQuoteRepost} style={styles.actionBtn}>
             <Ionicons
               name={reposted ? 'repeat' : 'repeat-outline'}
               size={24}
