@@ -42,12 +42,11 @@ import {
   fetchConversations,
   fetchLastMessage,
   fetchUnreadCount,
+  getOrCreateConversation,
   hideConversation,
-  listGhostConversations,
-  resolveIdentityThread,
   toggleConversationFlag,
 } from '../../services/chat';
-import { avatarSignedUrl, fetchGhostPeerDisplay } from '../../services/profile';
+import { avatarSignedUrl } from '../../services/profile';
 import { blockUser, fetchPublicProfile } from '../../services/social';
 import {
   TAB_CACHE_TTL_MS,
@@ -66,8 +65,6 @@ interface ChatRow {
   conversationId: string | null;
   /** الطرف التاني — مفتاح تجميع الصف (صف واحد لكل زوج) */
   otherId: string;
-  /** نطاق المحادثة — دايمًا نطاق هوية الفاتح الحالية */
-  scope: 'public' | 'ghost';
   other: PublicProfile | null;
   avatar: string | null;
   preview: string;
@@ -273,9 +270,7 @@ export default function Chats() {
   useEffect(() => {
     rowsRef.current = rows;
   }, [rows]);
-  // الكاش مربوط بالهوية: تبديل الهوية يغيّر الشات الظاهر (صف واحد لكل
-  // زوج) فكاش الهوية التانية مينفعش يظهر هنا ولو لحظة.
-  const cacheKey = me ? `tabcache:chats:${me.id}:${me.identity_mode}` : null;
+  const cacheKey = me ? `tabcache:chats:${me.id}` : null;
 
   // استرجاع الكاش: الصفوف المحفوظة بتظهر فورًا من غير هياكل.
   useEffect(() => {
@@ -283,11 +278,9 @@ export default function Chats() {
     let live = true;
     readTabCache<ChatRow[]>(cacheKey).then((c) => {
       if (!live || !c || networkLoadedRef.current) return;
-      // كاش قديم من قبل نطاق المحادثات ممكن ميكونش فيه scope/otherId
       setRows(
         c.data.map((r) => ({
           ...r,
-          scope: r.scope ?? 'public',
           otherId: r.otherId ?? r.other?.id ?? '',
           sortTime: r.sortTime ?? '',
         })),
@@ -412,146 +405,31 @@ export default function Chats() {
     }
   }, [me, activeIdentityId]);
 
-  /** بناء صف محادثة شبح من صف الـ RPC المقنّع — الطرف التاني ممكن
-   *  يكون ملف حقيقي (أنا الطرف الشبح) أو ghost_id (أنا الطرف الحقيقي،
-   *  والطرف الشبح بيظهر باسمه المستعار بس عبر ghost_peer_display). */
-  const buildGhostRow = useCallback(
-    async (
-      g: Awaited<ReturnType<typeof listGhostConversations>>[number],
-      flagsById: Map<string, Awaited<ReturnType<typeof fetchConversations>>[number]>,
-    ): Promise<ChatRow> => {
-      let other: PublicProfile | null = null;
-      let avatar: string | null = null;
-      try {
-        other = await withTimeout(
-          fetchPublicProfile(g.other_user_id),
-          ROW_FETCH_TIMEOUT_MS,
-          'profile',
-        );
-        if (other) {
-          avatar = await withTimeout(
-            avatarSignedUrl(other?.avatar_url ?? null),
-            ROW_FETCH_TIMEOUT_MS,
-            'avatar',
-          ).catch(() => null);
-        } else {
-          // الطرف التاني شبح — الاسم المستعار من ghost_peer_display
-          // (من غير أي معرّف حقيقي)؛ الأفاتار مولّد من الاسم.
-          const disp = await withTimeout(
-            fetchGhostPeerDisplay(g.other_user_id),
-            ROW_FETCH_TIMEOUT_MS,
-            'ghost-peer',
-          );
-          if (disp) {
-            other = {
-              id: g.other_user_id,
-              shown_name: disp.ghost_alias,
-              username: null,
-              avatar_url: null,
-              bio: null,
-              identity_mode: 'ghost',
-              created_at: '',
-            };
-          }
-        }
-      } catch {
-        other = null;
-        avatar = null;
-      }
-      const flags = flagsById.get(g.id);
-      return {
-        conversationId: g.id,
-        otherId: g.other_user_id,
-        scope: 'ghost',
-        other: other ? { ...other, shown_name: other.display_name ?? other.shown_name } : null,
-        avatar,
-        preview: g.last_preview ?? '',
-        time: g.last_message_at ? formatTimeAr(g.last_message_at) : '',
-        sortTime: g.last_message_at ?? '',
-        unread: g.unread_count ?? 0,
-        mine: false,
-        pinned: flags ? (flags.pinned_for ?? []).some((x) => identityIds.includes(x)) : false,
-        muted: flags ? (flags.muted_for ?? []).some((x) => identityIds.includes(x)) : false,
-      };
-    },
-    [identityIds],
-  );
-
   const load = useCallback(async (force = false) => {
     if (!me) return;
     if (loadingRef.current) return;
     if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
     loadingRef.current = true;
-    // نطاق هوية الفاتح الحالية — صف واحد لكل زوج، والصف بيعرض شات
-    // الهوية دي بس (صارم): مجهول → شات مجهول، عام → الشات العام.
-    const myScope = me.identity_mode === 'ghost' ? 'ghost' : 'public';
-    // وضع الشبح: القايمة من الـ RPC المقنّع list_ghost_conversations
-    // (الطرف التاني بـ id الحقيقي، وأنا بـ ghost_id + alias بس) —
-    // محادثات الشبح القديمة اتمسحت عند آخر رجوع للعام، فالقايمة
-    // بتبدأ فاضية وبتتبني من جديد. الأعلام (تثبيت/كتم) بتتقرا من
-    // الصفوف الخام (بياناتي أنا، مش هوية الطرف).
-    if (myScope === 'ghost') {
-      try {
-        const [ghostRows, rawConvs] = await withTimeout(
-          Promise.all([listGhostConversations(), fetchConversations(me.id)]),
-          ROW_FETCH_TIMEOUT_MS,
-          'ghost-conversations',
-        );
-        const flagsById = new Map(rawConvs.map((c) => [c.id, c]));
-        const built: ChatRow[] = [];
-        for (const g of ghostRows) {
-          built.push(await buildGhostRow(g, flagsById));
-        }
-        built.sort(
-          (a, b) =>
-            Number(b.pinned) - Number(a.pinned) ||
-            (b.sortTime ?? '').localeCompare(a.sortTime ?? ''),
-        );
-        setRows(built);
-        lastLoadRef.current = Date.now();
-        networkLoadedRef.current = true;
-        if (cacheKey) await writeTabCache(cacheKey, built);
-      } catch {
-        // فشل التحميل — الصفوف القديمة بتفضل زي ما هي
-      } finally {
-        loadingRef.current = false;
-      }
-      return;
-    }
     try {
-    const [convs, ghostRows] = await withTimeout(
-      Promise.all([fetchConversations(me.id), listGhostConversations()]),
+    const convs = await withTimeout(
+      fetchConversations(me.id),
       ROW_FETCH_TIMEOUT_MS,
       'conversations',
     );
-    // تجميع حسب الطرف التاني: شات الهوية الحالية هو اللي بيتعرض؛
-    // لو لسه متعملش، الصف بيظهر فاضي والضغطة بتنشئه.
+    // تجميع حسب الطرف التاني: صف واحد لكل زوج، بأحدث شات.
     const byPeer = new Map<string, typeof convs>();
     for (const c of convs) {
-      // الطرف التاني = الطرف اللي مش هويتي الفعّالة (الظل في الوضع
-      // المجهول) — ولو مفيش طرف مطابق (محادثة قديمة قبل الظل) الطرف
-      // اللي مش معرّف ملفي.
-      const otherId =
-        c.user_a === activeIdentityId || c.user_b === activeIdentityId
-          ? c.user_a === activeIdentityId
-            ? c.user_b
-            : c.user_a
-          : c.user_a === me.id
-            ? c.user_b
-            : c.user_a;
+      const otherId = c.user_a === me.id ? c.user_b : c.user_a;
       const arr = byPeer.get(otherId) ?? [];
       arr.push(c);
       byPeer.set(otherId, arr);
     }
     const built: ChatRow[] = [];
     for (const [otherId, threads] of byPeer) {
-      // مجموعة مفيهاش شات عام (شبح بس) — صفها بييجي من الـ RPC تحت،
-      // مش صف عام فاضي باسم مجهول.
-      if (!threads.some((c) => c.scope === 'public')) continue;
-      const mine = threads.find((c) => c.scope === myScope) ?? null;
-      const latestAny = threads.reduce((a, b) =>
+      const mine = threads.reduce((a, b) =>
         (a.last_message_at ?? '') >= (b.last_message_at ?? '') ? a : b,
       );
+      const latestAny = mine;
       let other: PublicProfile | null = null;
       let last: Awaited<ReturnType<typeof fetchLastMessage>> = null;
       let unread = 0;
@@ -579,29 +457,13 @@ export default function Chats() {
           unread = 0;
           avatar = null;
         }
-      } else {
-        // صف جديد (شات الهوية لسه متعملش): الاسم والصورة من الملف العام.
-        try {
-          other = await withTimeout(fetchPublicProfile(otherId), ROW_FETCH_TIMEOUT_MS, 'profile');
-          avatar = await withTimeout(
-            avatarSignedUrl(other?.avatar_url ?? null),
-            ROW_FETCH_TIMEOUT_MS,
-            'avatar',
-          ).catch(() => null);
-        } catch {
-          other = null;
-          avatar = null;
-        }
       }
-      // الاسم مثبّت على نطاق الهوية الحالية — في وضع الشبح الطرف
-      // التاني ظاهر باسمه العام (أنا عارف بكلم مين)؛ الشبح هو أنا.
       const frozenName = !other
         ? ''
         : (other.display_name ?? other.shown_name);
       built.push({
         conversationId: mine?.id ?? null,
         otherId,
-        scope: myScope,
         other: other ? { ...other, shown_name: frozenName || other.shown_name } : null,
         avatar,
         preview: previewFor(last),
@@ -612,14 +474,6 @@ export default function Chats() {
         pinned: mine ? (mine.pinned_for ?? []).some((x) => identityIds.includes(x)) : false,
         muted: mine ? (mine.muted_for ?? []).some((x) => identityIds.includes(x)) : false,
       });
-    }
-    // محادثات الشبح اللي أنا فيها الطرف الحقيقي بتظهر هنا كصفوف
-    // مستقلة باسم الشبح المستعار (وإلا الطرف الحقيقي ميقدرش يرد).
-    {
-      const flagsById = new Map(convs.map((c) => [c.id, c]));
-      for (const g of ghostRows) {
-        built.push(await buildGhostRow(g, flagsById));
-      }
     }
     // المثبتة أولًا، وبعدها آخر نشاط — مع الحفاظ على ترتيب آخر رسالة
     // داخل كل مجموعة
@@ -637,7 +491,7 @@ export default function Chats() {
     } finally {
       loadingRef.current = false;
     }
-  }, [me, activeIdentityId, identityIds, isMyIdentityId, previewFor, cacheKey, buildGhostRow]);
+  }, [me, activeIdentityId, identityIds, isMyIdentityId, previewFor, cacheKey]);
 
   useFocusEffect(
     useCallback(() => {
@@ -678,12 +532,10 @@ export default function Chats() {
     }
   };
 
-  /** فتح الشات — الشات بيتحدد بهوية الفاتح (صارم): مجهول → شات
-   *  مجهول (بينشئ لو مش موجود)، عام → الشات العام الأصلي. بلا
-   *  استثناء للرسايل غير المقروءة. */
+  /** فتح الشات — بينشئه لو مش موجود. */
   const openRow = async (item: ChatRow) => {
     if (!me || !item.otherId) return;
-    const cid = await resolveIdentityThread(item.otherId, me.identity_mode);
+    const cid = await getOrCreateConversation(item.otherId);
     if (!cid) {
       // الـ RPC فشل — افتح الشات الموجود لو فيه (مش هنمنع فتح الشات)
       if (item.conversationId) {
@@ -1079,7 +931,6 @@ export default function Chats() {
         <View style={{ flex: 1 }}>
           <Text style={styles.name} numberOfLines={1}>
             {item.other?.shown_name ?? '—'}
-            {item.scope === 'ghost' ? ' 🕶' : ''}
             {item.pinned ? ' 📌' : ''}
             {item.muted ? ' 🔇' : ''}
           </Text>
