@@ -71,6 +71,8 @@ export interface PublicProfile {
   following_count?: number;
   /** صاحب الملف ده بيتابعني؟ — بيوصل من get_public_profile بعد تطبيق هجرة المتابعين */
   follows_me?: boolean;
+  /** حساب رسمي من فريق DARKLINK — بيوصل من get_public_profile (هجرة E2EE) */
+  is_team?: boolean;
   created_at: string;
 }
 
@@ -158,6 +160,16 @@ export interface Message {
   story_id?: string | null;
   /** وقت آخر تعديل — null لو لم تُعدَّل (عمود اختياري حتى تطبيق الـ migration) */
   edited_at?: string | null;
+  /** نسخة التشفير: 0 = نص عادي، 1 = مشفرة E2EE (المرحلة 1) */
+  enc_version?: number;
+  /** تُملأ من العميل بعد الجلب — الرسالة مشفرة وفكها فشل (مفتاح ضايع
+   *  أو ظرف تالف): بتتعرض كرسالة "مش قادرة تتقرا" مش كنص مشفر */
+  decryptFailed?: boolean;
+  /** تُملأ من العميل بعد الجلب — الرسالة دي مشفرة أصلًا (حتى لو اتفكت) */
+  wasEncrypted?: boolean;
+  /** تُملأ من العميل بعد الجلب — مفتاح الوسائط المفكوك من body
+   *  الرسالة المشفرة (للصور/الفيديو/الفويس المشفرة) */
+  mediaKey?: { k: string; n: string } | null;
   created_at: string;
   /** تُملأ من العميل بعد الجلب — ليست عمودًا في القاعدة */
   reply_preview?: ReplyPreview | null;

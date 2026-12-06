@@ -29,6 +29,11 @@ export async function downloadMedia(
     }
     const perm = await requestPermissionsAsync();
     if (!perm.granted) return 'permission';
+    // ملف محلي (وسائط E2EE مفكوكة): انسخه للمعرض على طول من غير تنزيل.
+    if (url.startsWith('file://')) {
+      await Asset.create(url);
+      return 'ok';
+    }
     const dest = new File(Paths.cache, filename);
     const task = File.createDownloadTask(url, dest);
     const file = await task.downloadAsync();

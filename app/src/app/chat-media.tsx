@@ -15,13 +15,15 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 import { fonts, radius, spacing } from '../theme';
-import { fetchConversationMedia, mediaSignedUrl } from '../services/chat';
+import { decryptedMediaUri, fetchConversationMedia } from '../services/chat';
+import { useAuth } from '../contexts/AuthContext';
 import type { Message } from '../lib/types';
 
 export default function ChatMedia() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
+  const { activeIdentityId } = useAuth();
   const { conversationId } = useLocalSearchParams<{ conversationId: string }>();
   const [items, setItems] = useState<Message[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
@@ -30,13 +32,14 @@ export default function ChatMedia() {
   useEffect(() => {
     if (!conversationId) return;
     (async () => {
-      const msgs = await fetchConversationMedia(conversationId);
+      const msgs = await fetchConversationMedia(conversationId, activeIdentityId);
       setItems(msgs);
       const map: Record<string, string> = {};
       await Promise.all(
         msgs.map(async (m) => {
           if (m.media_path) {
-            const u = await mediaSignedUrl('chat-media', m.media_path);
+            // المشفرة بتتفك لملف محلي، والعادية رابط موقّع زي قبل كده.
+            const u = await decryptedMediaUri(m, activeIdentityId);
             if (u) map[m.id] = u;
           }
         }),
@@ -44,7 +47,7 @@ export default function ChatMedia() {
       setUrls(map);
       setLoading(false);
     })();
-  }, [conversationId]);
+  }, [conversationId, activeIdentityId]);
 
   const open = useCallback(
     (m: Message) => {

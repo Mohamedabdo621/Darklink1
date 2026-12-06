@@ -12,6 +12,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import type { Profile } from '../lib/types';
 import {
+  clearDecryptedMediaCache,
+  ensureMyKeypair,
+  purgeE2EEMemory,
+} from '../lib/e2ee';
+import {
   fetchMyProfileResult,
   getMyGhostIdentity,
   type GhostIdentity,
@@ -111,6 +116,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // الجاية (refreshIdentity) تحاول تاني بدل ما تفتكر إنها اتجابت.
     if (!ident) identityLoadedForRef.current = null;
     setGhost(ident);
+    // E2EE: زوج مفاتيح الهوية الشبح (بيتولّد أول مرة بعد التحديث
+    // أو بعد اختيار اسم الشبح) — في الخلفية.
+    if (ident?.id) void ensureMyKeypair(ident.id);
   }, []);
 
   const refreshIdentity = useCallback(async () => {
@@ -180,6 +188,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       registerPushToken(userId);
       // هوية الشبح بتتجاب مرة لكل جلسة بعد نجاح تحميل الملف
       void loadIdentity(userId);
+      // E2EE: تأكد من زوج مفاتيح الهوية العامة (بيتولّد ويترفع أول
+      // مرة بعد التحديث) — في الخلفية، من غير ما يوقف الدخول.
+      void ensureMyKeypair(p.id);
     }
   }, [applyProfile, loadIdentity]);
 
@@ -233,6 +244,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async () => {
     if (userIdRef.current) await unregisterPushToken(userIdRef.current);
     await supabase.auth.signOut();
+    // E2EE: كاش أسرار الذاكرة + ملفات الوسائط المفكوكة بتتمسح —
+    // مفاتيح SecureStore بتفضل (لصاحبها بس، وبتتقري بهويته).
+    purgeE2EEMemory();
+    void clearDecryptedMediaCache();
     setProfile(null);
     setSuspended(null);
     setSession(null);

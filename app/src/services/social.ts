@@ -84,12 +84,17 @@ export async function reportUser(
   reportedUserId: string,
   reason: string,
   messageId?: string,
+  /** النص المفكوك للرسالة المُبلَّغ عنها — بيتبعت بس بموافقة صريحة
+   *  من المستخدم في واجهة الإبلاغ (E2EE: من غيره الإدارة مش هتقدر
+   *  تراجع رسالة مشفرة). */
+  content?: string | null,
 ): Promise<boolean> {
   const { error } = await supabase.from('reports').insert({
     reporter_id: reporterId,
     reported_user_id: reportedUserId,
     reason,
     message_id: messageId ?? null,
+    content: content ?? null,
   });
   return !error;
 }

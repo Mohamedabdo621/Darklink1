@@ -40,6 +40,8 @@ export default function VoiceBubble({
   mine,
   bucket = 'voice-notes',
   queue,
+  decryptedUri,
+  encrypted = false,
 }: {
   messageId: string;
   mediaPath: string | null;
@@ -50,6 +52,12 @@ export default function VoiceBubble({
   mine: boolean;
   bucket?: 'voice-notes' | 'post-media';
   queue?: string[];
+  /** رابط ملف مفكوك (E2EE) — لو موجود بيتشغل هو، والرابط الموقّع
+   *  مبيتندهش أصلًا (البايتات المشفرة مبتتشغلش أبدًا). */
+  decryptedUri?: string | null;
+  /** true لو الرسالة مشفرة — من غير decryptedUri بتفضل في حالة
+   *  تحميل بدل ما تشغّل بايتات مشفرة */
+  encrypted?: boolean;
 }) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -75,6 +83,8 @@ export default function VoiceBubble({
   // الموقّع مرة واحدة لـ Paths.cache وأعد استخدامه بعدها. الرابط نفسه
   // بينتهي (ساعة) فمش بيتخزن — اللي بيتخزن بايتات الملف بس.
   // لو التنزيل فشل (رابط منتهي/انقطاع نت) بنرجع للبث من الرابط مباشرة.
+  // E2EE: الرسالة المشفرة بتشغّل decryptedUri بس — من غيره بتفضل
+  // في حالة تحميل (ممنوع تشغيل البايتات المشفرة أو الكاش القديم).
   useEffect(() => {
     let live = true;
     (async () => {
@@ -84,6 +94,16 @@ export default function VoiceBubble({
       setPreparing(true);
       if (!mediaPath) {
         setPreparing(false);
+        return;
+      }
+      if (encrypted) {
+        if (decryptedUri) {
+          if (live) {
+            setUri(decryptedUri);
+            setPreparing(false);
+          }
+        }
+        // لسه المفكوك مجاش — خلّيها في حالة تحميل (مش فشل صامت).
         return;
       }
       try {
@@ -133,7 +153,7 @@ export default function VoiceBubble({
     return () => {
       live = false;
     };
-  }, [mediaPath, bucket]);
+  }, [mediaPath, bucket, decryptedUri, encrypted]);
 
   const duration = playback.duration || durationSec || 0;
   const progress = duration > 0 ? Math.min(1, playback.currentTime / duration) : 0;
