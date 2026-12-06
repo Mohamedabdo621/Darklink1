@@ -111,45 +111,6 @@ export function Logo({ size = 40 }: { size?: number }) {
   );
 }
 
-// حلقة تدرج نيون (قوس قزح) حول الصورة الرمزية — مثل الصورة المرجعية
-export function GradientRing({
-  children,
-  size = 88,
-}: {
-  children: React.ReactNode;
-  size?: number;
-}) {
-  const { colors, resolved } = useTheme();
-  return (
-    <LinearGradient
-      colors={[...gradients.rainbow]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        padding: 3,
-        alignItems: 'center',
-        justifyContent: 'center',
-        ...(resolved === 'light' ? lightShadowGlow : shadowGlow),
-      }}>
-      <View
-        style={{
-          width: size - 6,
-          height: size - 6,
-          borderRadius: (size - 6) / 2,
-          backgroundColor: colors.bg,
-          alignItems: 'center',
-          justifyContent: 'center',
-          overflow: 'hidden',
-        }}>
-        {children}
-      </View>
-    </LinearGradient>
-  );
-}
-
 /** هيكل تحميل (skeleton): مستطيل نابض بدل الشاشة الفارغة أثناء
  *  تحميل البيانات — بلا مكتبات جديدة (Animated مدمجة). */
 export function Skeleton({

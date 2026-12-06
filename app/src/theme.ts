@@ -140,8 +140,6 @@ export const gradients = {
   primary: ['#7c3aed', '#a855f7', '#e879f9'] as const,
   button: ['#8b5cf6', '#d946ef'] as const,
   neon: ['#7c3aed', '#c026d3', '#ec4899'] as const,
-  // حلقة قوس قزح النيون (حول الصورة الرمزية — مثل المرجع)
-  rainbow: ['#22d3ee', '#34d399', '#facc15', '#f472b6', '#a855f7', '#7c3aed'] as const,
   gold: ['#f59e0b', '#fbbf24', '#fde68a'] as const,
   bgGlow: ['rgba(124,58,237,0.40)', 'rgba(3,0,20,0)'] as const,
   bgGlowPink: ['rgba(217,70,239,0.28)', 'rgba(3,0,20,0)'] as const,

@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useTheme } from '../contexts/ThemeContext';
-import { GradientRing } from './ui';
 
 /** الحرف الأول من الاسم (يدعم العربي والإنجليزي) */
 function initialOf(name?: string | null): string {
@@ -38,9 +37,9 @@ export function AvatarInitial({ name, size }: { name?: string | null; size: numb
 }
 
 /**
- * صورة رمزية موحدة في كل مكان: إطار قوس قزح + خلفية زجاجية شفافة؛
- * ولو مفيش صورة تظهر دائرة الحرف الأول بنفس الإطار.
- * (لا مزيد من الدائرة البنفسجية المصمتة)
+ * صورة رمزية موحدة في كل مكان: دائرة عادية من غير أي إطار؛
+ * ولو مفيش صورة تظهر دائرة الحرف الأول بنفس الشكل.
+ * (إطار قوس قزح اتلغى نهائي — برواز الستوري بقى في صف الستوري بس)
  */
 export function Avatar({
   uri,
@@ -51,7 +50,6 @@ export function Avatar({
   name?: string | null;
   size: number;
 }) {
-  const inner = size - 6;
   // لو الرابط الموقّع المحفوظ انتهت صلاحيته (ساعة) الصورة بتفشل —
   // نرجع لدائرة الحرف الأول بدل دائرة فاضية، لحد ما التحديث الخلفي
   // يجيب رابط جديد. (تصفير الخطأ وقت تغيير الرابط — نمط ضبط الحالة
@@ -62,20 +60,16 @@ export function Avatar({
     setPrevUri(uri);
     setImgError(false);
   }
-  return (
-    <GradientRing size={size}>
-      {uri && !imgError ? (
-        <Image
-          source={{ uri }}
-          style={{ width: inner, height: inner, borderRadius: inner / 2 }}
-          contentFit="cover"
-          cachePolicy="memory-disk"
-          recyclingKey={uri}
-          onError={() => setImgError(true)}
-        />
-      ) : (
-        <AvatarInitial name={name} size={inner} />
-      )}
-    </GradientRing>
+  return uri && !imgError ? (
+    <Image
+      source={{ uri }}
+      style={{ width: size, height: size, borderRadius: size / 2 }}
+      contentFit="cover"
+      cachePolicy="memory-disk"
+      recyclingKey={uri}
+      onError={() => setImgError(true)}
+    />
+  ) : (
+    <AvatarInitial name={name} size={size} />
   );
 }

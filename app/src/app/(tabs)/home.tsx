@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { GlowCard, Logo, Screen } from '../../components/ui';
 import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
+import { StoryRing } from '../../components/StoryRing';
 import PostCard from '../../components/PostCard';
 import {
   WebPageScroll,
@@ -19,7 +20,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
 import { checkAchievements } from '../../services/achievements';
-import { fetchStories } from '../../services/stories';
+import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
 import { fetchUnreadNotifications } from '../../services/notifications';
@@ -40,6 +41,11 @@ interface StoryGroup {
   avatar: string | null;
   count: number;
   mine: boolean;
+  /** معرّفات ستوريهات المجموعة — عشان تحديث حالة المشاهدة من غير إعادة جلب كاملة */
+  storyIds: string[];
+  /** فيه ستوري لسه مشفتهاش؟ — لافندر متوهج؛ false = كله اتشاف → رصاصي.
+   *  ستوريّي أنا: true طول ما عندي ستوري (اللافندر بيظهر لما أنزّل ستوري). */
+  hasUnseen: boolean;
   /** اسم الكاتب المجمّد من صف الستوري (لو الهجرة أضافته) — بيتفضّل
    *  على الحلّ الحي من الملف عند العرض */
   shownName?: string | null;
@@ -109,8 +115,9 @@ export default function Home() {
     setAvatar(avatarUrl);
     const unread = await fetchUnreadNotifications(profile.id);
     setUnreadNotifs(unread);
-    // الستوري: تجميع حسب المستخدم
+    // الستوري: تجميع حسب المستخدم + حالة المشاهدة (لافندر / رصاصي)
     const stories = await fetchStories();
+    const viewed = await fetchMyViewedStoryIds(profile.id);
     const byUser = new Map<string, Story[]>();
     for (const s of stories) {
       const arr = byUser.get(s.user_id) ?? [];
@@ -135,6 +142,9 @@ export default function Home() {
         ),
         count: arr.length,
         mine: own,
+        storyIds: arr.map((s) => s.id),
+        // ستوريّي: لافندر طول ما عندي ستوري؛ غيري: لافندر لو فيه واحدة مشفتهاش
+        hasUnseen: own ? arr.length > 0 : arr.some((s) => !viewed.has(s.id)),
         shownName: snapName ?? pub?.shown_name ?? null,
       });
     }
@@ -171,10 +181,29 @@ export default function Home() {
     void load();
   }, [load]);
 
+  // تحديث حالة مشاهدة الستوري بس (من غير إعادة جلب كاملة): بعد ما
+  // أرجع من عارض الستوري البرواز لازم يقلب رصاصي فورًا، حتى لو load()
+  // متخنّق بكاش الـ 60 ثانية.
+  const refreshStorySeen = useCallback(async () => {
+    if (!profile) return;
+    const viewed = await fetchMyViewedStoryIds(profile.id);
+    setStoryGroups((prev) =>
+      prev.map((g) =>
+        g.mine
+          ? g
+          : {
+              ...g,
+              hasUnseen: (g.storyIds ?? []).some((id) => !viewed.has(id)),
+            },
+      ),
+    );
+  }, [profile]);
+
   useFocusEffect(
     useCallback(() => {
       load();
-    }, [load]),
+      void refreshStorySeen();
+    }, [load, refreshStorySeen]),
   );
 
   // فيد المجتمع على الرئيسية — ويب بس: الرئيسية بقت صفحة طويلة واحدة
@@ -287,7 +316,11 @@ export default function Home() {
                 : router.push('/story-new')
             }>
             <View>
-              <Avatar uri={avatar} name={name} size={72} />
+              {myGroup ? (
+                <StoryRing uri={avatar} name={name} size={72} seen={false} />
+              ) : (
+                <Avatar uri={avatar} name={name} size={72} />
+              )}
               <TouchableOpacity
                 style={styles.storyPlus}
                 onPress={() => router.push('/story-new')}>
@@ -310,7 +343,12 @@ export default function Home() {
                     params: { userId: g.userId },
                   })
                 }>
-                <Avatar uri={g.avatar} name={g.shownName ?? g.user?.shown_name} size={72} />
+                <StoryRing
+                  uri={g.avatar}
+                  name={g.shownName ?? g.user?.shown_name}
+                  size={72}
+                  seen={g.hasUnseen === false}
+                />
                 <Text style={styles.storyLabel} numberOfLines={1}>
                   {g.shownName ?? g.user?.shown_name ?? '—'}
                 </Text>

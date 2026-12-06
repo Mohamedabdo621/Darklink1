@@ -118,6 +118,18 @@ export async function recordStoryView(storyId: string): Promise<void> {
   await supabase.rpc('record_story_view', { p_story: storyId });
 }
 
+/** معرّفات الستوريهات اللي شافها المستخدم — عشان برواز الستوري في
+ *  الرئيسية يعرف المشاهَد من غير المشاهَد (لافندر / رصاصي).
+ *  سياسة قراءة story_views بتسمح لصاحب المشاهدات نفسها. */
+export async function fetchMyViewedStoryIds(myId: string): Promise<Set<string>> {
+  const { data, error } = await supabase
+    .from('story_views')
+    .select('story_id')
+    .eq('viewer_id', myId);
+  if (error || !data) return new Set();
+  return new Set((data as { story_id: string }[]).map((r) => r.story_id));
+}
+
 export async function toggleStoryLike(
   storyId: string,
 ): Promise<{ liked: boolean; likes: number } | null> {
