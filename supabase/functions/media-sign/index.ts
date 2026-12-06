@@ -36,6 +36,8 @@ const CONTENT_TYPES = [
   "video/mp4",
   "audio/mp4",
   "audio/mpeg",
+  // بايتات مشفرة E2EE — محتواها غير شفاف فبتترفع octet-stream.
+  "application/octet-stream",
 ];
 
 const enc = new TextEncoder();

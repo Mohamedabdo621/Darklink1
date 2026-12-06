@@ -5,6 +5,8 @@
 // الخصوصية: نص الرسالة نفسها يظهر في إشعار رسالة نصية جديدة —
 // قرار صريح من أليكس (2026-11-29): النص يظهر على شاشة القفل.
 // الرسائل الصوتية تظل باسم العرض فقط دون محتوى.
+// الرسايل المشفرة (E2EE — enc_version=1) والشات الشبح: نص عام بس
+// من غير محتوى أبدًا — الـ body المشفر مبيتعرضش في الإشعار.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const json = (body: unknown, status = 200) =>
@@ -175,26 +177,33 @@ Deno.serve(async (req) => {
   // ("الاسم: نص الرسالة"، مقصوص ~110 حرف) — إلا في الشات الشبح:
   // هناك النص العام فقط (الاسم الشبحي + "أرسل لك رسالة") من غير أي
   // محتوى، عشان الإشعار نفسه ميسرّبش حاجة عن الشبح.
+  // والرسايل المشفرة (E2EE — enc_version=1): النص العام بس برضه —
+  // الـ body هنا ظرف مشفر، فعرضه كان هيسرّب نصًا مشفرًا بلا معنى
+  // (ومعاه إشارة إن المحادثة مشفرة)، مش نص الرسالة.
 
   // رسالة نصية جديدة: نعرض نص الرسالة نفسه في الإشعار
   // ("الاسم: نص الرسالة"، مقصوص ~110 حرف).
   // الزناد (notify_on_message) لا يمرّر message_id — الـ payload فيه
   // conversation_id و sender_id فقط — فنجلب أحدث رسالة نصية من المرسل
   // في نفس المحادثة (وهي عمليًا الرسالة التي أشعلت الزناد).
-  // لو الرسالة مش نصية (صورة/فيديو) أو لم تُجلب، نبقي النص العام.
+  // لو الرسالة مش نصية (صورة/فيديو) أو مشفرة (enc_version=1) أو لم
+  // تُجلب، نبقي النص العام.
   if (notif.type === "new_message" && convScope !== "ghost") {
     const convId = payload.conversation_id as string | undefined;
     if (convId) {
       let q = admin
         .from("messages")
-        .select("body")
+        .select("body, enc_version")
         .eq("conversation_id", convId)
         .eq("type", "text")
         .order("created_at", { ascending: false })
         .limit(1);
       if (senderId) q = q.eq("sender_id", senderId);
       const { data: msg } = await q.maybeSingle();
-      const text = (msg?.body ?? "").replace(/\s+/g, " ").trim();
+      const text =
+        msg && (msg as { enc_version?: number }).enc_version === 1
+          ? ""
+          : ((msg?.body ?? "") as string).replace(/\s+/g, " ").trim();
       if (text) {
         const clipped =
           text.length > 110 ? text.slice(0, 110).trimEnd() + "…" : text;

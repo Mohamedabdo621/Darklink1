@@ -533,6 +533,9 @@ async function deleteUserRowsExplicitly(
   await admin.from("messages").delete().in("sender_id", identities);
   // سجل تدقيق شاتات الشبح بتاعي (لو فيه صف لمحادثة اتمسحت قبل كده).
   await admin.from("ghost_chat_audit").delete().in("ghost_id", identities);
+  // مفاتيح التشفير العامة بتاعتي (العام + الشبح) — من غيرها مفيش حد
+  // يقدر يبعتلي رسايل مشفرة بعد حذف الحساب.
+  await admin.from("e2ee_keys").delete().in("identity_id", identities);
 }
 
 Deno.serve(async (req) => {
