@@ -5,7 +5,11 @@ import {
   GestureDetector,
 } from 'react-native-gesture-handler';
 import { router } from 'expo-router';
-import { isTabSwipeLocked } from '../lib/tabSwipeLock';
+import {
+  closeOpenRows,
+  isTabSwipeLocked,
+  registerTabSwipeGo,
+} from '../lib/tabSwipeLock';
 
 // سحبة واحدة = نقلة واحدة: تجاهل أي تنقل تاني لنفس الهدف
 // (الفيلنج الواحد ممكن يولّد onEnd مرتين ورا بعض).
@@ -30,8 +34,10 @@ export function TabSwipe({
 }) {
   const idx = ORDER.indexOf(current);
   const go = (dir: 1 | -1) => {
-    // صف محادثة بيتسحب دلوقتي — السحبة دي للصف مش للتبويبات
+    // سحبة أفقية صلبة شغالة جوه المحتوى (كاروسيل صور) — السحبة دي ليه مش للتبويبات
     if (isTabSwipeLocked()) return;
+    // صف شات مفتوح مستقر: السحبة دي تقفله بس، متقلبش التبويب
+    if (closeOpenRows()) return;
     const next = ORDER[idx + dir];
     if (!next) return;
     if (lastNavTarget === next) return;
@@ -49,6 +55,10 @@ export function TabSwipe({
     .direction(Directions.RIGHT)
     .runOnJS(true)
     .onEnd(() => go(-1));
+  // تسجيل go() بمفتاح التبويب — سحبة سريعة على صف شات بتناديه عند
+  // الإفلات. الكتابة أثناء الريندر مقصودة: go بتتغير مع كل ريندر
+  // والتسجيل لازم يفضل طازة.
+  registerTabSwipeGo(current, go);
   return (
     <GestureDetector gesture={Gesture.Exclusive(flingLeft, flingRight)}>
       {children}

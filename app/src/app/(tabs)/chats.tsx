@@ -29,7 +29,10 @@ import { Logo, NeonButton, Screen } from '../../components/ui';
 import ChatScreen from '../chat/[id]';
 import { SkeletonList } from '../../components/Skeleton';
 import { TabSwipe } from '../../components/TabSwipe';
-import { setTabSwipeLocked } from '../../lib/tabSwipeLock';
+import {
+  registerOpenRowCloser,
+  requestTabSwipe,
+} from '../../lib/tabSwipeLock';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import { formatTimeAr } from '../../lib/format';
@@ -88,10 +91,30 @@ const ACTION_WIDTH = 84;
  * قصير: الصف يفضل مفتوح والزرار باين، والتنفيذ بيكون بالدوسة عليه.
  */
 const FULL_SWIPE_THRESHOLD = ACTION_WIDTH * 0.85;
+/** السحبة السريعة = سرعة لوحة الصف (بعد الاحتكاك friction=2) فوق
+ *  500 نقطة/ثانية — دي اللي بتقلب التبويب بدل ما تفتح الصف.
+ *  السرعة بتتقاس على نافذة 32ms في ووركلت (شوف SwipeAction).
+ *  الرقم تقريبي وقابل للضبط من تجربة الموبايل. */
+const FAST_SWIPE_VELOCITY = 500;
+const FAST_SWIPE_MIN_WINDOW_MS = 32;
 
 type SwipeRowHandle = {
   peakDrag: SharedValue<number>;
   methods: SwipeableMethods;
+};
+
+/** حالة قياس سرعة السحب لصف واحد — بتتعمل imperatively (makeMutable)
+ *  زي dragProgressById عشان الـ renderItem مش كومبوننت.
+ *  fired = السحبة دي كانت سريعة (تتقرا عند الإفلات)،
+ *  lastDirection = اتجاهها (1 شمال / ‎-1 يمين، زي فلينج التبويبات)،
+ *  dragging = الصباع لسه على الصف (عشان حركة النابض بعد الإفلات
+ *  متتقاسش سرعة). */
+type RowSwipeVelocity = {
+  lastX: SharedValue<number>;
+  lastT: SharedValue<number>;
+  fired: SharedValue<boolean>;
+  lastDirection: SharedValue<1 | -1>;
+  dragging: SharedValue<boolean>;
 };
 
 /**
@@ -118,6 +141,7 @@ function SwipeAction({
   onPress,
   handles,
   mirror,
+  velocity,
 }: {
   progress: SharedValue<number>;
   dragX: SharedValue<number>;
@@ -131,6 +155,9 @@ function SwipeAction({
   /** عكس تقدّم السحب — سهم التلميح في الصف بيقراه (progress نفسه
    *  بتاع الـ Swipeable مش متاح برّه الـ render actions) */
   mirror: SharedValue<number>;
+  /** حالة قياس سرعة السحب بتاعة الصف ده (مشتركة بين زراري الشمال
+   *  واليمين عشان السحبة الواحدة متتقاسش مرتين) */
+  velocity: RowSwipeVelocity;
 }) {
   const { t } = useTranslation();
   const peakDrag = useSharedValue(0);
@@ -139,6 +166,28 @@ function SwipeAction({
     () => Math.abs(dragX.value),
     (abs) => {
       if (abs > peakDrag.value) peakDrag.value = abs;
+    },
+  );
+  // قياس سرعة السحب في الووركلت: لو الصف اتسحب بسرعة، دي سحبة تبويب
+  // مش فتح صف — بنسجّلها بس (fired + الاتجاه) والتنقّل نفسه بيتم
+  // عند الإفلات من onSwipeableWillOpen/onSwipeableClose (شوف renderItem).
+  // الكتابة في velocity (prop) من الووركلت مقصودة زي mirror بالظبط.
+  useAnimatedReaction(
+    () => dragX.value,
+    // eslint-disable-next-line react-hooks/immutability
+    (x) => {
+      if (!velocity.dragging.value) return;
+      const now = Date.now();
+      if (now - velocity.lastT.value < FAST_SWIPE_MIN_WINDOW_MS) return;
+      const dt = now - velocity.lastT.value;
+      const v = dt > 0 ? ((x - velocity.lastX.value) / dt) * 1000 : 0;
+      // eslint-disable-next-line react-hooks/immutability
+      velocity.lastX.value = x;
+      velocity.lastT.value = now;
+      if (Math.abs(v) > FAST_SWIPE_VELOCITY) {
+        velocity.fired.value = true;
+        velocity.lastDirection.value = v > 0 ? -1 : 1;
+      }
     },
   );
   useAnimatedReaction(
@@ -253,6 +302,28 @@ export default function Chats() {
   const swipeHandles = useRef(new Map<string, SwipeRowHandle>());
   const confirmShown = useRef(new Map<string, boolean>());
   const openedFromClosed = useRef(new Map<string, boolean>());
+  /** الصف المفتوح حاليًا + وقت فتحه — سحبة التبويب بتقفله بدل ما
+   *  تنقّل لو مفتوح بقاله أكتر من 300ms (مستقر)؛ لو اتفتح من السحبة
+   *  دي نفسها (أقل من 300ms) السحبة بتنقّل وبتقفله معاها. */
+  const openRowRef = useRef<{ key: string; at: number } | null>(null);
+  /** كتم نافذة تأكيد السحب الكامل لفترة قصيرة بعد سحبة تبويب —
+   *  عشان النافذة متطلعش فوق التبويب الجديد لو الـ willOpen اتنفذ
+   *  بعد تنقّل التبويب. */
+  const suppressRowConfirmUntilRef = useRef(0);
+  // سحبة تبويب جاية: اقفل كل الصفوف. بترجّع true لو كان فيه صف مفتوح
+  // مستقر (السحبة تقفله بس) وfalse لو مفيش أو الصف اتفتح من السحبة
+  // دي نفسها (السحبة بتنقّل). التسجيل على مستوى الموديول عشان
+  // TabSwipe (الأب) يناديه قبل أي تنقل.
+  useEffect(() => {
+    registerOpenRowCloser(() => {
+      const open = openRowRef.current;
+      const settledOpen = open !== null && Date.now() - open.at > 300;
+      suppressRowConfirmUntilRef.current = Date.now() + 500;
+      swipeHandles.current.forEach((handle) => handle.methods.close());
+      return settledOpen;
+    });
+    return () => registerOpenRowCloser(null);
+  }, []);
   /** تقدّم السحب لكل صف (0 عند الراحة) — سهم التلميح بيقراه.
    *  القيمة بتتعمل imperatively (makeMutable) عشان الـ renderItem
    *  مش كومبوننت ومينفعش hooks جواه. */
@@ -265,8 +336,22 @@ export default function Chats() {
     }
     return v;
   };
-  // لو الشاشة اتقفلت وصف مفتوح، القفل ميفضلش معلّق
-  useEffect(() => () => setTabSwipeLocked(false), []);
+  /** حالة قياس سرعة السحب لكل صف — نفس النمط (imperative + makeMutable). */
+  const swipeVelocityById = useRef(new Map<string, RowSwipeVelocity>());
+  const getSwipeVelocity = (rowKey: string): RowSwipeVelocity => {
+    let v = swipeVelocityById.current.get(rowKey);
+    if (!v) {
+      v = {
+        lastX: makeMutable(0),
+        lastT: makeMutable(0),
+        fired: makeMutable(false),
+        lastDirection: makeMutable<1 | -1>(1),
+        dragging: makeMutable(false),
+      };
+      swipeVelocityById.current.set(rowKey, v);
+    }
+    return v;
+  };
 
   const previewFor = useCallback(
     (m: Awaited<ReturnType<typeof fetchLastMessage>>): string => {
@@ -510,8 +595,10 @@ export default function Chats() {
   const onChatResolved = useCallback((id: string) => setSelectedId(id), []);
 
   const removeRow = (item: ChatRow) => {
-    // الصف اتشال (حذف/حظر) — فك قفل سحب التبويبات لو كان معلّق
-    setTabSwipeLocked(false);
+    // الصف اتشال (حذف/حظر) — امسح علامة الصف المفتوح لو كان هو
+    if (openRowRef.current?.key === chatRowKey(item)) {
+      openRowRef.current = null;
+    }
     setRows((prev) => {
       const next = (prev ?? []).filter((r) => chatRowKey(r) !== chatRowKey(item));
       // حدّث الكاش المحفوظ كمان عشان الصف ميرجعش من الكاش في الفتحة الجاية
@@ -580,16 +667,28 @@ export default function Chats() {
     ]);
   };
 
-  // بداية سحبة جديدة = حالة جديدة: تصفير أقصى مسافة + إلغاء علامة التأكيد.
+  // بداية سحبة جديدة = حالة جديدة: تصفير أقصى مسافة + إلغاء علامة التأكيد
+  // + تسليح كشف السرعة (dragging + تصفير fired).
   const resetSwipeGesture = (rowKey: string, fromClosed: boolean) => {
     const handle = swipeHandles.current.get(rowKey);
     if (handle) handle.peakDrag.value = 0;
     confirmShown.current.delete(rowKey);
     openedFromClosed.current.set(rowKey, fromClosed);
+    const v = getSwipeVelocity(rowKey);
+    v.dragging.value = true;
+    v.fired.value = false;
   };
 
   const closeRow = (rowKey: string) => {
     swipeHandles.current.get(rowKey)?.methods.close();
+  };
+
+  /** صف واحد مفتوح في المرة: لما سحب صف يبدأ (أو صف يتفتح)، اقفل
+   *  كل الصفوف التانية — الصفوف المفتوحة مع بعض كانت بتسد سحب التبويبات. */
+  const closeOtherRows = (exceptKey: string) => {
+    swipeHandles.current.forEach((handle, key) => {
+      if (key !== exceptKey) handle.methods.close();
+    });
   };
 
   const handleSwipeClose = (item: ChatRow) => {
@@ -755,18 +854,49 @@ export default function Chats() {
             rightThreshold={40}
             overshootLeft={false}
             overshootRight={false}
+            // سرعة السحب بتتقاس في SwipeAction (ووركلت): السحبة السريعة
+            // من صف مقفول بتقلب التبويب عند الإفلات، والبطيئة بتفتح الصف
             onSwipeableOpenStartDrag={() => {
+              closeOtherRows(chatRowKey(item));
               resetSwipeGesture(chatRowKey(item), true);
-              setTabSwipeLocked(true);
             }}
             onSwipeableCloseStartDrag={() => {
+              closeOtherRows(chatRowKey(item));
               resetSwipeGesture(chatRowKey(item), false);
-              setTabSwipeLocked(true);
             }}
-            onSwipeableWillOpen={(direction) => handleSwipeWillOpen(item, direction)}
+            onSwipeableWillOpen={(direction) => {
+              const key = chatRowKey(item);
+              const v = getSwipeVelocity(key);
+              // الإفلات: الصباع اترفع فالقياس يقف (حركة النابض مش سرعة سحب)
+              v.dragging.value = false;
+              if (v.fired.value && openedFromClosed.current.get(key)) {
+                // سحبة سريعة من صف مقفول — دي سحبة تبويب مش فتح صف:
+                // انقّل ومتفتحش الصف ولا تطلع نافذة التأكيد
+                v.fired.value = false;
+                requestTabSwipe('chats', v.lastDirection.value);
+                return;
+              }
+              // سحبة تبويب لسه قافلة الصفوف — متطلعش نافذة التأكيد
+              // فوق التبويب الجديد لو الـ willOpen اتنفذ بعد التنقّل
+              const suppressed =
+                Date.now() < suppressRowConfirmUntilRef.current;
+              openRowRef.current = { key, at: Date.now() };
+              closeOtherRows(key);
+              if (!suppressed) handleSwipeWillOpen(item, direction);
+            }}
             onSwipeableClose={() => {
+              const key = chatRowKey(item);
+              const v = getSwipeVelocity(key);
+              v.dragging.value = false;
+              const wasFromClosed = openedFromClosed.current.get(key);
+              if (openRowRef.current?.key === key) openRowRef.current = null;
               handleSwipeClose(item);
-              setTabSwipeLocked(false);
+              // سحبة سريعة من صف مقفول رجعت للراحة من غير ما تفتح
+              // الصف (موصلتش للحد) — انقّل التبويب
+              if (v.fired.value && wasFromClosed) {
+                v.fired.value = false;
+                requestTabSwipe('chats', v.lastDirection.value);
+              }
             }}
             renderLeftActions={(progress, dragX, methods) => (
               <SwipeAction
@@ -780,6 +910,7 @@ export default function Chats() {
                 onPress={isRTL ? onHide : onBlock}
                 handles={swipeHandles}
                 mirror={getDragProgress(chatRowKey(item))}
+                velocity={getSwipeVelocity(chatRowKey(item))}
               />
             )}
             renderRightActions={(progress, dragX, methods) => (
@@ -794,6 +925,7 @@ export default function Chats() {
                 onPress={isRTL ? onBlock : onHide}
                 handles={swipeHandles}
                 mirror={getDragProgress(chatRowKey(item))}
+                velocity={getSwipeVelocity(chatRowKey(item))}
               />
             )}>
       <Pressable
