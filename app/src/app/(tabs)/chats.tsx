@@ -365,8 +365,6 @@ export default function Chats() {
           return t('chats.photo');
         case 'video':
           return t('chats.video');
-        case 'gift':
-          return t('chats.gift');
         default:
           return m.body ?? '';
       }
@@ -448,7 +446,6 @@ export default function Chats() {
               avatar_url: null,
               bio: null,
               identity_mode: 'ghost',
-              is_vip: false,
               created_at: '',
             };
           }
@@ -1078,7 +1075,6 @@ export default function Chats() {
         <View style={{ flex: 1 }}>
           <Text style={styles.name} numberOfLines={1}>
             {item.other?.shown_name ?? '—'}
-            {item.other?.is_vip ? ' 👑' : ''}
             {item.scope === 'ghost' ? ' 🕶' : ''}
             {item.pinned ? ' 📌' : ''}
             {item.muted ? ' 🔇' : ''}

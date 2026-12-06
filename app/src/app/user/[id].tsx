@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
-import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { appAlert, appPrompt } from '../../lib/dialog';
@@ -10,7 +10,6 @@ import { GlassIconChip } from '../../components/GlassIconButton';
 import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
-import { giftEmoji, giftImage } from '../../lib/giftAssets';
 import type { PublicProfile } from '../../lib/types';
 import { getOrCreateConversation } from '../../services/chat';
 import { fetchUserLevel } from '../../services/levels';
@@ -19,11 +18,9 @@ import { avatarSignedUrl } from '../../services/profile';
 import {
   blockUser,
   fetchPublicProfile,
-  fetchReceivedGifts,
   isBlockedByMe,
   reportUser,
   unblockUser,
-  type ReceivedGiftSummary,
 } from '../../services/social';
 import { fonts, radius, spacing } from '../../theme';
 
@@ -37,7 +34,6 @@ export default function UserProfile() {
   const { profile: me } = useAuth();
   const [user, setUser] = useState<PublicProfile | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
-  const [gifts, setGifts] = useState<ReceivedGiftSummary[]>([]);
   const [blocked, setBlocked] = useState(false);
   const [seenText, setSeenText] = useState<string | null>(null);
   const [level, setLevel] = useState<number | null>(null);
@@ -46,7 +42,7 @@ export default function UserProfile() {
   const load = useCallback(async () => {
     if (!id || !me) return;
     // الـ id ممكن يكون الكود العام (A-1…) أو UUID قديم — الملف بيرجع
-    // الـ UUID الداخلي، وباقي الطلبات (هدايا/مستوى/حظر/زيارة) بتستخدمه.
+    // الـ UUID الداخلي، وباقي الطلبات (مستوى/حظر/زيارة) بتستخدمه.
     const u = await fetchPublicProfile(id);
     if (!u) {
       setUser(null);
@@ -54,16 +50,10 @@ export default function UserProfile() {
       return;
     }
     // الملف الشبح (مش أنا): مفيش حاجة بتتكشف غير الاسم الشبحي —
-    // الهدايا والمستوى والصورة مبتتجابش أصلًا عشان متتسربش للعرض.
+    // المستوى والصورة مبتتجابش أصلًا عشان متتسربش للعرض.
     const anonView = me.id !== u.id && u.identity_mode === 'ghost';
-    const [g, b] = await Promise.all([
-      anonView
-        ? Promise.resolve([] as ReceivedGiftSummary[])
-        : fetchReceivedGifts(u.id),
-      isBlockedByMe(me.id, u.id),
-    ]);
+    const b = await isBlockedByMe(me.id, u.id);
     setUser(u);
-    setGifts(g);
     setBlocked(b);
     setLevel(anonView ? null : await fetchUserLevel(u.id));
     setAvatar(
@@ -116,8 +106,8 @@ export default function UserProfile() {
     );
 
   // الملف المجهول (مش أنا): الزاير يشوف الاسم المستعار بس — الصورة
-  // واليوزر والبايو والاهتمامات والمتابَعين وآخر ظهور والمستوى وVIP
-  // والهدايا كلها مخفية عشان محدش يعرف مين ده. أنا بشوف ملفي كامل عادي.
+  // واليوزر والبايو والاهتمامات والمتابَعين وآخر ظهور والمستوى
+  // كلها مخفية عشان محدش يعرف مين ده. أنا بشوف ملفي كامل عادي.
   const anonView = me.id !== user.id && user.identity_mode === 'ghost';
 
   const startChat = async () => {
@@ -187,7 +177,6 @@ export default function UserProfile() {
                   : `🌐 ${t('common.public')}`
               }
             />
-            {!anonView && user.is_vip ? <Chip label="👑 VIP" gold /> : null}
             {!anonView && level ? <Chip label={`⭐ ${t('level.level')} ${level}`} /> : null}
           </View>
           {/* عدّادات المتابعة — دوسة بتفتح قائمة الأسماء */}
@@ -273,59 +262,11 @@ export default function UserProfile() {
           </TouchableOpacity>
         ) : null}
 
-        {!anonView ? (
-        <>
-        <View style={styles.sectionRow}>
-          <GlassIconChip name="gift-outline" size={15} />
-          <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
-            {t('userProfile.receivedGifts')}
-          </Text>
-        </View>
-        {gifts.length === 0 ? (
-          <Text style={{ color: colors.muted }}>{t('userProfile.noGifts')}</Text>
-        ) : (
-          <View style={styles.giftGrid}>
-            {gifts.map((g) => (
-              <View key={g.name_key} style={styles.giftItem}>
-                {giftImage(g.asset) ? (
-                  <Image source={giftImage(g.asset)} style={styles.giftImg} />
-                ) : giftEmoji(g.asset) ? (
-                  <Text style={{ fontSize: 34 }}>{giftEmoji(g.asset)}</Text>
-                ) : null}
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.xs }}>
-                  {t(`gifts.${g.name_key}`)} ×{g.total}
-                </Text>
-              </View>
-            ))}
-          </View>
-        )}
-        </>
-        ) : null}
-
         <View style={{ gap: spacing.md, marginTop: spacing.xl }}>
           <NeonButton
             title={t('profile.sendMessage')}
             icon="chatbubble-outline"
             onPress={startChat}
-          />
-          <NeonButton
-            title={t('profile.sendGift')}
-            icon="gift-outline"
-            variant="gold"
-            onPress={() =>
-              router.push({ pathname: '/gift-picker', params: { userId: user.id } })
-            }
-          />
-          <NeonButton
-            title={t('transfer.title')}
-            icon="swap-horizontal-outline"
-            variant="ghost"
-            onPress={() =>
-              router.push({
-                pathname: '/transfer',
-                params: { userId: user.id, name: user.shown_name },
-              })
-            }
           />
         </View>
 
@@ -402,24 +343,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.md,
     lineHeight: 22,
   },
-  section: {
-    color: colors.text,
-    fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
-    marginTop: spacing.xl,
-    marginBottom: spacing.md,
-  },
-  /** صف عنوان قسم: شريحة أيقونة زجاجية + العنوان */
-  sectionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.xl,
-    marginBottom: spacing.md,
-  },
-  giftGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  giftItem: { alignItems: 'center', width: 72, gap: 4 },
-  giftImg: { width: 56, height: 56, borderRadius: 12 },
   row: { paddingVertical: spacing.md },
   accountIdRow: {
     flexDirection: 'row',

@@ -13,11 +13,9 @@ import { GlassIconChip } from '../../components/GlassIconButton';
 import { Avatar } from '../../components/Avatar';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
-import { supabase } from '../../lib/supabase';
 import { shownNameOf } from '../../lib/types';
 import { fetchMyLevel, type MyLevel } from '../../services/levels';
-import { fetchMyReferralCount } from '../../services/referrals';
-import { fetchMyReferralStats, fetchTimeline } from '../../services/timeline';
+import { fetchTimeline } from '../../services/timeline';
 import { fetchPublicProfile } from '../../services/social';
 import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
@@ -33,13 +31,8 @@ export default function ProfileTab() {
   const { t } = useTranslation();
   const { profile, activeIdentityId } = useAuth();
   const [avatar, setAvatar] = useState<string | null>(null);
-  const [received, setReceived] = useState(0);
-  const [sent, setSent] = useState(0);
   const [achievements, setAchievements] = useState<string[]>([]);
   const [myLevel, setMyLevel] = useState<MyLevel | null>(null);
-  const [refCode, setRefCode] = useState('');
-  const [refCount, setRefCount] = useState(0);
-  const [refEarned, setRefEarned] = useState(0);
   const [myPosts, setMyPosts] = useState<Post[]>([]);
   /** عدّادات المتابعة — بتيجي من get_public_profile (null لحد ما الهجرة تتطبق) */
   const [followersCount, setFollowersCount] = useState<number | null>(null);
@@ -47,12 +40,15 @@ export default function ProfileTab() {
   /** أول تحميل اكتمل؟ — الأرقام بتبدأ 0، فقبل التحميل لازم هياكل مش 0/0 */
   const [firstLoaded, setFirstLoaded] = useState(false);
 
-  const inviteLink = `https://darklinkeg.vercel.app/r/${refCode}`;
+  // كود الدعوة هو الكود العام للحساب (A-1…) — من غير مكافآت:
+  // رابط الدعوة بيفتح التسجيل بس، ومفيش ربط أكواد ولا جواهر.
+  const inviteCode = profile?.public_code ?? '';
+  const inviteLink = `https://darklinkeg.vercel.app/r/${inviteCode}`;
 
   const shareInvite = async () => {
-    if (!refCode) return;
+    if (!inviteCode) return;
     await Share.share({
-      message: t('referral.shareText', { code: refCode, link: inviteLink }),
+      message: t('referral.shareText', { code: inviteCode, link: inviteLink }),
     });
   };
 
@@ -60,18 +56,18 @@ export default function ProfileTab() {
    *  تصدير البوستر كصورة فعلية محتاج react-native-view-shot — مش
    *  مثبّتة، فمفيش تثبيت جديد هنا؛ المشاركة النصية هي المتاحة دلوقتي. */
   const sharePoster = async () => {
-    if (!refCode) return;
+    if (!inviteCode) return;
     await Share.share({
       message:
-        '🌙 DARKLINK — انضم عن طريقي وخد 25 جوهرة هدية!\n' +
-        `كود الدعوة: ${refCode}\n` +
+        '🌙 DARKLINK — انضم عن طريقي!\n' +
+        `كود الدعوة: ${inviteCode}\n` +
         `الرابط: ${inviteLink}`,
     });
   };
 
   const copyInviteCode = async () => {
-    if (!refCode) return;
-    await Clipboard.setStringAsync(refCode);
+    if (!inviteCode) return;
+    await Clipboard.setStringAsync(inviteCode);
     appAlert('✓', t('referral.copied'));
   };
 
@@ -86,24 +82,6 @@ export default function ProfileTab() {
       setFollowersCount(pub.followers_count ?? null);
       setFollowingCount(pub.following_count ?? null);
     }
-    const stats = await fetchMyReferralStats();
-    if (stats) {
-      setRefCode(stats.code);
-      setRefCount(stats.invited);
-      setRefEarned(stats.gems_earned);
-    } else {
-      setRefCount(await fetchMyReferralCount(profile.id));
-    }
-    const r = await supabase
-      .from('gift_sends')
-      .select('id', { count: 'exact', head: true })
-      .eq('receiver_id', profile.id);
-    const s = await supabase
-      .from('gift_sends')
-      .select('id', { count: 'exact', head: true })
-      .eq('sender_id', profile.id);
-    setReceived(r.count ?? 0);
-    setSent(s.count ?? 0);
     setFirstLoaded(true);
   }, [profile]);
 
@@ -148,10 +126,8 @@ export default function ProfileTab() {
             }}>
             <Avatar uri={avatar} name={shownNameOf(profile)} size={110} />
           </TouchableOpacity>
-          {/* شارة VIP جنب الاسم نفسه (الشريحة اللي تحت لسه موجودة) */}
           <Text style={styles.name}>
             {shownNameOf(profile)}
-            {profile.is_vip ? ' 👑' : ''}
           </Text>
           <Text style={{ color: colors.faint }}>@{profile.anonymous_alias}</Text>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
@@ -162,7 +138,6 @@ export default function ProfileTab() {
                   : `🌐 ${t('common.public')}`
               }
             />
-            {profile.is_vip ? <Chip label="👑 VIP" gold /> : null}
           </View>
           {/* عدّادات المتابعة — دوسة بتفتح قائمة الأسماء */}
           <View style={styles.followRow}>
@@ -219,31 +194,6 @@ export default function ProfileTab() {
             value={new Date(profile.created_at).toLocaleDateString()}
           />
         </GlowCard>
-
-        <View style={styles.statsRow}>
-          <GlowCard style={styles.stat}>
-            {!firstLoaded ? (
-              <Skeleton width="50%" height={26} borderRadius={8} />
-            ) : (
-              <Text style={styles.statNum}>{received}</Text>
-            )}
-            <View style={styles.statLabelRow}>
-              <GlassIconChip name="gift-outline" size={13} />
-              <Text style={styles.statLabel}>{t('profile.giftsReceived')}</Text>
-            </View>
-          </GlowCard>
-          <GlowCard style={styles.stat}>
-            {!firstLoaded ? (
-              <Skeleton width="50%" height={26} borderRadius={8} />
-            ) : (
-              <Text style={styles.statNum}>{sent}</Text>
-            )}
-            <View style={styles.statLabelRow}>
-              <GlassIconChip name="paper-plane-outline" size={13} />
-              <Text style={styles.statLabel}>{t('profile.giftsSent')}</Text>
-            </View>
-          </GlowCard>
-        </View>
 
         {/* منشوراتي — المثبّت أولاً */}
         {myPosts.length > 0 ? (
@@ -304,10 +254,10 @@ export default function ProfileTab() {
           </GlowCard>
         ) : null}
 
-        {/* الدعوات */}
+        {/* الدعوات — رابط وكود بس، من غير مكافآت */}
         <GlowCard style={{ marginTop: spacing.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-            <GlassIconChip name="gift-outline" size={14} />
+            <GlassIconChip name="share-social-outline" size={14} />
             <Text style={{ color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md }}>
               {t('referral.title')}
             </Text>
@@ -330,16 +280,7 @@ export default function ProfileTab() {
                 fontWeight: fonts.weights.black,
                 letterSpacing: 1,
               }}>
-              {refCode}
-            </Text>
-            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-              {t('referral.invited', { count: refCount })}
-            </Text>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
-            <GlassIconChip name="diamond-outline" size={13} color={colors.gold} />
-            <Text style={{ color: colors.gold, fontSize: fonts.sizes.sm, fontWeight: '700' }}>
-              {t('referral.earned', { count: refEarned })}
+              {inviteCode}
             </Text>
           </View>
           <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
@@ -359,10 +300,10 @@ export default function ProfileTab() {
               />
             </View>
           </View>
-          {/* بوستر الدعوة — بطاقة جاهزة للمشاركة (كود + رابط + مكافأة).
+          {/* بوستر الدعوة — بطاقة جاهزة للمشاركة (كود + رابط).
               تصديرها كصورة محتاج react-native-view-shot (مش مثبّتة)؛
               زرار "مشاركة البوستر" بيشارك نفس المحتوى كنص دلوقتي. */}
-          {firstLoaded && refCode ? (
+          {firstLoaded && inviteCode ? (
             <View style={{ marginTop: spacing.md }}>
               <LinearGradient
                 colors={['#7c3aed', '#a855f7', '#d946ef']}
@@ -370,8 +311,8 @@ export default function ProfileTab() {
                 end={{ x: 1, y: 1 }}
                 style={styles.poster}>
                 <Text style={styles.posterLogo}>DARKLINK 🌙</Text>
-                <Text style={styles.posterTag}>انضم وخد 25 جوهرة هدية!</Text>
-                <Text style={styles.posterCode}>{refCode}</Text>
+                <Text style={styles.posterTag}>انضم لـ DARKLINK!</Text>
+                <Text style={styles.posterCode}>{inviteCode}</Text>
                 <Text style={styles.posterLink} numberOfLines={1}>
                   {inviteLink}
                 </Text>
@@ -421,12 +362,6 @@ export default function ProfileTab() {
             icon="eye-outline"
             variant="ghost"
             onPress={() => router.push('/profile-visitors')}
-          />
-          <NeonButton
-            title={t('quests.title')}
-            icon="list-outline"
-            variant="ghost"
-            onPress={() => router.push('/quests')}
           />
           {profile.is_admin ? (
             <NeonButton
@@ -566,17 +501,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.sm,
   },
   levelBarFill: { height: '100%', backgroundColor: colors.gold, borderRadius: 4 },
-  statsRow: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.md },
-  stat: { flex: 1, alignItems: 'center' },
-  statNum: { color: colors.text, fontSize: fonts.sizes.xxl, fontWeight: fonts.weights.black },
-  statLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    marginTop: 2,
-  },
-  statLabel: { color: colors.muted, fontSize: fonts.sizes.sm },
   poster: {
     borderRadius: radius.lg,
     padding: spacing.lg,

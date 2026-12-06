@@ -172,7 +172,6 @@ export default function PostDetail() {
         <View style={{ flex: 1 }}>
           <Text style={styles.name}>
             {c.shown_name}
-            {c.is_vip ? ' 👑' : ''}
           </Text>
           <Text style={styles.time}>
             {new Date(c.created_at).toLocaleString()}
@@ -214,7 +213,6 @@ export default function PostDetail() {
               <View>
                 <Text style={styles.name}>
                   {post.shown_name}
-                  {post.is_vip ? ' 👑' : ''}
                 </Text>
                 <Text style={styles.time}>
                   {new Date(post.created_at).toLocaleString()}

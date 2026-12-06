@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
-import { Chip, GlowCard, Logo, NeonButton, Screen } from '../../components/ui';
+import { Chip, GlowCard, Logo, Screen } from '../../components/ui';
 import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import PostCard from '../../components/PostCard';
@@ -17,14 +17,8 @@ import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fetchTimeline } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
-import { supabase } from '../../lib/supabase';
-import { shownNameOf, type Post, type PublicProfile, type Story, type Wallet } from '../../lib/types';
+import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
 import { checkAchievements } from '../../services/achievements';
-import {
-  claimDailyReward,
-  fetchDailyStatus,
-  type DailyStatus,
-} from '../../services/features';
 import { fetchStories } from '../../services/stories';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
@@ -35,7 +29,7 @@ import {
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
-import { fonts, radius, spacing, textGlow } from '../../theme';
+import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -56,14 +50,10 @@ export default function Home() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile, activeIdentityId, isMyIdentityId } = useAuth();
-  const [wallet, setWallet] = useState<Wallet | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
-  const [daily, setDaily] = useState<DailyStatus | null>(null);
-  const [claiming, setClaiming] = useState(false);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
-  /** أول تحميل اكتمل؟ — قبلها مفيش أي رقم/حالة بتتعرض (لا "0 جواهر" ولا
-   *  "استلمت ✓" كاذبة): هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
+  /** أول تحميل اكتمل؟ — قبلها مفيش أي رقم/حالة بتتعرض: هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
    *  ظاهرة لحد ما الجديد ييجي (مفيش وميض هياكل مع كل رجوع للصفحة). */
   const [firstLoaded, setFirstLoaded] = useState(false);
   /** كاش أولي + خنق إعادة الجلب: آخر تحميل ناجح من الشبكة (أو من الكاش
@@ -75,10 +65,8 @@ export default function Home() {
   const networkLoadedRef = useRef(false);
 
   type HomeCache = {
-    wallet: Wallet | null;
     avatar: string | null;
     unreadNotifs: number;
-    daily: DailyStatus | null;
     storyGroups: StoryGroup[];
   };
   const cacheKey = profile ? `tabcache:home:${profile.id}` : null;
@@ -91,10 +79,8 @@ export default function Home() {
     let live = true;
     readTabCache<HomeCache>(cacheKey).then((c) => {
       if (!live || !c || networkLoadedRef.current) return;
-      setWallet(c.data.wallet);
       setAvatar(c.data.avatar);
       setUnreadNotifs(c.data.unreadNotifs);
-      setDaily(c.data.daily);
       setStoryGroups(c.data.storyGroups);
       lastLoadRef.current = c.savedAt;
       setFirstLoaded(true);
@@ -110,19 +96,10 @@ export default function Home() {
     if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
     loadingRef.current = true;
     try {
-    const { data } = await supabase
-      .from('wallets')
-      .select('*')
-      .eq('user_id', profile.id)
-      .single();
-    const walletData = (data as Wallet | null) ?? null;
-    if (walletData) setWallet(walletData);
     const avatarUrl = await avatarSignedUrl(profile.avatar_url);
     setAvatar(avatarUrl);
     const unread = await fetchUnreadNotifications(profile.id);
     setUnreadNotifs(unread);
-    const dailyStatus = await fetchDailyStatus();
-    setDaily(dailyStatus);
     // الستوري: تجميع حسب المستخدم
     const stories = await fetchStories();
     const byUser = new Map<string, Story[]>();
@@ -172,10 +149,8 @@ export default function Home() {
     networkLoadedRef.current = true;
     if (cacheKey) {
       await writeTabCache(cacheKey, {
-        wallet: walletData,
         avatar: avatarUrl,
         unreadNotifs: unread,
-        daily: dailyStatus,
         storyGroups: groups,
       } satisfies HomeCache);
     }
@@ -183,19 +158,6 @@ export default function Home() {
       loadingRef.current = false;
     }
   }, [profile, t, cacheKey, isMyIdentityId]);
-
-  const onClaim = async () => {
-    setClaiming(true);
-    const res = await claimDailyReward();
-    setClaiming(false);
-    if (res?.claimed) {
-      appAlert(
-        t('home.dailyTitle'),
-        `${t('home.dailyGot')} ${res.amount} 💎 — ${res.streak} ${t('home.streakDays')}`,
-      );
-      load(true);
-    }
-  };
 
   // جلب مسبق: الشاشة دي بتتركّب على البارد والفيديو الافتتاحي لسه
   // شغال (~2.2 ثانية) — فالجلب بيبدأ ورا الفيديو والبيانات بتكون
@@ -373,88 +335,8 @@ export default function Home() {
                     : `🌐 ${t('common.public')}`
                 }
               />
-              {profile.is_vip ? <Chip label="👑 VIP" gold /> : null}
             </View>
           </View>
-        </GlowCard>
-
-        <GlowCard style={styles.walletCard}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ionicons name="diamond" size={15} color={colors.accent} />
-            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-              {t('home.balance')}
-            </Text>
-          </View>
-          {!firstLoaded ? (
-            <Skeleton width="45%" height={34} borderRadius={8} style={{ marginTop: 8 }} />
-          ) : (
-            <Text style={styles.balance}>
-              {wallet?.balance ?? 0}{' '}
-              <Text style={{ fontSize: fonts.sizes.md, color: colors.accent }}>
-                {t('common.gems')}
-              </Text>
-            </Text>
-          )}
-        </GlowCard>
-
-        {/* المكافأة اليومية — تحذير: daily بيبدأ null، والنص القديم كان
-            بيعتبر أي قيمة غير claimable = "استلمت ✓"، فأثناء التحميل
-            أو لو الـ RPC فشل كانت البطاقة بتقول "استلمت" من غير ما
-            يتستلم حاجة (ده سبب اختلاف الفاتح/الغامق: لقطة قبل وبعد
-            اكتمال الجلب، مش بيانات مختلفة حسب الثيم — الـ RPC خادمي
-            وملوش أي علاقة بالثيم). دلوقتي: هيكل أثناء التحميل، ولو
-            الجلب فشل بعد التحميل بتظهر "تعذّر التحميل" مع إعادة محاولة،
-            ومفيش حكم "استلمت" إلا لما daily_status يرجع claimable=false. */}
-        <GlowCard style={styles.walletCard}>
-          {!firstLoaded ? (
-            <View style={{ gap: 10 }}>
-              <Skeleton width="60%" height={16} borderRadius={8} />
-              <Skeleton width="40%" height={14} borderRadius={7} />
-            </View>
-          ) : daily === null ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-              <Ionicons name="gift-outline" size={30} color={colors.accent} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold }}>
-                  {t('home.dailyTitle')}
-                </Text>
-                <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
-                  تعذّر تحميل الحالة — دوس لإعادة المحاولة
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => void load(true)} hitSlop={8}>
-                <Ionicons name="refresh-outline" size={24} color={colors.primaryBright} />
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-            <Ionicons name="gift-outline" size={30} color={colors.accent} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold }}>
-                {t('home.dailyTitle')}
-              </Text>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
-                {daily && daily.streak > 0
-                  ? `🔥 ${daily.streak} ${t('home.streakDays')} — `
-                  : ''}
-                {daily?.claimable
-                  ? `+${daily.next_amount} 💎`
-                  : t('home.dailyClaimed')}
-              </Text>
-            </View>
-          </View>
-          {daily?.claimable ? (
-            <View style={{ marginTop: spacing.md }}>
-              <NeonButton
-                title={t('home.dailyClaim')}
-                onPress={onClaim}
-                loading={claiming}
-              />
-            </View>
-          ) : null}
-            </>
-          )}
         </GlowCard>
 
         <Text style={styles.sectionTitle}>{t('home.shortcuts')}</Text>
@@ -483,11 +365,6 @@ export default function Home() {
             icon="person"
             label={t('tabs.profile')}
             onPress={() => router.push('/(tabs)/profile')}
-          />
-          <Shortcut
-            icon="trophy"
-            label={t('home.leaderboard')}
-            onPress={() => router.push('/leaderboard')}
           />
           <Shortcut
             icon="sparkles"
@@ -621,14 +498,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderColor: colors.stroke,
   },
   name: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
-  walletCard: { marginBottom: spacing.lg },
-  balance: {
-    color: colors.text,
-    fontSize: fonts.sizes.hero,
-    fontWeight: fonts.weights.black,
-    marginTop: 4,
-    ...textGlow,
-  },
   sectionTitle: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
