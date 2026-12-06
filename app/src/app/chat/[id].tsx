@@ -19,7 +19,8 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import Reanimated, { useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
+import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import VoiceBubble from '../../components/VoiceBubble';
 import { GlassIconButton, GlassIconChip } from '../../components/GlassIconButton';
@@ -237,6 +238,27 @@ export default function ChatScreen({
   /** حالة تشفير المحادثة للافتة فوق الرسايل: مشفرة / فريق (مش مشفرة)
    *  / الطرف التاني لسه معندوش مفتاح — null لحد ما تتجاب */
   const [e2eeMode, setE2eeMode] = useState<'encrypted' | 'team' | 'no-key' | null>(null);
+  /** ورقة معلومات التشفير — بتتفتح من لافتة التشفير فوق الرسايل */
+  const [e2eeSheetOpen, setE2eeSheetOpen] = useState(false);
+  const e2eeSheetY = useSharedValue(0);
+  const closeE2eeSheet = () => setE2eeSheetOpen(false);
+  const openE2eeSheet = () => {
+    e2eeSheetY.value = 0;
+    setE2eeSheetOpen(true);
+  };
+  /** السحب لتحت بيقفل الورقة (فوق 100px) وإلا بترجع مكانها بنابض */
+  const e2eeSheetPan = Gesture.Pan()
+    .activeOffsetY(10)
+    .onUpdate((e) => {
+      if (e.translationY > 0) e2eeSheetY.value = e.translationY;
+    })
+    .onEnd((e) => {
+      if (e.translationY > 100) runOnJS(closeE2eeSheet)();
+      else e2eeSheetY.value = withSpring(0);
+    });
+  const e2eeSheetAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: e2eeSheetY.value }],
+  }));
   /** الستوريهات الأصلية لردود الستوري — null للّي اتمسحت، وغياب
    *  المفتاح يعني لسه متجابتش (عشان المعاينة متظهرش "انتهت" بالغلط). */
   const [storyMap, setStoryMap] = useState<Record<string, Story | null>>({});
@@ -2000,13 +2022,15 @@ export default function ChatScreen({
       {/* E2EE: لافتة حالة التشفير — مشفرة / فريق (مش مشفرة) /
           الطرف التاني لسه معندوش مفتاح */}
       {e2eeMode ? (
-        <Text style={styles.e2eeBanner}>
-          {e2eeMode === 'encrypted'
-            ? t('chat.encryptedBanner')
-            : e2eeMode === 'team'
-              ? t('chat.notEncryptedTeam')
-              : t('chat.notEncryptedNoKey')}
-        </Text>
+        e2eeMode === 'encrypted' ? (
+          <TouchableOpacity activeOpacity={0.7} onPress={openE2eeSheet}>
+            <Text style={styles.e2eeBanner}>{t('chat.encryptedBanner')}</Text>
+          </TouchableOpacity>
+        ) : (
+          <Text style={styles.e2eeBanner}>
+            {e2eeMode === 'team' ? t('chat.notEncryptedTeam') : t('chat.notEncryptedNoKey')}
+          </Text>
+        )
       ) : null}
       {searchOpen ? (
         <View style={styles.searchRow}>
@@ -2570,6 +2594,61 @@ export default function ChatScreen({
             </TouchableOpacity>
           </Pressable>
         </Pressable>
+      </Modal>
+
+      {/* ورقة معلومات التشفير — بتتفتح من لافتة التشفير فوق الرسايل */}
+      <Modal
+        transparent
+        visible={e2eeSheetOpen}
+        animationType="slide"
+        onRequestClose={closeE2eeSheet}>
+        <View style={styles.sheetBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeE2eeSheet} />
+          <GestureDetector gesture={e2eeSheetPan}>
+            <Reanimated.View style={[styles.sheet, styles.e2eeSheet, e2eeSheetAnimStyle]}>
+              <View style={styles.e2eeSheetHandle} />
+              <TouchableOpacity
+                style={styles.e2eeSheetClose}
+                onPress={closeE2eeSheet}
+                hitSlop={8}>
+                <Ionicons name="close" size={22} color={colors.muted} />
+              </TouchableOpacity>
+              <View style={styles.e2eeVault}>
+                <Ionicons name="lock-closed" size={34} color="#ffffff" />
+              </View>
+              <Text style={styles.e2eeSheetTitle}>{t('chat.e2eeSheetTitle')}</Text>
+              <Text style={styles.e2eeSheetBody}>{t('chat.e2eeSheetBody')}</Text>
+              <View style={styles.e2eeSheetRows}>
+                <View style={[styles.e2eeSheetRow, styles.e2eeSheetRowDivider]}>
+                  <View style={styles.e2eeRowIcon}>
+                    <Ionicons name="chatbubbles-outline" size={20} color={colors.primary} />
+                  </View>
+                  <Text style={styles.e2eeSheetRowText}>{t('chat.e2eeSheetRowText')}</Text>
+                </View>
+                <View style={[styles.e2eeSheetRow, styles.e2eeSheetRowDivider]}>
+                  <View style={styles.e2eeRowIcon}>
+                    <Ionicons name="image-outline" size={20} color={colors.primary} />
+                  </View>
+                  <Text style={styles.e2eeSheetRowText}>{t('chat.e2eeSheetRowMedia')}</Text>
+                </View>
+                <View style={styles.e2eeSheetRow}>
+                  <View style={styles.e2eeRowIcon}>
+                    <Ionicons name="attach-outline" size={20} color={colors.primary} />
+                  </View>
+                  <Text style={styles.e2eeSheetRowText}>{t('chat.e2eeSheetRowFiles')}</Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                style={styles.e2eeSheetButton}
+                onPress={() => {
+                  closeE2eeSheet();
+                  router.push('/trust-center');
+                }}>
+                <Text style={styles.e2eeSheetButtonText}>{t('chat.e2eeSheetLearnMore')}</Text>
+              </TouchableOpacity>
+            </Reanimated.View>
+          </GestureDetector>
+        </View>
       </Modal>
 
     </View>
@@ -3228,6 +3307,92 @@ const makeStyles = (colors: ThemeColors) => {
     textAlign: 'center',
     paddingHorizontal: spacing.md,
     paddingTop: spacing.xs,
+  },
+  /** ورقة معلومات التشفير — بتتفتح من لافتة التشفير */
+  e2eeSheet: {
+    paddingTop: spacing.sm,
+  },
+  e2eeSheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.stroke,
+    alignSelf: 'center',
+    marginBottom: spacing.sm,
+  },
+  e2eeSheetClose: {
+    position: 'absolute',
+    top: spacing.sm,
+    right: spacing.sm,
+    padding: spacing.xs,
+  },
+  e2eeVault: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+  },
+  e2eeSheetTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.xl,
+    fontWeight: fonts.weights.bold,
+    textAlign: 'center',
+    marginTop: spacing.md,
+  },
+  e2eeSheetBody: {
+    color: colors.muted,
+    fontSize: fonts.sizes.md,
+    textAlign: 'center',
+    lineHeight: 22,
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.sm,
+  },
+  e2eeSheetRows: {
+    marginTop: spacing.md,
+    backgroundColor: colors.card,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+    paddingHorizontal: spacing.md,
+  },
+  e2eeSheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  e2eeSheetRowDivider: {
+    borderBottomWidth: 1,
+    borderColor: colors.stroke,
+  },
+  e2eeRowIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  e2eeSheetRowText: {
+    flex: 1,
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+  },
+  e2eeSheetButton: {
+    backgroundColor: colors.primary,
+    borderRadius: radius.md,
+    paddingVertical: spacing.md,
+    alignItems: 'center',
+    marginTop: spacing.md,
+  },
+  e2eeSheetButtonText: {
+    color: colors.onPrimary,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
   },
   pinnedBarTitle: {
     color: colors.text,
