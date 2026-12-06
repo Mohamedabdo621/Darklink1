@@ -44,7 +44,6 @@ import {
   decryptMessageRows,
   decryptedMediaUri,
   editMessage,
-  fetchGhostMessages,
   fetchHiddenMessageIds,
   fetchMessages,
   fetchMessagesBefore,
@@ -58,7 +57,6 @@ import {
   mediaSignedUrl,
   rateLimitMessage,
   REACTION_EMOJIS,
-  resolveIdentityThread,
   sendMediaMessage,
   sendTextMessage,
   sendVoiceMessage,
@@ -68,7 +66,7 @@ import {
   uploadChatFile,
 } from '../../services/chat';
 import { dismissNotificationsForConversation } from '../../services/push';
-import { avatarSignedUrl, fetchGhostPeerDisplay } from '../../services/profile';
+import { avatarSignedUrl } from '../../services/profile';
 import { storySignedUrl } from '../../services/stories';
 import {
   blockUser,
@@ -227,17 +225,11 @@ export default function ChatScreen({
     [resolved],
   );
   const { t, i18n } = useTranslation();
-  const { id: paramId, via } = useLocalSearchParams<{ id: string; via?: string }>();
+  const { id: paramId } = useLocalSearchParams<{ id: string }>();
   const conversationId = conversationIdProp ?? paramId;
   const { profile: me, activeIdentityId, isMyIdentityId, identityIds } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
   const [other, setOther] = useState<PublicProfile | null>(null);
-  /** نطاق المحادثة ('public' | 'ghost') — الاسم المعروض للطرف
-   *  الشبح بيتثبّت عليه مش على وضعه الحالي */
-  const [convScope, setConvScope] = useState<'public' | 'ghost'>('public');
-  /** true لو الطرف التاني شبح (اتحلّ عبر ghost_peer_display مش
-   *  get_public_profile) — مفيش ملف عام ولا زيارة بروفايل */
-  const [otherIsGhost, setOtherIsGhost] = useState(false);
   const [otherAvatar, setOtherAvatar] = useState<string | null>(null);
   /** شريط الإرفاق الزجاجي (صورة/كاميرا) — بيتفتح من زرار + */
   const [attachOpen, setAttachOpen] = useState(false);
@@ -373,7 +365,7 @@ export default function ChatScreen({
     setRecZone('none');
   };
   /** جلسة التسجيل الحالية — بتمنع استدعاء record() المتأخر لو الإصبع
-   *  اترفع بسرعة قبل ما التجهيز يخلص (فكانت بتسيب تسجيل شبح شغال) */
+   *  اترفع بسرعة قبل ما التجهيز يخلص (فكانت بتسيب التسجيل شغال في الخلفية) */
   const recSessionRef = useRef(0);
   const recPressAtRef = useRef(0);
   /** موضع الإصبع لحظة الضغط — منه بيتحسب السحب (pageX/pageY) */
@@ -800,71 +792,24 @@ export default function ChatScreen({
       .eq('id', conversationId)
       .single();
     if (conv) {
-      // الطرف التاني = الطرف اللي مش هويتي الفعّالة (الظل في الوضع
-      // المجهول) — ولو مفيش طرف مطابق (محادثة قديمة قبل الظل) الطرف
-      // اللي مش معرّف ملفي.
-      const oid =
-        conv.user_a === activeIdentityId || conv.user_b === activeIdentityId
-          ? conv.user_a === activeIdentityId
-            ? conv.user_b
-            : conv.user_a
-          : conv.user_a === me.id
-            ? conv.user_b
-            : conv.user_a;
+      const oid = conv.user_a === me.id ? conv.user_b : conv.user_a;
       setOtherId(oid);
-      setConvScope(conv.is_ghost || conv.scope === 'ghost' ? 'ghost' : 'public');
       // E2EE: حالة تشفير المحادثة للافتة فوق الرسايل (في الخلفية —
       // الفشل هنا مش بيوقف تحميل الشات).
       void getChatE2EEState(conversationId, activeIdentityId).then((s) =>
         setE2eeMode(s.mode),
       );
-      // حلّ الشات الصحيح لهوية الفاتح (صارم): مجهول → شات مجهول،
-      // عام → الشات العام — إلا لو جاي من إشعار: الضغطة على إشعار
-      // بتفتح الشات اللي الرسالة فيه على طول (المستخدم ضغط عشان
-      // يشوف رسالة معينة). فشل الـ RPC = افتح الشات المطلوب عادي.
-      if (via !== 'notification') {
-        const resolved = await resolveIdentityThread(oid, me.identity_mode);
-        if (resolved && resolved !== conversationId) {
-          if (conversationIdProp) onConversationResolved?.(resolved);
-          else router.replace({ pathname: '/chat/[id]', params: { id: resolved } });
-          return;
-        }
-      }
       const pub = await fetchPublicProfile(oid);
       if (pub) {
         setOther(pub);
-        setOtherIsGhost(false);
         setOtherAvatar(await avatarSignedUrl(pub.avatar_url));
-      } else if (conv.is_ghost || conv.scope === 'ghost') {
-        // الطرف التاني شبح: مفيش صف ملف — الاسم والأفاتار المولّد
-        // من ghost_peer_display بس (من غير أي معرّف حقيقي).
-        const g = await fetchGhostPeerDisplay(oid);
-        if (g) {
-          setOtherIsGhost(true);
-          setOther({
-            id: oid,
-            shown_name: g.ghost_alias,
-            anonymous_alias: g.ghost_alias,
-            username: null,
-            avatar_url: null,
-            bio: null,
-            identity_mode: 'ghost',
-            created_at: '',
-          });
-          setOtherAvatar(null);
-        } else {
-          setOther(null);
-        }
       } else {
         setOther(null);
       }
       setBlockedByMe(await isBlockedByMe(me.id, oid));
       setMuted(((conv.muted_for ?? []) as string[]).some((x) => identityIds.includes(x)));
     }
-    // محادثة شبح: القراءة من الـ RPC المقنّع مش الجدول الخام.
-    const msgs = (conv?.is_ghost || conv?.scope === 'ghost')
-      ? await fetchGhostMessages(conversationId, activeIdentityId)
-      : await fetchMessages(conversationId, activeIdentityId);
+    const msgs = await fetchMessages(conversationId, activeIdentityId);
     // استبعد الرسايل اللي المستخدم خفاها لنفسه ("الحذف لدي")
     const hidden = await fetchHiddenMessageIds(
       me.id,
@@ -880,7 +825,7 @@ export default function ChatScreen({
     // الشات اتفتح واتقرا — اقفل إشعارات المحادثة دي من الستارة
     // (fire-and-forget: الفشل هنا مش لازم يوقف أي حاجة).
     void dismissNotificationsForConversation(conversationId);
-  }, [conversationId, me, activeIdentityId, identityIds, loadStoryInfo, loadPinned, via, conversationIdProp, onConversationResolved]);
+  }, [conversationId, me, activeIdentityId, identityIds, loadStoryInfo, loadPinned]);
 
   // v1.6.0 — استرجاع المسودة + الرسائل المعلقة + وضع توفير البيانات
   useEffect(() => {
@@ -1115,24 +1060,15 @@ export default function ChatScreen({
     [t],
   );
 
-  /** الاسم المعروض للطرف الآخر: لو الطرف شبح → الاسم الشبحي
-   *  المجمّد؛ لو طرف حقيقي → اسمه العام (أنا عارف بكلم مين، حتى
-   *  لو أنا نفسي في وضع الشبح). */
+  /** الاسم المعروض للطرف الآخر حسب إعدادات المشاركة. */
   const otherScopedName = useMemo(() => {
     if (!other) return '';
-    if (!otherIsGhost) {
-      return shownNameOf(
-        {
-          identity_mode: 'public',
-          share_info: other.display_name != null,
-          display_name: other.display_name ?? other.shown_name,
-          anonymous_alias: other.anonymous_alias ?? other.shown_name,
-        },
-        'public',
-      );
-    }
-    return other.anonymous_alias ?? other.shown_name;
-  }, [other, otherIsGhost]);
+    return shownNameOf({
+      share_info: other.display_name != null,
+      display_name: other.display_name ?? other.shown_name,
+      anonymous_alias: other.anonymous_alias ?? other.shown_name,
+    });
+  }, [other]);
 
   const nameFor = useCallback(
     (senderId: string): string =>
@@ -1452,21 +1388,10 @@ export default function ChatScreen({
     ],
   );
 
-  /** الشات اللي الإرسال يروح له — بهوية الفاتح الحالية (صارم).
-   *  لو اختلف عن المفتوح، بننتقل له الأول عشان الواجهة تتبع الرسالة.
-   *  الإشعارات: الرد بيروح للشات اللي الرسالة فيه. أوفلاين: مفيش حلّ
-   *  (الـ RPC محتاج نت) — الإرسال بيروح للشات المفتوح. */
+  /** الشات اللي الإرسال يروح له — الشات المفتوح نفسه. */
   const resolveSendTarget = useCallback(async (): Promise<string> => {
-    if (!me || !otherId || !conversationId) return conversationId;
-    if (via === 'notification' || !online) return conversationId;
-    const resolved = await resolveIdentityThread(otherId, me.identity_mode);
-    if (resolved && resolved !== conversationId) {
-      if (conversationIdProp) onConversationResolved?.(resolved);
-      else router.replace({ pathname: '/chat/[id]', params: { id: resolved } });
-      return resolved;
-    }
     return conversationId;
-  }, [me, otherId, conversationId, conversationIdProp, onConversationResolved, via, online]);
+  }, [conversationId]);
 
   if (!me || !conversationId) return <View style={styles.root} />;
 
@@ -2030,7 +1955,6 @@ export default function ChatScreen({
           style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}
           onPress={() =>
             otherId &&
-            !otherIsGhost &&
             router.push({
               pathname: '/user/[id]',
               params: { id: other?.public_code ?? otherId },
@@ -2040,7 +1964,6 @@ export default function ChatScreen({
           <View>
             <Text style={styles.headerName} numberOfLines={1} ellipsizeMode="tail">
               {otherScopedName || '...'}
-              {convScope === 'ghost' ? ' 🕶' : ''}
               {muted ? ' 🔇' : ''}
             </Text>
             {typing ? (
