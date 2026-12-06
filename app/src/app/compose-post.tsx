@@ -63,9 +63,7 @@ export default function ComposePost() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile, activeIdentityId } = useAuth();
-  /** نطاق النشر = هوية الكاتب الفعّالة (بيتحفظ لقطة في البوست) */
-  const postScope = profile?.identity_mode === 'ghost' ? 'ghost' : 'public';
+  const { activeIdentityId } = useAuth();
   const [body, setBody] = useState('');
   // صور البوست: لحد 10 صور (صورة واحدة بتفضل على المسار القديم بالظبط،
   // وأكتر من صورة بيترفعوا لـ post-media + صفوف post_media).
@@ -161,10 +159,9 @@ export default function ComposePost() {
     const { data: session } = await supabase.auth.getSession();
     const uid = session.session?.user.id;
     if (!uid) return { ok: false, reason: 'not_authenticated' };
-    // وسائط البوست الشبح بتترفع تحت مجلد الـ ghost_id مش الـ id الحقيقي.
     const paths = await uploadPostImages(activeIdentityId, imageUris);
     if (!paths) return { ok: false, reason: 'upload_failed' };
-    const res = await createPost(body.trim(), null, null, null, poll, undefined, postScope, activeIdentityId);
+    const res = await createPost(body.trim(), null, null, null, poll, undefined, activeIdentityId);
     if (!res.ok || !res.id) {
       await Promise.all(paths.map((p) => deleteMedia('post-media', p)));
       return { ok: false, reason: res.reason ?? 'error' };
@@ -186,10 +183,6 @@ export default function ComposePost() {
   };
 
   const submit = async () => {
-    if (postScope === 'ghost' && !profile?.ghost_alias) {
-      appAlert(t('common.error'), 'اختار اسم للشبح الأول من تعديل الملف');
-      return;
-    }
     if (body.trim().length < 1) {
       appAlert(t('common.error'), t('timeline.empty'));
       return;
@@ -211,7 +204,6 @@ export default function ComposePost() {
             voiceDuration,
             poll,
             undefined,
-            postScope,
             activeIdentityId,
           );
     setBusy(false);

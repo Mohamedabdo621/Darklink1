@@ -529,7 +529,7 @@ export default function AiChat() {
             <Text style={styles.welcomeTitle}>{t('ai.welcomeTitle')}</Text>
             <Text style={styles.welcomeBody}>{t('ai.welcomeBody')}</Text>
             <View style={styles.chips}>
-              {[t('ai.s1'), t('ai.s2'), t('ai.s3'), t('ai.s4')].map((s) => (
+              {[t('ai.s2'), t('ai.s3'), t('ai.s4')].map((s) => (
                 <TouchableOpacity key={s} style={styles.chip} onPress={() => send(s)}>
                   <Text style={styles.chipText}>{s}</Text>
                 </TouchableOpacity>

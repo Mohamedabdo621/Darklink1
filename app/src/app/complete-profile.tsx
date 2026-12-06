@@ -15,13 +15,10 @@ import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
 import { Avatar } from '../components/Avatar';
 import { Logo, NeonButton, NeonInput, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
-import type { IdentityMode, Profile } from '../lib/types';
+import type { Profile } from '../lib/types';
 import {
   avatarSignedUrl,
-  checkGhostAliasAvailable,
-  setGhostAlias,
   suggestDisplayNames,
-  switchIdentity,
   updateMyProfile,
   uploadAvatar,
   validateDisplayName,
@@ -73,12 +70,6 @@ export default function CompleteProfile() {
   const { profile, refreshProfile, signOut, loading, profileError } = useAuth();
 
   const [step, setStep] = useState(0);
-  const [mode, setMode] = useState<IdentityMode>(
-    profile?.identity_mode === 'ghost' ? 'ghost' : 'public',
-  );
-  /** اسم الشبح — مطلوب لو اختار وضع الشبح من هنا */
-  const [ghostAlias, setGhostAliasInput] = useState(profile?.ghost_alias ?? '');
-  const [ghostAliasErr, setGhostAliasErr] = useState('');
   const [displayName, setDisplayName] = useState(profile?.display_name ?? '');
   const [day, setDay] = useState(() => profile?.birthdate?.split('-')[2] ?? '');
   const [month, setMonth] = useState(() => profile?.birthdate?.split('-')[1] ?? '');
@@ -134,20 +125,18 @@ export default function CompleteProfile() {
   const next = async () => {
     if (step === 0) {
       const name = displayName.trim();
-      if (mode === 'public') {
-        if (!name) {
-          setNameErr(t('completeProfile.nameRequired'));
-          return;
-        }
-        if (name.length < 2) {
-          setNameErr(t('completeProfile.nameShort'));
-          return;
-        }
+      if (!name) {
+        setNameErr(t('completeProfile.nameRequired'));
+        return;
+      }
+      if (name.length < 2) {
+        setNameErr(t('completeProfile.nameShort'));
+        return;
       }
       if (name) {
-        // الاسم ميتكررش: تحقق مسبق قبل ما نكمل الخطوات (حتى لو الوضع
-        // مجهول — الاسم بيتحفظ برضه). اسم على شكل كود مرفوض إلا لو
-        // هو كود المستخدم نفسه (مثال: أليكس اسمه A-1 وهو كوده).
+        // الاسم ميتكررش: تحقق مسبق قبل ما نكمل الخطوات. اسم على شكل
+        // كود مرفوض إلا لو هو كود المستخدم نفسه (مثال: أليكس اسمه
+        // A-1 وهو كوده).
         const check = await validateDisplayName(name, {
           displayName: profile?.display_name ?? null,
           publicCode: profile?.public_code ?? null,
@@ -165,10 +154,6 @@ export default function CompleteProfile() {
         setSuggestions([]);
       }
       setNameErr('');
-      setStep(1);
-      return;
-    }
-    if (step === 1) {
       if (!day || !month || !year) {
         setBirthErr(t('completeProfile.birthdateRequired'));
         return;
@@ -184,7 +169,7 @@ export default function CompleteProfile() {
         return;
       }
       setBirthErr('');
-      setStep(2);
+      setStep(1);
     }
   };
 
@@ -192,51 +177,23 @@ export default function CompleteProfile() {
     if (!profile) return;
     const iso = parseBirthdate(day, month, year);
     if (!iso) {
-      setStep(1);
+      setStep(0);
       setBirthErr(t('completeProfile.birthdateInvalid'));
       return;
-    }
-    // وضع الشبح من هنا: لازم اسم شبح الأول (setGhostAlias بيتطلب
-    // الهوية عامة — وهي عامة لحد ما نبدّل)، وبعدين switchIdentity.
-    if (mode === 'ghost') {
-      if (!ghostAlias.trim()) {
-        setGhostAliasErr('اختار اسم للشبح الأول (3–20 حرف)');
-        setStep(0);
-        return;
-      }
-      const avail = await checkGhostAliasAvailable(ghostAlias.trim());
-      if (!avail.available) {
-        setGhostAliasErr('الاسم ده مش متاح — جرّب اسم تاني');
-        setStep(0);
-        return;
-      }
     }
     setBusy(true);
     const fields: Partial<Profile> = {
       display_name: displayName.trim() || null,
-      // identity_mode مبيتحدثش مباشرة للشبح — التبديل عبر الـ RPC
-      // تحت؛ للعام المباشر آمن (ولو كان شبح، switchIdentity الأول).
-      ...(mode === 'public' && profile.identity_mode !== 'ghost'
-        ? { identity_mode: 'public' as const }
-        : {}),
+      identity_mode: 'public' as const,
       birthdate: iso,
       gender: gender ?? null,
       bio: bio.trim() || null,
       interests,
-      // اختيار "عام" بيشغّل "مشاركة معلوماتي" تلقائيًا — من غيرها الاسم
-      // المعروض مش هيبان للناس حتى لو الحساب عام (shownNameOf بيشترط الاتنين).
-      ...(mode === 'public' ? { share_info: true } : {}),
+      // مشاركة معلوماتي مفعّلة — من غيرها الاسم المعروض مش هيبان
+      // للناس (shownNameOf بيشترط الاتنين).
+      share_info: true,
     };
     const res = await updateMyProfile(profile.id, fields);
-    if (res.ok && mode === 'ghost') {
-      const aliasRes = await setGhostAlias(ghostAlias.trim());
-      if (aliasRes.ok) {
-        await switchIdentity('ghost');
-      }
-    }
-    if (res.ok && mode === 'public' && profile.identity_mode === 'ghost') {
-      await switchIdentity('public');
-    }
     setBusy(false);
     if (!res.ok) {
       if (res.taken) {
@@ -313,7 +270,6 @@ export default function CompleteProfile() {
   }
 
   const steps = [
-    t('completeProfile.stepIdentity'),
     t('completeProfile.stepAge'),
     t('completeProfile.stepAbout'),
   ];
@@ -349,55 +305,6 @@ export default function CompleteProfile() {
 
         {step === 0 && (
           <>
-            <Text style={styles.sectionTitle}>
-              {t('completeProfile.identityTitle')}
-            </Text>
-            <View style={styles.modeRow}>
-              {(['ghost', 'public'] as IdentityMode[]).map((m) => {
-                const active = mode === m;
-                return (
-                  <TouchableOpacity
-                    key={m}
-                    onPress={() => setMode(m)}
-                    style={[styles.modeCard, active && styles.modeCardActive]}>
-                    <Text style={styles.modeIcon}>
-                      {m === 'ghost' ? '🕶' : '🌐'}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.modeTitle,
-                        active && { color: colors.white },
-                      ]}>
-                      {m === 'ghost'
-                        ? t('completeProfile.identityAnonymous')
-                        : t('completeProfile.identityPublic')}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.modeDesc,
-                        active && { color: colors.white },
-                      ]}>
-                      {m === 'ghost'
-                        ? t('completeProfile.identityAnonymousDesc')
-                        : t('completeProfile.identityPublicDesc')}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-            {mode === 'ghost' ? (
-              <NeonInput
-                label="اسم الشبح"
-                value={ghostAlias}
-                onChangeText={(v) => {
-                  setGhostAliasInput(v);
-                  setGhostAliasErr('');
-                }}
-                maxLength={20}
-                error={ghostAliasErr}
-                placeholder="مثال: Shadow_42"
-              />
-            ) : null}
             <NeonInput
               label={t('completeProfile.displayName')}
               value={displayName}
@@ -428,22 +335,14 @@ export default function CompleteProfile() {
               </View>
             ) : null}
             <Text style={styles.hint}>
-              {mode === 'public'
-                ? t('completeProfile.displayNameHintPublic')
-                : t('completeProfile.displayNameHintAnonymous')}
+              {t('completeProfile.displayNameHint')}
             </Text>
-            {mode === 'public' ? (
-              <Text style={[styles.hint, { marginTop: spacing.xs }]}>
-                الاسم ده بيظهر للناس بس لما يكون حسابك «عام» و«مشاركة معلوماتي»
-                مفعّلة — واختيارك «عام» هنا هيشغّلها تلقائيًا.
-              </Text>
-            ) : null}
-          </>
-        )}
+            <Text style={[styles.hint, { marginTop: spacing.xs }]}>
+              الاسم ده بيظهر للناس بس لما يكون «مشاركة معلوماتي» مفعّلة —
+              وهي هتتفعّل تلقائيًا لما تكمّل.
+            </Text>
 
-        {step === 1 && (
-          <>
-            <Text style={styles.sectionTitle}>
+            <Text style={[styles.sectionTitle, { marginTop: spacing.lg }]}>
               {t('completeProfile.birthdate')}
             </Text>
             <View style={styles.dateRow}>
@@ -519,7 +418,7 @@ export default function CompleteProfile() {
           </>
         )}
 
-        {step === 2 && (
+        {step === 1 && (
           <>
             <View style={{ alignItems: 'center', marginBottom: spacing.lg }}>
               <TouchableOpacity onPress={pickPhoto}>
@@ -570,7 +469,7 @@ export default function CompleteProfile() {
         )}
 
         <View style={{ marginTop: spacing.xl }}>
-          {step < 2 ? (
+          {step < 1 ? (
             <NeonButton title={t('common.continue')} onPress={next} />
           ) : (
             <NeonButton
@@ -588,7 +487,7 @@ export default function CompleteProfile() {
               </Text>
             </TouchableOpacity>
           )}
-          {step === 2 && (
+          {step === 1 && (
             <TouchableOpacity onPress={save} style={styles.backBtn}>
               <Text style={{ color: colors.muted, fontWeight: '700' }}>
                 {t('completeProfile.skip')}
@@ -643,29 +542,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.lg,
     fontWeight: fonts.weights.bold,
     marginBottom: spacing.md,
-  },
-  modeRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.lg },
-  modeCard: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    borderRadius: radius.lg,
-    padding: spacing.md,
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.glass,
-  },
-  modeCardActive: {
-    borderColor: colors.accent,
-    backgroundColor: colors.card,
-  },
-  modeIcon: { fontSize: 28 },
-  modeTitle: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
-  modeDesc: {
-    color: colors.muted,
-    fontSize: fonts.sizes.xs,
-    textAlign: 'center',
-    lineHeight: 16,
   },
   hint: {
     color: colors.faint,

@@ -58,7 +58,6 @@ export default function Onboarding() {
 
   const slides: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
     { icon: 'moon-outline', title: t('onboarding.slide1Title'), body: t('onboarding.slide1Body') },
-    { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
     { icon: 'chatbubbles-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
     { icon: 'people-outline', title: t('onboarding.slide4Title'), body: t('onboarding.slide4Body') },
     { icon: 'shield-checkmark-outline', title: t('onboarding.slide5Title'), body: t('onboarding.slide5Body') },
@@ -101,7 +100,6 @@ export default function Onboarding() {
   // الويب بيفضل التدفق المكدّس بعمود واحد. نفس finish() ونفس اللغة.
   if (Platform.OS === 'web') {
     const features: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
-      { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
       { icon: 'chatbubbles-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
     ];
     return (
