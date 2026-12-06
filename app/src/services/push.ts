@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { sendTextMessage } from './chat';
@@ -165,8 +166,9 @@ export function setupNotificationHandler() {
 async function currentToken(): Promise<string | null> {
   try {
     if (!Device.isDevice) return null;
-    // لا نطلب الإذن تلقائيًا أبدًا — فقط نتحقق من الحالة الحالية.
-    // طلب الإذن يتم من شاشة الإشعارات فقط عند ضغط المستخدم.
+    // لا نطلب الإذن تلقائيًا أبدًا هنا — فقط نتحقق من الحالة الحالية.
+    // طلب الإذن يتم من شاشة الإشعارات عند ضغط المستخدم، أو مرة واحدة
+    // عند أول فتح للرئيسية بعد الدخول (askNotificationPermissionOnce).
     const perm = await Notifications.getPermissionsAsync();
     if (perm.status !== 'granted') return null;
     const projectId = Constants.expoConfig?.extra?.eas?.projectId as
@@ -180,13 +182,43 @@ async function currentToken(): Promise<string | null> {
   }
 }
 
-/** طلب إذن الإشعارات صراحةً من المستخدم (من شاشة الإشعارات فقط) */
+/** طلب إذن الإشعارات صراحةً من المستخدم (من شاشة الإشعارات، أو من
+ *  أول فتح للرئيسية بعد الدخول — نافذة النظام بس) */
 export async function requestNotificationPermission(): Promise<boolean> {
   try {
     const res = await Notifications.requestPermissionsAsync();
     return res.status === 'granted';
   } catch {
     return false;
+  }
+}
+
+/** مفتاح "اتسأل مرة واحدة" — بيتمنع إعادة السؤال التلقائي للأبد. */
+const NOTIFICATION_PROMPT_KEY = 'darklink:notification-prompt-asked';
+
+/** طلب إذن الإشعارات مرة واحدة عند أول فتح للرئيسية بعد الدخول:
+ *  لو الحالة 'undetermined' بيطلع نافذة النظام مرة واحدة بس؛ ولو
+ *  ممنوحة بيسجّل توكن الجهاز زي العادي؛ ولو مرفوضة مبيعملش حاجة
+ *  (التفعيل اليدوي من شاشة الإشعارات لسه متاح). مفيش شاشة مخصصة
+ *  ولا أي واجهة إضافية — نافذة النظام بس. العلامة بتتسجّل قبل
+ *  الطلب عشان لو التطبيق اتقفل وسط النافذة ميتسألش تاني. */
+export async function askNotificationPermissionOnce(
+  userId: string,
+): Promise<void> {
+  try {
+    const asked = await AsyncStorage.getItem(NOTIFICATION_PROMPT_KEY);
+    if (asked) return;
+    await AsyncStorage.setItem(NOTIFICATION_PROMPT_KEY, '1');
+    const perm = await Notifications.getPermissionsAsync();
+    if (perm.status === 'undetermined') {
+      const granted = await requestNotificationPermission();
+      if (granted) await registerPushToken(userId);
+    } else if (perm.status === 'granted') {
+      await registerPushToken(userId);
+    }
+    // denied → لا شيء؛ التفعيل اليدوي من شاشة الإشعارات.
+  } catch {
+    // الإشعارات اختيارية — لا نعطّل الرئيسية لو فشلت
   }
 }
 

@@ -23,6 +23,7 @@ import { fetchStories } from '../../services/stories';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
 import { fetchUnreadNotifications } from '../../services/notifications';
+import { askNotificationPermissionOnce } from '../../services/push';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
@@ -89,6 +90,14 @@ export default function Home() {
       live = false;
     };
   }, [profile, cacheKey]);
+
+  // إذن الإشعارات مرة واحدة: عند أول فتح للرئيسية بعد الدخول —
+  // نافذة النظام بس، من غير أي شاشة إضافية (شاشة الأذونات المخصصة
+  // مرفوضة). العلامة في AsyncStorage بتمنع إعادة السؤال للأبد.
+  useEffect(() => {
+    if (!profile?.id) return;
+    void askNotificationPermissionOnce(profile.id);
+  }, [profile?.id]);
 
   const load = useCallback(async (force = false) => {
     if (!profile) return;
