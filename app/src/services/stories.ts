@@ -32,7 +32,6 @@ export async function createTextStory(
       user_id: myId,
       type: 'text',
       body: body.trim(),
-      identity_scope: 'public',
       shown_name: null,
       author_avatar_url: null,
     });
@@ -58,7 +57,6 @@ export async function createImageStory(
       type: 'image',
       media_path: stored,
       caption: caption?.trim() ? caption.trim() : null,
-      identity_scope: 'public',
       shown_name: null,
       author_avatar_url: null,
     });
@@ -111,7 +109,6 @@ export interface StoryComment {
   shown_name: string;
   avatar_url: string | null;
   is_mine?: boolean;
-  identity_scope?: 'public';
 }
 
 export async function recordStoryView(storyId: string): Promise<void> {

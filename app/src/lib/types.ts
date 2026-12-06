@@ -114,8 +114,6 @@ export interface Story {
   shown_name?: string | null;
   /** لقطة مجمّدة لصورة الكاتب — من الخادم */
   author_avatar_url?: string | null;
-  /** نطاق هوية الكاتب وقت النشر — دائمًا 'public' */
-  identity_scope?: 'public';
 }
 
 export type MessageType = 'text' | 'image' | 'video' | 'file' | 'voice';
@@ -206,8 +204,6 @@ export interface Post {
   avatar_url: string | null;
   /** لقطة مجمّدة جديدة لصورة الكاتب — بديل avatar_url لو وصل */
   author_avatar_url?: string | null;
-  /** نطاق هوية الكاتب وقت النشر — دائمًا 'public' */
-  identity_scope?: 'public';
   likes_count: number;
   comments_count: number;
   liked_by_me: boolean;
@@ -241,8 +237,6 @@ export interface TrendingPost {
   avatar_url: string | null;
   /** لقطة مجمّدة جديدة لصورة الكاتب — بديل avatar_url لو وصل */
   author_avatar_url?: string | null;
-  /** نطاق هوية الكاتب وقت النشر — دائمًا 'public' */
-  identity_scope?: 'public';
   likes_count: number;
   comments_count: number;
   liked_by_me: boolean;
@@ -258,7 +252,6 @@ export interface PostComment {
   avatar_url: string | null;
   /** التعليق ده بتاعي؟ — من الخادم */
   is_mine?: boolean;
-  identity_scope?: 'public';
 }
 
 export interface PostReportRow {
