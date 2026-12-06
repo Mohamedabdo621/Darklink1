@@ -30,7 +30,7 @@ function isAbusive(body: string): boolean {
 const FACTS = `معلومات رسمية عن تطبيق DARKLINK (استخدمها فقط عند الحاجة، ولا تخترع غيرها):
 - التطبيق مجاني تمامًا؛ التحميل من https://darklinkeg.vercel.app
 - التسجيل من سن 16 سنة فأكثر. الدعم: Darklinksupport@gmail.com أو قناة التليجرام https://t.me/darklink_app
-- مميزات التطبيق: هويتان في حساب واحد (عامة باسمك وصورتك، ومجهولة باسم مستعار فقط)، شات، مجتمع وبوستات واستطلاعات.`;
+- مميزات التطبيق: هوية عامة واحدة لكل حساب (باسمك وصورتك)، شات، مجتمع وبوستات واستطلاعات.`;
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "method" }, 405);

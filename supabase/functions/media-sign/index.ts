@@ -5,8 +5,8 @@
 // التدفق: JWT → تحقق الملكية → رابط موقّع SigV4 (PUT للرفع، GET
 // للعرض بصلاحية ساعة، DELETE للمسح). المفاتيح تُقرأ من Supabase
 // Secrets فقط (Deno.env) — لا توجد في الكود أبدًا.
-// الخصوصية: الرفع/المسح مقصور على مجلد المستخدم نفسه (أو هويته
-// المجهولة shadow)؛ عرض وسائط الشات مقصور على طرفي المحادثة.
+// الخصوصية: الرفع/المسح مقصور على مجلد المستخدم نفسه؛
+// عرض وسائط الشات مقصور على طرفي المحادثة.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const json = (body: unknown, status = 200) =>
@@ -213,45 +213,27 @@ Deno.serve(async (req) => {
   const segs = path.split("/");
   const isChatBucket = bucket === "chat-media" || bucket === "voice-notes";
 
-  // هل المرسل ده أنا أو هويتي الشبح (ghost_id)؟ — الشات الشبح
-  // بيبعت بالـ ghost_id مش بالـ uid الحقيقي.
-  async function isOwnSender(senderId: string): Promise<boolean> {
-    if (senderId === uid) return true;
-    const { data } = await admin
-      .from("ghost_identities")
-      .select("owner_id")
-      .eq("ghost_id", senderId)
-      .maybeSingle();
-    return (data as { owner_id?: string } | null)?.owner_id === uid;
-  }
-
-  // كل هوياتي (أنا + الشبح بتاعي) — لفحص عضوية المحادثات.
-  async function myIdentityIds(): Promise<string[]> {
-    const { data } = await admin
-      .from("ghost_identities")
-      .select("ghost_id")
-      .eq("owner_id", uid);
-    const ids = [uid, ...((data ?? []) as { ghost_id: string }[]).map((r) => r.ghost_id)];
-    return ids.length ? ids : [uid];
+  // هل المرسل ده أنا؟ — مجلد المرسل في مسارات الشات هو الـ uid بتاعه.
+  function isOwnSender(senderId: string): boolean {
+    return senderId === uid;
   }
 
   if (op === "put" || op === "delete") {
     // الرفع/المسح مقصور على مجلدي أنا.
     const ownerSeg = isChatBucket ? segs[1] : segs[0];
-    if (!(await isOwnSender(ownerSeg))) {
+    if (!isOwnSender(ownerSeg)) {
       return json({ error: "forbidden" }, 403);
     }
   } else {
     // GET: حسب نوع المحتوى.
     if (isChatBucket) {
-      // وسائط الشات: لازم أكون طرف في المحادثة (بالهوية الحقيقية أو المجهولة).
-      const ids = await myIdentityIds();
+      // وسائط الشات: لازم أكون طرف في المحادثة.
       const { data: conv } = await admin
         .from("conversations")
         .select("user_a, user_b")
         .eq("id", segs[0])
         .maybeSingle();
-      if (!conv || (!ids.includes(conv.user_a) && !ids.includes(conv.user_b))) {
+      if (!conv || (conv.user_a !== uid && conv.user_b !== uid)) {
         return json({ error: "forbidden" }, 403);
       }
     }

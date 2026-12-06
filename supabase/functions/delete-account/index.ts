@@ -6,11 +6,9 @@
 // من الـ Storage — وإلا الملفات دي كانت بتفضل يتيمة بعد حذف الحساب.
 // فشل مسح ملف مش بيوقف حذف الحساب (بيتسجّل في اللوج بس).
 //
-// وضع الشبح (20261206130000): مفيش صفوف ظل؛ الهوية الشبح هي
-// profiles.ghost_id + صف في ghost_identities. محادثات الشبح طرفها
-// الـ ghost_id مش الـ id الحقيقي، والـ FKs بتاعة user_a/user_b و
-// sender_id و like/view/visit اتشالت — فالحذف الصريح هنا بيحذف
-// المحادثات والرسايل وصفوف الـ actor يدويًا (بدل الـ CASCADE).
+// وضع الشبح اتلغى نهائيًا (20261206190000): هوية واحدة عامة بس لكل
+// حساب. الحذف الصريح هنا بيحذف المحادثات والرسايل وصفوف الـ actor
+// يدويًا (بدل الـ CASCADE) عشان الـ FKs بتاعتها اتشالت.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const BUCKETS = [
@@ -23,28 +21,12 @@ const BUCKETS = [
 
 type AdminClient = ReturnType<typeof createClient>;
 
-/** هويات المستخدم: الحقيقي + الشبح (ghost_id) — ملفاته ووسائط
- *  شاتاته ممكن تكون تحت أي واحد فيهم. */
-async function myIdentityIds(
-  admin: AdminClient,
-  userId: string,
-): Promise<string[]> {
-  const { data } = await admin
-    .from("profiles")
-    .select("ghost_id")
-    .eq("id", userId)
-    .maybeSingle();
-  const gid = (data as { ghost_id?: string } | null)?.ghost_id;
-  return gid && gid !== userId ? [userId, gid] : [userId];
-}
-
 /** كل مسارات ملفات المستخدم، مجمّعة بالـ bucket — من صفوف قاعدة
  *  البيانات (المسارات مخزّنة فيها)، زائد قائمة مجلد المستخدم في
  *  avatars و stories (ملفاته هناك دايمًا تحت <user_id>/...). */
 async function collectUserFilePaths(
   admin: AdminClient,
   userId: string,
-  identities: string[],
 ): Promise<Record<string, string[]>> {
   const paths: Record<string, string[]> = {};
   for (const b of BUCKETS) paths[b] = [];
@@ -62,19 +44,19 @@ async function collectUserFilePaths(
 
   // رسايل الشات: media_path (صور/فيديو -> chat-media، صوت -> voice-notes)
   // + thumbnail_path (غلاف الفيديو -> chat-media).
-  // بهويتيّ (الحقيقي + الشبح)، وزائد كل رسايل المحادثات اللي أنا طرف
-  // فيها — الطرف التاني بعت وسائط فيها، والمحادثة نفسها هتتمسح
-  // مع حذف الحساب فوسائطه كانت هتفضل يتيمة.
+  // وزائد كل رسايل المحادثات اللي أنا طرف فيها — الطرف التاني بعت
+  // وسائط فيها، والمحادثة نفسها هتتمسح مع حذف الحساب فوسائطه كانت
+  // هتفضل يتيمة.
   const { data: myConvs } = await admin
     .from("conversations")
     .select("id")
-    .or(`user_a.in.(${identities.join(",")}),user_b.in.(${identities.join(",")})`);
+    .or(`user_a.eq.${userId},user_b.eq.${userId}`);
   const convIds = ((myConvs ?? []) as { id: string }[]).map((c) => c.id);
   const { data: msgs } = await admin
     .from("messages")
     .select("type, media_path, thumbnail_path")
     .or(
-      `sender_id.in.(${identities.join(",")})` +
+      `sender_id.eq.${userId}` +
         (convIds.length
           ? `,conversation_id.in.(${convIds.join(",")})`
           : ""),
@@ -127,9 +109,8 @@ async function collectUserFilePaths(
 async function deleteUserFiles(
   admin: AdminClient,
   userId: string,
-  identities: string[],
 ): Promise<void> {
-  const paths = await collectUserFilePaths(admin, userId, identities);
+  const paths = await collectUserFilePaths(admin, userId);
   await Promise.allSettled(
     (Object.keys(paths) as (typeof BUCKETS)[number][]).map(async (bucket) => {
       const list = paths[bucket];
@@ -157,7 +138,7 @@ async function deleteUserFiles(
 // ListObjectsV2 و DeleteObjects عمليات API مش روابط تنزيل.
 // المفتاح في B2 شكله <bucket-المنطقي>/<المسار-الأصلي> (من غير بادئة
 // b2/ — البادئة دي علامة في قاعدة البيانات بس)؛ فالليست بتتم بالبادئة
-// لكل هوية (الحقيقي + الـ shadows) ولكل محادثة شارك فيها.
+// لمجلد المستخدم ولكل محادثة شارك فيها.
 // المسح best-effort: أي فشل بيتسجّل في اللوج ومبيوقفش حذف الحساب.
 // ---------------------------------------------------------------------------
 
@@ -436,27 +417,26 @@ async function b2DeleteKeys(
 async function deleteUserB2Files(
   admin: AdminClient,
   userId: string,
-  identities: string[],
 ): Promise<void> {
   const cfg = b2Config();
   if (!cfg) {
     console.error("[delete-account] B2 not configured, skipping B2 cleanup");
     return;
   }
-  // هوياتي: أنا + هويتي الشبح (ghost_id) — ملفات B2 ممكن تكون تحت أي واحدة.
+  // ملفات المستخدم في B2 تحت مجلد الـ user_id بتاعه.
   const prefixes: string[] = [];
   for (const b of B2_USER_BUCKETS) {
-    for (const id of identities) prefixes.push(`${b}/${id}/`);
+    prefixes.push(`${b}/${userId}/`);
   }
   // وسائط الشات: المسار <محادثة>/<مرسل>/... فالبادئة محتاجة id المحادثة.
   const { data: convA } = await admin
     .from("conversations")
     .select("id")
-    .in("user_a", identities);
+    .eq("user_a", userId);
   const { data: convB } = await admin
     .from("conversations")
     .select("id")
-    .in("user_b", identities);
+    .eq("user_b", userId);
   const convIds = [
     ...new Set([
       ...((convA ?? []) as { id: string }[]).map((c) => c.id),
@@ -465,7 +445,7 @@ async function deleteUserB2Files(
   ];
   for (const b of B2_CHAT_BUCKETS) {
     for (const conv of convIds) {
-      for (const id of identities) prefixes.push(`${b}/${conv}/${id}/`);
+      prefixes.push(`${b}/${conv}/${userId}/`);
     }
   }
 
@@ -495,28 +475,26 @@ async function deleteUserB2Files(
   }
 }
 
-/** حذف صريح للصفوف اللي الـ FKs بتاعتها اتشالت في هجرة الشبح
- *  (محادثات/رسايل الشبح + صفوف الـ actor بالـ ghost_id) — من غيره
- *  حذف صف الملف كان هيسيبها يتيمة. بيتنده بعد مسح الملفات وقبل
- *  حذف صف الملف (الـ profile) عشان المسارات لسه متاحة للتجميع. */
+/** حذف صريح للصفوف اللي الـ FKs بتاعتها اتشالت
+ *  (محادثات/رسايل + صفوف الـ actor) — من غيره حذف صف الملف كان
+ *  هيسيبها يتيمة. بيتنده بعد مسح الملفات وقبل حذف صف الملف
+ *  (الـ profile) عشان المسارات لسه متاحة للتجميع. */
 async function deleteUserRowsExplicitly(
   admin: AdminClient,
   userId: string,
-  identities: string[],
 ): Promise<void> {
-  // محادثاتي (عام + شبح): رسايلها بتتمسح بالـ CASCADE من
+  // محادثاتي: رسايلها بتتمسح بالـ CASCADE من
   // messages_conversation_id_fkey؛ وسائط الطرف التاني فيها اتجمعت
   // واتمسحت في خطوة الملفات قبل كده.
   const { data: convs } = await admin
     .from("conversations")
     .select("id")
-    .or(`user_a.in.(${identities.join(",")}),user_b.in.(${identities.join(",")})`);
+    .or(`user_a.eq.${userId},user_b.eq.${userId}`);
   const convIds = ((convs ?? []) as { id: string }[]).map((c) => c.id);
   if (convIds.length) {
-    await admin.from("ghost_chat_audit").delete().in("conversation_id", convIds);
     await admin.from("conversations").delete().in("id", convIds);
   }
-  // صفوف الـ actor اللي ممكن تكون بالـ ghost_id (FKs اتشالت):
+  // صفوف الـ actor (FKs اتشالت):
   // لايكات/مشاهدات/زيارات/تفاعلات/قلوب ستوري/أصوات استطلاع.
   for (const [table, col] of [
     ["post_likes", "user_id"],
@@ -526,16 +504,14 @@ async function deleteUserRowsExplicitly(
     ["story_likes", "user_id"],
     ["poll_votes", "user_id"],
   ] as const) {
-    const { error } = await admin.from(table).delete().in(col, identities);
+    const { error } = await admin.from(table).delete().eq(col, userId);
     if (error) console.error(`[delete-account] explicit delete ${table} failed: ${error.message}`);
   }
   // أي رسايل لسه باقية مني (برّه محادثاتي — مينفعش تحصل، بس أمان).
-  await admin.from("messages").delete().in("sender_id", identities);
-  // سجل تدقيق شاتات الشبح بتاعي (لو فيه صف لمحادثة اتمسحت قبل كده).
-  await admin.from("ghost_chat_audit").delete().in("ghost_id", identities);
-  // مفاتيح التشفير العامة بتاعتي (العام + الشبح) — من غيرها مفيش حد
+  await admin.from("messages").delete().eq("sender_id", userId);
+  // مفاتيح التشفير العامة بتاعتي — من غيرها مفيش حد
   // يقدر يبعتلي رسايل مشفرة بعد حذف الحساب.
-  await admin.from("e2ee_keys").delete().in("identity_id", identities);
+  await admin.from("e2ee_keys").delete().eq("identity_id", userId);
 }
 
 Deno.serve(async (req) => {
@@ -564,30 +540,27 @@ Deno.serve(async (req) => {
 
   const admin = createClient(url, service);
 
-  const identities = await myIdentityIds(admin, user.id);
-
   // 1) مسح ملفات التخزين الأول — المسارات بتتجمع من صفوف قاعدة
   // البيانات، ولو حذفنا المستخدم الأول الـ CASCADE كان هيمسح الصفوف
   // دي قبل ما نعرف المسارات. أي فشل هنا مش بيوقف حذف الحساب.
   try {
-    await deleteUserFiles(admin, user.id, identities);
+    await deleteUserFiles(admin, user.id);
   } catch (e) {
     console.error(`[delete-account] storage cleanup failed: ${String(e)}`);
   }
 
   // 1ب) مسح ملفات B2 (الجديدة) — best-effort زي Supabase؛ فشلها
-  // مبيوقفش حذف الحساب. لازم قبل حذف صف الملف الشخصي عشان الـ
-  // ghost_id والمحادثات لسه موجودين في قاعدة البيانات.
+  // مبيوقفش حذف الحساب. لازم قبل حذف صف الملف الشخصي عشان
+  // المحادثات لسه موجودة في قاعدة البيانات.
   try {
-    await deleteUserB2Files(admin, user.id, identities);
+    await deleteUserB2Files(admin, user.id);
   } catch (e) {
     console.error(`[delete-account] B2 cleanup failed: ${String(e)}`);
   }
 
-  // 1ج) حذف صريح لصفوف الـ FKs المشالة (محادثات/رسايل الشبح + actor
-  // بالـ ghost_id) — قبل حذف صف الملف.
+  // 1ج) حذف صريح لصفوف الـ FKs المشالة — قبل حذف صف الملف.
   try {
-    await deleteUserRowsExplicitly(admin, user.id, identities);
+    await deleteUserRowsExplicitly(admin, user.id);
   } catch (e) {
     console.error(`[delete-account] explicit row cleanup failed: ${String(e)}`);
   }
@@ -596,8 +569,7 @@ Deno.serve(async (req) => {
   // (20261205130000) مفيش CASCADE من auth.users لـ profiles (الـ FK
   // اتشال عشان صفوف الهوية المجهولة id بتاعها مش مستخدم Auth)، فحذف
   // مستخدم Auth لوحده كان هيسيب الصف والهوية المجهولة وكل
-  // حاجة مربوطة بيهم. حذف الصف هنا بيعمل CASCADE لكل ده (منهم صف
-  // ghost_identities عن طريق owner_id). أي فشل هنا بيوقف الحذف قبل
+  // حاجة مربوطة بيهم. حذف الصف هنا بيعمل CASCADE لكل ده. أي فشل هنا بيوقف الحذف قبل
   // ما نمسح مستخدم Auth عشان ميحصلش يتيم.
   const { error: profileError } = await admin
     .from("profiles")
