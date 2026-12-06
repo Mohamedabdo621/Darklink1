@@ -167,7 +167,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
     );
 
   const shownName =
-    profile?.identity_mode === 'anonymous'
+    profile?.identity_mode === 'ghost'
       ? profile?.anonymous_alias
       : profile?.display_name || profile?.anonymous_alias || '';
   const isActive = (item: NavItem) =>

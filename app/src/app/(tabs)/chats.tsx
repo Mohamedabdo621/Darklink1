@@ -43,10 +43,11 @@ import {
   fetchLastMessage,
   fetchUnreadCount,
   hideConversation,
+  listGhostConversations,
   resolveIdentityThread,
   toggleConversationFlag,
 } from '../../services/chat';
-import { avatarSignedUrl } from '../../services/profile';
+import { avatarSignedUrl, fetchGhostPeerDisplay } from '../../services/profile';
 import { blockUser, fetchPublicProfile } from '../../services/social';
 import {
   TAB_CACHE_TTL_MS,
@@ -66,7 +67,7 @@ interface ChatRow {
   /** الطرف التاني — مفتاح تجميع الصف (صف واحد لكل زوج) */
   otherId: string;
   /** نطاق المحادثة — دايمًا نطاق هوية الفاتح الحالية */
-  scope: 'public' | 'anonymous';
+  scope: 'public' | 'ghost';
   other: PublicProfile | null;
   avatar: string | null;
   preview: string;
@@ -409,6 +410,72 @@ export default function Chats() {
     }
   }, [me, activeIdentityId]);
 
+  /** بناء صف محادثة شبح من صف الـ RPC المقنّع — الطرف التاني ممكن
+   *  يكون ملف حقيقي (أنا الطرف الشبح) أو ghost_id (أنا الطرف الحقيقي،
+   *  والطرف الشبح بيظهر باسمه المستعار بس عبر ghost_peer_display). */
+  const buildGhostRow = useCallback(
+    async (
+      g: Awaited<ReturnType<typeof listGhostConversations>>[number],
+      flagsById: Map<string, Awaited<ReturnType<typeof fetchConversations>>[number]>,
+    ): Promise<ChatRow> => {
+      let other: PublicProfile | null = null;
+      let avatar: string | null = null;
+      try {
+        other = await withTimeout(
+          fetchPublicProfile(g.other_user_id),
+          ROW_FETCH_TIMEOUT_MS,
+          'profile',
+        );
+        if (other) {
+          avatar = await withTimeout(
+            avatarSignedUrl(other?.avatar_url ?? null),
+            ROW_FETCH_TIMEOUT_MS,
+            'avatar',
+          ).catch(() => null);
+        } else {
+          // الطرف التاني شبح — الاسم المستعار من ghost_peer_display
+          // (من غير أي معرّف حقيقي)؛ الأفاتار مولّد من الاسم.
+          const disp = await withTimeout(
+            fetchGhostPeerDisplay(g.other_user_id),
+            ROW_FETCH_TIMEOUT_MS,
+            'ghost-peer',
+          );
+          if (disp) {
+            other = {
+              id: g.other_user_id,
+              shown_name: disp.ghost_alias,
+              username: null,
+              avatar_url: null,
+              bio: null,
+              identity_mode: 'ghost',
+              is_vip: false,
+              created_at: '',
+            };
+          }
+        }
+      } catch {
+        other = null;
+        avatar = null;
+      }
+      const flags = flagsById.get(g.id);
+      return {
+        conversationId: g.id,
+        otherId: g.other_user_id,
+        scope: 'ghost',
+        other: other ? { ...other, shown_name: other.display_name ?? other.shown_name } : null,
+        avatar,
+        preview: g.last_preview ?? '',
+        time: g.last_message_at ? formatTimeAr(g.last_message_at) : '',
+        sortTime: g.last_message_at ?? '',
+        unread: g.unread_count ?? 0,
+        mine: false,
+        pinned: flags ? (flags.pinned_for ?? []).some((x) => identityIds.includes(x)) : false,
+        muted: flags ? (flags.muted_for ?? []).some((x) => identityIds.includes(x)) : false,
+      };
+    },
+    [identityIds],
+  );
+
   const load = useCallback(async (force = false) => {
     if (!me) return;
     if (loadingRef.current) return;
@@ -416,9 +483,46 @@ export default function Chats() {
     loadingRef.current = true;
     // نطاق هوية الفاتح الحالية — صف واحد لكل زوج، والصف بيعرض شات
     // الهوية دي بس (صارم): مجهول → شات مجهول، عام → الشات العام.
-    const myScope = me.identity_mode === 'anonymous' ? 'anonymous' : 'public';
+    const myScope = me.identity_mode === 'ghost' ? 'ghost' : 'public';
+    // وضع الشبح: القايمة من الـ RPC المقنّع list_ghost_conversations
+    // (الطرف التاني بـ id الحقيقي، وأنا بـ ghost_id + alias بس) —
+    // محادثات الشبح القديمة اتمسحت عند آخر رجوع للعام، فالقايمة
+    // بتبدأ فاضية وبتتبني من جديد. الأعلام (تثبيت/كتم) بتتقرا من
+    // الصفوف الخام (بياناتي أنا، مش هوية الطرف).
+    if (myScope === 'ghost') {
+      try {
+        const [ghostRows, rawConvs] = await withTimeout(
+          Promise.all([listGhostConversations(), fetchConversations(me.id)]),
+          ROW_FETCH_TIMEOUT_MS,
+          'ghost-conversations',
+        );
+        const flagsById = new Map(rawConvs.map((c) => [c.id, c]));
+        const built: ChatRow[] = [];
+        for (const g of ghostRows) {
+          built.push(await buildGhostRow(g, flagsById));
+        }
+        built.sort(
+          (a, b) =>
+            Number(b.pinned) - Number(a.pinned) ||
+            (b.sortTime ?? '').localeCompare(a.sortTime ?? ''),
+        );
+        setRows(built);
+        lastLoadRef.current = Date.now();
+        networkLoadedRef.current = true;
+        if (cacheKey) await writeTabCache(cacheKey, built);
+      } catch {
+        // فشل التحميل — الصفوف القديمة بتفضل زي ما هي
+      } finally {
+        loadingRef.current = false;
+      }
+      return;
+    }
     try {
-    const convs = await withTimeout(fetchConversations(me.id), ROW_FETCH_TIMEOUT_MS, 'conversations');
+    const [convs, ghostRows] = await withTimeout(
+      Promise.all([fetchConversations(me.id), listGhostConversations()]),
+      ROW_FETCH_TIMEOUT_MS,
+      'conversations',
+    );
     // تجميع حسب الطرف التاني: شات الهوية الحالية هو اللي بيتعرض؛
     // لو لسه متعملش، الصف بيظهر فاضي والضغطة بتنشئه.
     const byPeer = new Map<string, typeof convs>();
@@ -440,6 +544,9 @@ export default function Chats() {
     }
     const built: ChatRow[] = [];
     for (const [otherId, threads] of byPeer) {
+      // مجموعة مفيهاش شات عام (شبح بس) — صفها بييجي من الـ RPC تحت،
+      // مش صف عام فاضي باسم مجهول.
+      if (!threads.some((c) => c.scope === 'public')) continue;
       const mine = threads.find((c) => c.scope === myScope) ?? null;
       const latestAny = threads.reduce((a, b) =>
         (a.last_message_at ?? '') >= (b.last_message_at ?? '') ? a : b,
@@ -485,15 +592,11 @@ export default function Chats() {
           avatar = null;
         }
       }
-      // الاسم مثبّت على نطاق الهوية الحالية: get_public_profile بيرجع
-      // display_name و anonymous_alias، فبنحسب الاسم المثبّت هنا مرة
-      // واحدة وكل العرض (الصف، البحث، التنبيهات) بيستخدمه. محادثة
-      // anonymous بتظهر الـ alias حتى لو الطرف بقى public بعد إنشائها.
+      // الاسم مثبّت على نطاق الهوية الحالية — في وضع الشبح الطرف
+      // التاني ظاهر باسمه العام (أنا عارف بكلم مين)؛ الشبح هو أنا.
       const frozenName = !other
         ? ''
-        : myScope === 'anonymous'
-          ? (other.anonymous_alias ?? other.shown_name)
-          : (other.display_name ?? other.shown_name);
+        : (other.display_name ?? other.shown_name);
       built.push({
         conversationId: mine?.id ?? null,
         otherId,
@@ -508,6 +611,14 @@ export default function Chats() {
         pinned: mine ? (mine.pinned_for ?? []).some((x) => identityIds.includes(x)) : false,
         muted: mine ? (mine.muted_for ?? []).some((x) => identityIds.includes(x)) : false,
       });
+    }
+    // محادثات الشبح اللي أنا فيها الطرف الحقيقي بتظهر هنا كصفوف
+    // مستقلة باسم الشبح المستعار (وإلا الطرف الحقيقي ميقدرش يرد).
+    {
+      const flagsById = new Map(convs.map((c) => [c.id, c]));
+      for (const g of ghostRows) {
+        built.push(await buildGhostRow(g, flagsById));
+      }
     }
     // المثبتة أولًا، وبعدها آخر نشاط — مع الحفاظ على ترتيب آخر رسالة
     // داخل كل مجموعة
@@ -525,7 +636,7 @@ export default function Chats() {
     } finally {
       loadingRef.current = false;
     }
-  }, [me, activeIdentityId, identityIds, isMyIdentityId, previewFor, cacheKey]);
+  }, [me, activeIdentityId, identityIds, isMyIdentityId, previewFor, cacheKey, buildGhostRow]);
 
   useFocusEffect(
     useCallback(() => {
@@ -968,7 +1079,7 @@ export default function Chats() {
           <Text style={styles.name} numberOfLines={1}>
             {item.other?.shown_name ?? '—'}
             {item.other?.is_vip ? ' 👑' : ''}
-            {item.scope === 'anonymous' ? ' 🕶' : ''}
+            {item.scope === 'ghost' ? ' 🕶' : ''}
             {item.pinned ? ' 📌' : ''}
             {item.muted ? ' 🔇' : ''}
           </Text>

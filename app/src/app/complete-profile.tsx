@@ -18,7 +18,10 @@ import { useAuth } from '../contexts/AuthContext';
 import type { IdentityMode, Profile } from '../lib/types';
 import {
   avatarSignedUrl,
+  checkGhostAliasAvailable,
+  setGhostAlias,
   suggestDisplayNames,
+  switchIdentity,
   updateMyProfile,
   uploadAvatar,
   validateDisplayName,
@@ -71,8 +74,11 @@ export default function CompleteProfile() {
 
   const [step, setStep] = useState(0);
   const [mode, setMode] = useState<IdentityMode>(
-    profile?.identity_mode ?? 'anonymous',
+    profile?.identity_mode === 'ghost' ? 'ghost' : 'public',
   );
+  /** اسم الشبح — مطلوب لو اختار وضع الشبح من هنا */
+  const [ghostAlias, setGhostAliasInput] = useState(profile?.ghost_alias ?? '');
+  const [ghostAliasErr, setGhostAliasErr] = useState('');
   const [displayName, setDisplayName] = useState(profile?.display_name ?? '');
   const [day, setDay] = useState(() => profile?.birthdate?.split('-')[2] ?? '');
   const [month, setMonth] = useState(() => profile?.birthdate?.split('-')[1] ?? '');
@@ -190,10 +196,29 @@ export default function CompleteProfile() {
       setBirthErr(t('completeProfile.birthdateInvalid'));
       return;
     }
+    // وضع الشبح من هنا: لازم اسم شبح الأول (setGhostAlias بيتطلب
+    // الهوية عامة — وهي عامة لحد ما نبدّل)، وبعدين switchIdentity.
+    if (mode === 'ghost') {
+      if (!ghostAlias.trim()) {
+        setGhostAliasErr('اختار اسم للشبح الأول (3–20 حرف)');
+        setStep(0);
+        return;
+      }
+      const avail = await checkGhostAliasAvailable(ghostAlias.trim());
+      if (!avail.available) {
+        setGhostAliasErr('الاسم ده مش متاح — جرّب اسم تاني');
+        setStep(0);
+        return;
+      }
+    }
     setBusy(true);
     const fields: Partial<Profile> = {
       display_name: displayName.trim() || null,
-      identity_mode: mode,
+      // identity_mode مبيتحدثش مباشرة للشبح — التبديل عبر الـ RPC
+      // تحت؛ للعام المباشر آمن (ولو كان شبح، switchIdentity الأول).
+      ...(mode === 'public' && profile.identity_mode !== 'ghost'
+        ? { identity_mode: 'public' as const }
+        : {}),
       birthdate: iso,
       gender: gender ?? null,
       bio: bio.trim() || null,
@@ -203,6 +228,15 @@ export default function CompleteProfile() {
       ...(mode === 'public' ? { share_info: true } : {}),
     };
     const res = await updateMyProfile(profile.id, fields);
+    if (res.ok && mode === 'ghost') {
+      const aliasRes = await setGhostAlias(ghostAlias.trim());
+      if (aliasRes.ok) {
+        await switchIdentity('ghost');
+      }
+    }
+    if (res.ok && mode === 'public' && profile.identity_mode === 'ghost') {
+      await switchIdentity('public');
+    }
     setBusy(false);
     if (!res.ok) {
       if (res.taken) {
@@ -319,7 +353,7 @@ export default function CompleteProfile() {
               {t('completeProfile.identityTitle')}
             </Text>
             <View style={styles.modeRow}>
-              {(['anonymous', 'public'] as IdentityMode[]).map((m) => {
+              {(['ghost', 'public'] as IdentityMode[]).map((m) => {
                 const active = mode === m;
                 return (
                   <TouchableOpacity
@@ -327,14 +361,14 @@ export default function CompleteProfile() {
                     onPress={() => setMode(m)}
                     style={[styles.modeCard, active && styles.modeCardActive]}>
                     <Text style={styles.modeIcon}>
-                      {m === 'anonymous' ? '🕶' : '🌐'}
+                      {m === 'ghost' ? '🕶' : '🌐'}
                     </Text>
                     <Text
                       style={[
                         styles.modeTitle,
                         active && { color: colors.white },
                       ]}>
-                      {m === 'anonymous'
+                      {m === 'ghost'
                         ? t('completeProfile.identityAnonymous')
                         : t('completeProfile.identityPublic')}
                     </Text>
@@ -343,7 +377,7 @@ export default function CompleteProfile() {
                         styles.modeDesc,
                         active && { color: colors.white },
                       ]}>
-                      {m === 'anonymous'
+                      {m === 'ghost'
                         ? t('completeProfile.identityAnonymousDesc')
                         : t('completeProfile.identityPublicDesc')}
                     </Text>
@@ -351,6 +385,19 @@ export default function CompleteProfile() {
                 );
               })}
             </View>
+            {mode === 'ghost' ? (
+              <NeonInput
+                label="اسم الشبح"
+                value={ghostAlias}
+                onChangeText={(v) => {
+                  setGhostAliasInput(v);
+                  setGhostAliasErr('');
+                }}
+                maxLength={20}
+                error={ghostAliasErr}
+                placeholder="مثال: Shadow_42"
+              />
+            ) : null}
             <NeonInput
               label={t('completeProfile.displayName')}
               value={displayName}

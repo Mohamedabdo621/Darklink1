@@ -7,7 +7,7 @@ import { NeonButton, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
 import { compressImage } from '../lib/compressImage';
-import { createImageStory, createTextStory } from '../services/features';
+import { createImageStory, createTextStory } from '../services/stories';
 import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -17,7 +17,7 @@ export default function StoryNew() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile: me } = useAuth();
+  const { profile: me, activeIdentityId } = useAuth();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   // قصة صورة: الصورة المختارة + التعليق (caption) قبل النشر
@@ -26,10 +26,25 @@ export default function StoryNew() {
 
   if (!me) return <Screen>{null}</Screen>;
 
+  const frozen = me.identity_mode === 'ghost'
+    ? { identity_scope: 'ghost' as const, shown_name: me.ghost_alias ?? null, folderId: activeIdentityId }
+    : {
+        identity_scope: 'public' as const,
+        shown_name:
+          me.identity_mode === 'public' && me.share_info
+            ? (me.display_name ?? me.anonymous_alias)
+            : me.anonymous_alias,
+        folderId: activeIdentityId,
+      };
+
   const postText = async () => {
     if (!text.trim()) return;
+    if (me.identity_mode === 'ghost' && !me.ghost_alias) {
+      appAlert(t('common.error'), 'اختار اسم للشبح الأول من تعديل الملف');
+      return;
+    }
     setBusy(true);
-    const ok = await createTextStory(me.id, text);
+    const ok = await createTextStory(me.id, text, frozen);
     setBusy(false);
     if (ok) router.back();
     else appAlert(t('common.error'), t('common.error'));
@@ -51,7 +66,7 @@ export default function StoryNew() {
     setBusy(true);
     // ضغط قبل الرفع: أطول ضلع 1080 @ 80% — والضغط بيرجع الأصلي لو فشل.
     const uri = await compressImage(imageUri, { maxSide: 1080, quality: 0.8 });
-    const ok = await createImageStory(me.id, uri, caption);
+    const ok = await createImageStory(me.id, uri, caption, frozen);
     setBusy(false);
     if (ok) router.back();
     else appAlert(t('common.error'), t('common.error'));

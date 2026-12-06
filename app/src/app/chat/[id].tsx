@@ -44,6 +44,7 @@ import { loadDataSaver } from '../../lib/dataSaver';
 import { useComposerBottomMargin } from '../../lib/composerKeyboardMargin';
 import {
   editMessage,
+  fetchGhostMessages,
   fetchHiddenMessageIds,
   fetchMessages,
   fetchMessagesBefore,
@@ -66,7 +67,7 @@ import {
   uploadChatFile,
 } from '../../services/chat';
 import { dismissNotificationsForConversation } from '../../services/push';
-import { avatarSignedUrl } from '../../services/profile';
+import { avatarSignedUrl, fetchGhostPeerDisplay } from '../../services/profile';
 import { storySignedUrl } from '../../services/stories';
 import {
   blockUser,
@@ -235,9 +236,12 @@ export default function ChatScreen({
   const { profile: me, activeIdentityId, isMyIdentityId, identityIds } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
   const [other, setOther] = useState<PublicProfile | null>(null);
-  /** نطاق المحادثة ('public' | 'anonymous') — الاسم المعروض للطرف
-   *  الآخر بيتثبّت عليه مش على وضعه الحالي */
-  const [convScope, setConvScope] = useState<'public' | 'anonymous'>('public');
+  /** نطاق المحادثة ('public' | 'ghost') — الاسم المعروض للطرف
+   *  الشبح بيتثبّت عليه مش على وضعه الحالي */
+  const [convScope, setConvScope] = useState<'public' | 'ghost'>('public');
+  /** true لو الطرف التاني شبح (اتحلّ عبر ghost_peer_display مش
+   *  get_public_profile) — مفيش ملف عام ولا هدية ولا زيارة بروفايل */
+  const [otherIsGhost, setOtherIsGhost] = useState(false);
   const [otherAvatar, setOtherAvatar] = useState<string | null>(null);
   /** شريط الإرفاق الزجاجي (صورة/كاميرا/هدية) — بيتفتح من زرار + */
   const [attachOpen, setAttachOpen] = useState(false);
@@ -828,7 +832,7 @@ export default function ChatScreen({
             ? conv.user_b
             : conv.user_a;
       setOtherId(oid);
-      setConvScope(conv.scope === 'anonymous' ? 'anonymous' : 'public');
+      setConvScope(conv.is_ghost || conv.scope === 'ghost' ? 'ghost' : 'public');
       // حلّ الشات الصحيح لهوية الفاتح (صارم): مجهول → شات مجهول،
       // عام → الشات العام — إلا لو جاي من إشعار: الضغطة على إشعار
       // بتفتح الشات اللي الرسالة فيه على طول (المستخدم ضغط عشان
@@ -842,12 +846,41 @@ export default function ChatScreen({
         }
       }
       const pub = await fetchPublicProfile(oid);
-      setOther(pub);
-      if (pub) setOtherAvatar(await avatarSignedUrl(pub.avatar_url));
+      if (pub) {
+        setOther(pub);
+        setOtherIsGhost(false);
+        setOtherAvatar(await avatarSignedUrl(pub.avatar_url));
+      } else if (conv.is_ghost || conv.scope === 'ghost') {
+        // الطرف التاني شبح: مفيش صف ملف — الاسم والأفاتار المولّد
+        // من ghost_peer_display بس (من غير أي معرّف حقيقي).
+        const g = await fetchGhostPeerDisplay(oid);
+        if (g) {
+          setOtherIsGhost(true);
+          setOther({
+            id: oid,
+            shown_name: g.ghost_alias,
+            anonymous_alias: g.ghost_alias,
+            username: null,
+            avatar_url: null,
+            bio: null,
+            identity_mode: 'ghost',
+            is_vip: false,
+            created_at: '',
+          });
+          setOtherAvatar(null);
+        } else {
+          setOther(null);
+        }
+      } else {
+        setOther(null);
+      }
       setBlockedByMe(await isBlockedByMe(me.id, oid));
       setMuted(((conv.muted_for ?? []) as string[]).some((x) => identityIds.includes(x)));
     }
-    const msgs = await fetchMessages(conversationId);
+    // محادثة شبح: القراءة من الـ RPC المقنّع مش الجدول الخام.
+    const msgs = (conv?.is_ghost || conv?.scope === 'ghost')
+      ? await fetchGhostMessages(conversationId)
+      : await fetchMessages(conversationId);
     // استبعد الرسايل اللي المستخدم خفاها لنفسه ("الحذف لدي")
     const hidden = await fetchHiddenMessageIds(
       me.id,
@@ -1102,25 +1135,24 @@ export default function ChatScreen({
     [t],
   );
 
-  /** الاسم المعروض للطرف الآخر مثبّت على نطاق المحادثة (convScope).
-   *  get_public_profile بيرجع display_name (مقيّد بنفس قاعدة shown_name)
-   *  و anonymous_alias، فـ shownNameOf بيحسب الاسم المثبّت من الحقول
-   *  الحقيقية: محادثة anonymous بتظهر الـ alias حتى لو الطرف بقى public
-   *  بعد إنشائها، ومحادثة public بتظهر الاسم العام لو متاح وإلا الـ alias. */
+  /** الاسم المعروض للطرف الآخر: لو الطرف شبح → الاسم الشبحي
+   *  المجمّد؛ لو طرف حقيقي → اسمه العام (أنا عارف بكلم مين، حتى
+   *  لو أنا نفسي في وضع الشبح). */
   const otherScopedName = useMemo(() => {
     if (!other) return '';
-    return shownNameOf(
-      {
-        identity_mode: other.identity_mode,
-        // display_name بييجي مقيّد من الخادم (public + share_info)،
-        // فوجوده يغني عن قيمة share_info منفصلة.
-        share_info: other.display_name != null,
-        display_name: other.display_name ?? null,
-        anonymous_alias: other.anonymous_alias ?? other.shown_name,
-      },
-      convScope,
-    );
-  }, [other, convScope]);
+    if (!otherIsGhost) {
+      return shownNameOf(
+        {
+          identity_mode: 'public',
+          share_info: other.display_name != null,
+          display_name: other.display_name ?? other.shown_name,
+          anonymous_alias: other.anonymous_alias ?? other.shown_name,
+        },
+        'public',
+      );
+    }
+    return other.anonymous_alias ?? other.shown_name;
+  }, [other, otherIsGhost]);
 
   const nameFor = useCallback(
     (senderId: string): string =>
@@ -1998,6 +2030,7 @@ export default function ChatScreen({
           style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}
           onPress={() =>
             otherId &&
+            !otherIsGhost &&
             router.push({
               pathname: '/user/[id]',
               params: { id: other?.public_code ?? otherId },
@@ -2008,7 +2041,7 @@ export default function ChatScreen({
             <Text style={styles.headerName} numberOfLines={1} ellipsizeMode="tail">
               {otherScopedName || '...'}
               {other?.is_vip ? ' 👑' : ''}
-              {convScope === 'anonymous' ? ' 🕶' : ''}
+              {convScope === 'ghost' ? ' 🕶' : ''}
               {muted ? ' 🔇' : ''}
             </Text>
             {typing ? (
@@ -2033,15 +2066,19 @@ export default function ChatScreen({
             if (searchOpen) setSearchQuery('');
           }}
         />
-        <GlassIconButton
-          name="gift-outline"
-          size={20}
-          circular
-          onPress={() =>
-            otherId &&
-            router.push({ pathname: '/gift-picker', params: { userId: otherId } })
-          }
-        />
+        {/* الهدية مقفولة للطرف الشبح (gift_sends.receiver_id لازم
+            يكون ملف حقيقي) — الشبح بيستقبل هدايا لما يبقى عام بس. */}
+        {!otherIsGhost ? (
+          <GlassIconButton
+            name="gift-outline"
+            size={20}
+            circular
+            onPress={() =>
+              otherId &&
+              router.push({ pathname: '/gift-picker', params: { userId: otherId } })
+            }
+          />
+        ) : null}
         <GlassIconButton
           name="ellipsis-vertical"
           size={22}

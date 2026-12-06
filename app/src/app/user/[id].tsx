@@ -53,15 +53,11 @@ export default function UserProfile() {
       setLoaded(true);
       return;
     }
-    // الملف المجهول (مش أنا): مفيش حاجة بتتكشف غير الاسم المستعار —
+    // الملف الشبح (مش أنا): مفيش حاجة بتتكشف غير الاسم الشبحي —
     // الهدايا والمستوى والصورة مبتتجابش أصلًا عشان متتسربش للعرض.
-    // هوية ظل: الخادم بيرجع حقول الظل بس (alias/avatar) — مفيش أي
-    // بيانات عامة تانية بتتجاب ليها (لا هدايا ولا مستوى ولا زيارة ملف
-    // مسجلة)، بس صورة الظل نفسها بتتعرض لأنها جزء من الهوية.
-    const anonView = me.id !== u.id && u.identity_mode === 'anonymous';
-    const isShadow = !!u.is_shadow;
+    const anonView = me.id !== u.id && u.identity_mode === 'ghost';
     const [g, b] = await Promise.all([
-      anonView || isShadow
+      anonView
         ? Promise.resolve([] as ReceivedGiftSummary[])
         : fetchReceivedGifts(u.id),
       isBlockedByMe(me.id, u.id),
@@ -69,15 +65,11 @@ export default function UserProfile() {
     setUser(u);
     setGifts(g);
     setBlocked(b);
-    setLevel(anonView || isShadow ? null : await fetchUserLevel(u.id));
+    setLevel(anonView ? null : await fetchUserLevel(u.id));
     setAvatar(
-      isShadow
-        ? await avatarSignedUrl(u.avatar_url)
-        : anonView
-          ? null
-          : await avatarSignedUrl(u.avatar_url),
+      anonView ? null : await avatarSignedUrl(u.avatar_url),
     );
-    if (!isShadow) recordProfileVisit(u.id);
+    if (!anonView) recordProfileVisit(u.id);
     if (u.last_seen_at) {
       const seen = new Date(u.last_seen_at);
       setSeenText(
@@ -126,7 +118,7 @@ export default function UserProfile() {
   // الملف المجهول (مش أنا): الزاير يشوف الاسم المستعار بس — الصورة
   // واليوزر والبايو والاهتمامات والمتابَعين وآخر ظهور والمستوى وVIP
   // والهدايا كلها مخفية عشان محدش يعرف مين ده. أنا بشوف ملفي كامل عادي.
-  const anonView = me.id !== user.id && user.identity_mode === 'anonymous';
+  const anonView = me.id !== user.id && user.identity_mode === 'ghost';
 
   const startChat = async () => {
     const cid = await getOrCreateConversation(user.id, me.identity_mode);
@@ -190,7 +182,7 @@ export default function UserProfile() {
           <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
             <Chip
               label={
-                user.identity_mode === 'anonymous'
+                user.identity_mode === 'ghost'
                   ? `🕶 ${t('common.anonymous')}`
                   : `🌐 ${t('common.public')}`
               }

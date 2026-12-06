@@ -462,7 +462,7 @@ export default function PostCard({
   }, [editBody, post, onChanged]);
 
   const onMenu = useCallback(() => {
-    const mine = post.author_id === currentUserId;
+    const mine = post.is_mine ?? post.author_id === currentUserId;
     if (mine) {
       appAlert(t('timeline.postOptions'), undefined, [
         {
@@ -551,6 +551,7 @@ export default function PostCard({
       <GlowCard strong style={styles.card}>
         <View style={styles.header}>
           <TouchableOpacity
+            disabled={post.identity_scope === 'ghost'}
             onPress={() =>
               router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
             }>
@@ -560,6 +561,7 @@ export default function PostCard({
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <TouchableOpacity
                 style={{ flexShrink: 1, minWidth: 0 }}
+                disabled={post.identity_scope === 'ghost'}
                 onPress={() =>
                   router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
                 }>
@@ -580,7 +582,7 @@ export default function PostCard({
               {post.is_pinned ? ' • 📌' : ''}
             </Text>
           </View>
-          {post.author_id !== currentUserId ? (
+          {post.identity_scope !== 'ghost' && post.author_id !== currentUserId ? (
             <TouchableOpacity onPress={() => void doFollow()} style={[styles.followChip, following && styles.followChipOn]}>
               <Text style={[styles.followText, following && styles.followTextOn]}>
                 {following ? `✓ ${t('timeline.following')}` : t('timeline.follow')}

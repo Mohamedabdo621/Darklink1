@@ -13,7 +13,7 @@ import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { supabase } from '../lib/supabase';
 import type { PublicProfile } from '../lib/types';
-import { avatarSignedUrl } from '../services/profile';
+import { avatarSignedUrl, fetchGhostPublicDisplay } from '../services/profile';
 import { fetchPublicProfile } from '../services/social';
 import { fonts, spacing } from '../theme';
 
@@ -48,12 +48,32 @@ export default function Likers() {
     const out: LikerRow[] = [];
     for (const r of (data ?? []) as { user_id: string }[]) {
       const p = await fetchPublicProfile(r.user_id);
-      if (!p) continue;
-      out.push({
-        user_id: r.user_id,
-        profile: p,
-        avatar: await avatarSignedUrl(p.avatar_url),
-      });
+      if (p) {
+        out.push({
+          user_id: r.user_id,
+          profile: p,
+          avatar: await avatarSignedUrl(p.avatar_url),
+        });
+        continue;
+      }
+      // معجب شبح: الاسم المستعار من ghost_public_display (من غير مالك).
+      const g = await fetchGhostPublicDisplay(r.user_id);
+      if (g) {
+        out.push({
+          user_id: r.user_id,
+          profile: {
+            id: r.user_id,
+            shown_name: g.ghost_alias,
+            username: null,
+            avatar_url: null,
+            bio: null,
+            identity_mode: 'ghost',
+            is_vip: false,
+            created_at: '',
+          },
+          avatar: null,
+        });
+      }
     }
     setRows(out);
     setLoaded(true);

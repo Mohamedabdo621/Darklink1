@@ -8,7 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import type { AppNotification } from '../lib/types';
 import { registerPushToken, requestNotificationPermission } from '../services/push';
-import { fetchNotifications, markAllNotificationsRead } from '../services/wallet';
+import { fetchNotifications, markAllNotificationsRead } from '../services/notifications';
 import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -66,7 +66,7 @@ export default function Notifications() {
   const { profile: me } = useAuth();
   const [items, setItems] = React.useState<AppNotification[]>([]);
   // محادثات مجهولة من الصفوف المعروضة — لعلامة 🕶 في قايمة الإشعارات
-  const [anonConvs, setAnonConvs] = React.useState<ReadonlySet<string>>(
+  const [ghostConvs, setGhostConvs] = React.useState<ReadonlySet<string>>(
     new Set(),
   );
 
@@ -130,9 +130,9 @@ export default function Notifications() {
         .select('id, scope')
         .in('id', ids);
       if (cancelled) return;
-      setAnonConvs(
+      setGhostConvs(
         new Set(
-          (data ?? []).filter((c) => c.scope === 'anonymous').map((c) => c.id),
+          (data ?? []).filter((c) => c.scope === 'ghost').map((c) => c.id),
         ),
       );
     })();
@@ -218,7 +218,7 @@ export default function Notifications() {
   const textWithMark = (n: AppNotification): string => {
     const cid = n.payload.conversation_id;
     const text = textFor(n);
-    return typeof cid === 'string' && anonConvs.has(cid)
+    return typeof cid === 'string' && ghostConvs.has(cid)
       ? `🕶 ${text}`
       : text;
   };

@@ -157,7 +157,7 @@ export default function ProfileTab() {
           <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
             <Chip
               label={
-                profile.identity_mode === 'anonymous'
+                profile.identity_mode === 'ghost'
                   ? `🕶 ${t('common.anonymous')}`
                   : `🌐 ${t('common.public')}`
               }

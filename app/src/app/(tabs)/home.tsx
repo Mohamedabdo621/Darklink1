@@ -55,7 +55,7 @@ export default function Home() {
   const isDesktopWeb = useIsDesktopWeb();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile, activeIdentityId, isMyIdentityId, shadowAvatarUrl } = useAuth();
+  const { profile, activeIdentityId, isMyIdentityId } = useAuth();
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
@@ -144,13 +144,14 @@ export default function Home() {
       groups.push({
         userId: uid,
         user: pub,
-        avatar: await avatarSignedUrl(
-          own
-            ? uid === profile.id
-              ? profile.avatar_url
-              : shadowAvatarUrl
-            : (snapAvatar ?? pub?.avatar_url ?? null),
-        ),
+        // ستوري شبح: مفيش صورة حقيقية — الأفاتار المولّد من الاسم
+        // المجمّد (Avatar بيرسم أول حرفين من shownName).
+        avatar:
+          snap?.identity_scope === 'ghost'
+            ? null
+            : await avatarSignedUrl(
+                own ? profile.avatar_url : (snapAvatar ?? pub?.avatar_url ?? null),
+              ),
         count: arr.length,
         mine: own,
         shownName: snapName ?? pub?.shown_name ?? null,
@@ -181,7 +182,7 @@ export default function Home() {
     } finally {
       loadingRef.current = false;
     }
-  }, [profile, t, cacheKey, isMyIdentityId, shadowAvatarUrl]);
+  }, [profile, t, cacheKey, isMyIdentityId]);
 
   const onClaim = async () => {
     setClaiming(true);
@@ -367,7 +368,7 @@ export default function Home() {
             <View style={{ gap: 6, alignItems: 'flex-end' }}>
               <Chip
                 label={
-                  profile.identity_mode === 'anonymous'
+                  profile.identity_mode === 'ghost'
                     ? `🕶 ${t('common.anonymous')}`
                     : `🌐 ${t('common.public')}`
                 }

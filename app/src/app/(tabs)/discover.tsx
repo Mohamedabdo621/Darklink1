@@ -292,7 +292,7 @@ function DiscoverCard({ item }: { item: PublicProfile }) {
       <View style={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap', justifyContent: 'center' }}>
         <Chip
           label={
-            item.identity_mode === 'anonymous'
+            item.identity_mode === 'ghost'
               ? `🕶 ${t('common.anonymous')}`
               : `🌐 ${t('common.public')}`
           }

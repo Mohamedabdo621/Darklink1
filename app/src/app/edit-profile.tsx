@@ -13,7 +13,9 @@ import { useAuth } from '../contexts/AuthContext';
 import type { IdentityMode, Profile } from '../lib/types';
 import {
   avatarSignedUrl,
+  checkGhostAliasAvailable,
   deleteIdentityStoragePaths,
+  setGhostAlias,
   suggestDisplayNames,
   switchIdentity,
   updateMyProfile,
@@ -21,6 +23,7 @@ import {
   uploadAvatar,
   validateDisplayName,
 } from '../services/profile';
+import { clearGhostLocalData, clearSignedUrlCaches, isValidGhostAlias } from '../lib/ghost';
 import { clearTabCachePrefix } from '../lib/tabCache';
 import { fonts, radius, spacing } from '../theme';
 
@@ -60,6 +63,11 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   const [usernameErr, setUsernameErr] = useState('');
   const [nameErr, setNameErr] = useState('');
   const [suggestions, setSuggestions] = useState<string[]>([]);
+  /** اسم الشبح — بيتعيّن قبل أول دخول لوضع الشبح، وبيتغيّر من هنا
+   *  بس والهوية عامة (كولداون 30 يوم على الخادم) */
+  const [ghostAlias, setGhostAliasInput] = useState(profile.ghost_alias ?? '');
+  const [ghostAliasErr, setGhostAliasErr] = useState('');
+  const [ghostAliasBusy, setGhostAliasBusy] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -154,16 +162,63 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     else appAlert(t('common.error'), t('common.error'));
   };
 
-  /** تبديل الهوية عبر switch_identity (المسار الوحيد — مش تحديث مباشر
-   *  لـ identity_mode): الخادم بيحذف محادثات الهوية اللي بتتغادر
-   *  وبيرجع مسارات وسائطها عشان التطبيق يمسحها من التخزين، وبعدها
-   *  كاش الشاتات بيتمسح والملف والهوية بيتحدثوا. الفشل بيسيب كل حاجة
-   *  زي ما هي (من غير تغيير حالة محلية). */
+  /** حفظ اسم الشبح — لازم قبل أول دخول لوضع الشبح، وبيتغيّر بس
+   *  والهوية عامة (الخادم بيرفض غير كده + كولداون 30 يوم). */
+  const saveGhostAlias = async (): Promise<boolean> => {
+    const name = ghostAlias.trim();
+    if (!isValidGhostAlias(name)) {
+      setGhostAliasErr('الاسم من 3 لـ 20 حرف — حروف وأرقام و _ بس');
+      return false;
+    }
+    setGhostAliasBusy(true);
+    const avail = await checkGhostAliasAvailable(name);
+    if (!avail.available) {
+      setGhostAliasBusy(false);
+      setGhostAliasErr(
+        avail.reason === 'taken'
+          ? 'الاسم ده مستخدم بالفعل — جرّب اسم تاني'
+          : avail.reason === 'blocked'
+            ? 'الاسم ده محجوز — اختار اسم تاني'
+            : avail.reason === 'own_real_name'
+              ? 'مينفعش اسم الشبح يبقى اسمك الحقيقي'
+              : 'الاسم مش مقبول',
+      );
+      return false;
+    }
+    const res = await setGhostAlias(name);
+    setGhostAliasBusy(false);
+    if (!res.ok) {
+      setGhostAliasErr(
+        res.reason === 'cooldown'
+          ? 'تقدر تغيّر اسم الشبح مرة كل 30 يوم'
+          : res.reason === 'must_be_public'
+            ? 'غيّر الاسم وإنت في الوضع العام بس'
+            : 'تعذّر حفظ الاسم — حاول تاني',
+      );
+      return false;
+    }
+    setGhostAliasErr('');
+    await refreshProfile();
+    await refreshIdentity();
+    return true;
+  };
+
+  /** تبديل الهوية عبر switch_identity / switch-to-public (المسار
+   *  الوحيد — مش تحديث مباشر لـ identity_mode): الرجوع للعام بيحذف
+   *  محادثات الشبح نهائيًا من الطرفين على الخادم (عملية ذرية واحدة)
+   *  وبيمسح وسائطها من التخزين، وبعدها الكاش بيتمسح والملف والهوية
+   *  بيتحدثوا. الفشل بيسيب كل حاجة زي ما هي (من غير تغيير حالة محلية). */
   const switchMode = (m: IdentityMode) => {
     if (m === profile.identity_mode || busy || switching) return;
+    if (m === 'ghost' && !profile.ghost_alias && !ghostAlias.trim()) {
+      setGhostAliasErr('اختار اسم للشبح الأول (3–20 حرف)');
+      return;
+    }
     appAlert(
       'تبديل الهوية',
-      'محادثات الهوية الحالية هتتحذف نهائيًا (رسايلها ووسائطها) — الهوية التانية ليها شاتات منفصلة.',
+      m === 'public'
+        ? 'الشاتات المخفية هتتمسح نهائي من الطرفين — مفيش استرجاع.'
+        : 'هتدخل وضع الشبح: شاتاتك العامة هتختفي من القايمة لحد ما ترجع عام، والشاتات الشبح ليها قايمة منفصلة فاضية.',
       [
         { text: t('common.cancel'), style: 'cancel' },
         {
@@ -177,6 +232,14 @@ function EditProfileForm({ profile }: { profile: Profile }) {
 
   const doSwitchMode = async (m: IdentityMode) => {
     setSwitching(true);
+    // دخول الشبح من غير اسم محفوظ: احفظ الاسم الأول (لازم والهوية عامة).
+    if (m === 'ghost' && !profile.ghost_alias) {
+      const ok = await saveGhostAlias();
+      if (!ok) {
+        setSwitching(false);
+        return;
+      }
+    }
     const res = await switchIdentity(m);
     if (!res.ok) {
       setSwitching(false);
@@ -186,8 +249,11 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     if (res.storage_paths?.length) {
       await deleteIdentityStoragePaths(res.storage_paths);
     }
-    // كاش شاتات الهوية القديمة مينفعش يظهر للهوية الجديدة
+    // كاش الهوية القديمة (شاتات + روابط وسائط موقّعة + ملف محفوظ)
+    // مينفعش يظهر للهوية الجديدة — الاتجاهين.
     await clearTabCachePrefix(`tabcache:chats:${profile.id}:`);
+    clearSignedUrlCaches();
+    await clearGhostLocalData(profile.id);
     await refreshProfile();
     await refreshIdentity();
     setSwitching(false);
@@ -259,7 +325,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
         <GlowCard>
           <Text style={styles.privacyLabel}>{t('editProfile.identityMode')}</Text>
           <View style={styles.modeRow}>
-            {(['anonymous', 'public'] as IdentityMode[]).map((m) => {
+            {(['ghost', 'public'] as IdentityMode[]).map((m) => {
               const active = profile.identity_mode === m;
               return (
                 <TouchableOpacity
@@ -268,7 +334,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
                   onPress={() => switchMode(m)}
                   style={[styles.modeChip, active && styles.modeChipActive]}>
                   <Text style={{ color: active ? colors.onPrimary : colors.muted, fontWeight: '700' }}>
-                    {m === 'anonymous' ? `🕶 ${t('common.anonymous')}` : `🌐 ${t('common.public')}`}
+                    {m === 'ghost' ? `🕶 ${t('common.anonymous')}` : `🌐 ${t('common.public')}`}
                   </Text>
                   <Text
                     style={{
@@ -276,7 +342,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
                       fontSize: fonts.sizes.xs,
                       textAlign: 'center',
                     }}>
-                    {m === 'anonymous'
+                    {m === 'ghost'
                       ? t('editProfile.identityAnonymousDesc')
                       : t('editProfile.identityPublicDesc')}
                   </Text>
@@ -284,6 +350,27 @@ function EditProfileForm({ profile }: { profile: Profile }) {
               );
             })}
           </View>
+
+          <NeonInput
+            label="اسم الشبح"
+            value={ghostAlias}
+            onChangeText={(v) => {
+              setGhostAliasInput(v);
+              setGhostAliasErr('');
+            }}
+            maxLength={20}
+            error={ghostAliasErr}
+            placeholder="مثال: Shadow_42"
+          />
+          <Text style={styles.hint}>
+            الاسم اللي بيظهر لغيرك في وضع الشبح — فريد، 3–20 حرف، ومينفعش
+            يبقى اسمك الحقيقي. التغيير مرة كل 30 يوم، وبس وإنت في الوضع العام.
+          </Text>
+          <NeonButton
+            title="حفظ اسم الشبح"
+            onPress={() => void saveGhostAlias()}
+            loading={ghostAliasBusy}
+          />
 
           <ToggleRow
             title={t('editProfile.discoverable')}
