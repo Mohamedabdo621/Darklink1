@@ -209,6 +209,8 @@ export const ar = {
     appLockDisabled: 'تم إيقاف القفل',
     dataSaver: 'توفير البيانات',
     dataSaverDesc: 'لا تنزّل الصور والفيديو تلقائيًا — دوس عليها لتحميلها',
+    notifVibrate: 'اهتزاز عند وصول إشعار',
+    notifVibrateDesc: 'اهتزاز خفيف لما يوصلك إشعار',
   },
   discover: {
     title: 'اكتشف',
@@ -752,6 +754,8 @@ export const en: typeof ar = {
     appLockDisabled: 'Lock disabled',
     dataSaver: 'Data saver',
     dataSaverDesc: "Don't auto-download photos and videos — tap to load them",
+    notifVibrate: 'Vibrate on notification',
+    notifVibrateDesc: 'A light vibration when a notification arrives',
   },
   discover: {
     title: 'Discover',

@@ -1,7 +1,9 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
+import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
+import { AndroidImportance } from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
@@ -15,6 +17,40 @@ import { sendTextMessage } from './chat';
 // قد يمنع ظهور أزرارها على أندرويد.
 const MESSAGE_CATEGORY_ID = 'darklinkmessage';
 const REPLY_ACTION_ID = 'reply';
+
+/** قناة إشعارات أندرويد — معرّف جديد عشان الإعدادات تطبق على
+ *  الأجهزة المثبّت عليها التطبيق أصلًا (أندرويد بيحفظ إعدادات
+ *  القناة من أول تثبيت، فتعديل قناة قديمة مكنش هيطبق). نفس
+ *  المعرّف مستخدم في push-send (channelId) — لازم يفضلوا متطابقين.
+ *  الاهتزاز خفيف [0, 100]؛ والصوت صوت النظام الافتراضي (مفيش
+ *  sound مخصصة — الصوت شغال دايمًا من غير مفتاح). */
+export const NOTIFICATION_CHANNEL_ID = 'darklink-notifications';
+
+/** مفتاح الاهتزاز — AsyncStorage محلي للجهاز بس (مش على الخادم).
+ *  الغياب = شغال (الافتراضي). */
+const NOTIF_VIBRATE_KEY = 'darklink:notif-vibrate';
+/** مفتاح تفضيلات أنواع الإشعارات — نفس المفتاح في settings.tsx
+ *  (الأنواع المعطّلة محليًا). */
+const NOTIF_PREFS_KEY = 'darklink:notif-prefs';
+
+/** الاهتزاز شغال؟ (افتراضي: شغال — الغياب أو '1' يعني شغال) */
+export async function isNotificationVibrationEnabled(): Promise<boolean> {
+  try {
+    return (await AsyncStorage.getItem(NOTIF_VIBRATE_KEY)) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export async function setNotificationVibrationEnabled(
+  v: boolean,
+): Promise<void> {
+  try {
+    await AsyncStorage.setItem(NOTIF_VIBRATE_KEY, v ? '1' : '0');
+  } catch {
+    // تجاهل — المفتاح هيفضل على حاله
+  }
+}
 
 // التنقل من الإشعارات لا يعمل قبل اكتمال تحميل التطبيق — نؤجله حتى الجاهزية
 let navReady = false;
@@ -135,6 +171,23 @@ export async function dismissNotificationsForConversation(
   }
 }
 
+/** قناة إشعارات أندرويد (اهتزاز خفيف + صوت النظام الافتراضي).
+ *  بتتنده عند بدء التطبيق من setupNotificationHandler — لازم
+ *  القناة تكون موجودة على الجهاز قبل ما توصل رسالة بـ channelId
+ *  ده، وإلا أندرويد بيحط الرسالة في قناة افتراضية. */
+async function setupNotificationChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  try {
+    await Notifications.setNotificationChannelAsync(NOTIFICATION_CHANNEL_ID, {
+      name: 'DARKLINK',
+      importance: AndroidImportance.HIGH,
+      vibrationPattern: [0, 100],
+    });
+  } catch {
+    // القناة اختيارية — الإشعارات بتفضل شغالة على القناة الافتراضية
+  }
+}
+
 /** إعداد سلوك الإشعارات أثناء فتح التطبيق + التنقل عند الضغط عليها */
 export function setupNotificationHandler() {
   try {
@@ -147,6 +200,49 @@ export function setupNotificationHandler() {
       }),
     });
     void registerMessageReplyCategory();
+    void setupNotificationChannel();
+    // اهتزاز خفيف عند وصول إشعار والتطبيق مفتوح — الصوت في
+    // المقدمة بييجي من الـ handler (shouldPlaySound)، فهنا
+    // الاهتزاز بس. مفيش اهتزاز لو المفتاح مقفول، أو نوع الإشعار
+    // معطّل، أو المحادثة مكتومة.
+    Notifications.addNotificationReceivedListener((notification) => {
+      void (async () => {
+        try {
+          if (!(await isNotificationVibrationEnabled())) return;
+          const data = notification.request.content.data as {
+            type?: string;
+            conversation_id?: string | null;
+          };
+          if (data?.type) {
+            try {
+              const raw = await AsyncStorage.getItem(NOTIF_PREFS_KEY);
+              const disabled = raw ? (JSON.parse(raw) as string[]) : [];
+              if (Array.isArray(disabled) && disabled.includes(data.type))
+                return;
+            } catch {
+              // تجاهل — كمّل للاهتزاز
+            }
+          }
+          if (data?.conversation_id) {
+            const {
+              data: { session },
+            } = await supabase.auth.getSession();
+            const me = session?.user?.id;
+            if (me) {
+              const { data: conv } = await supabase
+                .from('conversations')
+                .select('muted_for')
+                .eq('id', data.conversation_id)
+                .maybeSingle();
+              if (((conv?.muted_for ?? []) as string[]).includes(me)) return;
+            }
+          }
+          await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        } catch {
+          // الاهتزاز اختياري — لا نعطّل أي حاجة
+        }
+      })();
+    });
     Notifications.addNotificationResponseReceivedListener((response) => {
       void (async () => {
         const replied = await handleNotificationReply(response);

@@ -35,6 +35,10 @@ import { loadDataSaver, setDataSaver } from '../lib/dataSaver';
 import { setLanguage } from '../i18n';
 import { supabase } from '../lib/supabase';
 import {
+  isNotificationVibrationEnabled,
+  setNotificationVibrationEnabled,
+} from '../services/push';
+import {
   fetchBlockedUsers,
   fetchPublicProfile,
   unblockUser,
@@ -96,6 +100,9 @@ export default function Settings() {
         boolean
       >,
   );
+  // اهتزاز خفيف عند وصول إشعار — مفتاح محلي للجهاز (افتراضي شغال).
+  // الصوت شغال دايمًا من غير مفتاح (قرار Alex).
+  const [vibrateOn, setVibrateOn] = React.useState(true);
   // التخزين: حجم الكاش (ملفات مؤقتة في Paths.cache) + حجم بيانات
   // AsyncStorage المحلية (تقدير: طول النصوص × 2 بايت تقريبًا).
   const [cacheBytes, setCacheBytes] = React.useState<number | null>(null);
@@ -129,6 +136,7 @@ export default function Settings() {
       setLockOn(await isLockEnabled());
       setSaverOn(await loadDataSaver());
       setWallpaper(await loadChatWallpaper());
+      setVibrateOn(await isNotificationVibrationEnabled());
       try {
         const raw = await AsyncStorage.getItem(NOTIF_PREFS_KEY);
         if (raw) {
@@ -216,6 +224,13 @@ export default function Settings() {
         // تجاهل — المحلي بيضل، والخادم بيتزامن في الفتحة الجاية
       }
     }
+  };
+
+  /** مفتاح الاهتزاز — محلي للجهاز بس (مش على الخادم). الصوت
+   *  شغال دايمًا من غير مفتاح. */
+  const onToggleVibrate = async (v: boolean) => {
+    setVibrateOn(v);
+    await setNotificationVibrationEnabled(v);
   };
 
   const onPickWallpaper = async (w: ChatWallpaper) => {
@@ -490,6 +505,14 @@ export default function Settings() {
               />
             </View>
           ))}
+          <View style={styles.toggleWrap}>
+            <ToggleRow
+              title={t('settings.notifVibrate')}
+              desc={t('settings.notifVibrateDesc')}
+              value={vibrateOn}
+              onChange={(v) => void onToggleVibrate(v)}
+            />
+          </View>
         </GlowCard>
 
         <View style={styles.sectionRow}>
