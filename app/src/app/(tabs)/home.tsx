@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
-import { Chip, GlowCard, Logo, Screen } from '../../components/ui';
+import { GlowCard, Logo, Screen } from '../../components/ui';
 import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import PostCard from '../../components/PostCard';
@@ -110,9 +110,9 @@ export default function Home() {
     }
     const groups: StoryGroup[] = [];
     for (const [uid, arr] of byUser) {
-      // لقطة الكاتب المجمّدة من صف الستوري نفسه (لو هجرة الهوية
-      // المجهولة أضافت shown_name/author_avatar_url) بتتفضّل على الحلّ
-      // الحي من الملف — وإلا السلوك القديم (fetchPublicProfile) زي ما هو.
+      // لقطة الكاتب المجمّدة من صف الستوري نفسه (shown_name /
+      // author_avatar_url) بتتفضّل على الحلّ الحي من الملف — وإلا
+      // السلوك القديم (fetchPublicProfile) زي ما هو.
       const snap = arr[0];
       const snapName = snap?.shown_name ?? null;
       const snapAvatar = snap?.author_avatar_url ?? null;
@@ -121,14 +121,9 @@ export default function Home() {
       groups.push({
         userId: uid,
         user: pub,
-        // ستوري شبح: مفيش صورة حقيقية — الأفاتار المولّد من الاسم
-        // المجمّد (Avatar بيرسم أول حرفين من shownName).
-        avatar:
-          snap?.identity_scope === 'ghost'
-            ? null
-            : await avatarSignedUrl(
-                own ? profile.avatar_url : (snapAvatar ?? pub?.avatar_url ?? null),
-              ),
+        avatar: await avatarSignedUrl(
+          own ? profile.avatar_url : (snapAvatar ?? pub?.avatar_url ?? null),
+        ),
         count: arr.length,
         mine: own,
         shownName: snapName ?? pub?.shown_name ?? null,
@@ -326,15 +321,6 @@ export default function Home() {
               <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
                 @{profile.anonymous_alias}
               </Text>
-            </View>
-            <View style={{ gap: 6, alignItems: 'flex-end' }}>
-              <Chip
-                label={
-                  profile.identity_mode === 'ghost'
-                    ? `🕶 ${t('common.anonymous')}`
-                    : `🌐 ${t('common.public')}`
-                }
-              />
             </View>
           </View>
         </GlowCard>

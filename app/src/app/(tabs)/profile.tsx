@@ -7,7 +7,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { TabSwipe } from '../../components/TabSwipe';
 import { WebPageScroll } from '../../components/WebPageScroll';
 import { useTranslation } from 'react-i18next';
-import { Chip, GlowCard, NeonButton, Screen } from '../../components/ui';
+import { GlowCard, NeonButton, Screen } from '../../components/ui';
 import { Skeleton } from '../../components/Skeleton';
 import { GlassIconChip } from '../../components/GlassIconButton';
 import { Avatar } from '../../components/Avatar';
@@ -130,15 +130,6 @@ export default function ProfileTab() {
             {shownNameOf(profile)}
           </Text>
           <Text style={{ color: colors.faint }}>@{profile.anonymous_alias}</Text>
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
-            <Chip
-              label={
-                profile.identity_mode === 'ghost'
-                  ? `🕶 ${t('common.anonymous')}`
-                  : `🌐 ${t('common.public')}`
-              }
-            />
-          </View>
           {/* عدّادات المتابعة — دوسة بتفتح قائمة الأسماء */}
           <View style={styles.followRow}>
             <TouchableOpacity

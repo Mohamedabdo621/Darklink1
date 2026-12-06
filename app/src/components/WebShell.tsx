@@ -164,10 +164,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
       </>
     );
 
-  const shownName =
-    profile?.identity_mode === 'ghost'
-      ? profile?.anonymous_alias
-      : profile?.display_name || profile?.anonymous_alias || '';
+  const shownName = profile?.display_name || profile?.anonymous_alias || '';
   const isActive = (item: NavItem) =>
     pathname === item.href ||
     (item.matchPrefixes ?? []).some((p) => pathname.startsWith(p));

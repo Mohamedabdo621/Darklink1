@@ -122,7 +122,6 @@ export default function PostDetail() {
       return;
     }
     if (replyTo) {
-      // الرد بيتبعت بهوية الكاتب الفعّالة (الظل في الوضع المجهول)
       const res = await addPostCommentReply(id, activeIdentityId, body.trim(), replyTo.id);
       setBusy(false);
       if (res.ok) {
@@ -163,7 +162,6 @@ export default function PostDetail() {
     <GlowCard key={c.id} style={nested ? styles.reply : styles.comment}>
       <View style={styles.header}>
         <TouchableOpacity
-          disabled={c.identity_scope === 'ghost'}
           onPress={() =>
             router.push({ pathname: '/user/[id]', params: { id: c.user_id } })
           }>
@@ -205,7 +203,6 @@ export default function PostDetail() {
           <GlowCard>
             <TouchableOpacity
               style={styles.header}
-              disabled={post.identity_scope === 'ghost'}
               onPress={() =>
                 router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
               }>

@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Chip, NeonInput, Screen } from '../../components/ui';
+import { NeonInput, Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { TabSwipe } from '../../components/TabSwipe';
 import { Skeleton } from '../../components/Skeleton';
@@ -266,7 +266,6 @@ function DiscoverSkeletons() {
 function DiscoverCard({ item }: { item: PublicProfile }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t } = useTranslation();
   const [avatar, setAvatar] = useState<string | null>(null);
 
   useEffect(() => {
@@ -289,15 +288,6 @@ function DiscoverCard({ item }: { item: PublicProfile }) {
       <Text style={styles.cardName} numberOfLines={1}>
         {item.shown_name}
       </Text>
-      <View style={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap', justifyContent: 'center' }}>
-        <Chip
-          label={
-            item.identity_mode === 'ghost'
-              ? `🕶 ${t('common.anonymous')}`
-              : `🌐 ${t('common.public')}`
-          }
-        />
-      </View>
       {item.bio ? (
         <Text style={styles.cardBio} numberOfLines={2}>
           {item.bio}
