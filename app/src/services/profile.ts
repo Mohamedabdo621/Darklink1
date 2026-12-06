@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
+import { registerSignedUrlClearer } from '../lib/ghost';
 import type { Profile } from '../lib/types';
 import { PUBLIC_CODE_RE } from './social';
 
@@ -121,7 +122,6 @@ export async function validateDisplayName(
 export async function updatePrivacySetting(
   userId: string,
   field:
-    | 'identity_mode'
     | 'discoverable'
     | 'share_photo'
     | 'share_info'
@@ -138,22 +138,103 @@ export async function updatePrivacySetting(
 /** الهوية المجهولة (الظل) للمستخدم الحالي — بينشئ صف الظل لو مش
  *  موجود. null لو الـ RPC لسه مش منشور (هجرة الهوية المجهولة لسه
  *  متطبقتش) أو الجلب فشل — المتصل بيكمّل بمعرّف الملف. */
-export interface AnonymousIdentity {
+export interface GhostIdentity {
   id: string;
-  alias: string;
+  alias: string | null;
   avatar_url: string | null;
 }
 
-export async function getMyAnonymousIdentity(): Promise<AnonymousIdentity | null> {
-  const { data, error } = await supabase.rpc('get_my_anonymous_identity');
+export async function getMyGhostIdentity(): Promise<GhostIdentity | null> {
+  const { data, error } = await supabase.rpc('get_my_ghost_identity');
   if (error || !data) return null;
-  return data as AnonymousIdentity;
+  const d = data as { ghost_id?: string; id?: string; alias?: string | null };
+  return { id: d.ghost_id ?? d.id ?? '', alias: d.alias ?? null, avatar_url: null };
+}
+
+/** تحقق من اسم شبح (متاح؟ وليه لأ؟) — الخادم هو الحكم النهائي */
+export async function checkGhostAliasAvailable(
+  name: string,
+): Promise<{ available: boolean; reason?: string }> {
+  const { data, error } = await supabase.rpc('check_ghost_alias_available', {
+    p_name: name.trim(),
+  });
+  if (error || !data) return { available: false, reason: 'error' };
+  return data as { available: boolean; reason?: string };
+}
+
+/** تعيين/تغيير اسم الشبح — مسموح بس والهوية عامة، وكولداون 30 يوم */
+export async function setGhostAlias(
+  name: string,
+): Promise<{ ok: boolean; reason?: string; ghost_alias?: string; ghost_id?: string }> {
+  const { data, error } = await supabase.rpc('set_ghost_alias', {
+    p_name: name.trim(),
+  });
+  if (error) return { ok: false, reason: error.message };
+  return data as { ok: boolean; reason?: string };
+}
+
+export interface GhostPeerDisplay {
+  ghost_id: string;
+  ghost_alias: string;
+  avatar: { initials: string; color_a: string; color_b: string };
+}
+
+/** عرض الطرف الشبح في محادثة أنا طرف فيها — الاسم + الأفاتار المولّد
+ *  بس، من غير أي معرّف حقيقي. null لو مش طرف في المحادثة. */
+export async function fetchGhostPeerDisplay(
+  ghostId: string,
+): Promise<GhostPeerDisplay | null> {
+  const { data, error } = await supabase.rpc('ghost_peer_display', {
+    p_ghost_id: ghostId,
+  });
+  if (error || !data) return null;
+  return data as GhostPeerDisplay;
+}
+
+/** عرض زائر شبح لملفي — مسموح بس لو الشبح ده زار ملفي فعلًا. */
+/** عرض شبح عام (لايكات/مشاهدات) — الاسم المستعار بس، من غير مالك. */
+export async function fetchGhostPublicDisplay(
+  ghostId: string,
+): Promise<GhostPeerDisplay | null> {
+  const { data, error } = await supabase.rpc('ghost_public_display', {
+    p_ghost_id: ghostId,
+  });
+  if (error || !data) return null;
+  return data as GhostPeerDisplay;
+}
+
+/** عرض زائر شبح لملفي — مسموح بس لو الشبح ده زار ملفي فعلًا. */
+export async function fetchGhostVisitorDisplay(
+  ghostId: string,
+): Promise<GhostPeerDisplay | null> {
+  const { data, error } = await supabase.rpc('ghost_visitor_display', {
+    p_ghost_id: ghostId,
+  });
+  if (error || !data) return null;
+  return data as GhostPeerDisplay;
+}
+
+/** حلّ هوية شبح لمعرّف المالك — للأدمن بس + PIN (بيتسجّل في
+ *  admin_action_log). الـ PIN بيتكتب في واجهة الأدمن بس، ومبيتخزنش. */
+export async function resolveGhostIdentityAdmin(
+  ghostId: string,
+  pin: string,
+): Promise<{ ghost_id: string; ghost_alias: string; owner_id: string } | null> {
+  const { data, error } = await supabase.rpc('resolve_ghost_identity', {
+    p_ghost_id: ghostId,
+    p_pin: pin,
+  });
+  if (error || !data) return null;
+  return data as { ghost_id: string; ghost_alias: string; owner_id: string };
 }
 
 export interface SwitchIdentityResult {
   ok: boolean;
   deleted_conversations?: number;
-  storage_paths?: string[];
+  ghost_conversations_remaining?: number;
+  /** مسارات وسائط محادثات الشبح المحذوفة — كائنات {bucket, path}
+   *  من الـ RPC الجديد (أو سلاسل نصية من الـ RPC القديم) */
+  storage_paths?: (string | { bucket: string; path: string })[];
   reason?: string;
 }
 
@@ -161,8 +242,26 @@ export interface SwitchIdentityResult {
  *  الهوية اللي بتتغادر على الخادم وبيرجع مسارات وسائطها عشان التطبيق
  *  يمسحها من التخزين). لو الـ RPC لسه مش منشور بيرجع ok:false. */
 export async function switchIdentity(
-  mode: 'anonymous' | 'public',
+  mode: 'ghost' | 'public',
 ): Promise<SwitchIdentityResult> {
+  // الرجوع للعام بيعدّي على الـ Edge Function switch-to-public:
+  // هي اللي بتنادي الـ RPC وبتمسح الوسائط من Supabase و B2 على
+  // الخادم، وأي فشل بيتسجّل في ghost_storage_cleanup للـ sweeper.
+  if (mode === 'public') {
+    const { data, error } = await supabase.functions.invoke('switch-to-public', {
+      body: {},
+    });
+    if (!error && (data as { ok?: boolean } | null)?.ok) {
+      return {
+        ok: true,
+        deleted_conversations: (data as { deleted_conversations?: number }).deleted_conversations ?? 0,
+        ghost_conversations_remaining: 0,
+        storage_paths: [],
+      };
+    }
+    // الـ Edge Function فشلت — جرّب الـ RPC مباشرة وامسح الوسائط
+    // من التطبيق (المسار الاحتياطي القديم).
+  }
   const { data, error } = await supabase.rpc('switch_identity', {
     p_mode: mode,
   });
@@ -177,11 +276,21 @@ export async function switchIdentity(
  *  {conversation}/{sender}/{ts}.{ext}) فالـ bucket مبيتعرفش من المسار
  *  نفسه — لو أول مقطع اسم bucket معروف بنستخدمه، وإلا بنحاول الحذف
  *  من bucket الوسائط والفويس معًا (الحذف من bucket غلط no-op آمن). */
-export async function deleteIdentityStoragePaths(paths: string[]): Promise<void> {
+export async function deleteIdentityStoragePaths(
+  paths: (string | { bucket: string; path: string })[],
+): Promise<void> {
   const buckets = ['chat-media', 'voice-notes'] as const;
   const byBucket = new Map<string, string[]>();
-  for (const raw of paths ?? []) {
-    if (!raw) continue;
+  for (const item of paths ?? []) {
+    if (!item) continue;
+    // الشكل الجديد: {bucket, path} من switch_to_public.
+    if (typeof item === 'object') {
+      const arr = byBucket.get(item.bucket) ?? [];
+      arr.push(item.path);
+      byBucket.set(item.bucket, arr);
+      continue;
+    }
+    const raw = item;
     const [first, ...rest] = raw.split('/');
     if ((buckets as readonly string[]).includes(first) && rest.length > 0) {
       const arr = byBucket.get(first) ?? [];
@@ -221,6 +330,7 @@ export async function uploadAvatar(userId: string, localUri: string): Promise<st
 }
 
 const signedCache = new Map<string, { url: string; at: number }>();
+registerSignedUrlClearer(() => signedCache.clear());
 
 /** رابط موقّع لعرض صورة من bucket خاص — يُخزّن مؤقتًا 50 دقيقة */
 export async function avatarSignedUrl(path: string | null): Promise<string | null> {

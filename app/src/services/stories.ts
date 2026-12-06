@@ -1,3 +1,4 @@
+import { registerSignedUrlClearer } from '../lib/ghost';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
@@ -21,10 +22,21 @@ export async function fetchStories(): Promise<Story[]> {
   return (data ?? []) as Story[];
 }
 
-export async function createTextStory(myId: string, body: string): Promise<boolean> {
+export async function createTextStory(
+  myId: string,
+  body: string,
+  frozen?: { identity_scope: 'public' | 'ghost'; shown_name: string | null },
+): Promise<boolean> {
   const { error } = await supabase
     .from('stories')
-    .insert({ user_id: myId, type: 'text', body: body.trim() });
+    .insert({
+      user_id: myId,
+      type: 'text',
+      body: body.trim(),
+      identity_scope: frozen?.identity_scope ?? 'public',
+      shown_name: frozen?.shown_name ?? null,
+      author_avatar_url: null,
+    });
   return !error;
 }
 
@@ -32,8 +44,11 @@ export async function createImageStory(
   myId: string,
   localUri: string,
   caption?: string | null,
+  frozen?: { identity_scope: 'public' | 'ghost'; shown_name: string | null; folderId?: string },
 ): Promise<boolean> {
-  const path = `${myId}/${Date.now()}.jpg`;
+  // الوسائط بتتخزن تحت مجلد الهوية الفعّالة (ghost_id في وضع الشبح)،
+  // لكن user_id بيفضل الـ id الحقيقي + الاسم المجمّد (نمط الشبح للستوري).
+  const path = `${frozen?.folderId ?? myId}/${Date.now()}.jpg`;
   // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
   // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
   const bytes = await readLocalFileBytes(localUri);
@@ -47,6 +62,9 @@ export async function createImageStory(
       type: 'image',
       media_path: stored,
       caption: caption?.trim() ? caption.trim() : null,
+      identity_scope: frozen?.identity_scope ?? 'public',
+      shown_name: frozen?.shown_name ?? null,
+      author_avatar_url: null,
     });
   return !error;
 }
@@ -60,6 +78,7 @@ export async function deleteStory(story: Story): Promise<boolean> {
 }
 
 const storyUrlCache = new Map<string, { url: string; at: number }>();
+registerSignedUrlClearer(() => storyUrlCache.clear());
 export async function storySignedUrl(path: string | null): Promise<string | null> {
   if (!path) return null;
   const hit = storyUrlCache.get(path);
@@ -97,6 +116,8 @@ export interface StoryComment {
   shown_name: string;
   avatar_url: string | null;
   is_vip: boolean;
+  is_mine?: boolean;
+  identity_scope?: 'public' | 'ghost';
 }
 
 export async function recordStoryView(storyId: string): Promise<void> {

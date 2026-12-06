@@ -1,5 +1,5 @@
 // DARKLINK — أنواع البيانات المشتركة (تطابق مخطط قاعدة البيانات)
-export type IdentityMode = 'anonymous' | 'public';
+export type IdentityMode = 'ghost' | 'public';
 export type Language = 'ar' | 'en';
 
 export interface Profile {
@@ -39,10 +39,13 @@ export interface Profile {
   public_id?: number | null;
   /** الكود العام للحساب: حرف-رقم (A-1…) — هو المعرّف الظاهر في الواجهة */
   public_code?: string | null;
-  /** هوية ظل (مجهولة) تعيش كصف في profiles — true للصفوف الظل فقط */
-  is_shadow?: boolean;
-  /** مالك الهوية الظل — null للحسابات الحقيقية */
-  owner_id?: string | null;
+  /** اسم الشبح اللي اختاره المستخدم — null لحد ما يختار واحد */
+  ghost_alias?: string | null;
+  /** معرّف هوية الشبح (uuid ثابت لكل حساب) — هو اللي بيتخزن
+   *  كطرف/مرسل في محادثات الشبح بدل الـ id الحقيقي */
+  ghost_id?: string;
+  /** آخر مرة اتغيّر فيها اسم الشبح (كولداون 30 يوم) */
+  ghost_alias_changed_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -72,8 +75,6 @@ export interface PublicProfile {
   following_count?: number;
   /** صاحب الملف ده بيتابعني؟ — بيوصل من get_public_profile بعد تطبيق هجرة المتابعين */
   follows_me?: boolean;
-  /** هوية ظل — get_public_profile بيرجع للظل حقوله بس (alias/avatar) */
-  is_shadow?: boolean;
   created_at: string;
 }
 
@@ -142,9 +143,11 @@ export interface Conversation {
   id: string;
   user_a: string;
   user_b: string;
-  /** نطاق المحادثة: 'public' أو 'anonymous' — نفس الزوج ممكن يكون
+  /** نطاق المحادثة: 'public' أو 'ghost' — نفس الزوج ممكن يكون
    *  عنده محادثتين منفصلتين بنطاقين مختلفين */
-  scope: 'public' | 'anonymous';
+  scope: 'public' | 'ghost';
+  /** true لو المحادثة شبح — الطرف الشبح متخزن بـ ghost_id مش id حقيقي */
+  is_ghost?: boolean;
   last_message_at: string;
   created_at: string;
   hidden_for: string[];
@@ -174,6 +177,8 @@ export interface Story {
   shown_name?: string | null;
   /** لقطة مجمّدة لصورة الكاتب — من الخادم لو هجرة الهوية المجهولة أضافتها */
   author_avatar_url?: string | null;
+  /** نطاق هوية الكاتب وقت النشر: 'public' أو 'ghost' */
+  identity_scope?: 'public' | 'ghost';
 }
 
 export type MessageType = 'text' | 'image' | 'video' | 'file' | 'voice' | 'gift';
@@ -234,7 +239,7 @@ export interface AppNotification {
  *  من غير scope السلوك مطابق لما كان عليه. */
 export function shownNameOf(
   p: Pick<Profile, 'identity_mode' | 'share_info' | 'display_name' | 'anonymous_alias'>,
-  scope?: 'public' | 'anonymous',
+  scope?: 'public' | 'ghost',
 ): string {
   const mode = scope ?? p.identity_mode;
   return mode === 'public' && p.share_info && p.display_name
@@ -261,8 +266,8 @@ export interface Post {
   avatar_url: string | null;
   /** لقطة مجمّدة جديدة لصورة الكاتب (هجرة الهوية المجهولة) — بديل avatar_url لو وصل */
   author_avatar_url?: string | null;
-  /** نطاق هوية الكاتب وقت النشر: 'public' أو 'anonymous' (هجرة الهوية المجهولة) */
-  identity_scope?: 'public' | 'anonymous';
+  /** نطاق هوية الكاتب وقت النشر: 'public' أو 'ghost' */
+  identity_scope?: 'public' | 'ghost';
   is_vip: boolean;
   likes_count: number;
   comments_count: number;
@@ -275,6 +280,8 @@ export interface Post {
   follows_me?: boolean;
   saved_by_me: boolean;
   following_author: boolean;
+  /** البوست ده بتاعي؟ — بييجي من الخادم (لازم لبوستات الشبح بعد الرجوع للعام) */
+  is_mine?: boolean;
   repost_body: string | null;
   repost_media_path: string | null;
   repost_media_type: string | null;
@@ -296,7 +303,7 @@ export interface TrendingPost {
   /** لقطة مجمّدة جديدة لصورة الكاتب (هجرة الهوية المجهولة) — بديل avatar_url لو وصل */
   author_avatar_url?: string | null;
   /** نطاق هوية الكاتب وقت النشر (هجرة الهوية المجهولة) */
-  identity_scope?: 'public' | 'anonymous';
+  identity_scope?: 'public' | 'ghost';
   is_vip: boolean;
   likes_count: number;
   comments_count: number;
@@ -312,6 +319,9 @@ export interface PostComment {
   shown_name: string;
   avatar_url: string | null;
   is_vip: boolean;
+  /** التعليق ده بتاعي؟ — من الخادم (لازم لتعليقات الشبح بعد الرجوع للعام) */
+  is_mine?: boolean;
+  identity_scope?: 'public' | 'ghost';
 }
 
 export interface ReferralStats {

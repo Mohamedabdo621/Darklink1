@@ -12,7 +12,7 @@ import { ROW_FETCH_TIMEOUT_MS, withTimeout } from './withTimeout';
  *  على read_at) بتنزّله، ومع رجوع التطبيق للواجهة. المحادثات المكتومة
  *  بتتحسب برضه — fetchUnreadCount مبيستثنيش الكتم. */
 export function useUnreadChatsTotal(): number {
-  const { profile: me } = useAuth();
+  const { profile: me, activeIdentityId } = useAuth();
   const [total, setTotal] = useState(0);
   const runRef = useRef(0);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -24,21 +24,39 @@ export function useUnreadChatsTotal(): number {
       const totalNow = await withTimeout(
         (async () => {
           const convs = await fetchConversations(me.id);
-          const myScope = me.identity_mode === 'anonymous' ? 'anonymous' : 'public';
+          const myScope = me.identity_mode === 'ghost' ? 'ghost' : 'public';
           // نفس تجميع قائمة المحادثات: صف واحد لكل زوج، بخيط الهوية الحالية
           const byPeer = new Map<string, typeof convs>();
           for (const c of convs) {
-            const otherId = c.user_a === me.id ? c.user_b : c.user_a;
+            const otherId =
+              c.user_a === activeIdentityId || c.user_b === activeIdentityId
+                ? c.user_a === activeIdentityId
+                  ? c.user_b
+                  : c.user_a
+                : c.user_a === me.id
+                  ? c.user_b
+                  : c.user_a;
             const arr = byPeer.get(otherId) ?? [];
             arr.push(c);
             byPeer.set(otherId, arr);
           }
           const counts = await Promise.all(
             [...byPeer.values()].map(async (threads) => {
-              const mine = threads.find((c) => c.scope === myScope);
+              // خيط الهوية الحالية أولًا؛ لو مفيش، خيط الشبح اللي أنا
+              // طرف فيه (حقيقي أو شبح) — وإلا رسايل الشبح متتحسبش.
+              const mine =
+                threads.find((c) => c.scope === myScope) ??
+                threads.find((c) => c.is_ghost);
               if (!mine) return 0;
+              // القارئ هو الهوية المشاركة في الخيط ده: الشبح لو الخيط
+              // شبح وأنا الطرف الشبح، وإلا معرّف ملفي الحقيقي.
+              const readerId =
+                mine.is_ghost &&
+                (mine.user_a === activeIdentityId || mine.user_b === activeIdentityId)
+                  ? activeIdentityId
+                  : me.id;
               try {
-                return await fetchUnreadCount(mine.id, me.id);
+                return await fetchUnreadCount(mine.id, readerId);
               } catch {
                 return 0;
               }
@@ -54,7 +72,7 @@ export function useUnreadChatsTotal(): number {
     } catch {
       // فشل/مهلة — العدد القديم بيفضل زي ما هو
     }
-  }, [me]);
+  }, [me, activeIdentityId]);
 
   // دفعة رسايل ورا بعض متضربش تجديد لكل رسالة
   const refreshSoon = useCallback(() => {

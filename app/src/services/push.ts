@@ -5,7 +5,7 @@ import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { sendTextMessage } from './chat';
-import { getMyAnonymousIdentity } from './profile';
+import { getMyGhostIdentity } from './profile';
 
 // فئة إشعارات الرسائل النصية: زر "رد" بحقل نص — الرد من ستارة
 // الإشعارات دون فتح التطبيق (opensAppToForeground: false).
@@ -88,7 +88,7 @@ async function handleNotificationReply(
       } = await supabase.auth.getSession();
       const me = session?.user?.id;
       if (me) {
-        // المرسل = الهوية الفعّالة: محادثة مجهولة بتتبعت بهوية الظل،
+        // المرسل = الهوية الفعّالة: محادثة شبح بتتبعت بالـ ghost_id،
         // مش بمعرّف الملف (الخادم بيسمح بهويات المالك بس كمرسل).
         let senderId = me;
         const { data: conv } = await supabase
@@ -96,8 +96,8 @@ async function handleNotificationReply(
           .select('scope')
           .eq('id', data.conversation_id)
           .maybeSingle();
-        if ((conv as { scope?: string } | null)?.scope === 'anonymous') {
-          const ident = await getMyAnonymousIdentity();
+        if ((conv as { scope?: string } | null)?.scope === 'ghost') {
+          const ident = await getMyGhostIdentity();
           if (ident) senderId = ident.id;
         }
         await sendTextMessage(data.conversation_id, senderId, replyText);

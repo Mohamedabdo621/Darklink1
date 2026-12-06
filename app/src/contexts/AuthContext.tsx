@@ -13,8 +13,8 @@ import { supabase } from '../lib/supabase';
 import type { Profile } from '../lib/types';
 import {
   fetchMyProfileResult,
-  getMyAnonymousIdentity,
-  type AnonymousIdentity,
+  getMyGhostIdentity,
+  type GhostIdentity,
 } from '../services/profile';
 import { registerPushToken, unregisterPushToken } from '../services/push';
 
@@ -50,18 +50,17 @@ interface AuthState {
   profileError: boolean;
   /** حساب موقوف من الإدارة — يُعرض بدل الطرد الصامت (شاشة /suspended) */
   suspended: { reason: string | null; expiresAt: string | null } | null;
-  /** الهوية المجهولة (الظل) للمستخدم — null لو الـ RPC لسه مش منشور أو مفيش ظل */
-  shadowId: string | null;
-  shadowAlias: string | null;
-  shadowAvatarUrl: string | null;
-  /** معرّف الهوية الفعّالة للإرسال/الكتابة: الظل لو الوضع مجهول،
-   *  وإلا معرّف الملف — بيرجع لمعرّف الملف لو الظل لسه متجابش */
+  /** هوية الشبح للمستخدم — null لو الـ RPC لسه مش منشور */
+  ghostId: string | null;
+  ghostAlias: string | null;
+  /** معرّف الهوية الفعّالة للإرسال/الكتابة: الـ ghost_id لو الوضع
+   *  شبح، وإلا معرّف الملف — بيرجع لمعرّف الملف لو الشبح لسه متجابش */
   activeIdentityId: string;
-  /** كل معرّفاتي (الملف + الظل لو موجود) — لفحص "دي رسالتي؟" */
+  /** كل معرّفاتي (الملف + الشبح لو موجود) — لفحص "دي رسالتي؟" */
   identityIds: string[];
   /** true لو المعرّف ده أنا بأي هوية (ملف أو ظل) */
   isMyIdentityId: (id: string | null | undefined) => boolean;
-  /** إعادة جلب الهوية المجهولة (بعد تبديل الهوية مثلًا) */
+  /** إعادة جلب هوية الشبح (بعد تبديل الهوية مثلًا) */
   refreshIdentity: () => Promise<void>;
   /** بترجع true لو الجلب نجح — عشان المتصل مينتقلش غير بعد نجاح التحديث */
   refreshProfile: () => Promise<boolean>;
@@ -74,9 +73,8 @@ const Ctx = createContext<AuthState>({
   loading: true,
   profileError: false,
   suspended: null,
-  shadowId: null,
-  shadowAlias: null,
-  shadowAvatarUrl: null,
+  ghostId: null,
+  ghostAlias: null,
   activeIdentityId: '',
   identityIds: [],
   isMyIdentityId: () => false,
@@ -94,26 +92,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profileError, setProfileError] = useState(false);
   const [suspended, setSuspended] = useState<AuthState['suspended']>(null);
   const userIdRef = useRef<string | null>(null);
-  /** الهوية المجهولة (الظل) — بتتجاب مرة لكل جلسة بعد تحميل الملف */
-  const [shadow, setShadow] = useState<AnonymousIdentity | null>(null);
+  /** هوية الشبح — بتتجاب مرة لكل جلسة بعد تحميل الملف */
+  const [ghost, setGhost] = useState<GhostIdentity | null>(null);
   const identityLoadedForRef = useRef<string | null>(null);
 
-  /** جلب الهوية المجهولة — لو الـ RPC لسه مش منشور (هجرة الهوية
-   *  المجهولة لسه متطبقتش) بيرجع null بصمت والتطبيق بيكمل بمعرّف
-   *  الملف (تدهور آمن) بدل ما يفشل تسجيل الدخول. */
+  /** جلب هوية الشبح — لو الـ RPC لسه مش منشور بيرجع null بصمت
+   *  والتطبيق بيكمل بمعرّف الملف (تدهور آمن) بدل ما يفشل تسجيل الدخول. */
   const loadIdentity = useCallback(async (userId: string | null) => {
     if (!userId) {
-      setShadow(null);
+      setGhost(null);
       identityLoadedForRef.current = null;
       return;
     }
     if (identityLoadedForRef.current === userId) return;
     identityLoadedForRef.current = userId;
-    const ident = await getMyAnonymousIdentity();
+    const ident = await getMyGhostIdentity();
     // الجلب فشل أو الـ RPC مش موجود — خلّي العلامة عشان المحاولة
     // الجاية (refreshIdentity) تحاول تاني بدل ما تفتكر إنها اتجابت.
     if (!ident) identityLoadedForRef.current = null;
-    setShadow(ident);
+    setGhost(ident);
   }, []);
 
   const refreshIdentity = useCallback(async () => {
@@ -124,19 +121,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   /** معرّف الهوية الفعّالة + كل معرّفاتي + فحص "دي بتاعتي؟" */
   const activeIdentityId = useMemo(
     () =>
-      profile?.identity_mode === 'anonymous' && shadow?.id
-        ? shadow.id
+      profile?.identity_mode === 'ghost' && ghost?.id
+        ? ghost.id
         : (profile?.id ?? ''),
-    [profile, shadow],
+    [profile, ghost],
   );
   const identityIds = useMemo(
     () =>
-      shadow?.id && shadow.id !== profile?.id
-        ? [profile?.id, shadow.id].filter(Boolean) as string[]
+      ghost?.id && ghost.id !== profile?.id
+        ? [profile?.id, ghost.id].filter(Boolean) as string[]
         : profile?.id
           ? [profile.id]
           : [],
-    [profile, shadow],
+    [profile, ghost],
   );
   const isMyIdentityId = useCallback(
     (id: string | null | undefined) =>
@@ -181,7 +178,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     applyProfile(p);
     if (p && !p.is_suspended) {
       registerPushToken(userId);
-      // الهوية المجهولة بتتجاب مرة لكل جلسة بعد نجاح تحميل الملف
+      // هوية الشبح بتتجاب مرة لكل جلسة بعد نجاح تحميل الملف
       void loadIdentity(userId);
     }
   }, [applyProfile, loadIdentity]);
@@ -214,9 +211,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return true;
   }, [applyProfile]);
 
-  // نبض الحضور: تحديث آخر ظهور دوريًا أثناء استخدام التطبيق
+  // نبض الحضور: تحديث آخر ظهور دوريًا أثناء استخدام التطبيق —
+  // في وضع الشبح الحضور متجمّد: مفيش تحديث لـ last_seen_at خالص
+  // (ولا أول ظهور) عشان ميتسربش إني أونلاين.
   useEffect(() => {
     if (!profile?.id) return;
+    if (profile.identity_mode === 'ghost') return;
     const uid = profile.id;
     const beat = () => {
       supabase
@@ -228,7 +228,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     beat();
     const iv = setInterval(beat, 45000);
     return () => clearInterval(iv);
-  }, [profile?.id]);
+  }, [profile?.id, profile?.identity_mode]);
 
   const signOut = useCallback(async () => {
     if (userIdRef.current) await unregisterPushToken(userIdRef.current);
@@ -236,7 +236,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
     setSuspended(null);
     setSession(null);
-    setShadow(null);
+    setGhost(null);
     identityLoadedForRef.current = null;
     void cacheProfile(null);
   }, []);
@@ -249,9 +249,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         profileError,
         suspended,
-        shadowId: shadow?.id ?? null,
-        shadowAlias: shadow?.alias ?? null,
-        shadowAvatarUrl: shadow?.avatar_url ?? null,
+        ghostId: ghost?.id ?? null,
+        ghostAlias: ghost?.alias ?? null,
         activeIdentityId,
         identityIds,
         isMyIdentityId,

@@ -1,3 +1,4 @@
+import { registerSignedUrlClearer } from '../lib/ghost';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
@@ -6,7 +7,7 @@ import type { Conversation, Message, ReplyPreview, Story } from '../lib/types';
 
 export async function getOrCreateConversation(
   otherId: string,
-  scope?: 'public' | 'anonymous',
+  scope?: 'public' | 'ghost',
 ): Promise<string | null> {
   const { data, error } = await supabase.rpc('get_or_create_conversation', {
     other: otherId,
@@ -22,9 +23,38 @@ export async function getOrCreateConversation(
  *  لو فشل الـ RPC (والمتصل يفتح/يبعت في الشات المفتوح أصلًا). */
 export async function resolveIdentityThread(
   otherId: string,
-  myScope: 'public' | 'anonymous',
+  myScope: 'public' | 'ghost',
 ): Promise<string | null> {
   return getOrCreateConversation(otherId, myScope);
+}
+
+export interface GhostConversationRow {
+  id: string;
+  is_ghost: boolean;
+  other_user_id: string;
+  last_message_at: string | null;
+  created_at: string;
+  last_type: string | null;
+  last_preview: string | null;
+  unread_count: number;
+  my_alias: string | null;
+}
+
+/** قايمة محادثات الشبح — مقنّعة من الخادم: الطرف التاني بـ id
+ *  الحقيقي (أنا عارفه)، وأنا بـ ghost_id + alias بس. */
+export async function listGhostConversations(): Promise<GhostConversationRow[]> {
+  const { data, error } = await supabase.rpc('list_ghost_conversations');
+  if (error || !data) return [];
+  return data as GhostConversationRow[];
+}
+
+/** رسايل محادثة شبح — مقنّعة من الخادم (sender_alias للمرسل الشبح). */
+export async function fetchGhostMessages(conversationId: string): Promise<Message[]> {
+  const { data, error } = await supabase.rpc('fetch_ghost_messages', {
+    p_conversation: conversationId,
+  });
+  if (error || !data) return [];
+  return data as Message[];
 }
 
 export async function fetchConversations(myId: string): Promise<Conversation[]> {
@@ -439,6 +469,7 @@ export async function fetchConversationMedia(
 }
 
 const mediaCache = new Map<string, { url: string; at: number }>();
+registerSignedUrlClearer(() => mediaCache.clear());
 
 /** رابط موقّع لعرض وسائط محادثة أو رسالة صوتية */
 export async function mediaSignedUrl(

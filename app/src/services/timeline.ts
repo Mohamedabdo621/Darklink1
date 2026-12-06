@@ -1,4 +1,5 @@
 import * as ImagePicker from 'expo-image-picker';
+import { registerSignedUrlClearer } from '../lib/ghost';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
@@ -41,7 +42,9 @@ export async function createPost(
   poll?: PollDraft | null,
   repostOf?: string | null,
   /** نطاق هوية الكاتب — بيتحفظ لقطة identity_scope في البوست */
-  scope?: 'public' | 'anonymous',
+  scope?: 'public' | 'ghost',
+  /** مجلد الوسائط — الـ ghost_id في وضع الشبح (مش الـ id الحقيقي) */
+  folderId?: string,
 ): Promise<{ ok: boolean; id?: string; reason?: string }> {
   const { data: session } = await supabase.auth.getSession();
   const uid = session.session?.user.id;
@@ -59,7 +62,7 @@ export async function createPost(
       // كنص (text/plain) فالرفع كان بيحفظ نص بدل الصورة.
       const bytes = await readLocalFileBytes(uploadUri);
       const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
-      const rawPath = `${uid}/${Date.now()}.${ext}`;
+      const rawPath = `${folderId ?? uid}/${Date.now()}.${ext}`;
       const contentType =
         mediaType === 'video' ? 'video/mp4' : mediaType === 'voice' ? 'audio/mp4' : 'image/jpeg';
       // رفع جديد → B2 (بيرجع المسار ببادئة b2/) — الملفات القديمة
@@ -123,6 +126,7 @@ export async function pickPostImage(): Promise<string | null> {
 }
 
 const postMediaSignedCache = new Map<string, { url: string; at: number }>();
+registerSignedUrlClearer(() => postMediaSignedCache.clear());
 
 /** رابط موقّع لعرض وسائط البوست — يُخزّن مؤقتًا 50 دقيقة (نفس نمط
  *  avatarSignedUrl): من غيره كل تركيب لـ PostCard كان بيوقّع رابط
