@@ -3,7 +3,6 @@ import {
   Platform,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -15,7 +14,6 @@ import { useTranslation } from 'react-i18next';
 import { WebPageScroll } from '../components/WebPageScroll';
 import { GlowCard, NeonButton, Screen, ToggleRow } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
-import { bindReferral } from '../services/economy';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import {
@@ -53,10 +51,8 @@ const NOTIF_PREFS_KEY = 'darklink:notif-prefs';
 const NOTIF_TYPES: { key: NotificationType; label: string; desc: string }[] = [
   { key: 'new_message', label: 'رسائل جديدة', desc: 'لما حد يبعتلك رسالة' },
   { key: 'voice_note', label: 'رسائل صوتية', desc: 'فويس نوت جديد' },
-  { key: 'gift_received', label: 'هدايا مستلمة', desc: 'لما حد يبعتلك هدية' },
   { key: 'post_like', label: 'إعجابات المنشورات', desc: 'لما حد يعجبه منشورك' },
   { key: 'post_comment', label: 'تعليقات المنشورات', desc: 'لما حد يعلّق على منشورك' },
-  { key: 'purchase_success', label: 'نجاح الشراء', desc: 'تأكيد شراء الجواهر' },
   { key: 'account', label: 'الحساب', desc: 'إشعارات تخص حسابك' },
   { key: 'security', label: 'الأمان', desc: 'تنبيهات أمان مهمة' },
   { key: 'app_update', label: 'تحديثات التطبيق', desc: 'لما ينزل تحديث جديد' },
@@ -321,18 +317,6 @@ export default function Settings() {
     })();
   }, [profile]);
 
-  const [refInput, setRefInput] = React.useState('');
-  const onBindReferral = async () => {
-    if (!refInput.trim()) return;
-    const res = await bindReferral(refInput);
-    if (res.ok) {
-      setRefInput('');
-      appAlert(t('referral.bindTitle'), t('referral.bound'));
-    } else {
-      appAlert(t('common.error'), t(`referral.err_${res.reason ?? 'error'}`));
-    }
-  };
-
   const unblock = async (otherId: string) => {
     if (!profile) return;
     if (await unblockUser(profile.id, otherId)) {
@@ -550,29 +534,6 @@ export default function Settings() {
           ) : null}
         </GlowCard>
 
-        <View style={styles.sectionRow}>
-          <GlassIconChip name="gift-outline" size={14} />
-          <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
-            {t('referral.bindTitle')}
-          </Text>
-        </View>
-        <GlowCard>
-          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 19 }}>
-            {t('referral.bindDesc')}
-          </Text>
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-            <TextInput
-              style={styles.refInput}
-              value={refInput}
-              onChangeText={setRefInput}
-              placeholder="DLXXXXXX"
-              placeholderTextColor={colors.faint}
-              autoCapitalize="characters"
-            />
-            <NeonButton title={t('referral.bind')} onPress={onBindReferral} />
-          </View>
-        </GlowCard>
-
         <Text style={styles.section}>{t('settings.account')}</Text>
         <GlowCard>
           <TouchableOpacity
@@ -654,17 +615,6 @@ export default function Settings() {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  refInput: {
-    flex: 1,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: colors.text,
-    fontSize: fonts.sizes.md,
-  },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,

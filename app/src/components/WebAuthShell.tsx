@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '../contexts/ThemeContext';
 import { Logo } from './ui';
 import { WEB_DESKTOP_BREAKPOINT } from '../lib/useWebLayout';
-import { fonts, radius, spacing, type ThemeColors } from '../theme';
+import { fonts, spacing, type ThemeColors } from '../theme';
 
 /**
  * غلاف الدخول/التسجيل على الويب (ويب بس — على الموبايل الشاشات
@@ -33,7 +33,6 @@ export function WebBrandPanel() {
   const features: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
     { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
     { icon: 'chatbubbles-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
-    { icon: 'gift-outline', title: t('web.featureGemsTitle'), body: t('web.featureGemsBody') },
   ];
   return (
     <LinearGradient
@@ -56,9 +55,6 @@ export function WebBrandPanel() {
             </View>
           </View>
         ))}
-      </View>
-      <View style={styles.promoChip}>
-        <Text style={styles.promoText}>{t('web.promo')}</Text>
       </View>
     </LinearGradient>
   );
@@ -159,21 +155,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.sm,
     lineHeight: 21,
     marginTop: 2,
-  },
-  promoChip: {
-    marginTop: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.gold,
-    borderStyle: 'dashed',
-    borderRadius: radius.md,
-    padding: spacing.md,
-    backgroundColor: 'rgba(251, 191, 36, 0.07)',
-  },
-  promoText: {
-    color: colors.gold,
-    fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
-    lineHeight: 21,
   },
   split: {
     flex: 1,

@@ -59,7 +59,7 @@ export default function Onboarding() {
   const slides: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
     { icon: 'moon-outline', title: t('onboarding.slide1Title'), body: t('onboarding.slide1Body') },
     { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
-    { icon: 'gift-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
+    { icon: 'chatbubbles-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
     { icon: 'people-outline', title: t('onboarding.slide4Title'), body: t('onboarding.slide4Body') },
     { icon: 'shield-checkmark-outline', title: t('onboarding.slide5Title'), body: t('onboarding.slide5Body') },
   ];
@@ -103,7 +103,6 @@ export default function Onboarding() {
     const features: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
       { icon: 'id-card-outline', title: t('onboarding.slide2Title'), body: t('onboarding.slide2Body') },
       { icon: 'chatbubbles-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
-      { icon: 'gift-outline', title: t('web.featureGemsTitle'), body: t('web.featureGemsBody') },
     ];
     return (
       <ScrollView style={styles.webHero} contentContainerStyle={styles.webHeroContent}>
@@ -148,14 +147,6 @@ export default function Onboarding() {
                     <Ionicons name="chatbubbles-outline" size={16} color={colors.primaryBright} />
                     <Text style={styles.webHeroChipText}>{t('tabs.chats')}</Text>
                   </View>
-                  <View style={styles.webHeroChip}>
-                    <Ionicons name="gift-outline" size={16} color={colors.primaryBright} />
-                    <Text style={styles.webHeroChipText}>{t('web.featureGemsTitle')}</Text>
-                  </View>
-                  <View style={styles.webHeroChip}>
-                    <Ionicons name="diamond-outline" size={16} color={colors.gold} />
-                    <Text style={styles.webHeroChipText}>{t('vip')}</Text>
-                  </View>
                 </View>
               </View>
             ) : null}
@@ -170,9 +161,6 @@ export default function Onboarding() {
                 <Text style={styles.webFeatureBody}>{f.body}</Text>
               </View>
             ))}
-          </View>
-          <View style={styles.webPromoBanner}>
-            <Text style={styles.webPromo}>{t('web.promo')}</Text>
           </View>
           <View style={[styles.webFooter, !isDesktopWeb && styles.webFooterStacked]}>
             <Text style={styles.webFooterText}>© 2026 DARKLINK</Text>
@@ -451,25 +439,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     lineHeight: 21,
   },
   webCta: { width: '100%', maxWidth: 320 },
-  /** بانر البرومو بعرض الصفحة كله */
-  webPromoBanner: {
-    width: '100%',
-    backgroundColor: 'rgba(251, 191, 36, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(251, 191, 36, 0.35)',
-    borderRadius: radius.lg,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.lg,
-    alignItems: 'center',
-  },
-  webPromo: {
-    color: colors.gold,
-    fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
-    textAlign: 'center',
-    lineHeight: 21,
-    maxWidth: 720,
-  },
   /** تذييل صغير بيقفل الصفحة من تحت */
   webFooter: {
     flexDirection: 'row',

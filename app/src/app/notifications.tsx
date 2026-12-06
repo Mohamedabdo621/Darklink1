@@ -16,8 +16,6 @@ import type { ThemeColors } from '../theme';
 const ICONS: Record<AppNotification['type'], GlassIconName> = {
   new_message: 'chatbubble-outline',
   voice_note: 'mic-outline',
-  gift_received: 'gift-outline',
-  purchase_success: 'diamond-outline',
   account: 'person-outline',
   security: 'shield-outline',
   app_update: 'sparkles-outline',
@@ -115,8 +113,7 @@ export default function Notifications() {
           .filter(
             (n) =>
               n.type === 'new_message' ||
-              n.type === 'voice_note' ||
-              n.type === 'gift_received',
+              n.type === 'voice_note',
           )
           .map((n) => n.payload.conversation_id)
           .filter((cid): cid is string => typeof cid === 'string'),
@@ -142,30 +139,9 @@ export default function Notifications() {
   }, [items]);
 
   const textFor = (n: AppNotification): string => {
-    // إشعارات الحساب بأنواع فرعية (دفع/تبادل/دعوات/مسابقة/إدارة)
+    // إشعارات الحساب بأنواع فرعية (منشورات/ستوريهات)
     if (n.type === 'account' && typeof n.payload.kind === 'string') {
       const kind = n.payload.kind as string;
-      if (kind === 'payment_rejected') {
-        return t('notifications.paymentRejected', {
-          reason: String(n.payload.reason ?? ''),
-        });
-      }
-      if (kind === 'payment_order') return t('notifications.paymentOrder');
-      if (kind === 'transfer_received') {
-        return t('notifications.transferReceived', {
-          amount: Number(n.payload.amount ?? 0),
-        });
-      }
-      if (kind === 'referral_reward') {
-        return t('notifications.referralReward', {
-          amount: Number(n.payload.amount ?? 0),
-        });
-      }
-      if (kind === 'referral_welcome') {
-        return t('notifications.referralWelcome', {
-          amount: Number(n.payload.amount ?? 0),
-        });
-      }
       if (kind === 'post_like') {
         return t('notifications.postLike');
       }
@@ -181,26 +157,8 @@ export default function Notifications() {
       if (kind === 'story_comment') {
         return t('notifications.storyComment');
       }
-      if (kind === 'contest_win') {
-        return t('notifications.contestWin', {
-          amount: Number(n.payload.amount ?? 0),
-        });
-      }
-      if (kind === 'admin_grant') {
-        return t('notifications.adminGrant', {
-          amount: Number(n.payload.amount ?? 0),
-        });
-      }
     }
     switch (n.type) {
-      case 'gift_received':
-        return t('notifications.giftReceived', {
-          gift: t(`gifts.${String(n.payload.gift ?? '')}`, { defaultValue: '🎁' }),
-        });
-      case 'purchase_success':
-        return t('notifications.purchaseSuccess', {
-          gems: Number(n.payload.gems ?? 0),
-        });
       case 'voice_note':
         return t('notifications.voiceNote');
       case 'new_message':

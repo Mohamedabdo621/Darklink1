@@ -49,13 +49,11 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'timeline', href: '/(tabs)/timeline', icon: 'newspaper-outline', iconActive: 'newspaper', labelKey: 'tabs.timeline' },
   { key: 'chats', href: '/(tabs)/chats', icon: 'chatbubbles-outline', iconActive: 'chatbubbles', labelKey: 'tabs.chats', matchPrefixes: ['/chat/'] },
   { key: 'notifications', href: '/notifications', icon: 'notifications-outline', iconActive: 'notifications', labelKey: 'notifications.title' },
-  { key: 'store', href: '/store', icon: 'storefront-outline', iconActive: 'storefront', labelKey: 'store.title', matchPrefixes: ['/manual-pay', '/my-orders', '/transfer'] },
-  { key: 'settings', href: '/settings', icon: 'settings-outline', iconActive: 'settings', labelKey: 'home.settings', matchPrefixes: ['/edit-profile', '/quests', '/leaderboard', '/legal', '/admin'] },
+  { key: 'settings', href: '/settings', icon: 'settings-outline', iconActive: 'settings', labelKey: 'home.settings', matchPrefixes: ['/edit-profile', '/legal', '/admin'] },
 ];
 
 const MORE_ITEMS: NavItem[] = [
   { key: 'discover', href: '/(tabs)/discover', icon: 'compass-outline', iconActive: 'compass', labelKey: 'tabs.discover', matchPrefixes: ['/user/'] },
-  { key: 'wallet', href: '/(tabs)/wallet', icon: 'diamond-outline', iconActive: 'diamond', labelKey: 'tabs.wallet' },
   { key: 'ai', href: '/ai-chat', icon: 'sparkles-outline', iconActive: 'sparkles', labelKey: 'ai.title' },
 ];
 
@@ -249,7 +247,6 @@ export function WebShell({ children }: { children: React.ReactNode }) {
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.miniName} numberOfLines={1}>
               {shownName}
-              {profile?.is_vip ? ' 👑' : ''}
             </Text>
             <Text style={styles.miniCode} numberOfLines={1}>
               {profile?.public_code ?? ''}

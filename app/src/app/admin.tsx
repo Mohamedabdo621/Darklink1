@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import {
-  Image,
   ScrollView,
   StyleSheet,
   Switch,
@@ -16,27 +15,18 @@ import { GlassIconChip, type GlassIconName } from '../components/GlassIconButton
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert, appPrompt } from '../lib/dialog';
 import {
-  awardContest,
-  createPromo,
   deleteAdminAiKb,
   fetchAdminActions,
   fetchAdminAiKb,
   fetchAdminAiStats,
   fetchAdminConfig,
-  fetchAdminOrders,
   fetchAdminPostReports,
-  fetchAdminPromos,
-  fetchAdminReferrals,
   fetchAdminReports,
   fetchAdminStats,
   fetchAdminTickets,
-  grantGems,
-  proofSignedUrl,
   replyAdminTicket,
-  reviewPayment,
   searchAdminUsers,
   setAdminConfig,
-  setPromoActive,
   setReportStatus,
   setSuspended,
   upsertAdminAiKb,
@@ -47,31 +37,15 @@ import {
   type AdminTicket,
   type AdminUser,
   type AiKbRow,
-  type PaymentOrder,
-  type PromoCode,
 } from '../services/admin';
 import { deletePost } from '../services/timeline';
 import { fetchRecentErrors, type ErrorLogRow } from '../services/errorLog';
-import type { PostReportRow, ReferralRow } from '../lib/types';
+import type { PostReportRow } from '../lib/types';
 import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
-type Section = 'overview' | 'orders' | 'users' | 'reports' | 'referrals' | 'postReports' | 'promos' | 'settings' | 'errors' | 'ai' | 'tickets' | 'actions';
-
-const CONFIG_FIELDS: { key: string; labelKey: string; numeric?: boolean }[] = [
-  { key: 'vodafone_cash_number', labelKey: 'admin.cfgVodafone' },
-  { key: 'etisalat_cash_number', labelKey: 'admin.cfgEtisalat' },
-  { key: 'manual_bonus_pct', labelKey: 'admin.cfgBonusPct', numeric: true },
-  { key: 'transfer_daily_cap', labelKey: 'admin.cfgTransferCap', numeric: true },
-  { key: 'referral_inviter_reward', labelKey: 'admin.cfgReferralInviter', numeric: true },
-  { key: 'referral_welcome_reward', labelKey: 'admin.cfgReferralWelcome', numeric: true },
-  { key: 'referral_daily_cap', labelKey: 'admin.cfgReferralCap', numeric: true },
-  { key: 'contest_prize_gems', labelKey: 'admin.cfgContestPrize', numeric: true },
-  { key: 'vip_silver_price', labelKey: 'admin.cfgVipSilver', numeric: true },
-  { key: 'vip_price_gems', labelKey: 'admin.cfgVipGold', numeric: true },
-  { key: 'vip_days', labelKey: 'admin.cfgVipDays', numeric: true },
-];
+type Section = 'overview' | 'users' | 'reports' | 'postReports' | 'errors' | 'ai' | 'tickets' | 'actions';
 
 export default function Admin() {
   const { colors } = useTheme();
@@ -82,25 +56,13 @@ export default function Admin() {
 
   // overview
   const [stats, setStats] = useState<AdminStats | null>(null);
-  // orders
-  const [orderStatus, setOrderStatus] = useState<'pending' | 'approved' | 'rejected'>('pending');
-  const [orders, setOrders] = useState<PaymentOrder[]>([]);
-  const [proofUrls, setProofUrls] = useState<Record<string, string>>({});
   // users
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState<AdminUser[]>([]);
   // reports
   const [reports, setReports] = useState<AdminReport[]>([]);
-  // referrals
-  const [referrals, setReferrals] = useState<ReferralRow[]>([]);
   // post reports
   const [postReports, setPostReports] = useState<PostReportRow[]>([]);
-  // promos
-  const [promos, setPromos] = useState<PromoCode[]>([]);
-  const [pCode, setPCode] = useState('');
-  const [pKind, setPKind] = useState<'gems' | 'vip_days'>('gems');
-  const [pValue, setPValue] = useState('');
-  const [pUses, setPUses] = useState('100');
   // settings
   const [config, setConfig] = useState<Record<string, string>>({});
   // errors (سجل الأخطاء — قراءة فقط)
@@ -127,24 +89,9 @@ export default function Admin() {
   const loadSection = useCallback(
     async (s: Section) => {
       if (s === 'overview') setStats(await fetchAdminStats());
-      if (s === 'orders') {
-        const rows = await fetchAdminOrders(orderStatus);
-        setOrders(rows);
-        const urls: Record<string, string> = {};
-        for (const o of rows) {
-          if (o.proof_path) {
-            const u = await proofSignedUrl(o.proof_path);
-            if (u) urls[o.id] = u;
-          }
-        }
-        setProofUrls(urls);
-      }
       if (s === 'users') setUsers(await searchAdminUsers(query));
       if (s === 'reports') setReports(await fetchAdminReports());
-      if (s === 'referrals') setReferrals(await fetchAdminReferrals());
       if (s === 'postReports') setPostReports(await fetchAdminPostReports());
-      if (s === 'promos') setPromos(await fetchAdminPromos());
-      if (s === 'settings') setConfig(await fetchAdminConfig());
       if (s === 'errors') {
         setErrors(await fetchRecentErrors(50));
         setErrorsLoaded(true);
@@ -161,7 +108,7 @@ export default function Admin() {
       }
       if (s === 'actions') setActions(await fetchAdminActions());
     },
-    [orderStatus, query, ticketFilter],
+    [query, ticketFilter],
   );
 
   useEffect(() => {
@@ -184,14 +131,10 @@ export default function Admin() {
 
   const SECTIONS: { key: Section; label: string; icon: GlassIconName }[] = [
     { key: 'overview', label: t('admin.overview'), icon: 'stats-chart-outline' },
-    { key: 'orders', label: t('admin.orders'), icon: 'card-outline' },
     { key: 'users', label: t('admin.users'), icon: 'people-outline' },
     { key: 'reports', label: t('admin.reports'), icon: 'warning-outline' },
     { key: 'tickets', label: t('admin.tickets'), icon: 'chatbox-ellipses-outline' },
-    { key: 'referrals', label: t('admin.referrals'), icon: 'gift-outline' },
     { key: 'postReports', label: t('admin.postReports'), icon: 'document-text-outline' },
-    { key: 'promos', label: t('admin.promos'), icon: 'ticket-outline' },
-    { key: 'settings', label: t('admin.settings'), icon: 'settings-outline' },
     { key: 'ai', label: 'Darklink AI', icon: 'sparkles-outline' },
     { key: 'errors', label: 'سجل الأخطاء', icon: 'bug-outline' },
     { key: 'actions', label: t('admin.actions'), icon: 'list-outline' },
@@ -245,113 +188,10 @@ export default function Admin() {
                 <Text style={styles.statLabel}>{t('admin.usersToday')}</Text>
               </GlowCard>
               <GlowCard style={styles.stat}>
-                <Text style={styles.statNum}>{stats.pending_orders}</Text>
-                <Text style={styles.statLabel}>{t('admin.pendingOrders')}</Text>
-              </GlowCard>
-              <GlowCard style={styles.stat}>
-                <Text style={styles.statNum}>{stats.gems_sold_today}</Text>
-                <Text style={styles.statLabel}>{t('admin.gemsSoldToday')}</Text>
-              </GlowCard>
-              <GlowCard style={styles.stat}>
-                <Text style={styles.statNum}>{stats.gifts_today}</Text>
-                <Text style={styles.statLabel}>{t('admin.giftsToday')}</Text>
-              </GlowCard>
-              <GlowCard style={styles.stat}>
                 <Text style={styles.statNum}>{stats.open_reports}</Text>
                 <Text style={styles.statLabel}>{t('admin.openReports')}</Text>
               </GlowCard>
             </View>
-            <NeonButton
-              title={t('admin.awardContest')}
-              icon="trophy-outline"
-              variant="gold"
-              onPress={async () => {
-                const res = await awardContest();
-                if (res.ok) {
-                  appAlert(t('admin.awardDone', { prize: res.prize }));
-                } else {
-                  appAlert(t('common.error'), t(`admin.awardErr_${res.reason ?? 'error'}`));
-                }
-              }}
-            />
-          </View>
-        ) : null}
-
-        {section === 'orders' ? (
-          <View>
-            <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md }}>
-              {(['pending', 'approved', 'rejected'] as const).map((st) => (
-                <TouchableOpacity
-                  key={st}
-                  onPress={() => setOrderStatus(st)}
-                  style={[styles.chip, orderStatus === st && styles.chipActive]}>
-                  <Text
-                    style={{
-                      color: orderStatus === st ? colors.onPrimary : colors.text,
-                      fontSize: fonts.sizes.sm,
-                      fontWeight: '700',
-                    }}>
-                    {t(`orders.${st}`)}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-            {orders.length === 0 ? (
-              <Text style={styles.empty}>{t('admin.noOrders')}</Text>
-            ) : null}
-            {orders.map((o) => (
-              <View key={o.id} style={styles.card}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>
-                  {o.user_name} • {o.gems + o.bonus_gems} 💎 • {o.amount_egp}{' '}
-                  {t('common.egp')}
-                </Text>
-                <Text style={styles.meta}>
-                  {o.method === 'vodafone' ? t('store.vodafone') : t('store.etisalat')}{' '}
-                  • {t('admin.fromPhone')}: {o.sender_phone} • {o.code}
-                </Text>
-                <Text style={styles.meta}>
-                  {new Date(o.created_at).toLocaleString()}
-                </Text>
-                {proofUrls[o.id] ? (
-                  <Image source={{ uri: proofUrls[o.id] }} style={styles.proof} />
-                ) : null}
-                {o.status === 'pending' ? (
-                  <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
-                    <TouchableOpacity
-                      style={[styles.smallBtn, { backgroundColor: colors.success }]}
-                      onPress={async () => {
-                        const ok = await reviewPayment(o.id, true);
-                        if (ok) loadSection('orders');
-                      }}>
-                      <Text style={styles.smallBtnText}>✓ {t('admin.approve')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.smallBtn, { backgroundColor: colors.danger }]}
-                      onPress={() =>
-                        appPrompt(
-                          t('admin.reject'),
-                          t('admin.rejectReason'),
-                          t('admin.reject'),
-                          async (reason) => {
-                            const ok = await reviewPayment(o.id, false, reason);
-                            if (ok) loadSection('orders');
-                          },
-                        )
-                      }>
-                      <View style={styles.smallBtnContent}>
-                        <Ionicons name="close" size={15} color={colors.white} />
-                        <Text style={styles.smallBtnText}>{t('admin.reject')}</Text>
-                      </View>
-                    </TouchableOpacity>
-                  </View>
-                ) : null}
-                {o.status === 'rejected' && o.reject_reason ? (
-                  <Text style={{ color: colors.danger, fontSize: fonts.sizes.xs }}>
-                    {o.reject_reason}
-                  </Text>
-                ) : null}
-              </View>
-            ))}
           </View>
         ) : null}
 
@@ -370,33 +210,13 @@ export default function Admin() {
             {users.map((u) => (
               <View key={u.id} style={styles.card}>
                 <Text style={{ color: colors.text, fontWeight: '700' }}>
-                  {u.shown_name} {u.is_vip ? '👑' : ''}{' '}
+                  {u.shown_name}{' '}
                   {u.is_suspended ? '⛔' : ''}
                 </Text>
                 <Text style={styles.meta}>
-                  {u.email} • 💎 {u.balance}
+                  {u.email}
                 </Text>
                 <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
-                  <TouchableOpacity
-                    style={[styles.smallBtn, { backgroundColor: colors.primary }]}
-                    onPress={() =>
-                      appPrompt(
-                        t('admin.grant'),
-                        t('admin.grantNote'),
-                        t('admin.grant'),
-                        async (txt) => {
-                          const amt = parseInt(txt, 10);
-                          if (!amt) return;
-                          const ok = await grantGems(u.id, amt);
-                          if (ok) loadSection('users');
-                        },
-                      )
-                    }>
-                    <View style={styles.smallBtnContent}>
-                      <Ionicons name="diamond-outline" size={15} color={colors.onPrimary} />
-                      <Text style={styles.smallBtnText}>{t('admin.grant')}</Text>
-                    </View>
-                  </TouchableOpacity>
                   <TouchableOpacity
                     style={[
                       styles.smallBtn,
@@ -641,28 +461,6 @@ export default function Admin() {
           </View>
         ) : null}
 
-        {section === 'referrals' ? (
-          <View>
-            {referrals.length === 0 ? (
-              <Text style={styles.empty}>{t('admin.noReferrals')}</Text>
-            ) : null}
-            {referrals.map((r) => (
-              <View key={`${r.referrer_id}-${r.referred_id}`} style={styles.card}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>
-                  {t('admin.referrer')}: {r.referrer_name}
-                </Text>
-                <Text style={{ color: colors.text }}>
-                  {t('admin.referred')}: {r.referred_name}
-                </Text>
-                <Text style={styles.meta}>
-                  {new Date(r.created_at).toLocaleString()} •{' '}
-                  {r.rewarded ? t('admin.rewarded') : t('admin.notRewarded')}
-                </Text>
-              </View>
-            ))}
-          </View>
-        ) : null}
-
         {section === 'postReports' ? (
           <View>
             {postReports.length === 0 ? (
@@ -696,137 +494,6 @@ export default function Admin() {
           </View>
         ) : null}
 
-        {section === 'promos' ? (
-          <View>
-            <TextInput
-              style={styles.input}
-              value={pCode}
-              onChangeText={setPCode}
-              placeholder={t('admin.promoCode')}
-              placeholderTextColor={colors.faint}
-              autoCapitalize="characters"
-            />
-            <View style={{ flexDirection: 'row', gap: spacing.sm, marginVertical: spacing.sm }}>
-              {(['gems', 'vip_days'] as const).map((k) => (
-                <TouchableOpacity
-                  key={k}
-                  onPress={() => setPKind(k)}
-                  style={[styles.chip, pKind === k && styles.chipActive]}>
-                  <View style={styles.chipContent}>
-                    {k === 'gems' ? (
-                      <Ionicons
-                        name="diamond-outline"
-                        size={15}
-                        color={pKind === k ? colors.onPrimary : colors.primaryBright}
-                      />
-                    ) : (
-                      <Text style={{ fontSize: 14 }}>👑</Text>
-                    )}
-                    <Text
-                      style={{
-                        color: pKind === k ? colors.onPrimary : colors.text,
-                        fontWeight: '700',
-                        fontSize: fonts.sizes.sm,
-                      }}>
-                      {k === 'gems' ? t('admin.promoGems') : t('admin.promoVip')}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              ))}
-            </View>
-            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-              <TextInput
-                style={[styles.input, { flex: 1 }]}
-                value={pValue}
-                onChangeText={setPValue}
-                placeholder={t('admin.promoValue')}
-                placeholderTextColor={colors.faint}
-                keyboardType="number-pad"
-              />
-              <TextInput
-                style={[styles.input, { flex: 1 }]}
-                value={pUses}
-                onChangeText={setPUses}
-                placeholder={t('admin.promoUses')}
-                placeholderTextColor={colors.faint}
-                keyboardType="number-pad"
-              />
-            </View>
-            <View style={{ height: spacing.sm }} />
-            <NeonButton
-              title={t('admin.createPromo')}
-              onPress={async () => {
-                const v = parseInt(pValue, 10);
-                const u = parseInt(pUses, 10);
-                if (!pCode.trim() || !v || !u) return;
-                const ok = await createPromo(pCode, pKind, v, u);
-                if (ok) {
-                  setPCode('');
-                  setPValue('');
-                  loadSection('promos');
-                } else {
-                  appAlert(t('common.error'), t('common.error'));
-                }
-              }}
-            />
-            <View style={{ height: spacing.md }} />
-            {promos.map((p) => (
-              <View key={p.code} style={styles.card}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.text, fontWeight: '700' }}>
-                      {p.code} —{' '}
-                      {p.kind === 'gems'
-                        ? `${p.value} 💎`
-                        : `${p.value} ${t('admin.days')}`}
-                    </Text>
-                    <Text style={styles.meta}>
-                      {p.used_count}/{p.max_uses} {t('admin.uses')}
-                    </Text>
-                  </View>
-                  <Switch
-                    value={p.active}
-                    onValueChange={async (v) => {
-                      await setPromoActive(p.code, v);
-                      loadSection('promos');
-                    }}
-                  />
-                </View>
-              </View>
-            ))}
-          </View>
-        ) : null}
-
-        {section === 'settings' ? (
-          <View>
-            {CONFIG_FIELDS.map((f) => (
-              <View key={f.key} style={{ marginBottom: spacing.md }}>
-                <Text style={styles.cfgLabel}>{t(f.labelKey)}</Text>
-                <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-                  <TextInput
-                    style={[styles.input, { flex: 1 }]}
-                    value={config[f.key] ?? ''}
-                    onChangeText={(v) =>
-                      setConfig((c) => ({ ...c, [f.key]: v }))
-                    }
-                    placeholderTextColor={colors.faint}
-                    keyboardType={f.numeric ? 'number-pad' : 'default'}
-                  />
-                  <NeonButton
-                    title={t('common.save')}
-                    onPress={async () => {
-                      const ok = await setAdminConfig(f.key, config[f.key] ?? '');
-                      appAlert(
-                        ok ? '✓' : t('common.error'),
-                        ok ? t('admin.saved') : t('common.error'),
-                      );
-                    }}
-                  />
-                </View>
-              </View>
-            ))}
-          </View>
-        ) : null}
         {section === 'ai' ? (
           <View>
             {/* إحصاءات */}
@@ -934,7 +601,7 @@ export default function Admin() {
             <View style={{ gap: spacing.sm, marginBottom: spacing.md }}>
               <TextInput
                 style={styles.input}
-                placeholder="الموضوع (مثال: gems)"
+                placeholder="الموضوع (مثال: التسجيل)"
                 placeholderTextColor={colors.faint}
                 value={aiKbForm.topic}
                 onChangeText={(v) => setAiKbForm((f) => ({ ...f, topic: v }))}
@@ -1133,7 +800,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   meta: { color: colors.muted, fontSize: fonts.sizes.xs },
   empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.lg },
-  proof: { width: '100%', height: 160, borderRadius: radius.md, marginTop: spacing.sm },
   smallBtn: {
     flex: 1,
     borderRadius: radius.md,
