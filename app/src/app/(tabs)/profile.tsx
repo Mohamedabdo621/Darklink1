@@ -13,6 +13,7 @@ import { GlassIconChip } from '../../components/GlassIconButton';
 import { Avatar } from '../../components/Avatar';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
+import type { AppDialogButton } from '../../lib/dialog';
 import { shownNameOf } from '../../lib/types';
 import { fetchTimeline } from '../../services/timeline';
 import { fetchPublicProfile } from '../../services/social';
@@ -67,6 +68,22 @@ export default function ProfileTab() {
     appAlert('✓', t('referral.copied'));
   };
 
+  /** قائمة ⋮ العلوية — نفس نمط قائمة ••• بتاعة البوست (appAlert):
+   *  تعديل الملف + لوحة الإدارة (للأدمن بس) + إعدادات الخصوصية. */
+  const onTopMenu = useCallback(() => {
+    const items: AppDialogButton[] = [
+      { text: t('profile.editProfile'), onPress: () => router.push('/edit-profile') },
+    ];
+    if (profile?.is_admin) {
+      items.push({ text: t('admin.title'), onPress: () => router.push('/admin') });
+    }
+    items.push(
+      { text: t('profile.privacySettings'), onPress: () => router.push('/edit-profile') },
+      { text: t('common.cancel'), style: 'cancel' },
+    );
+    appAlert(t('profile.options'), undefined, items);
+  }, [profile?.is_admin, t]);
+
   const load = useCallback(async () => {
     if (!profile) return;
     setAvatar(await avatarSignedUrl(profile.avatar_url));
@@ -107,7 +124,21 @@ export default function ProfileTab() {
     <TabSwipe current="profile">
       <Screen>
       <WebPageScroll showsVerticalScrollIndicator={false}>
-        <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
+        {/* الشريط العلوي: «مين زار بروفايلي» شمال + قائمة ⋮ يمين.
+            في RTL أول عنصر بيروح يمين، فترتيب العناصر [⋮، الزوار]
+            بيحط ⋮ يمين والزوار شمال في العربي والإنجليزي. */}
+        <View style={styles.topBar}>
+          <TouchableOpacity onPress={onTopMenu} hitSlop={8} style={styles.menuButton}>
+            <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.visitorsChip}
+            onPress={() => router.push('/profile-visitors')}>
+            <Ionicons name="eye-outline" size={18} color={colors.accent} />
+            <Text style={styles.visitorsChipText}>{t('visitors.title')}</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={{ alignItems: 'center', marginTop: spacing.md }}>
           <TouchableOpacity
             activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
@@ -277,31 +308,6 @@ export default function ProfileTab() {
           ) : null}
         </GlowCard>
 
-        <View style={{ gap: spacing.md, marginTop: spacing.lg, marginBottom: spacing.xl }}>
-          <NeonButton
-            title={t('profile.editProfile')}
-            onPress={() => router.push('/edit-profile')}
-          />
-          <NeonButton
-            title={t('visitors.title')}
-            icon="eye-outline"
-            variant="ghost"
-            onPress={() => router.push('/profile-visitors')}
-          />
-          {profile.is_admin ? (
-            <NeonButton
-              title={t('admin.title')}
-              icon="construct-outline"
-              variant="gold"
-              onPress={() => router.push('/admin')}
-            />
-          ) : null}
-          <NeonButton
-            title={t('profile.privacySettings')}
-            variant="ghost"
-            onPress={() => router.push('/edit-profile')}
-          />
-        </View>
         {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
             المحتوى، ومن غيرها آخر العناصر بتقعد تحته (الشريط 62px +
             مسافة 8px أسفله). */}
@@ -352,6 +358,30 @@ function InfoRow({
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
+  /** الشريط العلوي: الزوار شمال + ⋮ يمين في العربي والإنجليزي */
+  topBar: {
+    flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: spacing.lg,
+  },
+  menuButton: { padding: 8, borderRadius: 20 },
+  visitorsChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+  },
+  visitorsChipText: {
+    color: colors.text,
+    fontSize: fonts.sizes.sm,
+    fontWeight: fonts.weights.bold,
+  },
   avatar: { width: 104, height: 104, borderRadius: 52 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,

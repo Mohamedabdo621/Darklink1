@@ -124,6 +124,7 @@ export const ar = {
     editProfile: 'تعديل الملف الشخصي',
     sendMessage: 'إرسال رسالة',
     privacySettings: 'إعدادات الخصوصية',
+    options: 'خيارات الحساب',
   },
   editProfile: {
     title: 'تعديل الملف الشخصي',
@@ -680,6 +681,7 @@ export const en: typeof ar = {
     editProfile: 'Edit profile',
     sendMessage: 'Send message',
     privacySettings: 'Privacy settings',
+    options: 'Account options',
   },
   editProfile: {
     title: 'Edit profile',
