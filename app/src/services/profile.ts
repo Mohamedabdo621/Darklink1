@@ -1,5 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
+import { readLocalFileBytes } from '../lib/localFile';
+import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
 import type { Profile } from '../lib/types';
 import { PUBLIC_CODE_RE } from './social';
 
@@ -195,10 +197,9 @@ export async function deleteIdentityStoragePaths(paths: string[]): Promise<void>
   }
   await Promise.all(
     [...byBucket.entries()].map(([bucket, ps]) =>
-      supabase.storage
-        .from(bucket as 'chat-media' | 'voice-notes')
-        .remove(ps)
-        .catch(() => {}),
+      Promise.all(
+        ps.map((p) => deleteMedia(bucket as 'chat-media' | 'voice-notes', p)),
+      ).catch(() => {}),
     ),
   );
 }
@@ -207,15 +208,16 @@ export async function uploadAvatar(userId: string, localUri: string): Promise<st
   const path = `${userId}/avatar.jpg`;
   // الصورة الرمزية: أطول ضلع 512 @ 75% — والضغط بيرجع الأصلي لو فشل.
   const uri = await compressImage(localUri, { maxSide: 512, quality: 0.75 });
-  const res = await fetch(uri);
-  const blob = await res.blob();
-  const { error } = await supabase.storage
-    .from('avatars')
-    .upload(path, blob, { upsert: true, contentType: 'image/jpeg' });
-  if (error) return null;
+  // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
+  // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
+  const bytes = await readLocalFileBytes(uri);
+  // رفع جديد → B2 (بيرجع المسار ببادئة b2/) — الـ PUT بيكتب فوق
+  // الأفاتار القديم زي upsert.
+  const stored = await uploadMedia('avatars', path, bytes, 'image/jpeg');
+  if (!stored) return null;
   // الصورة الجديدة بتتشارك افتراضيًا (المستخدم يقدر يقفلها من تعديل الملف)
-  const upd = await updateMyProfile(userId, { avatar_url: path, share_photo: true });
-  return upd.ok ? path : null;
+  const upd = await updateMyProfile(userId, { avatar_url: stored, share_photo: true });
+  return upd.ok ? stored : null;
 }
 
 const signedCache = new Map<string, { url: string; at: number }>();
@@ -226,10 +228,9 @@ export async function avatarSignedUrl(path: string | null): Promise<string | nul
   if (path.startsWith('http')) return path;
   const hit = signedCache.get(path);
   if (hit && Date.now() - hit.at < 50 * 60 * 1000) return hit.url;
-  const { data } = await supabase.storage
-    .from('avatars')
-    .createSignedUrl(path, 3600);
-  if (!data?.signedUrl) return null;
-  signedCache.set(path, { url: data.signedUrl, at: Date.now() });
-  return data.signedUrl;
+  // B2 للجديد (بادئة b2/) وSupabase للقديم — نفس الكاش.
+  const url = await resolveMediaUrl('avatars', path);
+  if (!url) return null;
+  signedCache.set(path, { url, at: Date.now() });
+  return url;
 }

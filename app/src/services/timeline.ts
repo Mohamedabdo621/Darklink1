@@ -2,6 +2,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
+import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
 import type { FollowUser, Post, PostComment, ReferralStats, TrendingPost } from '../lib/types';
 
 export type TimelineFilter = 'all' | 'friends' | 'trending' | 'saved' | 'mine' | 'tag';
@@ -58,13 +59,14 @@ export async function createPost(
       // كنص (text/plain) فالرفع كان بيحفظ نص بدل الصورة.
       const bytes = await readLocalFileBytes(uploadUri);
       const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
-      mediaPath = `${uid}/${Date.now()}.${ext}`;
+      const rawPath = `${uid}/${Date.now()}.${ext}`;
       const contentType =
         mediaType === 'video' ? 'video/mp4' : mediaType === 'voice' ? 'audio/mp4' : 'image/jpeg';
-      const { error } = await supabase.storage
-        .from('post-media')
-        .upload(mediaPath, bytes, { contentType });
-      if (error) return { ok: false, reason: 'upload_failed' };
+      // رفع جديد → B2 (بيرجع المسار ببادئة b2/) — الملفات القديمة
+      // بتفضل في Supabase وبتشتغل زي ما هي.
+      const stored = await uploadMedia('post-media', rawPath, bytes, contentType);
+      if (!stored) return { ok: false, reason: 'upload_failed' };
+      mediaPath = stored;
     } catch {
       return { ok: false, reason: 'upload_failed' };
     }
@@ -98,13 +100,13 @@ export async function createPost(
     // الرفع نجح بس إنشاء البوست فشل — امسح الملف من التخزين عشان
     // ميبقاش يتيم (القاعدة مش هتشاور عليه أبدًا).
     if (mediaPath) {
-      await supabase.storage.from('post-media').remove([mediaPath]);
+      await deleteMedia('post-media', mediaPath);
     }
     return { ok: false, reason: 'error' };
   }
   const result = data as { ok: boolean; id?: string; reason?: string };
   if (!result.ok && mediaPath) {
-    await supabase.storage.from('post-media').remove([mediaPath]);
+    await deleteMedia('post-media', mediaPath);
   }
   return result;
 }
@@ -131,12 +133,11 @@ export async function postMediaUrl(path: string | null): Promise<string | null> 
   if (path.startsWith('http')) return path;
   const hit = postMediaSignedCache.get(path);
   if (hit && Date.now() - hit.at < 50 * 60 * 1000) return hit.url;
-  const { data } = await supabase.storage
-    .from('post-media')
-    .createSignedUrl(path, 3600);
-  if (!data?.signedUrl) return null;
-  postMediaSignedCache.set(path, { url: data.signedUrl, at: Date.now() });
-  return data.signedUrl;
+  // B2 للجديد (بادئة b2/) وSupabase للقديم — نفس الكاش.
+  const url = await resolveMediaUrl('post-media', path);
+  if (!url) return null;
+  postMediaSignedCache.set(path, { url, at: Date.now() });
+  return url;
 }
 
 export async function togglePostLike(

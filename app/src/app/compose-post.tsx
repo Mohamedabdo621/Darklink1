@@ -16,6 +16,7 @@ import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
+import { deleteMedia, uploadMedia } from '../lib/mediaStorage';
 import { useAuth } from '../contexts/AuthContext';
 import { createPost } from '../services/timeline';
 import { fonts, radius, spacing } from '../theme';
@@ -43,17 +44,16 @@ async function uploadPostImages(uid: string, uris: string[]): Promise<string[] |
       // كنص (text/plain) فالرفع كان بيحفظ نص بدل صورة JPEG.
       const bytes = await readLocalFileBytes(uploadUri);
       const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
-      const path = `${uid}/${Date.now()}_${i}.${ext}`;
-      const { error } = await supabase.storage
-        .from('post-media')
-        .upload(path, bytes, { contentType: 'image/jpeg' });
-      if (error) throw new Error('upload_failed');
-      paths.push(path);
+      const rawPath = `${uid}/${Date.now()}_${i}.${ext}`;
+      // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
+      const stored = await uploadMedia('post-media', rawPath, bytes, 'image/jpeg');
+      if (!stored) throw new Error('upload_failed');
+      paths.push(stored);
     }
     return paths;
   } catch {
     if (paths.length) {
-      await supabase.storage.from('post-media').remove(paths);
+      await Promise.all(paths.map((p) => deleteMedia('post-media', p)));
     }
     return null;
   }
@@ -165,7 +165,7 @@ export default function ComposePost() {
     if (!paths) return { ok: false, reason: 'upload_failed' };
     const res = await createPost(body.trim(), null, null, null, poll, undefined, postScope);
     if (!res.ok || !res.id) {
-      await supabase.storage.from('post-media').remove(paths);
+      await Promise.all(paths.map((p) => deleteMedia('post-media', p)));
       return { ok: false, reason: res.reason ?? 'error' };
     }
     const { error: mediaErr } = await supabase.from('post_media').insert(
@@ -178,7 +178,7 @@ export default function ComposePost() {
     );
     if (mediaErr) {
       // البوست اتنشر من غير صور — امسح الملفات وبلّغ المستخدم
-      await supabase.storage.from('post-media').remove(paths);
+      await Promise.all(paths.map((p) => deleteMedia('post-media', p)));
       return { ok: false, reason: 'media_rows_failed' };
     }
     return { ok: true };
