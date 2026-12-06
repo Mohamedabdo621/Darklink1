@@ -23,7 +23,7 @@ let lastNavTarget = '';
 // في material-top-tabs — يعمل مع Tabs المدمج في expo-router)
 // الترتيب LTR زي الشريط نفسه (الرئيسية شمال): السحب شمال بيروح
 // للتبويب اللي على اليمين، والسحب يمين بيرجع للي على الشمال.
-const ORDER = ['home', 'timeline', 'discover', 'chats', 'wallet', 'profile'] as const;
+const ORDER = ['home', 'timeline', 'discover', 'chats', 'profile'] as const;
 
 export function TabSwipe({
   current,

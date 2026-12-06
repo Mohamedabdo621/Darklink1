@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { NeonButton, Screen } from '../components/ui';
+import { Screen } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
 import { useAuth } from '../contexts/AuthContext';
@@ -13,7 +13,7 @@ import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
-/** مين زار بروفايلي — ميزة VIP */
+/** مين زار بروفايلي */
 export default function ProfileVisitors() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -23,7 +23,7 @@ export default function ProfileVisitors() {
   const [avatars, setAvatars] = useState<Record<string, string | null>>({});
 
   const load = useCallback(async () => {
-    if (!me?.is_vip) return;
+    if (!me) return;
     const res = await fetchMyVisitors(me.id);
     setRows(res);
     const map: Record<string, string | null> = {};
@@ -52,58 +52,42 @@ export default function ProfileVisitors() {
         <View style={{ width: 22 }} />
       </View>
 
-      {!me?.is_vip ? (
-        <View style={styles.vipBox}>
-          <Text style={{ fontSize: 44 }}>👑</Text>
-          <Text style={styles.vipTitle}>{t('visitors.vipOnly')}</Text>
-          <Text style={styles.vipBody}>{t('visitors.vipOnlyBody')}</Text>
-          <View style={{ width: '100%', marginTop: spacing.lg }}>
-            <NeonButton
-              title={t('tabs.wallet')}
-              variant="gold"
-              onPress={() => router.push('/store')}
-            />
-          </View>
-        </View>
-      ) : (
-        <ScrollView showsVerticalScrollIndicator={false}>
-          {rows.length === 0 ? (
-            <Text style={styles.empty}>{t('visitors.empty')}</Text>
-          ) : (
-            rows.map((r) => (
-              <TouchableOpacity
-                key={r.visitor.id}
-                style={styles.row}
-                onPress={() =>
-                  router.push({
-                    pathname: '/user/[id]',
-                    params: { id: r.visitor.public_code ?? r.visitor.id },
-                  })
-                }>
-                <Avatar
-                  uri={avatars[r.visitor.id]}
-                  name={r.visitor.shown_name}
-                  size={46}
-                />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.name} numberOfLines={1}>
-                    {r.visitor.shown_name}
-                    {r.visitor.is_vip ? ' 👑' : ''}
-                  </Text>
-                  <Text style={styles.sub}>
-                    {new Date(r.visited_at).toLocaleString([], {
-                      day: 'numeric',
-                      month: 'short',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            ))
-          )}
-        </ScrollView>
-      )}
+      <ScrollView showsVerticalScrollIndicator={false}>
+        {rows.length === 0 ? (
+          <Text style={styles.empty}>{t('visitors.empty')}</Text>
+        ) : (
+          rows.map((r) => (
+            <TouchableOpacity
+              key={r.visitor.id}
+              style={styles.row}
+              onPress={() =>
+                router.push({
+                  pathname: '/user/[id]',
+                  params: { id: r.visitor.public_code ?? r.visitor.id },
+                })
+              }>
+              <Avatar
+                uri={avatars[r.visitor.id]}
+                name={r.visitor.shown_name}
+                size={46}
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.name} numberOfLines={1}>
+                  {r.visitor.shown_name}
+                </Text>
+                <Text style={styles.sub}>
+                  {new Date(r.visited_at).toLocaleString([], {
+                    day: 'numeric',
+                    month: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          ))
+        )}
+      </ScrollView>
     </Screen>
   );
 }
@@ -116,9 +100,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginVertical: spacing.md,
   },
   title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
-  vipBox: { alignItems: 'center', marginTop: spacing.xxl, gap: spacing.sm },
-  vipTitle: { color: colors.gold, fontSize: fonts.sizes.xl, fontWeight: fonts.weights.bold },
-  vipBody: { color: colors.muted, fontSize: fonts.sizes.md, textAlign: 'center', lineHeight: 24 },
   empty: {
     color: colors.muted,
     textAlign: 'center',

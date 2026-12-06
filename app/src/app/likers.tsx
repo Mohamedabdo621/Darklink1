@@ -68,7 +68,6 @@ export default function Likers() {
             avatar_url: null,
             bio: null,
             identity_mode: 'ghost',
-            is_vip: false,
             created_at: '',
           },
           avatar: null,
@@ -116,7 +115,6 @@ export default function Likers() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.name} numberOfLines={1}>
                   {r.profile.shown_name}
-                  {r.profile.is_vip ? ' 👑' : ''}
                 </Text>
                 {r.profile.username ? (
                   <Text style={styles.sub}>@{r.profile.username}</Text>

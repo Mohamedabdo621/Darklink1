@@ -297,7 +297,6 @@ function DiscoverCard({ item }: { item: PublicProfile }) {
               : `🌐 ${t('common.public')}`
           }
         />
-        {item.is_vip ? <Chip label="👑 VIP" gold /> : null}
       </View>
       {item.bio ? (
         <Text style={styles.cardBio} numberOfLines={2}>

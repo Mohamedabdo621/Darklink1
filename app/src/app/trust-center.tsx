@@ -26,7 +26,6 @@ const DOCS: {
   { id: 'privacy', icon: 'shield-checkmark-outline', titleKey: 'trustCenter.privacyTitle', subtitleKey: 'trustCenter.privacySubtitle' },
   { id: 'terms', icon: 'document-text-outline', titleKey: 'trustCenter.termsTitle', subtitleKey: 'trustCenter.termsSubtitle' },
   { id: 'community', icon: 'people-outline', titleKey: 'trustCenter.communityTitle', subtitleKey: 'trustCenter.communitySubtitle' },
-  { id: 'wallet', icon: 'diamond-outline', titleKey: 'trustCenter.walletTitle', subtitleKey: 'trustCenter.walletSubtitle' },
   { id: 'ai', icon: 'sparkles-outline', titleKey: 'trustCenter.aiTitle', subtitleKey: 'trustCenter.aiSubtitle' },
   { id: 'deletion', icon: 'trash-outline', titleKey: 'trustCenter.deletionTitle', subtitleKey: 'trustCenter.deletionSubtitle' },
 ];
@@ -75,7 +74,7 @@ function DocBody({ text, styles }: { text: string; styles: ReturnType<typeof mak
   );
 }
 
-/** مركز الثقة والخصوصية — 6 بطاقات، كل بطاقة تفتح مستندًا كاملًا.
+/** مركز الثقة والخصوصية — 5 بطاقات، كل بطاقة تفتح مستندًا كاملًا.
  *  ملاحظة: النصوص مسودات بانتظار موافقة أليكس قبل النشر النهائي. */
 export default function TrustCenter() {
   const { colors } = useTheme();

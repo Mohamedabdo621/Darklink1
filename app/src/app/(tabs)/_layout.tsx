@@ -25,7 +25,6 @@ const TABS = [
   { name: 'timeline', href: '/(tabs)/timeline', icon: 'newspaper-outline', iconFocused: 'newspaper', labelKey: 'tabs.timeline' },
   { name: 'discover', href: '/(tabs)/discover', icon: 'compass-outline', iconFocused: 'compass', labelKey: 'tabs.discover' },
   { name: 'chats', href: '/(tabs)/chats', icon: 'chatbubbles-outline', iconFocused: 'chatbubbles', labelKey: 'tabs.chats' },
-  { name: 'wallet', href: '/(tabs)/wallet', icon: 'diamond-outline', iconFocused: 'diamond', labelKey: 'tabs.wallet' },
   { name: 'profile', href: '/(tabs)/profile', icon: 'person-outline', iconFocused: 'person', labelKey: 'tabs.profile' },
 ] as const;
 
@@ -191,7 +190,7 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
   bar: {
     flexDirection: 'row',
     // اتجاه ثابت LTR للشريط نفسه — الرئيسية في أقصى الشمال دايمًا
-    // (TABS أصلًا مرتبة كده: home, timeline, discover, chats, wallet, profile)
+    // (TABS أصلًا مرتبة كده: home, timeline, discover, chats, profile)
     direction: 'ltr',
     backgroundColor: colors.tabBar,
     borderWidth: 1,
