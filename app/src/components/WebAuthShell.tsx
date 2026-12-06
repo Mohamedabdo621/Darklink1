@@ -74,7 +74,7 @@ export function WebAuthShell({ children }: { children: React.ReactNode }) {
   if (!isDesktop) {
     return (
       <ScrollView
-        style={{ flex: 1, backgroundColor: colors.bg }}
+        style={{ flex: 1, backgroundColor: 'transparent' }}
         contentContainerStyle={styles.mobileWrap}>
         <View style={styles.mobileBrand}>
           <Logo size={32} />

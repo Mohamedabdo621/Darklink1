@@ -1933,21 +1933,25 @@ export default function ChatScreen({
   };
 
   // خلفية الشات حسب اختيار المستخدم (الإعدادات > خلفية الشات):
-  // 'none' = لون الخلفية السادة من غير صورة؛ غير كده صورة 1440×2560.
+  // 'none' = لون الخلفية السادة من غير صورة؛ غير كده الأورورا
+  // (نفس صورة خلفية التطبيق — غامق/فاتح حسب الاختيار أو الثيم).
+  // المسار ../../../assets لأن الملف ده في src/app/chat/ (3 مستويات
+  // تحت جذر التطبيق)، مش ../../assets اللي كانت بتشاور على
+  // src/assets/ (مكان صور chat-bg القديمة).
   const bgSource =
     wallpaper === 'none'
         ? null
         : wallpaper === 'light'
-          ? require('../../assets/chat-bg-light.jpg')
+          ? require('../../../assets/bg-aurora-light.jpg')
           : wallpaper === 'dark'
-            ? require('../../assets/chat-bg-dark.jpg')
+            ? require('../../../assets/bg-aurora-dark.jpg')
             : resolved === 'light'
-              ? require('../../assets/chat-bg-light.jpg')
-              : require('../../assets/chat-bg-dark.jpg');
+              ? require('../../../assets/bg-aurora-light.jpg')
+              : require('../../../assets/bg-aurora-dark.jpg');
 
   return (
     <View style={[styles.root, Platform.OS === 'web' && { height: winH }]}>
-      {/* خلفية الشات: صورة أليكس نفسها (غامق/فاتح حسب الوضع) — ثابتة ورا كل حاجة.
+      {/* خلفية الشات: الأورورا (غامق/فاتح حسب الوضع) — ثابتة ورا كل حاجة.
           العرض/الطول 100% صريحين لأن React Native Web من غيرهم بياخد مقاس
           الصورة الأصلي (941×1672) فبتتقص على الموبايل وبتقف عند نص الشاشة على الديسكتوب */}
       {bgSource ? (

@@ -41,7 +41,7 @@ export default function Index() {
       <View
         style={{
           flex: 1,
-          backgroundColor: colors.bg,
+          backgroundColor: 'transparent',
           alignItems: 'center',
           justifyContent: 'center',
           gap: 24,
@@ -62,7 +62,7 @@ export default function Index() {
       <View
         style={{
           flex: 1,
-          backgroundColor: colors.bg,
+          backgroundColor: 'transparent',
           alignItems: 'center',
           justifyContent: 'center',
           gap: 16,

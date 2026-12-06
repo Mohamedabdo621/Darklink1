@@ -5,6 +5,7 @@ import { Redirect } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
 import type { TabTriggerSlotProps } from 'expo-router/ui';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
@@ -75,7 +76,7 @@ const TabButton = forwardRef<
 });
 
 export default function TabsLayout() {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const { t } = useTranslation();
   const { session, profile, loading, profileError, suspended, refreshProfile, signOut } =
     useAuth();
@@ -116,7 +117,7 @@ export default function TabsLayout() {
       <View
         style={{
           flex: 1,
-          backgroundColor: colors.bg,
+          backgroundColor: 'transparent',
           alignItems: 'center',
           justifyContent: 'center',
           gap: 16,
@@ -147,13 +148,23 @@ export default function TabsLayout() {
     return <Redirect href="/complete-profile" />;
   }
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      {/* خلفية سادة بلون الثيم (أسود/أبيض) — من غير أي صورة خلفية
-          أو توهج؛ التصميم الجديد مسطّح حسب الصورة المرجعية. */}
+    <View style={{ flex: 1, backgroundColor: 'transparent' }}>
+      {/* خلفية الأورورا بتيجي من الـ root layout ورا كل حاجة — مفيش
+          لون معتم هنا عشان متغطيش عليها. */}
       <Tabs>
         <TabSlot />
         {isDesktopWeb ? null : (
           <TabList style={styles.bar}>
+            {/* بلور حقيقي ورا الأيقونات: BlurView فوق لون الشريط
+                الشفاف — الأورورا بتبان من ورا الشريط وهي متبلّرة.
+                (على أندرويد من غير blurTarget البلور بيبقى طبقة لون
+                شفافة فوق الخلفية؛ لون الشريط الشفاف بيكمّل التأثير.) */}
+            <BlurView
+              intensity={resolved === 'light' ? 40 : 50}
+              tint={resolved === 'light' ? 'light' : 'dark'}
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
+            />
             {TABS.map((tab) => (
               <TabTrigger
                 key={tab.name}
@@ -186,6 +197,8 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.glassBorderStrong,
     borderRadius: radius.full,
+    // قصّ البلور على شكل الحبة — من غيره الـ BlurView بيطلع مربع من الأطراف
+    overflow: 'hidden',
     marginHorizontal: spacing.md,
     // على الموبايل: الشريط بيعوم فوق شريط إيماءات أندرويد بمسافة
     // الأمان السفلية؛ على الويب الـ inset صفر وبيفضل زي ما هو.

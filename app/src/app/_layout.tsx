@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ErrorUtils, Platform } from 'react-native';
+import { ErrorUtils, Platform, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
+import { AppBackground } from '../components/AppBackground';
 import AppDialog from '../components/AppDialog';
 import { AppLockGate } from '../components/AppLockGate';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -18,7 +19,7 @@ import { checkForUpdate, type UpdateInfo } from '../services/updateCheck';
 import { logError } from '../services/errorLog';
 
 function ThemedRoot() {
-  const { colors, resolved } = useTheme();
+  const { resolved } = useTheme();
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   /** مفتاح إعادة بناء شجرة التنقل: تغيير اللغة بيقلب I18nManager.isRTL
@@ -56,16 +57,21 @@ function ThemedRoot() {
   // تحديث إجباري = شاشة مانعة قبل أي بوابة (auth / complete-profile)
   if (update?.status === 'forced') {
     return (
-      <>
+      <View style={{ flex: 1 }}>
+        <AppBackground />
         <StatusBar style={resolved === 'light' ? 'dark' : 'light'} />
         <UpdateScreen info={update} onDismiss={() => {}} />
         <AppDialog />
-      </>
+      </View>
     );
   }
 
   return (
-    <>
+    <View style={{ flex: 1 }}>
+      {/* خلفية الأورورا مرة واحدة هنا — ورا الـ Stack كله، فبتغطي
+          الشاشة بالكامل في كل مكان (تبويبات، شات، عارض وسائط،
+          ستوري، أونبوردنج)؛ الشاشات نفسها خلفيتها شفافة. */}
+      <AppBackground />
       <StatusBar style={resolved === 'light' ? 'dark' : 'light'} />
       {/* WebShell: على الديسكتوب بيحط الشريط الجانبي حوالين الـ Stack؛
           على الموبايل (تطبيق أو ويب) بيعدّي الـ Stack زي ما هو. */}
@@ -74,7 +80,7 @@ function ThemedRoot() {
           key={directionKey}
           screenOptions={{
             headerShown: false,
-            contentStyle: { backgroundColor: colors.bg },
+            contentStyle: { backgroundColor: 'transparent' },
             animation: 'slide_from_right',
             gestureEnabled: true,
           }}
@@ -85,7 +91,7 @@ function ThemedRoot() {
       ) : null}
       <AppDialog />
       <AppLockGate />
-    </>
+    </View>
   );
 }
 

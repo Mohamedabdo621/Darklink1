@@ -610,7 +610,7 @@ function PersonAvatar({
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+  root: { flex: 1, backgroundColor: 'transparent' },
   bars: { flexDirection: 'row', gap: 4, paddingHorizontal: spacing.sm },
   barTrack: {
     flex: 1,

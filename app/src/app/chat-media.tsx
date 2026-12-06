@@ -112,7 +112,7 @@ export default function ChatMedia() {
 
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
-    root: { flex: 1, backgroundColor: colors.bg, paddingTop: 44 },
+    root: { flex: 1, backgroundColor: 'transparent', paddingTop: 44 },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     header: {
       flexDirection: 'row',

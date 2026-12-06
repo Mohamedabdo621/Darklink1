@@ -40,7 +40,7 @@ export interface ThemePalette {
   white: string;
   /** لون النص/الأيقونة اللي بيقعد فوق سطح بلون التمييز (primary) — أبيض في الوضعين */
   onPrimary: string;
-  /** خلفية شريط التبويبات السفلي (معتمة تمامًا) */
+  /** خلفية شريط التبويبات السفلي — شفافة (فوقها BlurView) */
   tabBar: string;
   /** توهجات خلفية الشاشة — شبه معدومة في الثيم الجديد (التصميم مسطّح
    *  أسود/أبيض سادة)؛ الحقول باقية عشان الواجهة متوافقة. */
@@ -62,7 +62,11 @@ export const darkColors: ThemePalette = {
   glassStrong: 'rgba(255, 255, 255, 0.08)',
   glassBorder: 'rgba(255, 255, 255, 0.10)',
   glassBorderStrong: 'rgba(168, 85, 247, 0.40)',
-  card: '#1a1a1a',
+  /** كروت شفافة (زجاج) — الأورورا بتبان من وراها مش بس في الفراغات.
+   *  الغامق: أبيض 8% فوق الخلفية؛ الفاتح: أبيض 60% فوق الأورورا الفاتحة.
+   *  (GlowCard أصلًا فوقها BlurView، فالشفافية دي هي اللي بتخلي
+   *  الخلفية تبان فعلًا بدل ما الكارت يطلع أسود معتم.) */
+  card: 'rgba(255, 255, 255, 0.08)',
   stroke: 'rgba(255, 255, 255, 0.16)',
   primary: '#a855f7',
   primaryBright: '#c084fc',
@@ -81,7 +85,9 @@ export const darkColors: ThemePalette = {
   success: '#34d399',
   white: '#ffffff',
   onPrimary: '#ffffff',
-  tabBar: '#000000',
+  /** خلفية شريط التبويبات السفلي — شفافة (فوقها BlurView) عشان
+   *  الأورورا تبان من ورا الشريط. */
+  tabBar: 'rgba(8, 2, 18, 0.35)',
   // توهجات شبه معدومة — بنفسجي خافت جدًا، من غير أي نيون
   glowTop: 'rgba(168,85,247,0.06)',
   glowMid: 'rgba(168,85,247,0.03)',
@@ -99,7 +105,7 @@ export const lightColors: ThemePalette = {
   glassStrong: 'rgba(0, 0, 0, 0.05)',
   glassBorder: 'rgba(0, 0, 0, 0.08)',
   glassBorderStrong: 'rgba(168, 85, 247, 0.45)',
-  card: '#f2f2f2',
+  card: 'rgba(255, 255, 255, 0.60)',
   stroke: 'rgba(0, 0, 0, 0.12)',
   primary: '#a855f7',
   primaryBright: '#9333ea',
@@ -118,7 +124,7 @@ export const lightColors: ThemePalette = {
   success: '#059669',
   white: '#ffffff',
   onPrimary: '#ffffff',
-  tabBar: '#ffffff',
+  tabBar: 'rgba(255, 255, 255, 0.45)',
   // توهجات شبه معدومة — زي الداكن، التصميم مسطّح
   glowTop: 'rgba(168,85,247,0.05)',
   glowMid: 'rgba(168,85,247,0.02)',

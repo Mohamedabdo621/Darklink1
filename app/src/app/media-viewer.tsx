@@ -59,7 +59,7 @@ export default function MediaViewer() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000', justifyContent: 'center' },
+  root: { flex: 1, backgroundColor: 'transparent', justifyContent: 'center' },
   media: { width: '100%', height: '100%' },
   close: {
     position: 'absolute',

@@ -18,7 +18,6 @@ import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { AppBackground } from './AppBackground';
 import { useTheme } from '../contexts/ThemeContext';
 import {
   fonts,
@@ -69,7 +68,6 @@ export function Screen({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <SafeAreaView style={[styles.screen, style]}>
-      <AppBackground />
       <FadeIn>
         {title ? (
           <View style={styles.header}>
@@ -335,13 +333,15 @@ export function GlowCard({
 }: {
   children: React.ReactNode;
   style?: ViewStyle;
-  /** بلور أقوى بوضوح من المعتاد (40 فاتح / 64 غامق بدل 20/32) —
-   *  للكروت اللي لازم تبان مميزة عن باقي الإزاز (بوستات المجتمع). */
+  /** بلور أقوى بوضوح من المعتاد — للكروت اللي لازم تبان مميزة عن باقي
+   *  الإزاز (بوستات المجتمع). الشدة متعمدة واطية: على أندرويد BlurView
+   *  من غير blurTarget بيرسم طبقة لون بس (DARK: شفافيتها = الشدة ×
+   *  0.69) — شدة 64 كانت بتخلي الكروت سودا معتمة وبتخفي الأورورا. */
   strong?: boolean;
 }) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const intensity = resolved === 'light' ? (strong ? 40 : 20) : (strong ? 64 : 32);
+  const intensity = resolved === 'light' ? (strong ? 28 : 14) : (strong ? 36 : 20);
   return (
     <View style={[styles.card, style]}>
       <BlurView intensity={intensity} tint={resolved === 'light' ? 'light' : 'dark'} style={StyleSheet.absoluteFill} />
