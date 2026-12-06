@@ -37,18 +37,18 @@ export interface NotificationSound {
   asset: number;
 }
 export const NOTIFICATION_SOUNDS: NotificationSound[] = [
-  { id: 1, file: 'sound-1-calm.wav', asset: require('../../assets/sounds/sound-1-calm.wav') },
-  { id: 2, file: 'sound-2-pop.wav', asset: require('../../assets/sounds/sound-2-pop.wav') },
-  { id: 3, file: 'sound-3-rising.wav', asset: require('../../assets/sounds/sound-3-rising.wav') },
-  { id: 4, file: 'sound-4-wa-classic.wav', asset: require('../../assets/sounds/sound-4-wa-classic.wav') },
-  { id: 5, file: 'sound-5-wa-pop.wav', asset: require('../../assets/sounds/sound-5-wa-pop.wav') },
-  { id: 6, file: 'sound-6-wa-trio.wav', asset: require('../../assets/sounds/sound-6-wa-trio.wav') },
-  { id: 7, file: 'sound-7-bird.wav', asset: require('../../assets/sounds/sound-7-bird.wav') },
-  { id: 8, file: 'sound-8-bell.wav', asset: require('../../assets/sounds/sound-8-bell.wav') },
-  { id: 9, file: 'sound-9-knock.wav', asset: require('../../assets/sounds/sound-9-knock.wav') },
-  { id: 10, file: 'sound-10-sparkle.wav', asset: require('../../assets/sounds/sound-10-sparkle.wav') },
+  { id: 1, file: 'sound_1_calm.wav', asset: require('../../assets/sounds/sound_1_calm.wav') },
+  { id: 2, file: 'sound_2_pop.wav', asset: require('../../assets/sounds/sound_2_pop.wav') },
+  { id: 3, file: 'sound_3_rising.wav', asset: require('../../assets/sounds/sound_3_rising.wav') },
+  { id: 4, file: 'sound_4_wa_classic.wav', asset: require('../../assets/sounds/sound_4_wa_classic.wav') },
+  { id: 5, file: 'sound_5_wa_pop.wav', asset: require('../../assets/sounds/sound_5_wa_pop.wav') },
+  { id: 6, file: 'sound_6_wa_trio.wav', asset: require('../../assets/sounds/sound_6_wa_trio.wav') },
+  { id: 7, file: 'sound_7_bird.wav', asset: require('../../assets/sounds/sound_7_bird.wav') },
+  { id: 8, file: 'sound_8_bell.wav', asset: require('../../assets/sounds/sound_8_bell.wav') },
+  { id: 9, file: 'sound_9_knock.wav', asset: require('../../assets/sounds/sound_9_knock.wav') },
+  { id: 10, file: 'sound_10_sparkle.wav', asset: require('../../assets/sounds/sound_10_sparkle.wav') },
 ];
-export const DEFAULT_NOTIFICATION_SOUND = 'sound-4-wa-classic.wav';
+export const DEFAULT_NOTIFICATION_SOUND = 'sound_4_wa_classic.wav';
 
 /** الصوت من اسم الملف — أي قيمة برّه القايمة بترجع للافتراضي #4. */
 export function notificationSoundByFile(

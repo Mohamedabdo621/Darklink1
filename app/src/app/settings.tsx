@@ -124,7 +124,7 @@ export default function Settings() {
   const [vibrateOn, setVibrateOn] = React.useState(true);
   // صوت الإشعار المختار — الافتراضي #4 «الكلاسيك».
   const [soundFile, setSoundFile] = React.useState(
-    'sound-4-wa-classic.wav',
+    'sound_4_wa_classic.wav',
   );
   // معاينة الصوت في المنتقي — مشغّل واحد لكل الأصوات.
   const previewPlayer = useAudioPlayer();

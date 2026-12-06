@@ -68,23 +68,23 @@ Deno.serve(async (req) => {
   // القناة لازم تطابق قنوات التطبيق (src/services/push.ts):
   // darklink-notifications-<رقم الصوت>.
   const SOUND_FILES = [
-    "sound-1-calm.wav",
-    "sound-2-pop.wav",
-    "sound-3-rising.wav",
-    "sound-4-wa-classic.wav",
-    "sound-5-wa-pop.wav",
-    "sound-6-wa-trio.wav",
-    "sound-7-bird.wav",
-    "sound-8-bell.wav",
-    "sound-9-knock.wav",
-    "sound-10-sparkle.wav",
+    "sound_1_calm.wav",
+    "sound_2_pop.wav",
+    "sound_3_rising.wav",
+    "sound_4_wa_classic.wav",
+    "sound_5_wa_pop.wav",
+    "sound_6_wa_trio.wav",
+    "sound_7_bird.wav",
+    "sound_8_bell.wav",
+    "sound_9_knock.wav",
+    "sound_10_sparkle.wav",
   ];
   const soundFile = SOUND_FILES.includes(
     (recipient as { notif_sound?: string } | null)?.notif_sound ?? "",
   )
     ? ((recipient as { notif_sound?: string }).notif_sound as string)
-    : "sound-4-wa-classic.wav";
-  const soundNum = soundFile.match(/^sound-(\d+)-/)?.[1] ?? "4";
+    : "sound_4_wa_classic.wav";
+  const soundNum = soundFile.match(/^sound_(\d+)_/)?.[1] ?? "4";
   const channelId = `darklink-notifications-${soundNum}`;
 
   // تفضيلات الإشعارات: لو المستلم عطّل نوع الإشعار ده من الإعدادات،
