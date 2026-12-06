@@ -1,0 +1,145 @@
+import { supabase } from '../lib/supabase';
+import type { PublicProfile, Story } from '../lib/types';
+
+// ---------------- الستوري ----------------
+
+export interface StoryGroup {
+  user: PublicProfile;
+  stories: Story[];
+  avatar: string | null;
+}
+
+export async function fetchStories(): Promise<Story[]> {
+  const { data, error } = await supabase
+    .from('stories')
+    .select('*')
+    .gt('expires_at', new Date().toISOString())
+    .order('created_at', { ascending: true });
+  if (error) return [];
+  return (data ?? []) as Story[];
+}
+
+export async function createTextStory(myId: string, body: string): Promise<boolean> {
+  const { error } = await supabase
+    .from('stories')
+    .insert({ user_id: myId, type: 'text', body: body.trim() });
+  return !error;
+}
+
+export async function createImageStory(
+  myId: string,
+  localUri: string,
+  caption?: string | null,
+): Promise<boolean> {
+  const path = `${myId}/${Date.now()}.jpg`;
+  const res = await fetch(localUri);
+  const blob = await res.blob();
+  const { error: upErr } = await supabase.storage
+    .from('stories')
+    .upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+  if (upErr) return false;
+  const { error } = await supabase
+    .from('stories')
+    .insert({
+      user_id: myId,
+      type: 'image',
+      media_path: path,
+      caption: caption?.trim() ? caption.trim() : null,
+    });
+  return !error;
+}
+
+export async function deleteStory(story: Story): Promise<boolean> {
+  const { error } = await supabase.from('stories').delete().eq('id', story.id);
+  if (story.media_path) {
+    await supabase.storage.from('stories').remove([story.media_path]);
+  }
+  return !error;
+}
+
+const storyUrlCache = new Map<string, { url: string; at: number }>();
+export async function storySignedUrl(path: string | null): Promise<string | null> {
+  if (!path) return null;
+  const hit = storyUrlCache.get(path);
+  if (hit && Date.now() - hit.at < 50 * 60 * 1000) return hit.url;
+  const { data } = await supabase.storage.from('stories').createSignedUrl(path, 3600);
+  if (!data?.signedUrl) return null;
+  storyUrlCache.set(path, { url: data.signedUrl, at: Date.now() });
+  return data.signedUrl;
+}
+
+// ---------------- تفاعلات الستوري: مشاهدات + قلوب + تعليقات ----------------
+
+export interface StoryViewerRow {
+  user_id: string;
+  shown_name: string;
+  avatar_url: string | null;
+  is_vip: boolean;
+  viewed_at: string;
+}
+
+export interface StoryStats {
+  views: number;
+  likes: number;
+  comments: number;
+  viewers: StoryViewerRow[];
+}
+
+export interface StoryComment {
+  id: string;
+  story_id: string;
+  user_id: string;
+  body: string;
+  created_at: string;
+  shown_name: string;
+  avatar_url: string | null;
+  is_vip: boolean;
+}
+
+export async function recordStoryView(storyId: string): Promise<void> {
+  await supabase.rpc('record_story_view', { p_story: storyId });
+}
+
+export async function toggleStoryLike(
+  storyId: string,
+): Promise<{ liked: boolean; likes: number } | null> {
+  const { data, error } = await supabase.rpc('toggle_story_like', {
+    p_story: storyId,
+  });
+  if (error || !data) return null;
+  return data as { liked: boolean; likes: number };
+}
+
+export async function getStoryLikeState(
+  storyId: string,
+): Promise<{ liked: boolean; likes: number } | null> {
+  const { data, error } = await supabase.rpc('get_story_like_state', {
+    p_story: storyId,
+  });
+  if (error || !data) return null;
+  return data as { liked: boolean; likes: number };
+}
+
+export async function addStoryComment(storyId: string, body: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('add_story_comment', {
+    p_story: storyId,
+    p_body: body,
+  });
+  return !error && !!(data as { ok?: boolean } | null)?.ok;
+}
+
+export async function getStoryComments(storyId: string): Promise<StoryComment[]> {
+  const { data, error } = await supabase.rpc('get_story_comments', {
+    p_story: storyId,
+  });
+  if (error || !data) return [];
+  return data as StoryComment[];
+}
+
+export async function getStoryStats(storyId: string): Promise<StoryStats | null> {
+  const { data, error } = await supabase.rpc('get_story_stats', {
+    p_story: storyId,
+  });
+  if (error || !data) return null;
+  return data as StoryStats;
+}
