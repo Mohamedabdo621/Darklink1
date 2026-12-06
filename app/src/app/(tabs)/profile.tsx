@@ -14,7 +14,6 @@ import { Avatar } from '../../components/Avatar';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import { shownNameOf } from '../../lib/types';
-import { fetchMyLevel, type MyLevel } from '../../services/levels';
 import { fetchTimeline } from '../../services/timeline';
 import { fetchPublicProfile } from '../../services/social';
 import PostCard from '../../components/PostCard';
@@ -30,7 +29,6 @@ export default function ProfileTab() {
   const { t } = useTranslation();
   const { profile, activeIdentityId } = useAuth();
   const [avatar, setAvatar] = useState<string | null>(null);
-  const [myLevel, setMyLevel] = useState<MyLevel | null>(null);
   const [myPosts, setMyPosts] = useState<Post[]>([]);
   /** عدّادات المتابعة — بتيجي من get_public_profile (null لحد ما الهجرة تتطبق) */
   const [followersCount, setFollowersCount] = useState<number | null>(null);
@@ -72,7 +70,6 @@ export default function ProfileTab() {
   const load = useCallback(async () => {
     if (!profile) return;
     setAvatar(await avatarSignedUrl(profile.avatar_url));
-    setMyLevel(await fetchMyLevel());
     setMyPosts((await fetchTimeline(undefined, 'mine')).slice(0, 3));
     const pub = await fetchPublicProfile(profile.id);
     if (pub) {
@@ -203,43 +200,6 @@ export default function ProfileTab() {
               />
             ))}
           </View>
-        ) : null}
-
-        {/* المستوى والخبرة */}
-        {myLevel ? (
-          <GlowCard style={{ marginTop: spacing.lg }}>
-            <View
-              style={{
-                flexDirection: 'row',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-                <GlassIconChip name="star-outline" size={14} color={colors.gold} />
-                <Text style={{ color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md }}>
-                  {t('level.level')} {myLevel.level}
-                </Text>
-              </View>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-                {myLevel.xp} {t('level.xp')}
-                {myLevel.next_at
-                  ? ` • ${t('level.nextAt', { at: myLevel.next_at })}`
-                  : ` • ${t('level.max')}`}
-              </Text>
-            </View>
-            {myLevel.next_at ? (
-              <View style={styles.levelBarBg}>
-                <View
-                  style={[
-                    styles.levelBarFill,
-                    {
-                      width: `${Math.min(100, Math.round((myLevel.xp / myLevel.next_at) * 100))}%`,
-                    },
-                  ]}
-                />
-              </View>
-            ) : null}
-          </GlowCard>
         ) : null}
 
         {/* الدعوات — رابط وكود بس، من غير مكافآت */}
@@ -440,14 +400,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.lg,
     marginBottom: spacing.md,
   },
-  levelBarBg: {
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: colors.surfaceLight,
-    overflow: 'hidden',
-    marginTop: spacing.sm,
-  },
-  levelBarFill: { height: '100%', backgroundColor: colors.gold, borderRadius: 4 },
   poster: {
     borderRadius: radius.lg,
     padding: spacing.lg,

@@ -18,6 +18,8 @@ import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fetchTimeline } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
 import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
+import { fetchMyLevel, type MyLevel } from '../../services/levels';
+import { GlassIconChip } from '../../components/GlassIconButton';
 import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
@@ -58,6 +60,7 @@ export default function Home() {
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
+  const [myLevel, setMyLevel] = useState<MyLevel | null>(null);
   /** أول تحميل اكتمل؟ — قبلها مفيش أي رقم/حالة بتتعرض: هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
    *  ظاهرة لحد ما الجديد ييجي (مفيش وميض هياكل مع كل رجوع للصفحة). */
   const [firstLoaded, setFirstLoaded] = useState(false);
@@ -113,6 +116,7 @@ export default function Home() {
     setAvatar(avatarUrl);
     const unread = await fetchUnreadNotifications(profile.id);
     setUnreadNotifs(unread);
+    setMyLevel(await fetchMyLevel());
     // الستوري: تجميع حسب المستخدم + حالة المشاهدة (لافندر / رصاصي)
     const stories = await fetchStories();
     const viewed = await fetchMyViewedStoryIds(profile.id);
@@ -362,6 +366,39 @@ export default function Home() {
           </View>
         </GlowCard>
 
+        {/* شريط المستوى — الضغط عليه يودي للبروفايل */}
+        {myLevel ? (
+          <TouchableOpacity
+            onPress={() => router.push('/(tabs)/profile')}
+            style={styles.levelBar}
+            activeOpacity={0.8}>
+            <View style={styles.levelBarRow}>
+              <GlassIconChip name="star-outline" size={14} color={colors.gold} />
+              <Text style={{ color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md }}>
+                {t('level.level')} {myLevel.level}
+              </Text>
+              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
+                {myLevel.xp} {t('level.xp')}
+                {myLevel.next_at
+                  ? ` • ${t('level.nextAt', { at: myLevel.next_at })}`
+                  : ` • ${t('level.max')}`}
+              </Text>
+            </View>
+            {myLevel.next_at ? (
+              <View style={styles.levelBarBg}>
+                <View
+                  style={[
+                    styles.levelBarFill,
+                    {
+                      width: `${Math.min(100, Math.round((myLevel.xp / myLevel.next_at) * 100))}%`,
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
+          </TouchableOpacity>
+        ) : null}
+
         <Text style={styles.sectionTitle}>{t('home.shortcuts')}</Text>
         <View style={styles.grid}>
           <Shortcut
@@ -512,6 +549,20 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: 'center',
   },
   identityCard: { marginBottom: spacing.md },
+  levelBar: { marginBottom: spacing.md },
+  levelBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  levelBarBg: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.surfaceLight,
+    overflow: 'hidden',
+    marginTop: spacing.xs,
+  },
+  levelBarFill: { height: '100%', backgroundColor: colors.gold, borderRadius: 3 },
   avatar: { width: 56, height: 56, borderRadius: 28 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
