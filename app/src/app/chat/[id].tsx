@@ -22,12 +22,10 @@ import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Reanimated, { useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import VoiceBubble from '../../components/VoiceBubble';
-import GiftAnimation from '../../components/GiftAnimation';
 import { GlassIconButton, GlassIconChip } from '../../components/GlassIconButton';
 import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
-import { giftImage } from '../../lib/giftAssets';
 import { supabase } from '../../lib/supabase';
 import type { Message, PublicProfile, ReplyPreview, Story } from '../../lib/types';
 import { shownNameOf } from '../../lib/types';
@@ -81,11 +79,6 @@ import { fonts, lightShadowGlowSoft, radius, shadowGlowSoft, spacing } from '../
 import { useTheme } from '../../contexts/ThemeContext';
 import { loadChatWallpaper, type ChatWallpaper } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
-interface GiftInfo {
-  name_key: string;
-  asset: string;
-}
-
 /** عتبات السحب المرنة للتسجيل الصوتي (واتساب: أي سحب واضح + إفلات = إلغاء/قفل،
  *  مش لازم توصل لمكان معين) — قيمة موجبة (مقدار السحب) والاتجاه بيتحدد
  *  من isRTL تحت: في العربي المايك على الشمال فالإلغاء سحب لليمين */
@@ -240,17 +233,15 @@ export default function ChatScreen({
    *  الشبح بيتثبّت عليه مش على وضعه الحالي */
   const [convScope, setConvScope] = useState<'public' | 'ghost'>('public');
   /** true لو الطرف التاني شبح (اتحلّ عبر ghost_peer_display مش
-   *  get_public_profile) — مفيش ملف عام ولا هدية ولا زيارة بروفايل */
+   *  get_public_profile) — مفيش ملف عام ولا زيارة بروفايل */
   const [otherIsGhost, setOtherIsGhost] = useState(false);
   const [otherAvatar, setOtherAvatar] = useState<string | null>(null);
-  /** شريط الإرفاق الزجاجي (صورة/كاميرا/هدية) — بيتفتح من زرار + */
+  /** شريط الإرفاق الزجاجي (صورة/كاميرا) — بيتفتح من زرار + */
   const [attachOpen, setAttachOpen] = useState(false);
   const [otherId, setOtherId] = useState<string | null>(null);
-  const [giftMap, setGiftMap] = useState<Record<string, GiftInfo>>({});
   /** الستوريهات الأصلية لردود الستوري — null للّي اتمسحت، وغياب
    *  المفتاح يعني لسه متجابتش (عشان المعاينة متظهرش "انتهت" بالغلط). */
   const [storyMap, setStoryMap] = useState<Record<string, Story | null>>({});
-  const [animGift, setAnimGift] = useState<{ nameKey: string; title: string } | null>(null);
   const [text, setText] = useState('');
   const [blockedByMe, setBlockedByMe] = useState(false);
   const [sending, setSending] = useState(false);
@@ -770,26 +761,7 @@ export default function ChatScreen({
   };
   const listRef = useRef<FlatList<Message | OutboxItem>>(null);
 
-  const loadGiftInfo = useCallback(async (msgs: Message[]) => {
-    const ids = msgs.map((m) => m.gift_send_id).filter(Boolean) as string[];
-    if (!ids.length) return {};
-    const { data } = await supabase
-      .from('gift_sends')
-      .select('id, gift:gifts(name_key, asset)')
-      .in('id', ids);
-    if (!data) return {};
-    const map: Record<string, GiftInfo> = {};
-    for (const row of data as unknown as {
-      id: string;
-      gift: GiftInfo | null;
-    }[]) {
-      if (row.gift) map[row.id] = row.gift;
-    }
-    setGiftMap((prev) => ({ ...prev, ...map }));
-    return map;
-  }, []);
-
-  /** معاينات الستوريهات الأصلية لردود الستوري — نفس نمط loadGiftInfo:
+  /** معاينات الستوريهات الأصلية لردود الستوري:
    *  جلبة واحدة لكل story_id، وبتتخزّن في storyMap (مبتتجابش مع كل render). */
   const loadStoryInfo = useCallback(async (msgs: Message[]) => {
     const ids = msgs.map((m) => m.story_id).filter(Boolean) as string[];
@@ -864,7 +836,6 @@ export default function ChatScreen({
             avatar_url: null,
             bio: null,
             identity_mode: 'ghost',
-            is_vip: false,
             created_at: '',
           });
           setOtherAvatar(null);
@@ -889,7 +860,6 @@ export default function ChatScreen({
     hiddenIdsRef.current = hidden;
     const visible = msgs.filter((m) => !hidden.has(m.id));
     setMessages(visible);
-    loadGiftInfo(visible);
     loadStoryInfo(visible);
     void loadPinned();
     setReactions(await fetchReactions(visible.map((m) => m.id), activeIdentityId));
@@ -897,7 +867,7 @@ export default function ChatScreen({
     // الشات اتفتح واتقرا — اقفل إشعارات المحادثة دي من الستارة
     // (fire-and-forget: الفشل هنا مش لازم يوقف أي حاجة).
     void dismissNotificationsForConversation(conversationId);
-  }, [conversationId, me, activeIdentityId, identityIds, loadGiftInfo, loadStoryInfo, loadPinned, via, conversationIdProp, onConversationResolved]);
+  }, [conversationId, me, activeIdentityId, identityIds, loadStoryInfo, loadPinned, via, conversationIdProp, onConversationResolved]);
 
   // v1.6.0 — استرجاع المسودة + الرسائل المعلقة + وضع توفير البيانات
   useEffect(() => {
@@ -1052,15 +1022,6 @@ export default function ChatScreen({
             return prev.map((m) => (m.id === row.id ? (payload.new as Message) : m));
           });
           if (payload.eventType === 'INSERT') {
-            // هدية جديدة من الطرف الآخر وهو فاتح الشات: شغّل الأنيميشن فوراً
-            loadGiftInfo([row]).then((map) => {
-              if (row.type === 'gift' && !isMyIdentityId(row.sender_id) && row.gift_send_id) {
-                const info = map[row.gift_send_id];
-                if (info) {
-                  setAnimGift({ nameKey: info.name_key, title: t('giftAnimation.received') });
-                }
-              }
-            });
             loadStoryInfo([row]);
             if (!isMyIdentityId(row.sender_id)) {
               markConversationRead(conversationId);
@@ -1099,7 +1060,7 @@ export default function ChatScreen({
       supabase.removeChannel(rChannel);
       channelRef.current = null;
     };
-  }, [conversationId, me, activeIdentityId, isMyIdentityId, loadGiftInfo, loadStoryInfo, t]);
+  }, [conversationId, me, activeIdentityId, isMyIdentityId, loadStoryInfo, t]);
 
   // ---------- دوال ثابتة (useCallback/useMemo) قبل الإرجاع المبكر —
   // عشان الكتابة ما تعيدش رسم كل فقاعة: صفوف القائمة memo والـ props
@@ -1126,8 +1087,6 @@ export default function ChatScreen({
           return t('chats.photo');
         case 'video':
           return t('chats.video');
-        case 'gift':
-          return t('chats.gift');
         default:
           return m.body ?? '';
       }
@@ -1245,11 +1204,6 @@ export default function ChatScreen({
     [dayKey, i18n.language, t],
   );
 
-  const handleGiftPress = useCallback(
-    (g: GiftInfo) =>
-      setAnimGift({ nameKey: g.name_key, title: t('giftAnimation.replay') }),
-    [t],
-  );
   const handleMediaPress = useCallback(
     (url: string, kind: 'image' | 'video') =>
       router.push({ pathname: '/media-viewer', params: { url, type: kind } }),
@@ -1369,13 +1323,11 @@ export default function ChatScreen({
           mine={mine}
           avatarUri={!mine ? otherAvatar : undefined}
           avatarName={!mine ? (otherScopedName || undefined) : undefined}
-          gift={item.gift_send_id ? giftMap[item.gift_send_id] : undefined}
           story={item.story_id ? storyMap[item.story_id] : undefined}
           replyName={item.reply_preview ? nameFor(item.reply_preview.sender_id) : undefined}
           replySnippet={item.reply_preview ? snippetFor(item.reply_preview) : undefined}
           reactions={reactions[item.id] ?? EMPTY_REACTIONS}
           onReactPress={onReact}
-          onGiftPress={handleGiftPress}
           onMediaPress={handleMediaPress}
           onLongPress={onLongPress}
           onQuotePress={jumpToMessage}
@@ -1442,7 +1394,6 @@ export default function ChatScreen({
     [
       listData,
       reactions,
-      giftMap,
       storyMap,
       dataSaver,
       loadedIds,
@@ -1452,7 +1403,6 @@ export default function ChatScreen({
       snippetFor,
       onReact,
       onLongPress,
-      handleGiftPress,
       handleMediaPress,
       handleLoadMedia,
       startReply,
@@ -2040,7 +1990,6 @@ export default function ChatScreen({
           <View>
             <Text style={styles.headerName} numberOfLines={1} ellipsizeMode="tail">
               {otherScopedName || '...'}
-              {other?.is_vip ? ' 👑' : ''}
               {convScope === 'ghost' ? ' 🕶' : ''}
               {muted ? ' 🔇' : ''}
             </Text>
@@ -2066,19 +2015,6 @@ export default function ChatScreen({
             if (searchOpen) setSearchQuery('');
           }}
         />
-        {/* الهدية مقفولة للطرف الشبح (gift_sends.receiver_id لازم
-            يكون ملف حقيقي) — الشبح بيستقبل هدايا لما يبقى عام بس. */}
-        {!otherIsGhost ? (
-          <GlassIconButton
-            name="gift-outline"
-            size={20}
-            circular
-            onPress={() =>
-              otherId &&
-              router.push({ pathname: '/gift-picker', params: { userId: otherId } })
-            }
-          />
-        ) : null}
         <GlassIconButton
           name="ellipsis-vertical"
           size={22}
@@ -2324,17 +2260,6 @@ export default function ChatScreen({
                 size={22}
                 circular
                 onPress={() => void onCamera()}
-              />
-              <GlassIconButton
-                name="gift-outline"
-                size={22}
-                circular
-                onPress={() => {
-                  setAttachOpen(false);
-                  if (otherId) {
-                    router.push({ pathname: '/gift-picker', params: { userId: otherId } });
-                  }
-                }}
               />
             </View>
           ) : null}
@@ -2633,20 +2558,6 @@ export default function ChatScreen({
                 {muted ? t('chat.menuUnmute') : t('chat.menuMute')}
               </Text>
             </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.sheetRow}
-              onPress={() => {
-                setMenuOpen(false);
-                if (otherId) {
-                  router.push({
-                    pathname: '/gift-picker',
-                    params: { userId: otherId },
-                  });
-                }
-              }}>
-              <GlassIconChip name="gift-outline" />
-              <Text style={styles.sheetRowText}>{t('chat.menuGift')}</Text>
-            </TouchableOpacity>
             <TouchableOpacity style={styles.sheetRow} onPress={onBlockToggle}>
               <GlassIconChip
                 name={blockedByMe ? 'checkmark-outline' : 'ban-outline'}
@@ -2673,13 +2584,6 @@ export default function ChatScreen({
         </Pressable>
       </Modal>
 
-      <GiftAnimation
-        visible={!!animGift}
-        giftNameKey={animGift?.nameKey ?? null}
-        giftLabel={animGift ? t(`gifts.${animGift.nameKey}`) : undefined}
-        title={animGift?.title}
-        onClose={() => setAnimGift(null)}
-      />
     </View>
   );
 }
@@ -2818,13 +2722,11 @@ const MessageBubble = React.memo(function MessageBubble({
   mine,
   avatarUri,
   avatarName,
-  gift,
   story,
   replyName,
   replySnippet,
   reactions,
   onReactPress,
-  onGiftPress,
   onMediaPress,
   onLongPress,
   onQuotePress,
@@ -2839,14 +2741,12 @@ const MessageBubble = React.memo(function MessageBubble({
   /** أفاتار الطرف التاني — بيظهر جنب الفقاعات المستلمة زي الصورة المرجعية */
   avatarUri?: string | null;
   avatarName?: string;
-  gift?: GiftInfo;
   /** الستوري الأصلية لرد الستوري — undefined لسه متجابتش، null اتمسحت */
   story?: Story | null;
   replyName?: string;
   replySnippet?: string;
   reactions: { emoji: string; count: number; mine: boolean }[];
   onReactPress: (m: Message, emoji: string) => void;
-  onGiftPress?: (gift: GiftInfo) => void;
   onMediaPress: (url: string, kind: 'image' | 'video') => void;
   onLongPress: (m: Message) => void;
   /** الضغطة على اقتباس الرد — بتنطّ للرسالة الأصلية (زي واتساب) */
@@ -3058,19 +2958,6 @@ const MessageBubble = React.memo(function MessageBubble({
             mine={mine}
             queue={voiceQueue}
           />
-        ) : m.type === 'gift' ? (
-          <TouchableOpacity activeOpacity={0.85} onPress={() => gift && onGiftPress?.(gift)}>
-            <View style={{ alignItems: 'center', gap: 4 }}>
-              {gift && giftImage(gift.asset) ? (
-                <Image source={giftImage(gift.asset)} style={styles.giftImg} />
-              ) : (
-                <Ionicons name="gift-outline" size={40} color={mine ? colors.onPrimary : colors.accent} />
-              )}
-              <Text style={[styles.msgText, mine && { color: colors.onPrimary }]}>
-                {gift ? t(`gifts.${gift.name_key}`) : t('chats.gift')}
-              </Text>
-            </View>
-          </TouchableOpacity>
         ) : null}
         <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.7 }]}>
           {metaText}
@@ -3568,7 +3455,6 @@ const makeStyles = (colors: ThemeColors) => {
     borderColor: colors.gold,
     borderRadius: radius.md,
   },
-  giftImg: { width: 92, height: 92, borderRadius: radius.md },
   videoTile: {
     backgroundColor: '#1c0733',
     alignItems: 'center',
