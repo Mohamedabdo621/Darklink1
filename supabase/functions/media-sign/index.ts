@@ -1,13 +1,12 @@
 // DARKLINK — توقيع روابط Backblaze B2 (Edge Function)
-// الغرض: ملفات الوسائط الجديدة (صور/فيديو/صوت/إثباتات) بتتخزن في B2
+// الغرض: ملفات الوسائط الجديدة (صور/فيديو/صوت) بتتخزن في B2
 // بدل Supabase Storage (مساحته المجانية 1GB بس) — والملفات القديمة
 // بتفضل في Supabase وبتشتغل زي ما هي.
 // التدفق: JWT → تحقق الملكية → رابط موقّع SigV4 (PUT للرفع، GET
 // للعرض بصلاحية ساعة، DELETE للمسح). المفاتيح تُقرأ من Supabase
 // Secrets فقط (Deno.env) — لا توجد في الكود أبدًا.
 // الخصوصية: الرفع/المسح مقصور على مجلد المستخدم نفسه (أو هويته
-// المجهولة shadow)؛ عرض وسائط الشات مقصور على طرفي المحادثة،
-// وعرض إثباتات الدفع مقصور على صاحبها أو الأدمن.
+// المجهولة shadow)؛ عرض وسائط الشات مقصور على طرفي المحادثة.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const json = (body: unknown, status = 200) =>
@@ -27,7 +26,6 @@ const BUCKETS = [
   "stories",
   "chat-media",
   "voice-notes",
-  "payment-proofs",
 ] as const;
 type Bucket = (typeof BUCKETS)[number];
 
@@ -253,16 +251,6 @@ Deno.serve(async (req) => {
         .maybeSingle();
       if (!conv || (!ids.includes(conv.user_a) && !ids.includes(conv.user_b))) {
         return json({ error: "forbidden" }, 403);
-      }
-    } else if (bucket === "payment-proofs") {
-      // إثبات الدفع: صاحبه أو الأدمن بس.
-      if (segs[0] !== uid) {
-        const { data: prof } = await admin
-          .from("profiles")
-          .select("is_admin")
-          .eq("id", uid)
-          .maybeSingle();
-        if (!prof?.is_admin) return json({ error: "forbidden" }, 403);
       }
     }
     // avatars / post-media / stories: أي مستخدم مسجّل (نفس مستوى

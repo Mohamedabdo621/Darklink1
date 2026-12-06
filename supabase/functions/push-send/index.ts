@@ -4,7 +4,7 @@
 // (PUSH_SECRET في Supabase Secrets) — لا JWT، ولا قراءة من app_config.
 // الخصوصية: نص الرسالة نفسها يظهر في إشعار رسالة نصية جديدة —
 // قرار صريح من أليكس (2026-11-29): النص يظهر على شاشة القفل.
-// الرسائل الصوتية والهدايا تظل باسم العرض فقط دون محتوى.
+// الرسائل الصوتية تظل باسم العرض فقط دون محتوى.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const json = (body: unknown, status = 200) =>
@@ -149,19 +149,15 @@ Deno.serve(async (req) => {
     ar: {
       new_message: ["💬 رسالة جديدة", senderName ? `${senderName} أرسل لك رسالة` : "وصلتك رسالة جديدة"],
       voice_note: ["🎤 رسالة صوتية", senderName ? `${senderName} أرسل لك رسالة صوتية` : "وصلتك رسالة صوتية"],
-      gift_received: ["🎁 هدية جديدة", senderName ? `${senderName} أرسل لك هدية` : "وصلتك هدية جديدة"],
       post_like: ["❤️ إعجاب جديد", senderName ? `${senderName} أعجب بمنشورك` : "أعجب أحدهم بمنشورك"],
       post_comment: ["💬 تعليق جديد", senderName ? `${senderName} علّق على منشورك` : "علّق أحدهم على منشورك"],
-      purchase_success: ["💎 تم الشراء", "تمت إضافة الجواهر إلى محفظتك"],
       fallback: ["DARKLINK", "عندك إشعار جديد"],
     },
     en: {
       new_message: ["💬 New message", senderName ? `${senderName} sent you a message` : "You have a new message"],
       voice_note: ["🎤 Voice note", senderName ? `${senderName} sent you a voice note` : "You have a new voice note"],
-      gift_received: ["🎁 New gift", senderName ? `${senderName} sent you a gift` : "You received a gift"],
       post_like: ["❤️ New like", senderName ? `${senderName} liked your post` : "Someone liked your post"],
       post_comment: ["💬 New comment", senderName ? `${senderName} commented on your post` : "Someone commented on your post"],
-      purchase_success: ["💎 Purchase complete", "Gems were added to your wallet"],
       fallback: ["DARKLINK", "You have a new notification"],
     },
   }[lang];
@@ -219,11 +215,10 @@ Deno.serve(async (req) => {
       ? { categoryId: "darklinkmessage" }
       : {}),
     // صورة المرسل في الإشعار (richContent) — لأنواع الإشعارات التي لها
-    // مرسل فقط؛ purchase_success بلا مرسل فلا صورة. أندرويد يعرضها
+    // مرسل فقط. أندرويد يعرضها
     // كأيقونة كبيرة بدل largeIcon الافتراضي.
     ...((notif.type === "new_message" ||
-      notif.type === "voice_note" ||
-      notif.type === "gift_received") && avatarImage
+      notif.type === "voice_note") && avatarImage
       ? { richContent: { image: avatarImage } }
       : {}),
     data: {

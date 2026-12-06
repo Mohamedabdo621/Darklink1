@@ -1,8 +1,8 @@
 // DARKLINK — حذف الحساب نهائيًا (Edge Function)
 // تتحقق من هوية الطالب من الـ JWT ثم تحذف مستخدم Auth بالخدمة،
-// فيتسلسل الحذف إلى الملف والمحفظة والمحادثات (ON DELETE CASCADE).
+// فيتسلسل الحذف إلى الملف والمحادثات (ON DELETE CASCADE).
 // قبل حذف المستخدم: بتجمع كل مسارات ملفاته من قاعدة البيانات
-// (الصور/الفيديو/الصوت/الستوري/إثباتات الدفع/الصورة الشخصية) وبتمسحها
+// (الصور/الفيديو/الصوت/الستوري/الصورة الشخصية) وبتمسحها
 // من الـ Storage — وإلا الملفات دي كانت بتفضل يتيمة بعد حذف الحساب.
 // فشل مسح ملف مش بيوقف حذف الحساب (بيتسجّل في اللوج بس).
 //
@@ -16,7 +16,6 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 const BUCKETS = [
   "avatars",
   "chat-media",
-  "payment-proofs",
   "post-media",
   "stories",
   "voice-notes",
@@ -108,15 +107,6 @@ async function collectUserFilePaths(
     add("stories", s.media_path);
   }
 
-  // إثباتات الدفع اليدوي: payment-proofs
-  const { data: orders } = await admin
-    .from("payment_orders")
-    .select("proof_path")
-    .eq("user_id", userId);
-  for (const o of (orders ?? []) as { proof_path: string | null }[]) {
-    add("payment-proofs", o.proof_path);
-  }
-
   // حزام أمان: أي ملف لسه في مجلد المستخدم في avatars / stories
   // (المسار هناك دايمًا <user_id>/...).
   for (const bucket of ["avatars", "stories"] as const) {
@@ -175,7 +165,6 @@ const B2_USER_BUCKETS = [
   "avatars",
   "post-media",
   "stories",
-  "payment-proofs",
 ] as const;
 const B2_CHAT_BUCKETS = ["chat-media", "voice-notes"] as const;
 
@@ -603,7 +592,7 @@ Deno.serve(async (req) => {
   // 2) حذف صف الملف الشخصي صراحة — من بعد هجرة الهوية المجهولة
   // (20261205130000) مفيش CASCADE من auth.users لـ profiles (الـ FK
   // اتشال عشان صفوف الهوية المجهولة id بتاعها مش مستخدم Auth)، فحذف
-  // مستخدم Auth لوحده كان هيسيب الصف والهوية المجهولة والمحفظة وكل
+  // مستخدم Auth لوحده كان هيسيب الصف والهوية المجهولة وكل
   // حاجة مربوطة بيهم. حذف الصف هنا بيعمل CASCADE لكل ده (منهم صف
   // ghost_identities عن طريق owner_id). أي فشل هنا بيوقف الحذف قبل
   // ما نمسح مستخدم Auth عشان ميحصلش يتيم.
