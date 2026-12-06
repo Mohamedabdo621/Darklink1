@@ -25,6 +25,7 @@ DARKLINK تطبيق تواصل اجتماعي للتعارف والدردشة و
 ## 4. بنشارك بياناتك مع مين؟
 مع الخدمات اللي بتشغّل التطبيق وبس:
 - **Supabase:** قاعدة البيانات والتخزين وتسجيل الدخول.
+- **Backblaze B2:** تخزين الصور والفيديو والرسايل الصوتية.
 - **Google Gemini وGroq:** عشان مساعد DARKLINK الذكي يرد عليك.
 - **Brevo:** عشان نبعت إيميلات الدعم.
 - **Expo:** عشان توصلك الإشعارات.
@@ -44,7 +45,12 @@ DARKLINK تطبيق تواصل اجتماعي للتعارف والدردشة و
 - عشان تمارس أي حق من دول: ابعتلنا على Darklinksupport@gmail.com أو من شاشة الدعم في التطبيق، وهنرد عليك خلال 6 أيام عمل.
 
 ## 7. أمان بياناتك
-- بنحمي بياناتك بالتشفير أثناء النقل، وضوابط وصول، وقواعد أمان في قاعدة البيانات.
+- رسايلك الخاصة (1:1) مشفرة طرف لطرف: النص والصور والفيديو والرسايل الصوتية — محدش يقدر يقراها غيرك انت والطرف التاني، ولا حتى إحنا.
+- المش مشفر: محادثاتك مع مساعد DARKLINK الذكي (لازم المساعد يقراها عشان يرد)، ومحادثاتك مع فريق DARKLINK (عشان الفريق يقدر يرد عليك)، ومنشوراتك وقصصك وتعليقاتك (عامة بالتصميم).
+- مفاتيح التشفير عايشة على موبايلك بس، وعمرها ما بتتبعت لينا.
+- مفيش نسخة احتياطية للمفاتيح دلوقتي: لو أعدت تثبيت التطبيق أو غيّرت موبايلك، الرسايل المشفرة القديمة مش هتتقرا تاني.
+- لما تبلّغ عن رسالة مشفرة، نصها المفكوك بيتبعت مع البلاغ بموافقتك، عشان الإدارة تقدر تراجعها.
+- بياناتك التانية محمية بالتشفير أثناء النقل، وضوابط وصول، وقواعد أمان في قاعدة البيانات.
 - مفيش نظام آمن 100%. لو حصلت مشكلة وبياناتك بقت في خطر، هنبلغك.
 
 ## 8. السن
@@ -57,7 +63,12 @@ DARKLINK تطبيق تواصل اجتماعي للتعارف والدردشة و
 
 ## 10. لو غيّرنا القواعد دي
 - ممكن نحدّث القواعد دي من وقت للتاني. هننشر النسخة الجديدة هنا، وهنبلغك في التطبيق لو التغيير كبير.
-- **النسخة: 1.0 — التاريخ: 1 ديسمبر 2026.**`,
+- **النسخة: 1.1 — التاريخ: 6 ديسمبر 2026.**
+
+## 11. وضع الشبح
+- في وضع الشبح بتتكلم باسم شبح منفصل عن ملفك الحقيقي، من غير صورتك ولا اسمك.
+- شاتات الشبح بتتمسح نهائيًا من الطرفين لما ترجع للوضع العام — مفيش استرجاع.
+- شاتات الشبح مشفرة طرف لطرف زي الشاتات العادية (شوف قسم 7).`,
     en: `## 1. Who we are
 DARKLINK is a social app for meeting people, chatting, and sharing. We are a small team in Egypt.
 If you have any question about your data: **Darklinksupport@gmail.com**.
@@ -78,6 +89,7 @@ If you have any question about your data: **Darklinksupport@gmail.com**.
 ## 4. Who do we share your data with?
 Only with the services that run the app:
 - **Supabase:** the database, storage, and sign-in.
+- **Backblaze B2:** storage for photos, videos, and voice notes.
 - **Google Gemini and Groq:** so the DARKLINK AI assistant can reply to you.
 - **Brevo:** so we can send support emails.
 - **Expo:** so notifications reach your device.
@@ -97,7 +109,12 @@ Only with the services that run the app:
 - To use any of these rights: email Darklinksupport@gmail.com or use the support screen in the app, and we will reply within 6 working days.
 
 ## 7. Keeping your data safe
-- We protect your data with encryption while it travels, access controls, and safety rules in the database.
+- Your private (1:1) chats are end-to-end encrypted: text, photos, videos, and voice notes — nobody can read them except you and the other person, not even us.
+- What is not encrypted: your chats with the DARKLINK AI assistant (the assistant has to read them to reply), your chats with the DARKLINK team (so the team can reply to you), and your posts, stories, and comments (public by design).
+- Encryption keys live on your phone only, and are never sent to us.
+- There is no key backup right now: if you reinstall the app or change phones, your old encrypted messages cannot be read again.
+- When you report an encrypted message, its decrypted text is sent with the report with your consent, so our team can review it.
+- Your other data is protected with encryption while it travels, access controls, and safety rules in the database.
 - No system is 100% safe. If something goes wrong and your data is at risk, we will tell you.
 
 ## 8. Age
@@ -110,7 +127,12 @@ Only with the services that run the app:
 
 ## 10. If we change these rules
 - We may update these rules from time to time. We will post the new version here, and tell you in the app if the change is big.
-- **Version: 1.0 — Date: 1 December 2026.**`,
+- **Version: 1.1 — Date: 6 December 2026.**
+
+## 11. Ghost mode
+- In Ghost mode you chat under a separate ghost name, not your real profile — without your photo or name.
+- Ghost chats are deleted for good from both sides when you switch back to public — there is no way to get them back.
+- Ghost chats are end-to-end encrypted just like normal chats (see section 7).`,
   },
   terms: {
     ar: `## 1. موافقتك
@@ -146,7 +168,7 @@ Only with the services that run the app:
 
 ## 7. التغييرات
 - ممكن نحدّث القواعد دي، وهننشر النسخة الجديدة هنا بتاريخها.
-- **النسخة: 1.0 — التاريخ: 1 ديسمبر 2026.**`,
+- **النسخة: 1.1 — التاريخ: 6 ديسمبر 2026.**`,
     en: `## 1. Your agreement
 - By using DARKLINK or creating an account, you agree to these rules and to the Privacy Policy. If you do not agree, do not use the app.
 
@@ -180,11 +202,11 @@ Only with the services that run the app:
 
 ## 7. Changes
 - We may update these rules, and we will post the new version here with its date.
-- **Version: 1.0 — Date: 1 December 2026.**`,
+- **Version: 1.1 — Date: 6 December 2026.**`,
   },
   community: {
     ar: `## 1. هدفنا
-- DARKLINK مجتمع للتعارف والدردشة والمشاركة باحترام. القواعد دي عشان المكان يفضل آمن للكل، وبتسري على كل اللي بتنشره أو بتبعته — في العام أو الخاص، بهويتك العامة أو المجهولة. الهوية المجهولة بتحمي خصوصيتك، بس مش بتعفيك من القواعد.
+- DARKLINK مجتمع للتعارف والدردشة والمشاركة باحترام. القواعد دي عشان المكان يفضل آمن للكل، وبتسري على كل اللي بتنشره أو بتبعته — في العام أو الخاص، بهويتك العامة أو في وضع الشبح. وضع الشبح بيحمي خصوصيتك، بس مش بيعفيك من القواعد.
 
 ## 2. عامل الناس إزاي
 - **احترم اللي حواليك:** عامل الناس زي ما تحب يعاملوك. الاختلاف في الرأي مسموح، والإساءة مش مسموحة.
@@ -200,7 +222,7 @@ Only with the services that run the app:
 ممنوع تنشر أو تبعت: محتوى جنسي من غير موافقة أو بيستغل الأطفال؛ كلام كراهية؛ تهديدات؛ محتوى بيحرّض على العنف؛ احتيال وروابط ضارة؛ محتوى بيسرق حقوق غيرك؛ بيانات حد الشخصية من غير إذن؛ أي محتوى بيروّج للمخدرات أو حاجات ممنوعة.
 
 ## 4. الإبلاغ
-- تقدر تبلغ عن أي مستخدم أو منشور أو رسالة من زر الإبلاغ. لو منشور وصل 5 بلاغات، بيتخفي لوحده لحد ما الإدارة تراجعه.
+- تقدر تبلغ عن أي مستخدم أو منشور أو رسالة من زر الإبلاغ.
 - البلاغات الكيدية أو المتكررة من غير سبب مخالفة في حد ذاتها.
 - بنراجع البلاغات بسرية، ومش بنقول للمُبلَّغ عنه مين اللي بلّغ.
 
@@ -210,9 +232,9 @@ Only with the services that run the app:
 
 ## 6. التغييرات
 - ممكن نحدّث الإرشادات دي، وهننشر النسخة الجديدة بتاريخها.
-- **النسخة: 1.0 — التاريخ: 1 ديسمبر 2026.**`,
+- **النسخة: 1.1 — التاريخ: 6 ديسمبر 2026.**`,
     en: `## 1. Our goal
-- DARKLINK is a community for meeting people, chatting, and sharing with respect. These rules keep the place safe for everyone, and they apply to everything you post or send — in public or in private, under your public identity or anonymously. An anonymous identity protects your privacy, but it does not free you from the rules.
+- DARKLINK is a community for meeting people, chatting, and sharing with respect. These rules keep the place safe for everyone, and they apply to everything you post or send — in public or in private, under your public identity or in Ghost mode. Ghost mode protects your privacy, but it does not free you from the rules.
 
 ## 2. How to treat people
 - **Respect others:** treat people the way you want to be treated. Disagreeing is allowed; abuse is not.
@@ -228,7 +250,7 @@ Only with the services that run the app:
 Do not post or send: sexual content without consent or that exploits children; hateful words; threats; content that pushes toward violence; fraud and harmful links; content that steals other people's rights; someone's personal data without permission; anything that promotes drugs or banned things.
 
 ## 4. Reporting
-- You can report any user, post, or message from the report button. If a post gets 5 reports, it is hidden on its own until our team reviews it.
+- You can report any user, post, or message from the report button.
 - Reports made to harm someone, or repeated reports without a reason, are themselves a violation.
 - We review reports in private, and we never tell the reported person who reported them.
 
@@ -238,7 +260,7 @@ Do not post or send: sexual content without consent or that exploits children; h
 
 ## 6. Changes
 - We may update these guidelines, and we will post the new version with its date.
-- **Version: 1.0 — Date: 1 December 2026.**`,
+- **Version: 1.1 — Date: 6 December 2026.**`,
   },
   ai: {
     ar: `## 1. إيه هو DARKLINK AI؟
@@ -265,7 +287,7 @@ Do not post or send: sexual content without consent or that exploits children; h
 
 ## 6. حذف محادثاتك مع المساعد
 - محادثاتك مع المساعد بتتمسح نهائيًا لما تحذف حسابك.
-- **النسخة: 1.0 — التاريخ: 1 ديسمبر 2026.**`,
+- **النسخة: 1.1 — التاريخ: 6 ديسمبر 2026.**`,
     en: `## 1. What is DARKLINK AI?
 - An AI assistant inside the app that answers your questions and helps you understand and use the app's features, in Arabic or English.
 
@@ -290,7 +312,7 @@ Do not post or send: sexual content without consent or that exploits children; h
 
 ## 6. Deleting your chats with the assistant
 - Your chats with the assistant are deleted for good when you delete your account.
-- **Version: 1.0 — Date: 1 December 2026.**`,
+- **Version: 1.1 — Date: 6 December 2026.**`,
   },
   deletion: {
     ar: `## 1. إزاي تحذف حسابك؟
@@ -298,7 +320,7 @@ Do not post or send: sexual content without consent or that exploits children; h
 - لو حسابك موقوف ومش قادر تدخل، ابعتلنا على Darklinksupport@gmail.com عشان تطلب الحذف.
 
 ## 2. إيه اللي بيتمسح؟
-لما تأكد الحذف، بيتمسح نهائيًا من حسابك: ملفك (الاسم والصورة والنبذة)، رسايلك (نص وصوت وصور)، منشوراتك وتعليقاتك، قصصك، تفاعلاتك ومتابعاتك، محادثاتك مع مساعد الذكاء الاصطناعي، وتذاكر الدعم بتاعتك.
+لما تأكد الحذف، بيتمسح نهائيًا من حسابك: ملفك (الاسم والصورة والنبذة)، رسايلك (نص وصوت وصور)، منشوراتك وتعليقاتك، قصصك، تفاعلاتك ومتابعاتك، محادثاتك مع مساعد الذكاء الاصطناعي، وتذاكر الدعم بتاعتك، ومفاتيح التشفير العامة بتاعتك.
 
 ## 3. إيه اللي ممكن يفضل؟
 - ممكن نحتفظ بسجلات إدارية من غير اسمك (زي سجل إجراءات الإدارة)، للمدة اللي نحتاجها عشان الأمان، من غير أي بيانات تعرّف بيك.
@@ -310,13 +332,13 @@ Do not post or send: sexual content without consent or that exploits children; h
 
 ## 5. قبل ما تحذف
 - لو عايز نسخة من بياناتك، اطلبها من الدعم (Darklinksupport@gmail.com) قبل الحذف، وهنرد خلال 6 أيام عمل.
-- **النسخة: 1.0 — التاريخ: 1 ديسمبر 2026.**`,
+- **النسخة: 1.1 — التاريخ: 6 ديسمبر 2026.**`,
     en: `## 1. How do you delete your account?
 - From **Settings → Delete Account**, then confirm the deletion. You must be signed in.
 - If your account is suspended and you cannot sign in, email Darklinksupport@gmail.com to ask for deletion.
 
 ## 2. What is deleted?
-When you confirm the deletion, the following are deleted for good from your account: your profile (name, photo, and bio); your messages (text, voice, and media); your posts and comments; your stories; your reactions and follows; your chats with the AI assistant; and your support tickets.
+When you confirm the deletion, the following are deleted for good from your account: your profile (name, photo, and bio); your messages (text, voice, and media); your posts and comments; your stories; your reactions and follows; your chats with the AI assistant; your support tickets; and your public encryption keys.
 
 ## 3. What may stay?
 - We may keep admin records without your name (like the admin action log), for as long as we need them for safety, without any data that identifies you.
@@ -328,6 +350,6 @@ When you confirm the deletion, the following are deleted for good from your acco
 
 ## 5. Before you delete
 - If you want a copy of your data, ask support (Darklinksupport@gmail.com) before deleting, and we will reply within 6 working days.
-- **Version: 1.0 — Date: 1 December 2026.**`,
+- **Version: 1.1 — Date: 6 December 2026.**`,
   },
 };

@@ -358,6 +358,10 @@ export default function Chats() {
     (m: Awaited<ReturnType<typeof fetchLastMessage>>): string => {
       if (!m) return '';
       if (m.is_deleted) return t('chats.deleted');
+      // الرسالة المشفرة معاينتها نص عام — الظرف مبيظهرش في القايمة.
+      if ((m.enc_version ?? 0) === 1 && m.type === 'text') {
+        return t('chats.encryptedMessage');
+      }
       switch (m.type) {
         case 'voice':
           return t('chats.voiceNote');

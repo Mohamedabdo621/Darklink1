@@ -24,6 +24,8 @@ import {
   validateDisplayName,
 } from '../services/profile';
 import { clearGhostLocalData, clearSignedUrlCaches, isValidGhostAlias } from '../lib/ghost';
+import { clearDecryptedMediaCache, clearGhostE2EESecrets } from '../lib/e2ee';
+import { listGhostConversations } from '../services/chat';
 import { clearTabCachePrefix } from '../lib/tabCache';
 import { fonts, radius, spacing } from '../theme';
 
@@ -51,7 +53,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { refreshProfile, refreshIdentity } = useAuth();
+  const { refreshProfile, refreshIdentity, ghostId } = useAuth();
   const [displayName, setDisplayName] = useState(profile.display_name ?? '');
   const [username, setUsername] = useState(profile.username ?? '');
   const [bio, setBio] = useState(profile.bio ?? '');
@@ -240,6 +242,14 @@ function EditProfileForm({ profile }: { profile: Profile }) {
         return;
       }
     }
+    // الرجوع للعام: جهّز قايمة محادثات الشبح + الهوية الشبحية قبل
+    // التبديل — بعد التبديل المحادثات دي بتتمسح من الخادم، وأسرار
+    // تشفيرها لازم تتمسح من الجهاز معاها (E2EE).
+    const switchingToPublic = m === 'public';
+    const ghostIdBefore = ghostId;
+    const ghostConvIds = switchingToPublic
+      ? (await listGhostConversations()).map((g) => g.id)
+      : [];
     const res = await switchIdentity(m);
     if (!res.ok) {
       setSwitching(false);
@@ -248,6 +258,13 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     }
     if (res.storage_paths?.length) {
       await deleteIdentityStoragePaths(res.storage_paths);
+    }
+    if (switchingToPublic) {
+      // أسرار تشفير الشبح (المفتاح الخاص + مفاتيح المحادثات
+      // المشتركة) + ملفات الوسائط المفكوكة بتتمسح من الجهاز —
+      // محادثات الشبح اتمسحت من الخادم فمبقاش ليها لازمة.
+      await clearGhostE2EESecrets(ghostIdBefore, ghostConvIds);
+      await clearDecryptedMediaCache();
     }
     // كاش الهوية القديمة (شاتات + روابط وسائط موقّعة + ملف محفوظ)
     // مينفعش يظهر للهوية الجديدة — الاتجاهين.
