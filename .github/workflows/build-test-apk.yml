@@ -1,4 +1,3 @@
----
 name: Build test APK (release, EAS-signed)
 
 on:
@@ -104,6 +103,18 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Verify keystore + passwords (fast fail)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KS="app/android/app/darklink-release.keystore"
+          "$JAVA_HOME/bin/keytool" -list -keystore "$KS" -storepass:env ANDROID_KEYSTORE_PASSWORD || { echo "KEYSTORE CHECK FAILED — store password wrong or keystore file corrupt"; exit 1; }
+          "$JAVA_HOME/bin/keytool" -list -v -keystore "$KS" -storepass:env ANDROID_KEYSTORE_PASSWORD | grep -qi "SHA256: AA:CA:2B:73:F1:EE:1D:7B:E1:7C:0D:0C:24:3C:A4:9D:D5:9B:63:CE:0D:3E:64:2C:CB:2B:3C:10:A7:E0:C5:6B" || { echo "KEYSTORE FINGERPRINT MISMATCH — wrong keystore file in secret"; exit 1; }
+          "$JAVA_HOME/bin/keytool" -importkeystore -srckeystore "$KS" -srcstorepass:env ANDROID_KEYSTORE_PASSWORD -srcalias "$ANDROID_KEY_ALIAS" -srckeypass:env ANDROID_KEY_PASSWORD -destkeystore /tmp/keystore-check.p12 -deststoretype PKCS12 -deststorepass:env ANDROID_KEYSTORE_PASSWORD -destkeypass:env ANDROID_KEY_PASSWORD -noprompt || { echo "KEY PASSWORD CHECK FAILED — key password or alias wrong"; exit 1; }
+          echo "Keystore verified: store password OK, fingerprint OK, key password OK"
+
       - name: Install Android SDK packages
         run: |
           SDKMGR="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
@@ -139,4 +150,3 @@ jobs:
             Fix round: pager/router decoupling, feed restore on mount, de-boxed auth inputs, onboarding paging, de-boxed home chips + trending cards.
           files: app/android/app/build/outputs/apk/release/app-release.apk
           fail_on_unmatched_files: true
----
