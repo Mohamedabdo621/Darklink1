@@ -82,9 +82,7 @@ const makeStyles = (colors: ThemeColors) =>
     },
     card: {
       alignSelf: 'stretch',
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.stroke,
+      backgroundColor: colors.surface,
       borderRadius: 16,
       padding: spacing.lg,
       marginTop: spacing.sm,

@@ -17,7 +17,7 @@ import { router } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, NeonButton } from './ui';
+import { NeonButton } from './ui';
 import { Avatar } from './Avatar';
 import VoiceBubble from './VoiceBubble';
 import { appAlert, appPrompt } from '../lib/dialog';
@@ -80,7 +80,7 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
               key={i}
               style={{ color: colors.primaryBright, fontWeight: '700' }}
               onPress={() =>
-                router.push({ pathname: '/(tabs)/timeline', params: { tag: part.slice(1) } })
+                router.push({ pathname: '/(tabs)/home', params: { tag: part.slice(1) } })
               }>
               {part}
             </Text>
@@ -115,7 +115,6 @@ function CarouselVideo({ url }: { url: string }) {
       style={{
         width: '100%',
         height: 260,
-        borderRadius: radius.lg,
         backgroundColor: colors.surfaceLight,
       }}
       nativeControls
@@ -538,8 +537,7 @@ export default function PostCard({
         opacity: enter,
         transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
       }}>
-      {/* بلور أقوى من المعتاد عشان الكارت يبان مميز عن الخلفية وباقي الإزاز */}
-      <GlowCard strong style={styles.card}>
+      <View style={styles.card}>
         <View style={styles.header}>
           <TouchableOpacity
             onPress={() =>
@@ -642,7 +640,7 @@ export default function PostCard({
                       ) : (
                         <Image
                           source={{ uri: item.url }}
-                          style={[styles.postImg, { marginTop: 0 }]}
+                          style={[styles.postImg, styles.carouselImg]}
                           contentFit="cover"
                           cachePolicy="memory-disk"
                           recyclingKey={item.url}
@@ -810,7 +808,7 @@ export default function PostCard({
                 <Ionicons
                   name={liked ? 'heart' : 'heart-outline'}
                   size={26}
-                  color={liked ? colors.pink : colors.text}
+                  color={liked ? colors.pink : colors.muted}
                 />
               </Animated.View>
             </TouchableOpacity>
@@ -819,14 +817,14 @@ export default function PostCard({
             </TouchableOpacity>
           </View>
           <TouchableOpacity onPress={() => onOpenComments(post)} style={styles.actionBtn}>
-            <Ionicons name="chatbubble-outline" size={24} color={colors.text} />
+            <Ionicons name="chatbubble-outline" size={24} color={colors.muted} />
             <Text style={styles.actionCount}>{post.comments_count}</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={openQuoteRepost} style={styles.actionBtn}>
             <Ionicons
               name={reposted ? 'repeat' : 'repeat-outline'}
               size={24}
-              color={reposted ? colors.accent : colors.text}
+              color={reposted ? colors.accent : colors.muted}
             />
             <Text style={styles.actionCount}>{reposts}</Text>
           </TouchableOpacity>
@@ -834,34 +832,36 @@ export default function PostCard({
             <Ionicons
               name={saved ? 'bookmark' : 'bookmark-outline'}
               size={24}
-              color={saved ? colors.accent : colors.text}
+              color={saved ? colors.accent : colors.muted}
             />
           </TouchableOpacity>
           <TouchableOpacity onPress={onShare} style={styles.actionBtn}>
-            <Ionicons name="share-social-outline" size={24} color={colors.text} />
+            <Ionicons name="share-social-outline" size={24} color={colors.muted} />
           </TouchableOpacity>
         </View>
-      </GlowCard>
+      </View>
     </Animated.View>
   );
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  card: { marginBottom: spacing.md },
+  // بند 26: بوست مسطّح بعرض كامل — فاصل شعري بس بين البوستات
+  card: {
+    marginBottom: spacing.md,
+    paddingBottom: spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.stroke,
+  },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
   avatar: { width: 38, height: 38, borderRadius: 19 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md, flexShrink: 1 },
   /** شارة «يتابعك» — بتظهر جنب اسم كاتب البوست لما يكون بيتابعني */
   followsYouBadge: {
-    borderWidth: 1,
-    borderColor: colors.primary,
     backgroundColor: 'rgba(168,85,247,0.15)',
     borderRadius: radius.full,
     paddingHorizontal: 7,
@@ -874,7 +874,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   showMoreBtn: { marginTop: spacing.xs, alignSelf: 'flex-start' },
   showMoreText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
   /** كاروسيل الوسائط المتعددة + النقط */
-  carouselWrap: { marginTop: spacing.sm },
+  carouselWrap: { marginTop: spacing.sm, marginHorizontal: -spacing.lg },
   carouselDots: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -887,15 +887,17 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   postImg: {
     width: '100%',
     height: 260,
-    borderRadius: radius.lg,
     marginTop: spacing.sm,
+    marginHorizontal: -spacing.lg,
     backgroundColor: colors.surfaceLight,
   },
+  // جوه الكاروسيل: الغلاف نفسه ممدود أصلًا، فالصورة من غير هامش سالب
+  carouselImg: { marginTop: 0, marginHorizontal: 0 },
   postVideo: {
     width: '100%',
     height: 260,
-    borderRadius: radius.lg,
     marginTop: spacing.sm,
+    marginHorizontal: -spacing.lg,
     backgroundColor: colors.surfaceLight,
   },
   voiceRow: {
@@ -903,16 +905,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     padding: spacing.sm,
     borderRadius: radius.lg,
     backgroundColor: colors.surfaceLight,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
   },
+  // إعادة النشر كاقتباس طبيعي: خلفية أفتح بس، من غير أي إطار
   repostCard: {
     marginTop: spacing.sm,
     padding: spacing.sm,
     borderRadius: radius.lg,
-    backgroundColor: colors.surfaceLight,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
+    backgroundColor: colors.surface,
   },
   repostName: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
   repostBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 20, marginTop: 2 },
@@ -928,8 +927,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   pollOpt: {
     position: 'relative',
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
@@ -938,7 +935,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     backgroundColor: colors.surfaceLight,
   },
-  pollOptMine: { borderColor: colors.primary },
+  pollOptMine: { backgroundColor: 'rgba(168,85,247,0.22)' },
   pollBar: {
     position: 'absolute',
     top: 0,
@@ -966,8 +963,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   pollPct: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700', zIndex: 1 },
   pollTotal: { color: colors.faint, fontSize: fonts.sizes.xs },
   followChip: {
-    borderWidth: 1,
-    borderColor: colors.primary,
+    backgroundColor: colors.surface,
     borderRadius: radius.full,
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
@@ -981,8 +977,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     lineHeight: 23,
     minHeight: 80,
     textAlignVertical: 'top',
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     padding: spacing.sm,
     backgroundColor: colors.surfaceLight,
@@ -1001,8 +995,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderRadius: radius.lg,
     marginTop: spacing.sm,
     backgroundColor: colors.surfaceLight,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
@@ -1023,9 +1015,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.lg,
     marginTop: spacing.md,
     paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.glassBorder,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.stroke,
   },
   actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  actionCount: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  actionCount: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
 });

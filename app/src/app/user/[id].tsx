@@ -5,7 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 import { appAlert, appPrompt } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Chip, GlowCard, NeonButton, Screen, Skeleton } from '../../components/ui';
+import { Chip, Screen, Skeleton } from '../../components/ui';
 import { GlassIconChip } from '../../components/GlassIconButton';
 import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
@@ -22,6 +22,7 @@ import {
   reportUser,
   unblockUser,
 } from '../../services/social';
+import { toggleFollow } from '../../services/timeline';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -37,6 +38,10 @@ export default function UserProfile() {
   const [blocked, setBlocked] = useState(false);
   const [seenText, setSeenText] = useState<string | null>(null);
   const [level, setLevel] = useState<number | null>(null);
+  // بند 23: هل أنا بتابع صاحب الملف؟ (i_follow من get_public_profile
+  // عند الوكيل A — لسه مش واصل، فالقيمة الافتراضية false لحد ما يوصل).
+  const [iFollow, setIFollow] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
@@ -52,6 +57,7 @@ export default function UserProfile() {
     const b = await isBlockedByMe(me.id, u.id);
     setUser(u);
     setBlocked(b);
+    setIFollow((u as PublicProfile & { i_follow?: boolean }).i_follow ?? false);
     setLevel(await fetchUserLevel(u.id));
     setAvatar(await avatarSignedUrl(u.avatar_url));
     recordProfileVisit(u.id);
@@ -100,6 +106,32 @@ export default function UserProfile() {
       </Screen>
     );
 
+  const onToggleFollow = async () => {
+    if (followBusy || !user) return;
+    setFollowBusy(true);
+    const prev = iFollow;
+    setIFollow(!prev);
+    const res = await toggleFollow(user.id);
+    setFollowBusy(false);
+    if (res.ok && res.following !== undefined) {
+      setIFollow(res.following);
+      // عدّاد المتابعين بيتحدّث مع إعادة التحميل
+      setUser((cur) =>
+        cur
+          ? {
+              ...cur,
+              followers_count: Math.max(
+                0,
+                (cur.followers_count ?? 0) + (res.following ? 1 : -1),
+              ),
+            }
+          : cur,
+      );
+    } else {
+      setIFollow(prev);
+    }
+  };
+
   const startChat = async () => {
     const cid = await getOrCreateConversation(user.id);
     if (!cid) {
@@ -142,7 +174,7 @@ export default function UserProfile() {
               if (avatar) {
                 router.push({
                   pathname: '/media-viewer',
-                  params: { url: avatar, type: 'image' },
+                  params: { url: avatar, type: 'image', source: 'profile' },
                 });
               }
             }}>
@@ -243,15 +275,43 @@ export default function UserProfile() {
           </TouchableOpacity>
         ) : null}
 
-        <View style={{ gap: spacing.md, marginTop: spacing.xl }}>
-          <NeonButton
-            title={t('profile.sendMessage')}
-            icon="chatbubble-outline"
-            onPress={startChat}
-          />
-        </View>
+        {me.id !== user.id ? (
+          <View style={styles.actionRow}>
+            <TouchableOpacity
+              style={[
+                styles.followBtn,
+                iFollow && user.follows_me
+                  ? styles.followBtnFriends
+                  : iFollow
+                    ? styles.followBtnFollowing
+                    : styles.followBtnFollow,
+              ]}
+              onPress={() => void onToggleFollow()}
+              disabled={followBusy}>
+              <Text
+                style={[
+                  styles.followBtnText,
+                  iFollow && user.follows_me
+                    ? styles.followBtnTextFriends
+                    : iFollow
+                      ? styles.followBtnTextFollowing
+                      : null,
+                ]}>
+                {iFollow && user.follows_me
+                  ? t('userProfile.friends')
+                  : iFollow
+                    ? t('userProfile.following')
+                    : t('userProfile.follow')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.messageBtn} onPress={startChat}>
+              <Ionicons name="chatbubble-outline" size={18} color={colors.text} />
+              <Text style={styles.messageBtnText}>{t('profile.sendMessage')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
-        <GlowCard style={{ marginTop: spacing.lg, marginBottom: spacing.xl }}>
+        <View style={{ marginTop: spacing.lg, marginBottom: spacing.xl }}>
           <TouchableOpacity style={styles.row} onPress={toggleBlock}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="ban-outline" size={14} danger />
@@ -268,7 +328,7 @@ export default function UserProfile() {
               </Text>
             </View>
           </TouchableOpacity>
-        </GlowCard>
+        </View>
       </ScrollView>
     </Screen>
   );
@@ -286,8 +346,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   name: {
     color: colors.text,
@@ -297,12 +355,48 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   /** شارة «يتابعك» — بتظهر جنب الاسم لما صاحب الملف بيتابعني */
   followsYouBadge: {
-    borderWidth: 1,
-    borderColor: colors.primary,
     backgroundColor: 'rgba(168,85,247,0.15)',
     borderRadius: radius.full,
     paddingHorizontal: 8,
     paddingVertical: 3,
+  },
+  /** بند 23: زراران بعرض نص الشاشة تحت العدّادات */
+  actionRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.xl,
+  },
+  followBtn: {
+    flex: 1,
+    borderRadius: radius.md,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  followBtnFollow: { backgroundColor: colors.primaryCalm },
+  followBtnFollowing: { backgroundColor: colors.surface },
+  followBtnFriends: { backgroundColor: colors.success },
+  followBtnText: {
+    color: colors.onPrimary,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+  },
+  followBtnTextFriends: { color: colors.onPrimary },
+  followBtnTextFollowing: { color: colors.text },
+  messageBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    borderRadius: radius.md,
+    paddingVertical: 12,
+    backgroundColor: colors.surface,
+  },
+  messageBtnText: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
   },
   followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
   followRow: {
@@ -324,7 +418,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.md,
     lineHeight: 22,
   },
-  row: { paddingVertical: spacing.md },
+  row: {
+    paddingVertical: spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.stroke,
+  },
   accountIdRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -333,8 +431,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.md,
   },
 });

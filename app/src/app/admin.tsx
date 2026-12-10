@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { Ionicons } from '@expo/vector-icons';
-import { GlowCard, NeonButton, Screen } from '../components/ui';
+import { NeonButton, Screen } from '../components/ui';
 import { GlassIconChip, type GlassIconName } from '../components/GlassIconButton';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert, appPrompt } from '../lib/dialog';
@@ -68,7 +68,7 @@ export default function Admin() {
   // errors (سجل الأخطاء — قراءة فقط)
   const [errors, setErrors] = useState<ErrorLogRow[]>([]);
   const [errorsLoaded, setErrorsLoaded] = useState(false);
-  // Darklink AI
+  // Nova AI
   const [aiStats, setAiStats] = useState<AdminAiStats | null>(null);
   const [aiKb, setAiKb] = useState<AiKbRow[]>([]);
   // تذاكر الدعم + سجل إجراءات الإدارة
@@ -135,7 +135,7 @@ export default function Admin() {
     { key: 'reports', label: t('admin.reports'), icon: 'warning-outline' },
     { key: 'tickets', label: t('admin.tickets'), icon: 'chatbox-ellipses-outline' },
     { key: 'postReports', label: t('admin.postReports'), icon: 'document-text-outline' },
-    { key: 'ai', label: 'Darklink AI', icon: 'sparkles-outline' },
+    { key: 'ai', label: 'Nova AI', icon: 'sparkles-outline' },
     { key: 'errors', label: 'سجل الأخطاء', icon: 'bug-outline' },
     { key: 'actions', label: t('admin.actions'), icon: 'list-outline' },
   ];
@@ -179,18 +179,18 @@ export default function Admin() {
         {section === 'overview' && stats ? (
           <View style={{ gap: spacing.md }}>
             <View style={styles.statGrid}>
-              <GlowCard style={styles.stat}>
+              <View style={[styles.flatCard, styles.stat]}>
                 <Text style={styles.statNum}>{stats.users_total}</Text>
                 <Text style={styles.statLabel}>{t('admin.usersTotal')}</Text>
-              </GlowCard>
-              <GlowCard style={styles.stat}>
+              </View>
+              <View style={[styles.flatCard, styles.stat]}>
                 <Text style={styles.statNum}>{stats.users_today}</Text>
                 <Text style={styles.statLabel}>{t('admin.usersToday')}</Text>
-              </GlowCard>
-              <GlowCard style={styles.stat}>
+              </View>
+              <View style={[styles.flatCard, styles.stat]}>
                 <Text style={styles.statNum}>{stats.open_reports}</Text>
                 <Text style={styles.statLabel}>{t('admin.openReports')}</Text>
-              </GlowCard>
+              </View>
             </View>
           </View>
         ) : null}
@@ -500,26 +500,26 @@ export default function Admin() {
             {aiStats ? (
               <View style={{ gap: spacing.md, marginBottom: spacing.md }}>
                 <View style={styles.statGrid}>
-                  <GlowCard style={styles.stat}>
+                  <View style={[styles.flatCard, styles.stat]}>
                     <Text style={styles.statNum}>{aiStats.total_messages}</Text>
                     <Text style={styles.statLabel}>إجمالي الردود</Text>
-                  </GlowCard>
-                  <GlowCard style={styles.stat}>
+                  </View>
+                  <View style={[styles.flatCard, styles.stat]}>
                     <Text style={styles.statNum}>{aiStats.today_messages}</Text>
                     <Text style={styles.statLabel}>ردود النهاردة</Text>
-                  </GlowCard>
-                  <GlowCard style={styles.stat}>
+                  </View>
+                  <View style={[styles.flatCard, styles.stat]}>
                     <Text style={styles.statNum}>{aiStats.users_count}</Text>
                     <Text style={styles.statLabel}>مستخدمين</Text>
-                  </GlowCard>
-                  <GlowCard style={styles.stat}>
+                  </View>
+                  <View style={[styles.flatCard, styles.stat]}>
                     <Text style={styles.statNum}>{aiStats.conversations_count}</Text>
                     <Text style={styles.statLabel}>محادثات</Text>
-                  </GlowCard>
-                  <GlowCard style={styles.stat}>
+                  </View>
+                  <View style={[styles.flatCard, styles.stat]}>
                     <Text style={styles.statNum}>{aiStats.errors_today}</Text>
                     <Text style={styles.statLabel}>أخطاء النهاردة</Text>
-                  </GlowCard>
+                  </View>
                 </View>
                 {aiStats.providers_today.map((p) => (
                   <View key={p.provider} style={styles.card}>
@@ -537,7 +537,7 @@ export default function Admin() {
             {/* إعدادات — أسماء المزودات والنماذج تظهر هنا فقط (للأدمن) */}
             <Text style={styles.sectionSubTitle}>الإعدادات</Text>
             <View style={[styles.card, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
-              <Text style={{ color: colors.text, fontWeight: '700' }}>تفعيل Darklink AI</Text>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>تفعيل Nova AI</Text>
               <Switch
                 value={config.ai_enabled === 'true'}
                 onValueChange={async (v) => {
@@ -760,6 +760,7 @@ export default function Admin() {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
+  flatCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, marginBottom: spacing.sm },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
@@ -767,9 +768,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginVertical: spacing.md,
   },
   chip: {
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    backgroundColor: colors.card,
+    backgroundColor: colors.surface,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 8,
@@ -780,7 +779,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  chipActive: { backgroundColor: colors.primaryCalm },
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
   stat: { width: '47%', alignItems: 'center' },
   statNum: {
@@ -790,9 +789,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   statLabel: { color: colors.muted, fontSize: fonts.sizes.xs, marginTop: 2 },
   card: {
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
+    backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: spacing.md,
     marginBottom: spacing.sm,
@@ -815,9 +812,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   smallBtnText: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.sm },
   input: {
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
+    backgroundColor: colors.surface,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 11,

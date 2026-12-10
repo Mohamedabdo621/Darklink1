@@ -46,7 +46,6 @@ type NavItem = {
 
 const NAV_ITEMS: NavItem[] = [
   { key: 'home', href: '/(tabs)/home', icon: 'home-outline', iconActive: 'home', labelKey: 'tabs.home' },
-  { key: 'timeline', href: '/(tabs)/timeline', icon: 'newspaper-outline', iconActive: 'newspaper', labelKey: 'tabs.timeline' },
   { key: 'chats', href: '/(tabs)/chats', icon: 'chatbubbles-outline', iconActive: 'chatbubbles', labelKey: 'tabs.chats', matchPrefixes: ['/chat/'] },
   { key: 'notifications', href: '/notifications', icon: 'notifications-outline', iconActive: 'notifications', labelKey: 'notifications.title' },
   { key: 'settings', href: '/settings', icon: 'settings-outline', iconActive: 'settings', labelKey: 'home.settings', matchPrefixes: ['/edit-profile', '/legal', '/admin'] },

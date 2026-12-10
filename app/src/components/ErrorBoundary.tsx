@@ -92,8 +92,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.sm,
     fontFamily: 'monospace',
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: 12,
     padding: spacing.md,
   },

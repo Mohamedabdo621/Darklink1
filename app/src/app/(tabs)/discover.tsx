@@ -9,17 +9,25 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { Image } from 'expo-image';
+import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { NeonInput, Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
-import { TabSwipe } from '../../components/TabSwipe';
 import { Skeleton } from '../../components/Skeleton';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
-import { INTEREST_KEYS } from '../../lib/interests';
-import type { PublicProfile } from '../../lib/types';
+import type { Post, PublicProfile } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
-import { fetchDiscover, fetchPublicProfile, isPublicCode } from '../../services/social';
+import {
+  fetchDiscover,
+  fetchPublicProfile,
+  isPublicCode,
+  searchPostsMedia,
+  type DiscoverProfile,
+} from '../../services/social';
+import { fetchFollowers, fetchFollowing, postMediaUrl, toggleFollow } from '../../services/timeline';
+import PostCard from '../../components/PostCard';
+import { useAuth } from '../../contexts/AuthContext';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
@@ -34,20 +42,38 @@ import type { ThemeColors } from '../../theme';
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+type ContentTab = 'all' | 'people' | 'posts' | 'media';
+
+const CONTENT_TABS: { key: ContentTab; label: string }[] = [
+  { key: 'all', label: 'discover.tabAll' },
+  { key: 'people', label: 'discover.tabPeople' },
+  { key: 'posts', label: 'discover.tabPosts' },
+  { key: 'media', label: 'discover.tabMedia' },
+];
+
 export default function Discover() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const [items, setItems] = useState<PublicProfile[]>([]);
+  const { profile: me, activeIdentityId } = useAuth();
+  const [items, setItems] = useState<DiscoverProfile[]>([]);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [ended, setEnded] = useState(false);
-  const [interest, setInterest] = useState<string | null>(null);
-  const interestRef = useRef<string | null>(null);
+  const [contentTab, setContentTab] = useState<ContentTab>('all');
+  const [contentPosts, setContentPosts] = useState<Post[]>([]);
+  const [contentLoading, setContentLoading] = useState(false);
+  const [explorePosts, setExplorePosts] = useState<Post[]>([]);
+  /** أنا بتابعه / بيتابعني — لتحديد «أصدقاء» (متابعة متبادلة).
+   *  العرض لسه مفيهوش i_follow/follows_me فبتتقرا من قوايم المتابعة
+   *  (RPCs موجودة)؛ لو العرض جاب الحقلين بعدين الصف بيستخدمهم. */
+  const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
+  const [followerIds, setFollowerIds] = useState<Set<string>>(new Set());
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** كاش أولي (العرض الافتراضي بس: أول صفحة من غير بحث/اهتمام) +
+  const searchRef = useRef('');
+  /** كاش أولي (العرض الافتراضي بس: أول صفحة من غير بحث) +
    *  خنق 60 ثانية — نفس نمط home. القايمة عامة فالمفتاح من غير
    *  معرّف مستخدم. */
   const lastLoadRef = useRef(0);
@@ -55,10 +81,10 @@ export default function Discover() {
   const networkLoadedRef = useRef(false);
   const CACHE_KEY = 'tabcache:discover';
 
-  // استرجاع الكاش: البطاقات المحفوظة بتظهر فورًا من غير هياكل.
+  // استرجاع الكاش: الصفوف المحفوظة بتظهر فورًا من غير هياكل.
   useEffect(() => {
     let live = true;
-    readTabCache<PublicProfile[]>(CACHE_KEY).then((c) => {
+    readTabCache<DiscoverProfile[]>(CACHE_KEY).then((c) => {
       if (!live || !c || networkLoadedRef.current) return;
       setItems(c.data);
       setEnded(c.data.length < 20);
@@ -71,8 +97,25 @@ export default function Discover() {
     };
   }, []);
 
+  // قوايم المتابعة بتاعتي — مرة واحدة عند الدخول (لتحديد الأصدقاء
+  // ولفلترة «اكتشف المحتوى» من غير المتابَعين).
+  useEffect(() => {
+    if (!me) return;
+    let live = true;
+    Promise.all([fetchFollowing(me.id), fetchFollowers(me.id)]).then(
+      ([following, followers]) => {
+        if (!live) return;
+        setFollowingIds(new Set(following.map((u) => u.user_id)));
+        setFollowerIds(new Set(followers.map((u) => u.user_id)));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [me]);
+
   const load = useCallback(async (p: number, s: string, replace: boolean, force = false) => {
-    const isDefault = p === 0 && s === '' && interestRef.current === null && replace;
+    const isDefault = p === 0 && s === '' && replace;
     if (isDefault) {
       if (loadingRef.current) return;
       if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
@@ -80,7 +123,7 @@ export default function Discover() {
     }
     try {
     setLoading(true);
-    const rows = await fetchDiscover(p, s, interestRef.current);
+    const rows = await fetchDiscover(p, s, null);
     setLoading(false);
     setEnded(rows.length < 20);
     setItems((prev) => (replace ? rows : [...prev, ...rows]));
@@ -95,19 +138,48 @@ export default function Discover() {
     }
   }, []);
 
-  const pickInterest = (k: string | null) => {
-    setInterest(k);
-    interestRef.current = k;
-    load(0, search, true);
-  };
+  /** بحث المحتوى (بوستات/وسائط) عبر RPC — لنفس كلمة البحث، أو
+   *  استكشاف عام لما مفيش كلمة (قسم «اكتشف المحتوى»). */
+  const loadContent = useCallback(async (q: string, forExplore = false) => {
+    if (forExplore) {
+      const rows = await searchPostsMedia('', 12);
+      const mine = me?.id;
+      setExplorePosts(
+        rows.filter(
+          (p) => p.author_id !== mine && !followingIds.has(p.author_id),
+        ),
+      );
+      return;
+    }
+    setContentLoading(true);
+    try {
+      setContentPosts(await searchPostsMedia(q, 20));
+    } finally {
+      setContentLoading(false);
+    }
+  }, [me?.id, followingIds]);
 
   useEffect(() => {
     // تحميل أول صفحة عند فتح الشاشة (نمط جلب بيانات قياسي)
     load(0, '', true);
   }, [load]);
 
+  // «اكتشف المحتوى» بيتجلب لما قوايم المتابعة تجهز (الفلترة محتاجاها)
+  const exploreLoadedRef = useRef(false);
+  useEffect(() => {
+    if (exploreLoadedRef.current) return;
+    if (!me) return;
+    exploreLoadedRef.current = true;
+    // الجلب في استمرار غير متزامن (مش setState متزامن جوه الـ effect):
+    // loadContent بتحدّث الحالة بس بعد await الجلب.
+    void (async () => {
+      await loadContent('', true);
+    })();
+  }, [me, loadContent]);
+
   const onSearch = (v: string) => {
     setSearch(v);
+    searchRef.current = v;
     if (searchTimer.current) clearTimeout(searchTimer.current);
     searchTimer.current = setTimeout(async () => {
       const term = v.trim();
@@ -115,12 +187,22 @@ export default function Discover() {
         // بحث بالمعرف الدقيق (UUID أو الكود العام A-1…): يعمل حتى لمن
         // أوقف الظهور في الاكتشاف
         const one = await fetchPublicProfile(term);
-        setItems(one ? [one] : []);
+        setItems(one ? [one as DiscoverProfile] : []);
         setEnded(true);
         return;
       }
       load(0, term, true);
+      if (contentTab === 'posts' || contentTab === 'media') {
+        void loadContent(term);
+      }
     }, 400);
+  };
+
+  const switchContentTab = (tab: ContentTab) => {
+    setContentTab(tab);
+    if (tab === 'posts' || tab === 'media') {
+      void loadContent(searchRef.current.trim());
+    }
   };
 
   const onRefresh = async () => {
@@ -128,12 +210,22 @@ export default function Discover() {
     try {
       // مهلة قصوى: السهم ميفضلش معلق لو طلب شبكة وقف
       await withTimeout(load(0, search, true, true), REFRESH_TIMEOUT_MS, 'refresh');
+      if (contentTab === 'posts' || contentTab === 'media') {
+        await loadContent(searchRef.current.trim());
+      }
     } catch {
       // المهلة خلصت أو التحميل فشل — السهم يتطفى في finally
     } finally {
       setRefreshing(false);
     }
   };
+
+  useFocusEffect(
+    useCallback(() => {
+      // تحديث خفيف عند الرجوع — القايمة نفسها متخنّقة بكاش 60 ثانية
+      if (contentTab === 'all') void loadContent('', true);
+    }, [contentTab, loadContent]),
+  );
 
   // تحميل لا نهائي على سكرول الصفحة — ويب بس (بديل onEndReached بتاع
   // الـ FlatList). على الموبايل مفيش أي تغيير.
@@ -145,9 +237,59 @@ export default function Discover() {
     Platform.OS === 'web',
   );
 
-  return (
-    <TabSwipe current="discover">
-      <Screen>
+  /** صديق = متابعة متبادلة: أنا بتابعه وهو بيتابعني. الحقلان من
+   *  العرض لو موجودين، وإلا قوايم المتابعة. */
+  const isFriend = useCallback(
+    (item: DiscoverProfile) => {
+      const iFollow = item.i_follow ?? followingIds.has(item.id);
+      const followsMe = item.follows_me ?? followerIds.has(item.id);
+      return iFollow && followsMe;
+    },
+    [followingIds, followerIds],
+  );
+
+  const onToggleFollow = useCallback(
+    async (item: DiscoverProfile) => {
+      const wasFollowing = followingIds.has(item.id);
+      setFollowingIds((prev) => {
+        const next = new Set(prev);
+        if (wasFollowing) next.delete(item.id);
+        else next.add(item.id);
+        return next;
+      });
+      const res = await toggleFollow(item.id);
+      if (!res.ok || res.following === wasFollowing) {
+        // فشل — رجّع الحالة
+        setFollowingIds((prev) => {
+          const next = new Set(prev);
+          if (wasFollowing) next.add(item.id);
+          else next.delete(item.id);
+          return next;
+        });
+      }
+    },
+    [followingIds],
+  );
+
+  // اقتراحات حيّة تحت البحث: من النتايج المحمّلة (اسم + @username)
+  const query = search.trim().toLowerCase();
+  const suggestions = useMemo(() => {
+    if (!query) return [];
+    return items
+      .filter(
+        (it) =>
+          (it.shown_name ?? '').toLowerCase().includes(query) ||
+          (it.username ?? '').toLowerCase().includes(query),
+      )
+      .slice(0, 5);
+  }, [items, query]);
+
+  const openProfile = (item: PublicProfile) => {
+    router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } });
+  };
+
+  const header = (
+    <>
       <Text style={styles.title}>{t('discover.title')}</Text>
       <NeonInput
         value={search}
@@ -155,67 +297,225 @@ export default function Discover() {
         placeholder={t('discover.searchPlaceholder')}
         autoCapitalize="none"
       />
-      {/* صف التصنيفات: سكرول أفقي بحشوة نهاية عشان آخر شريحة (أفلام)
-          متتقصّش، ومؤشر سكرول ظاهر عشان يبان إن الصف بيتحرك. */}
+      {/* اقتراحات حيّة تحت البحث — صف (اسم + @username)، الدوسة
+          بتفتح الملف */}
+      {suggestions.length > 0 ? (
+        <View style={styles.suggestBox}>
+          {suggestions.map((s) => (
+            <TouchableOpacity
+              key={s.id}
+              style={styles.suggestRow}
+              onPress={() => openProfile(s)}>
+              <Avatar uri={null} name={s.shown_name} size={36} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.suggestName} numberOfLines={1}>
+                  {s.shown_name}
+                </Text>
+                <Text style={styles.suggestHandle} numberOfLines={1}>
+                  @{s.username ?? s.anonymous_alias ?? '—'}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+        </View>
+      ) : null}
+      {/* تبويبات نوع المحتوى — بدل شرايح الاهتمامات */}
       <ScrollView
         horizontal
-        showsHorizontalScrollIndicator
+        showsHorizontalScrollIndicator={false}
         style={{ marginBottom: spacing.md, flexGrow: 0 }}
-        contentContainerStyle={{
-          gap: spacing.sm,
-          paddingStart: 2,
-          paddingEnd: spacing.xl,
-        }}>
-        <TouchableOpacity
-          onPress={() => pickInterest(null)}
-          style={[styles.filterChip, !interest && styles.filterChipActive]}>
-          <Text style={[styles.filterText, !interest && { color: colors.onPrimary }]}>
-            {t('interests.all')}
-          </Text>
-        </TouchableOpacity>
-        {INTEREST_KEYS.map((k) => (
+        contentContainerStyle={{ gap: spacing.sm, paddingStart: 2, paddingEnd: spacing.xl }}>
+        {CONTENT_TABS.map((tab) => (
           <TouchableOpacity
-            key={k}
-            onPress={() => pickInterest(interest === k ? null : k)}
-            style={[styles.filterChip, interest === k && styles.filterChipActive]}>
+            key={tab.key}
+            onPress={() => switchContentTab(tab.key)}
+            style={[styles.filterChip, contentTab === tab.key && styles.filterChipActive]}>
             <Text
               style={[
                 styles.filterText,
-                interest === k && { color: colors.onPrimary },
+                contentTab === tab.key && { color: colors.onPrimary },
               ]}>
-              {t(`interests.${k}`)}
+              {t(tab.label)}
             </Text>
           </TouchableOpacity>
         ))}
       </ScrollView>
-      {Platform.OS === 'web' ? (
-        <View style={styles.webGrid}>
-          {items.map((item) => (
-            <View key={item.id} style={styles.webGridCell}>
-              <DiscoverCard item={item} />
-            </View>
-          ))}
-          {loading && items.length === 0 ? <DiscoverSkeletons /> : null}
-          {loading && items.length > 0 ? (
-            <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
-          ) : null}
-          {ended && items.length > 0 ? (
-            <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
-          ) : null}
-          {items.length === 0 && !loading ? (
-            <Text style={styles.empty}>{t('discover.noResults')}</Text>
-          ) : null}
+      {(contentTab === 'all' || contentTab === 'people') && !query ? (
+        <Text style={styles.sectionTitle}>{t('discover.suggestedPeople')}</Text>
+      ) : null}
+    </>
+  );
+
+  const renderPerson = ({ item }: { item: DiscoverProfile }) => (
+    <DiscoverRow
+      item={item}
+      friend={isFriend(item)}
+      following={followingIds.has(item.id)}
+      onToggleFollow={() => void onToggleFollow(item)}
+      onOpen={() => openProfile(item)}
+    />
+  );
+
+  const renderPostCard = ({ item: post }: { item: Post }) => (
+    <PostCard
+      post={post}
+      currentUserId={activeIdentityId}
+      isAdmin={me?.is_admin ?? false}
+      onChanged={(updated) =>
+        setContentPosts((prev) =>
+          prev.map((p) => (p.id === updated.id ? updated : p)),
+        )
+      }
+      onDeleted={(deletedId) =>
+        setContentPosts((prev) => prev.filter((p) => p.id !== deletedId))
+      }
+      onOpenComments={(p) =>
+        router.push({ pathname: '/post/[id]', params: { id: p.id } })
+      }
+    />
+  );
+
+  const mediaPosts = useMemo(
+    () => contentPosts.filter((p) => p.media_path && (p.media_type === 'image' || p.media_type === 'video')),
+    [contentPosts],
+  );
+
+  const exploreSection =
+    contentTab === 'all' && !query && explorePosts.length > 0 ? (
+      <View style={{ marginTop: spacing.lg }}>
+        <Text style={styles.sectionTitle}>{t('discover.exploreContent')}</Text>
+        <View style={styles.mediaGrid}>
+          {explorePosts
+            .filter((p) => p.media_path)
+            .slice(0, 9)
+            .map((p) => (
+              <MediaCell key={p.id} post={p} />
+            ))}
         </View>
-      ) : (
+        {explorePosts.filter((p) => p.media_path).length === 0
+          ? explorePosts.slice(0, 5).map((p) => (
+              <PostCard
+                key={p.id}
+                post={p}
+                currentUserId={activeIdentityId}
+                isAdmin={me?.is_admin ?? false}
+                onChanged={() => {}}
+                onDeleted={(id) =>
+                  setExplorePosts((prev) => prev.filter((x) => x.id !== id))
+                }
+                onOpenComments={(pp) =>
+                  router.push({ pathname: '/post/[id]', params: { id: pp.id } })
+                }
+              />
+            ))
+          : null}
+      </View>
+    ) : null;
+
+  // --- الويب: الصفحة نفسها بتسكرول (View عادية) ---
+  if (Platform.OS === 'web') {
+    return (
+      <Screen>
+        {header}
+        {contentTab === 'posts' ? (
+          <View>
+            {contentLoading ? (
+              <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
+            ) : contentPosts.length === 0 ? (
+              <Text style={styles.empty}>{t('discover.noResults')}</Text>
+            ) : (
+              contentPosts.map((p) => <View key={p.id}>{renderPostCard({ item: p })}</View>)
+            )}
+          </View>
+        ) : contentTab === 'media' ? (
+          <View style={styles.mediaGrid}>
+            {contentLoading ? (
+              <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
+            ) : mediaPosts.length === 0 ? (
+              <Text style={styles.empty}>{t('discover.noResults')}</Text>
+            ) : (
+              mediaPosts.map((p) => <MediaCell key={p.id} post={p} />)
+            )}
+          </View>
+        ) : (
+          <View>
+            {items.map((item) => (
+              <View key={item.id}>{renderPerson({ item })}</View>
+            ))}
+            {loading && items.length === 0 ? <DiscoverSkeletons /> : null}
+            {loading && items.length > 0 ? (
+              <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
+            ) : null}
+            {ended && items.length > 0 ? (
+              <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
+            ) : null}
+            {items.length === 0 && !loading ? (
+              <Text style={styles.empty}>{t('discover.noResults')}</Text>
+            ) : null}
+            {exploreSection}
+          </View>
+        )}
+        <View style={{ height: 96 }} />
+      </Screen>
+    );
+  }
+
+  if (contentTab === 'posts') {
+    return (
+      <Screen>
+        <FlatList
+          data={contentPosts}
+          keyExtractor={(p) => p.id}
+          ListHeaderComponent={header}
+          renderItem={renderPostCard}
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          contentContainerStyle={{ paddingBottom: spacing.xl }}
+          ListEmptyComponent={() =>
+            contentLoading ? (
+              <View style={{ marginTop: spacing.md }}>
+                <Skeleton height={180} borderRadius={12} />
+              </View>
+            ) : (
+              <Text style={styles.empty}>{t('discover.noResults')}</Text>
+            )
+          }
+        />
+      </Screen>
+    );
+  }
+
+  if (contentTab === 'media') {
+    return (
+      <Screen>
+        <FlatList
+          data={mediaPosts}
+          keyExtractor={(p) => p.id}
+          numColumns={3}
+          ListHeaderComponent={header}
+          renderItem={({ item }) => <MediaCell post={item} />}
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          contentContainerStyle={{ paddingBottom: spacing.xl }}
+          ListEmptyComponent={() =>
+            contentLoading ? (
+              <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
+            ) : (
+              <Text style={styles.empty}>{t('discover.noResults')}</Text>
+            )
+          }
+        />
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen>
       <FlatList
         data={items}
         keyExtractor={(item) => item.id}
-        numColumns={2}
-        columnWrapperStyle={{ gap: spacing.md }}
-        contentContainerStyle={{
-          gap: spacing.md,
-          paddingBottom: spacing.xl,
-        }}
+        ListHeaderComponent={header}
+        contentContainerStyle={{ paddingBottom: spacing.xl }}
         refreshing={refreshing}
         onRefresh={onRefresh}
         onEndReached={() => {
@@ -224,48 +524,83 @@ export default function Discover() {
         onEndReachedThreshold={0.4}
         ListEmptyComponent={() =>
           loading ? (
-            // هياكل بطاقات اكتشاف (عمودين زي البطاقات) بدل صفحة فاضية
-            // + سبينر تحت أثناء التحميل الأول
             <DiscoverSkeletons />
           ) : (
             <Text style={styles.empty}>{t('discover.noResults')}</Text>
           )
         }
-        ListFooterComponent={() =>
-          loading && items.length > 0 ? (
-            <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
-          ) : ended && items.length > 0 ? (
-            <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
-          ) : null
-        }
-        renderItem={({ item }) => <DiscoverCard item={item} />}
+        ListFooterComponent={() => (
+          <>
+            {loading && items.length > 0 ? (
+              <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
+            ) : ended && items.length > 0 ? (
+              <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
+            ) : null}
+            {exploreSection}
+          </>
+        )}
+        renderItem={renderPerson}
       />
-      )}
     </Screen>
-    </TabSwipe>
   );
 }
 
 function DiscoverSkeletons() {
   return (
-    <View style={{ flexDirection: 'row', gap: spacing.md }}>
-      {[0, 1].map((col) => (
-        <View key={col} style={{ flex: 1, gap: spacing.md }}>
-          {[0, 1].map((i) => (
-            <View key={i} style={{ gap: spacing.sm }}>
-              <Skeleton height={150} borderRadius={12} />
-              <Skeleton width="70%" height={14} borderRadius={7} />
-            </View>
-          ))}
+    <View style={{ gap: spacing.md }}>
+      {[0, 1, 2].map((i) => (
+        <View key={i} style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'center' }}>
+          <Skeleton width={56} height={56} borderRadius={28} />
+          <View style={{ flex: 1, gap: 6 }}>
+            <Skeleton width="60%" height={14} borderRadius={7} />
+            <Skeleton width="40%" height={12} borderRadius={6} />
+          </View>
         </View>
       ))}
     </View>
   );
 }
 
-function DiscoverCard({ item }: { item: PublicProfile }) {
+/** دواير متداخلة لصور الأصدقاء المشتركين — بتظهر بس لما العدد > 0 */
+function MutualAvatars({ paths }: { paths: string[] }) {
+  const [urls, setUrls] = useState<(string | null)[]>([]);
+  useEffect(() => {
+    let live = true;
+    Promise.all(paths.slice(0, 3).map((p) => avatarSignedUrl(p))).then((u) => {
+      if (live) setUrls(u);
+    });
+    return () => {
+      live = false;
+    };
+  }, [paths]);
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+      {urls.map((u, i) => (
+        <View key={i} style={{ marginStart: i === 0 ? 0 : -8 }}>
+          <Avatar uri={u} name="" size={20} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** صف اكتشاف عمودي — مش بطاقة مربعة (item 16) */
+function DiscoverRow({
+  item,
+  friend,
+  following,
+  onToggleFollow,
+  onOpen,
+}: {
+  item: DiscoverProfile;
+  friend: boolean;
+  following: boolean;
+  onToggleFollow: () => void;
+  onOpen: () => void;
+}) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { t } = useTranslation();
   const [avatar, setAvatar] = useState<string | null>(null);
 
   useEffect(() => {
@@ -278,20 +613,83 @@ function DiscoverCard({ item }: { item: PublicProfile }) {
     };
   }, [item.avatar_url]);
 
+  const mutualCount = item.mutual_friends_count ?? 0;
+
+  return (
+    <TouchableOpacity style={styles.row} onPress={onOpen} activeOpacity={0.8}>
+      <Avatar uri={avatar} name={item.shown_name} size={56} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={styles.rowName} numberOfLines={1}>
+          {item.shown_name}
+        </Text>
+        <Text style={styles.rowHandle} numberOfLines={1}>
+          @{item.username ?? item.anonymous_alias ?? '—'}
+        </Text>
+        {item.bio ? (
+          <Text style={styles.rowBio} numberOfLines={1}>
+            {item.bio}
+          </Text>
+        ) : null}
+        {mutualCount > 0 ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+            {item.mutual_friend_avatars?.length ? (
+              <MutualAvatars paths={item.mutual_friend_avatars} />
+            ) : null}
+            <Text style={styles.mutualText}>
+              {t('discover.mutualFriends', { count: mutualCount })}
+            </Text>
+          </View>
+        ) : null}
+        {(item.followers_count ?? 0) > 0 ? (
+          <Text style={styles.followersText}>
+            {t('discover.followersCount', { count: item.followers_count })}
+          </Text>
+        ) : null}
+      </View>
+      {friend ? (
+        <View style={styles.friendBadge}>
+          <Text style={styles.friendBadgeText}>{t('discover.friends')} ✓</Text>
+        </View>
+      ) : (
+        <TouchableOpacity
+          style={[styles.followBtn, following && styles.followBtnOn]}
+          onPress={onToggleFollow}
+          activeOpacity={0.8}>
+          <Text
+            style={[styles.followBtnText, following && { color: colors.text }]}>
+            {following ? t('timeline.following') : t('timeline.follow')}
+          </Text>
+        </TouchableOpacity>
+      )}
+    </TouchableOpacity>
+  );
+}
+
+/** خلية وسائط في شبكة الصور/الفيديوهات وقسم «اكتشف المحتوى» */
+function MediaCell({ post }: { post: Post }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    postMediaUrl(post.media_path).then((u) => {
+      if (live) setUrl(u);
+    });
+    return () => {
+      live = false;
+    };
+  }, [post.media_path]);
   return (
     <TouchableOpacity
-      style={styles.card}
-      onPress={() =>
-        router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } })
-      }>
-      <Avatar uri={avatar} name={item.shown_name} size={72} />
-      <Text style={styles.cardName} numberOfLines={1}>
-        {item.shown_name}
-      </Text>
-      {item.bio ? (
-        <Text style={styles.cardBio} numberOfLines={2}>
-          {item.bio}
-        </Text>
+      style={styles.mediaCell}
+      onPress={() => router.push({ pathname: '/post/[id]', params: { id: post.id } })}>
+      {url ? (
+        <Image source={{ uri: url }} style={styles.mediaImg} contentFit="cover" />
+      ) : (
+        <View style={[styles.mediaImg, { backgroundColor: colors.surfaceLight }]} />
+      )}
+      {post.media_type === 'video' ? (
+        <Text style={styles.mediaVideoMark}>▶</Text>
       ) : null}
     </TouchableOpacity>
   );
@@ -314,45 +712,79 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
+  sectionTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+    marginBottom: spacing.sm,
+  },
   empty: {
     color: colors.muted,
     textAlign: 'center',
     marginTop: spacing.xl,
     fontSize: fonts.sizes.md,
   },
-  // شبكة الويب: نفس عمودين الـ FlatList بس كـ View عادية في تدفق
-  // المستند، فالصفحة نفسها بتسكرول (WebPageScroll). الخلية 47% زي
-  // بطاقات المتجر — عشان الـ gap ميفضلش عمود تاني على السطر.
-  webGrid: {
+  /** اقتراحات البحث الحيّة — صفوف اسم + @username تحت البحث */
+  suggestBox: {
+    marginBottom: spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.stroke,
+  },
+  suggestRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  suggestName: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '700' },
+  suggestHandle: { color: colors.muted, fontSize: fonts.sizes.sm },
+  /** صف شخص عمودي — فاصل شعري بس، من غير كرت/حدود */
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.stroke,
+  },
+  rowName: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
+  rowHandle: { color: colors.faint, fontSize: fonts.sizes.sm },
+  rowBio: { color: colors.muted, fontSize: fonts.sizes.sm },
+  mutualText: { color: colors.muted, fontSize: fonts.sizes.xs },
+  followersText: { color: colors.faint, fontSize: fonts.sizes.xs },
+  /** شارة «أصدقاء ✓» خضرا — بدل زر المتابعة */
+  friendBadge: {
+    backgroundColor: 'rgba(34, 197, 94, 0.15)',
+    borderRadius: radius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  friendBadgeText: { color: '#22c55e', fontSize: fonts.sizes.sm, fontWeight: '700' },
+  followBtn: {
+    backgroundColor: colors.primary,
+    borderRadius: radius.full,
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+  },
+  followBtnOn: { backgroundColor: colors.surfaceLight },
+  followBtnText: { color: colors.onPrimary, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  mediaGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.md,
-    paddingBottom: 96,
+    gap: 2,
   },
-  webGridCell: {
-    width: '47%',
+  mediaCell: {
+    width: '32%',
+    aspectRatio: 1,
+    overflow: 'hidden',
   },
-  card: {
-    flex: 1,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    borderRadius: radius.lg,
-    padding: spacing.md,
-    alignItems: 'center',
-    gap: 6,
+  mediaImg: { width: '100%', height: '100%' },
+  mediaVideoMark: {
+    position: 'absolute',
+    top: 6,
+    end: 6,
+    color: colors.white,
+    fontSize: 14,
+    fontWeight: '700',
   },
-  cardAvatar: { width: 72, height: 72, borderRadius: 36 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardName: {
-    color: colors.text,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-    textAlign: 'center',
-  },
-  cardBio: { color: colors.muted, fontSize: fonts.sizes.xs, textAlign: 'center' },
 });

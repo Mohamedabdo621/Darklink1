@@ -4,6 +4,8 @@
 // الستوري وزر + والتبويب النشط واللوجو).
 // ثيمات: داكن (أسود، الافتراضي) / فاتح (أبيض) — بس. لا كلاسيك ذهبي،
 // لا نيون بنفسجي كثيم، ولا خيار "حسب النظام".
+import { useSyncExternalStore } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { TextStyle, ViewStyle } from 'react-native';
 
 export type ThemeMode = 'light' | 'dark';
@@ -135,6 +137,124 @@ export const lightColors: ThemePalette = {
 export const colors: ThemePalette = darkColors;
 
 export type ThemeColors = ThemePalette;
+
+// ---------------------------------------------------------------------------
+// لون التمييز (item 18 — Calm Blue): البنفسجي الافتراضي + Calm Blue.
+// الآلية: مخزن وحدة (module store) + useSyncExternalStore، والاختيار
+// محفوظ في AsyncStorage (darklink:accent). ThemeContext بيطبّق
+// applyAccent() على اللوحة الأساسية فكل توكنات التمييز (primary /
+// primaryBright / primaryCalm / accent) بتتحل من اللون المختار، في
+// الوضعين الداكن والفاتح. زر الإعدادات (Agent G) بينادي setAccent بس.
+// ---------------------------------------------------------------------------
+export type AccentName = 'purple' | 'calm-blue';
+
+export interface AccentTokens {
+  primary: string;
+  primaryBright: string;
+  primaryCalm: string;
+  accent: string;
+}
+
+export const ACCENT_THEMES: Record<AccentName, AccentTokens> = {
+  purple: {
+    primary: '#a855f7',
+    primaryBright: '#c084fc',
+    primaryCalm: '#7e6ba8',
+    accent: '#a855f7',
+  },
+  'calm-blue': {
+    primary: '#3976B8',
+    primaryBright: '#6AA5DC',
+    primaryCalm: '#5A7FA3',
+    accent: '#3976B8',
+  },
+};
+
+export const ACCENT_STORAGE_KEY = 'darklink:accent';
+
+/** توكنات التمييز لاسم اللون في وضع معيّن. البنفسجي بيحتفظ بقيم كل
+ *  وضع زي ما هي (الفاتح primaryBright/accent عنده #9333ea مش #c084fc)
+ *  فالافتراضي مبيتغيّرش شكله؛ Calm Blue نفس القيم الأربع في الوضعين. */
+export function accentTokensFor(accent: AccentName, mode: ResolvedMode): AccentTokens {
+  if (accent === 'calm-blue') return { ...ACCENT_THEMES['calm-blue'] };
+  if (mode === 'light') {
+    return {
+      primary: lightColors.primary,
+      primaryBright: lightColors.primaryBright,
+      primaryCalm: lightColors.primaryCalm,
+      accent: lightColors.accent,
+    };
+  }
+  return { ...ACCENT_THEMES.purple };
+}
+
+/** لوحة كاملة بعد تطبيق لون التمييز — باقي التوكنات (خلفيات، نصوص،
+ *  حدود) بتفضل زي اللوحة الأساسية؛ التمييز بس اللي بيتبدّل. */
+export function applyAccent(
+  base: ThemePalette,
+  accent: AccentName,
+  mode: ResolvedMode,
+): ThemePalette {
+  return { ...base, ...accentTokensFor(accent, mode) };
+}
+
+let currentAccent: AccentName = 'purple';
+let accentLoaded = false;
+const accentListeners = new Set<() => void>();
+
+function emitAccent() {
+  accentListeners.forEach((l) => l());
+}
+
+function subscribeAccent(listener: () => void): () => void {
+  accentListeners.add(listener);
+  return () => {
+    accentListeners.delete(listener);
+  };
+}
+
+export function getAccent(): AccentName {
+  return currentAccent;
+}
+
+function isAccentName(v: string | null | undefined): v is AccentName {
+  return v === 'purple' || v === 'calm-blue';
+}
+
+/** تحميل الاختيار المحفوظ مرة واحدة (بيناديها ThemeProvider عند البدء).
+ *  أي فشل بيتجاهل بصمت والافتراضي بنفسجي. */
+export async function loadAccent(): Promise<AccentName> {
+  if (accentLoaded) return currentAccent;
+  accentLoaded = true;
+  try {
+    const stored = await AsyncStorage.getItem(ACCENT_STORAGE_KEY);
+    if (isAccentName(stored) && stored !== currentAccent) {
+      currentAccent = stored;
+      emitAccent();
+    }
+  } catch {
+    // التخزين مش متاح — الافتراضي
+  }
+  return currentAccent;
+}
+
+/** تغيير لون التمييز + حفظه. بيعيد رسم كل الشاشات فورًا (عبر الـ store). */
+export async function setAccent(accent: AccentName): Promise<void> {
+  if (accent !== currentAccent) {
+    currentAccent = accent;
+    emitAccent();
+  }
+  try {
+    await AsyncStorage.setItem(ACCENT_STORAGE_KEY, accent);
+  } catch {
+    // التخزين مش متاح — الاختيار يفضل للجلسة الحالية
+  }
+}
+
+/** hook بيرجع لون التمييز الحالي وبيعيد الريندر لما يتغيّر. */
+export function useAccent(): AccentName {
+  return useSyncExternalStore(subscribeAccent, getAccent);
+}
 
 export const gradients = {
   primary: ['#7c3aed', '#a855f7', '#e879f9'] as const,

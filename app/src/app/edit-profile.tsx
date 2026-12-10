@@ -6,7 +6,7 @@ import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, NeonButton, NeonInput, Screen, Skeleton, ToggleRow } from '../components/ui';
+import { NeonButton, NeonInput, Screen, Skeleton, ToggleRow } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
 import { useAuth } from '../contexts/AuthContext';
@@ -31,7 +31,7 @@ export default function EditProfile() {
     return (
       <Screen>
         <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
-          <Skeleton circle height={96} width={96} />
+          <Skeleton circle height={72} width={72} />
         </View>
         <Skeleton height={52} style={{ marginTop: spacing.lg }} />
         <Skeleton height={52} style={{ marginTop: spacing.md }} />
@@ -156,7 +156,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
             <Avatar
               uri={avatar}
               name={displayName.trim() || profile.anonymous_alias}
-              size={96}
+              size={72}
             />
             <Text style={styles.changePhoto}>📷 {t('editProfile.changePhoto')}</Text>
           </TouchableOpacity>
@@ -196,7 +196,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
           onChangeText={(v) => setUsername(v.toLowerCase())}
           autoCapitalize="none"
           error={usernameErr}
-          placeholder="shadow_fox"
+          placeholder={t('editProfile.usernamePlaceholder') ?? 'alex_91'}
         />
         <Text style={styles.hint}>{t('editProfile.usernameHint')}</Text>
         <NeonInput
@@ -208,10 +208,8 @@ function EditProfileForm({ profile }: { profile: Profile }) {
           placeholder="..."
         />
 
-        <NeonButton title={t('common.save')} onPress={save} loading={busy} />
-
         <Text style={[styles.title, { marginTop: spacing.xl }]}>{t('editProfile.privacy')}</Text>
-        <GlowCard>
+        <View>
           <ToggleRow
             title={t('editProfile.discoverable')}
             desc={t('editProfile.discoverableDesc')}
@@ -236,9 +234,9 @@ function EditProfileForm({ profile }: { profile: Profile }) {
             value={profile.show_last_seen}
             onChange={(v) => setPrivacy('show_last_seen', v)}
           />
-        </GlowCard>
+        </View>
 
-        <GlowCard style={{ marginTop: spacing.md }}>
+        <View style={{ marginTop: spacing.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
             <GlassIconChip name="heart-outline" size={14} />
             <Text style={styles.sectionTitle}>
@@ -276,7 +274,11 @@ function EditProfileForm({ profile }: { profile: Profile }) {
               );
             })}
           </View>
-        </GlowCard>
+        </View>
+
+        <View style={{ marginTop: spacing.xl }}>
+          <NeonButton title={t('common.save')} onPress={save} loading={busy} />
+        </View>
         <View style={{ height: spacing.xxl }} />
       </KeyboardAwareScrollView>
     </Screen>
@@ -318,14 +320,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.md,
   },
   interestChip: {
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    backgroundColor: colors.card,
+    backgroundColor: colors.surface,
     borderRadius: radius.full,
     paddingHorizontal: 13,
     paddingVertical: 7,
   },
-  interestChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  interestChipActive: { backgroundColor: colors.primary },
   suggestRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -336,12 +336,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   suggestLabel: { color: colors.muted, fontSize: fonts.sizes.sm },
   suggestChip: {
-    borderWidth: 1,
-    borderColor: colors.accent,
     borderRadius: radius.full,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    backgroundColor: colors.glass,
+    backgroundColor: colors.surface,
   },
   suggestText: {
     color: colors.primaryBright,

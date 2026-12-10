@@ -21,7 +21,7 @@ import {
   subscribeDialog,
   type AppDialogButton,
 } from '../lib/dialog';
-import { fonts, radius, shadowGlow, spacing } from '../theme';
+import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -68,11 +68,14 @@ export default function AppDialog() {
       <Pressable
         style={[styles.backdrop, isSheet && styles.backdropSheet]}
         onPress={dismiss}>
-        <Animated.View entering={FadeIn.duration(140)} style={styles.center}>
+        <Animated.View
+          entering={FadeIn.duration(140)}
+          style={[styles.center, isSheet && styles.centerSheet]}>
           <Pressable onPress={() => {}}>
             <Animated.View
               entering={isSheet ? SlideInDown.duration(220) : ZoomIn.duration(180)}
-              style={[styles.card, shadowGlow]}>
+              style={[styles.card, isSheet && styles.cardSheet]}>
+              {isSheet ? <View style={styles.dragHandle} /> : null}
               {dialog.title ? <Text style={styles.title}>{dialog.title}</Text> : null}
               {dialog.message ? (
                 <Text style={styles.message}>{dialog.message}</Text>
@@ -85,6 +88,8 @@ export default function AppDialog() {
                     onChangeText={setPromptValue}
                     placeholder={dialog.message ? undefined : dialog.title}
                     placeholderTextColor={colors.faint}
+                    selectionColor={colors.primaryBright}
+                    cursorColor={colors.primaryBright}
                     style={styles.promptInput}
                     autoFocus
                     secureTextEntry={dialog.prompt.secure}
@@ -198,18 +203,44 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
       : null),
   },
   /** قايمة الأكشنات (>2 زرار) بتنزل شيت من تحت — ثابتة على حافة الشاشة
-   *  فمستحيل تظهر برّه، وده النمط الطبيعي للقوايم على الموبايل */
+   *  فمستحيل تظهر برّه، وده النمط الطبيعي للقوايم على الموبايل.
+   *  الشيت بعرض الشاشة مع هوامش جانبية صغيرة، وملزوق في الحافة السفلية
+   *  (زوايا علوية مدوّرة بس) عشان المقبض والزوايا يبانوا زي الورقة. */
   backdropSheet: {
     justifyContent: 'flex-end',
+    paddingHorizontal: spacing.sm,
+    paddingBottom: 0,
+    paddingTop: spacing.lg,
   },
+  /** الكارت العادي: عرض كامل بحد أقصى 420 — الشيت بيلغي السقف
+   *  (centerSheet) عشان يبقى بعرض الشاشة. */
   center: { width: '100%', maxWidth: 420 },
+  /** على الشيت: عرض كامل (من غير سقف 420) */
+  centerSheet: { maxWidth: '100%' },
+  /** كارت مسطّح مطفي (أهدى أخت من عائلة الموجات — surface سادة) —
+   *  من غير حدود ولا توهج. */
   card: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: 22,
     padding: spacing.lg,
     alignItems: 'center',
+  },
+  /** الشيت: زوايا علوية مدوّرة بس، والتحت ملزوق في حافة الشاشة. */
+  cardSheet: {
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.lg,
+  },
+  /** مقبض سحب صغير في نص أعلى الشيت */
+  dragHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.stroke,
+    marginBottom: spacing.md,
   },
   title: {
     color: colors.text,
@@ -224,10 +255,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: 'center',
     marginTop: spacing.sm,
   },
+  /** حقل الإدخال في وضع الـ prompt: مسطّح من غير حدود — المؤشر بس
+   *  (قاعدة: مفيش صندوق حوالين أي حقل نص). */
   promptInput: {
     backgroundColor: colors.bg,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.md,
     color: colors.text,
     fontSize: fonts.sizes.md,
@@ -249,12 +280,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  btnPrimary: { backgroundColor: colors.primary },
-  btnDanger: { backgroundColor: colors.danger },
+  btnPrimary: { backgroundColor: colors.primaryCalm },
+  btnDanger: { backgroundColor: colors.dangerSoft },
   btnGhost: {
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   btnPrimaryText: {
     color: colors.onPrimary,
@@ -278,7 +307,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.stroke,
   },
-  sheetCancel: { marginTop: spacing.xs },
+  /** زر الإلغاء في الشيت: مفصول بفجوة عن باقي الصفوف، نصه باهت،
+   *  على سطح مسطّح من غير حدود. */
+  sheetCancel: {
+    marginTop: spacing.md,
+    backgroundColor: colors.card,
+    borderRadius: radius.md,
+  },
   sheetBtnText: {
     color: colors.text,
     fontSize: fonts.sizes.md,

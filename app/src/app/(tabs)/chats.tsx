@@ -13,9 +13,7 @@ import {
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { useTranslation } from 'react-i18next';
-import { LinearGradient } from 'expo-linear-gradient';
 import Swipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, {
   makeMutable,
@@ -28,7 +26,6 @@ import { Avatar } from '../../components/Avatar';
 import { Logo, NeonButton, Screen } from '../../components/ui';
 import ChatScreen from '../chat/[id]';
 import { SkeletonList } from '../../components/Skeleton';
-import { TabSwipe } from '../../components/TabSwipe';
 import {
   registerOpenRowCloser,
   requestTabSwipe,
@@ -56,7 +53,7 @@ import {
 } from '../../lib/tabCache';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { REFRESH_TIMEOUT_MS, ROW_FETCH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
-import { fonts, gradients, radius, spacing } from '../../theme';
+import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -240,7 +237,7 @@ function RowChevron({ progress, color }: { progress: SharedValue<number>; color:
 }
 
 export default function Chats() {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   /** اتجاه الواجهة — أزرار السحب بتتعكس معاه (شوف renderLeftActions) */
   const isRTL = I18nManager.isRTL;
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -260,6 +257,10 @@ export default function Chats() {
   const [rows, setRows] = useState<ChatRow[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
+  /** فلتر القايمة: الكل / غير المقروءة. «المجموعات» مخفي عمدًا —
+   *  المحادثات 1:1 بس (user_a/user_b) ومفيش حقل يميّز المجموعات
+   *  في البيانات، فالشريحة كانت هتبقى مكسورة. */
+  const [chatFilter, setChatFilter] = useState<'all' | 'unread'>('all');
   /** كاش أولي + خنق إعادة الجلب (60 ثانية) — نفس نمط home. */
   const lastLoadRef = useRef(0);
   const loadingRef = useRef(false);
@@ -307,7 +308,7 @@ export default function Chats() {
   // سحبة تبويب جاية: اقفل كل الصفوف. بترجّع true لو كان فيه صف مفتوح
   // مستقر (السحبة تقفله بس) وfalse لو مفيش أو الصف اتفتح من السحبة
   // دي نفسها (السحبة بتنقّل). التسجيل على مستوى الموديول عشان
-  // TabSwipe (الأب) يناديه قبل أي تنقل.
+  // الـ Pager في الـ _layout يناديه قبل أي تنقل.
   useEffect(() => {
     registerOpenRowCloser(() => {
       const open = openRowRef.current;
@@ -742,26 +743,27 @@ export default function Chats() {
   /** بحث بالاسم في المحادثات — الكتم هنا هو نفسه muted_for في القاعدة
    *  (بيتكتم من القائمة الطويلة أو من جوه الشات)، والـ 🔇 باينة جنب
    *  الاسم؛ الكتم ده هو اللي بيوقف إشعارات الدفع كمان (الخادم بيقرأه). */
+  const unreadTotal = useMemo(
+    () => (rows ?? []).reduce((sum, r) => sum + (r.unread ?? 0), 0),
+    [rows],
+  );
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return rows ?? [];
-    return (rows ?? []).filter((r) =>
+    let list = rows ?? [];
+    if (chatFilter === 'unread') list = list.filter((r) => r.unread > 0);
+    if (!q) return list;
+    return list.filter((r) =>
       (r.other?.shown_name ?? '').toLowerCase().includes(q),
     );
-  }, [rows, query]);
+  }, [rows, query, chatFilter]);
 
   // جسم القايمة (هيدر + بحث + صفوف) — بيتشارك بين عرض الموبايل
   // (جوه Screen) وعرض الديسكتوب (عمود القايمة في الـ master-detail).
+  // البحث + الشرايح ثابتين فوق القايمة (مش بيسكرولوا معاها).
   const listBody = (
     <>
-      {/* هيدر زجاجي زي الصورة المرجعية: بيت + DARKLINK + بحث + ⋮ */}
-      <View style={styles.headerPill}>
-        <BlurView
-          intensity={resolved === 'light' ? 20 : 32}
-          tint={resolved === 'light' ? 'light' : 'dark'}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
+      {/* هيدر عادي من غير حبة إزاز: بيت + DARKLINK + بحث + ⋮ */}
+      <View style={styles.headerRow}>
         <TouchableOpacity onPress={() => router.push('/(tabs)/home')} hitSlop={8}>
           <Ionicons name="home-outline" size={22} color={colors.text} />
         </TouchableOpacity>
@@ -791,6 +793,32 @@ export default function Chats() {
             <Ionicons name="close-circle" size={18} color={colors.muted} />
           </TouchableOpacity>
         ) : null}
+      </View>
+      {/* شرايح الفلتر — النشطة بنفسجي؛ «المجموعات» مخفية (شوف chatFilter) */}
+      <View style={styles.chipsRow}>
+        <TouchableOpacity
+          onPress={() => setChatFilter('all')}
+          style={[styles.filterChip, chatFilter === 'all' && styles.filterChipActive]}>
+          <Text
+            style={[
+              styles.filterText,
+              chatFilter === 'all' && { color: colors.onPrimary },
+            ]}>
+            {t('timeline.filterAll')}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => setChatFilter('unread')}
+          style={[styles.filterChip, chatFilter === 'unread' && styles.filterChipActive]}>
+          <Text
+            style={[
+              styles.filterText,
+              chatFilter === 'unread' && { color: colors.onPrimary },
+            ]}>
+            {t('chats.filterUnread')}
+            {unreadTotal > 0 ? ` (${unreadTotal})` : ''}
+          </Text>
+        </TouchableOpacity>
       </View>
       <FlatList
         data={filtered}
@@ -906,26 +934,15 @@ export default function Chats() {
         }
         onLongPress={() => onRowLongPress(item)}
         onPress={() => void openRow(item)}>
-        {/* صف إزاز: البلور تحت والمحتوى فوقه — من غير elevation
-            (الـ elevation مع خلفية شفافة بيرسم مستطيل معتم على أندرويد).
-            زراير السحب اللي ورا الصف مخفية عند الراحة (opacity = progress)
-            فمبتظهرش من خلال الإزاز. */}
-        <BlurView
-          intensity={resolved === 'light' ? 20 : 32}
-          tint={resolved === 'light' ? 'light' : 'dark'}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
+        {/* صف عادي من غير إزاز/حدود/زوايا — فاصل شعري بس (item 24).
+            زراير السحب اللي ورا الصف مخفية عند الراحة (opacity =
+            progress) فمبتظهرش من خلال الصف. */}
         <View style={{ alignItems: 'flex-end', gap: 5 }}>
           <Text style={styles.time}>{item.time}</Text>
           {item.unread > 0 ? (
-            <LinearGradient
-              colors={[...gradients.primary]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.badge}>
+            <View style={styles.badge}>
               <Text style={styles.badgeText}>{item.unread}</Text>
-            </LinearGradient>
+            </View>
           ) : null}
         </View>
         <View style={{ flex: 1 }}>
@@ -955,8 +972,7 @@ export default function Chats() {
   // زي ما بيحصل في التنقل بالمسار بالظبط).
   if (isDesktopWeb) {
     return (
-      <TabSwipe current="chats">
-        <View style={[styles.desktopWrap, Platform.OS === 'web' && { height: winH }]}>
+      <View style={[styles.desktopWrap, Platform.OS === 'web' && { height: winH }]}>
           <View style={styles.listPane}>{listBody}</View>
           <View style={styles.chatPane}>
             {selectedId ? (
@@ -980,31 +996,24 @@ export default function Chats() {
             )}
           </View>
         </View>
-      </TabSwipe>
     );
   }
 
   return (
-    <TabSwipe current="chats">
-      <Screen style={Platform.OS === 'web' ? { height: winH } : undefined}>{listBody}</Screen>
-    </TabSwipe>
+    <Screen style={Platform.OS === 'web' ? { height: winH } : undefined}>{listBody}</Screen>
   );
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  /** هيدر زجاجي مستدير زي الصورة المرجعية */
-  headerPill: {
+  /** هيدر عادي من غير حبة إزاز (العنصر المحدود التاني :1048-1049
+      كان headerPill — اتفكك مع الصفوف) */
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
     marginVertical: spacing.md,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
-    backgroundColor: colors.tabBar,
-    overflow: 'hidden',
   },
   title: {
     color: colors.text,
@@ -1030,6 +1039,22 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.md,
     paddingVertical: 0,
   },
+  /** شرايح فلتر القايمة — النشطة بنفسجي */
+  chipsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  filterChip: {
+    borderWidth: 1,
+    borderColor: colors.stroke,
+    backgroundColor: colors.card,
+    borderRadius: radius.full,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+  },
+  filterChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
   empty: {
     color: colors.muted,
     textAlign: 'center',
@@ -1037,26 +1062,20 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.md,
     lineHeight: 24,
   },
+  /** صف عادي — فاصل شعري بس، من غير حدود/إزاز/زوايا (item 24،
+      وده بيشمل item 14: إزالة الحد البنفسجي) */
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
     paddingVertical: 12,
     paddingHorizontal: spacing.md,
-    marginVertical: 6,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
-    // إزاز خفيف — البلور نفسه عنصر BlurView جوه الصف. آمن دلوقتي
-    // لأن زراير السحب مخفية عند الراحة (opacity = progress) فمش
-    // بتبان من خلال الصف؛ ومفيش elevation (بيرسم مستطيل معتم).
-    backgroundColor: colors.glass,
-    overflow: 'hidden',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.stroke,
   },
   /** الصف المختار في الـ master-detail على الديسكتوب */
   rowSelected: {
     backgroundColor: colors.card,
-    borderColor: colors.accent,
   },
   /** hover على الويب بس (بيتظبط من onHoverIn/Out) */
   rowHover: {
@@ -1120,6 +1139,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   preview: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
   previewEmpty: { color: colors.faint },
   time: { color: colors.muted, fontSize: fonts.sizes.xs },
+  /** شارة غير المقروء — مسطّحة لافندر هادي من غير تدرّج (item 24) */
   badge: {
     borderRadius: radius.full,
     minWidth: 20,
@@ -1127,6 +1147,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 5,
+    backgroundColor: colors.primaryCalm,
   },
   badgeText: { color: colors.onPrimary, fontSize: fonts.sizes.xs, fontWeight: '700' },
 });

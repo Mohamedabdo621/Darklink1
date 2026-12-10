@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, NeonButton, Screen } from '../../components/ui';
+import { NeonButton, Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
@@ -166,7 +166,9 @@ export default function PostDetail() {
   };
 
   const renderComment = (c: CommentRow, nested: boolean) => (
-    <GlowCard key={c.id} style={nested ? styles.reply : styles.comment}>
+    <View
+      key={c.id}
+      style={[styles.flatCard, nested ? styles.reply : styles.comment]}>
       <View style={styles.header}>
         <TouchableOpacity
           onPress={() =>
@@ -195,7 +197,7 @@ export default function PostDetail() {
           </TouchableOpacity>
         ) : null}
       </View>
-    </GlowCard>
+    </View>
   );
 
   if (!profile) return <Screen>{null}</Screen>;
@@ -207,7 +209,7 @@ export default function PostDetail() {
           <Ionicons name="arrow-back" size={24} color={colors.text} />
         </TouchableOpacity>
         {post ? (
-          <GlowCard>
+          <View style={styles.flatCard}>
             <TouchableOpacity
               style={styles.header}
               onPress={() =>
@@ -249,18 +251,18 @@ export default function PostDetail() {
                 <Text style={{ color: colors.muted }}>{post.comments_count}</Text>
               </View>
             </View>
-          </GlowCard>
+          </View>
         ) : null}
 
         {loaded && !post ? (
-          <GlowCard>
+          <View style={styles.flatCard}>
             <View style={{ alignItems: 'center', paddingVertical: spacing.lg }}>
               <Ionicons name="trash-outline" size={32} color={colors.muted} />
               <Text style={[styles.body, { marginTop: spacing.sm, color: colors.muted }]}>
                 {t('timeline.postDeleted')}
               </Text>
             </View>
-          </GlowCard>
+          </View>
         ) : null}
 
         {post ? (
@@ -309,6 +311,7 @@ export default function PostDetail() {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
+  flatCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, marginBottom: spacing.sm },
   back: { marginVertical: spacing.sm },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
   avatar: { width: 38, height: 38, borderRadius: 19 },
@@ -317,8 +320,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
   time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
@@ -353,9 +354,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   composerModeText: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
   inputRow: { gap: spacing.sm, marginTop: spacing.md },
   input: {
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
+    backgroundColor: colors.surface,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 12,
