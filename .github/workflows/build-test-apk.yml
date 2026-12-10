@@ -1,4 +1,3 @@
----
 name: Build test APK (release, EAS-signed)
 
 on:
@@ -151,4 +150,3 @@ jobs:
             Fix round: pager/router decoupling, feed restore on mount, de-boxed auth inputs, onboarding paging, de-boxed home chips + trending cards.
           files: app/android/app/build/outputs/apk/release/app-release.apk
           fail_on_unmatched_files: true
----
