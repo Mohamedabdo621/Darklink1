@@ -22,14 +22,8 @@ import { useTheme } from '../contexts/ThemeContext';
 import {
   fonts,
   gradients,
-  lightShadowGlow,
-  lightShadowGlowSoft,
-  lightTextGlow,
   radius,
-  shadowGlow,
-  shadowGlowSoft,
   spacing,
-  textGlow,
   type ThemeColors,
 } from '../theme';
 
@@ -93,20 +87,16 @@ export function Screen({
   );
 }
 
+/** اللوجو: مسطّح بلون لافندر هادي (primaryCalm) — من غير توهج نص
+ *  ومن غير خط النيون اللي تحته. */
 export function Logo({ size = 40 }: { size?: number }) {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={{ alignItems: 'center' }}>
       <Text style={[styles.logo, { fontSize: size }]}>
-        DARK<Text style={[styles.logoAccent, resolved === 'light' ? lightTextGlow : textGlow]}>LINK</Text>
+        DARK<Text style={styles.logoAccent}>LINK</Text>
       </Text>
-      <LinearGradient
-        colors={[...gradients.neon]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}
-        style={styles.logoLine}
-      />
     </View>
   );
 }
@@ -152,6 +142,9 @@ export function Skeleton({
   );
 }
 
+/** زر مسطّح: بنفسجي هادي مصمت (primaryCalm) للأساسي، دهبي مصمت
+ *  للـ gold — من غير تدرّج ولا توهج ولا لمعة. الـ ghost/danger سطح
+ *  مسطّح من غير حدود. اللون بيتحل من لون التمييز المختار. */
 export function NeonButton({
   title,
   onPress,
@@ -168,7 +161,7 @@ export function NeonButton({
   /** أيقونة vector قبل العنوان (بدل الإيموجي) */
   icon?: React.ComponentProps<typeof Ionicons>['name'];
 }) {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const off = disabled || loading;
   const [scale] = useState(() => new Animated.Value(1));
@@ -210,7 +203,6 @@ export function NeonButton({
           disabled={off}
           style={[
             styles.ghostBtn,
-            variant === 'danger' && { borderColor: colors.danger },
             hovered && Platform.OS === 'web' && { opacity: 0.88 },
           ]}>
           {loading ? <ActivityIndicator color={colors.text} /> : label}
@@ -228,38 +220,25 @@ export function NeonButton({
         onHoverOut={() => setHovered(false)}
         disabled={off}
         style={{ opacity: hovered && Platform.OS === 'web' ? 0.92 : 1 }}>
-        <LinearGradient
-          colors={
-            variant === 'gold'
-              ? [...gradients.gold]
-              : [...gradients.button]
-          }
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
+        <View
           style={[
             styles.btn,
-            variant === 'gold'
-              ? resolved === 'light'
-                ? lightShadowGlowSoft
-                : shadowGlowSoft
-              : resolved === 'light'
-                ? lightShadowGlow
-                : shadowGlow,
+            {
+              backgroundColor:
+                variant === 'gold' ? colors.gold : colors.primaryCalm,
+            },
           ]}>
-          <LinearGradient
-            colors={[...gradients.glassSheen]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 0, y: 1 }}
-            style={styles.btnSheen}
-            pointerEvents="none"
-          />
           {content}
-        </LinearGradient>
+        </View>
       </Pressable>
     </Animated.View>
   );
 }
 
+/** حقل إدخال من غير صندوق: شفاف تمامًا — من غير خلفية ولا حدود
+ *  ولا زجاج ولا توهج — النص على خلفية الشاشة مباشرة والمؤشر (|)
+ *  بس، زي كاتب الشات (قاعدة أليكس: مفيش صندوق حوالين أي حقل نص).
+ *  الخطأ = نص أحمر بس، من غير حدود حمرا. */
 export function NeonInput({
   label,
   error,
@@ -267,19 +246,14 @@ export function NeonInput({
 }: TextInputProps & { label?: string; error?: string }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const [focused, setFocused] = useState(false);
   return (
     <View style={{ marginBottom: spacing.md }}>
       {label ? <Text style={styles.label}>{label}</Text> : null}
       <TextInput
         placeholderTextColor={colors.faint}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        style={[
-          styles.input,
-          focused && styles.inputFocused,
-          error ? { borderColor: colors.danger } : null,
-        ]}
+        selectionColor={colors.primaryBright}
+        cursorColor={colors.primaryBright}
+        style={styles.input}
         {...props}
       />
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -340,7 +314,7 @@ export function ToggleRow({
       <Switch
         value={value}
         onValueChange={onChange}
-        trackColor={{ false: '#3b2358', true: colors.primary }}
+        trackColor={{ false: colors.faint, true: colors.primary }}
         thumbColor={value ? colors.primaryBright : colors.muted}
       />
     </View>
@@ -393,30 +367,13 @@ const makeStyles = (colors: ThemeColors) => {
     letterSpacing: 3,
   },
   logoAccent: {
-    color: colors.accent,
-    ...textGlow,
-  },
-  logoLine: {
-    marginTop: 6,
-    width: 64,
-    height: 3,
-    borderRadius: 2,
+    color: colors.primaryCalm,
   },
   btn: {
     borderRadius: radius.md,
     paddingVertical: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  btnSheen: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '55%',
-    borderTopLeftRadius: radius.md,
-    borderTopRightRadius: radius.md,
   },
   btnText: {
     color: colors.onPrimary,
@@ -434,9 +391,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.md,
     paddingVertical: 13,
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
-    backgroundColor: colors.glass,
+    backgroundColor: colors.card,
   },
   ghostBtnText: {
     color: colors.text,
@@ -450,20 +405,17 @@ const makeStyles = (colors: ThemeColors) => {
     textAlign: rtl ? 'right' : 'left',
   },
   input: {
-    backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
-    borderRadius: radius.md,
+    backgroundColor: 'transparent',
     color: colors.text,
     fontSize: fonts.sizes.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 12,
     textAlign: rtl ? 'right' : 'left',
-  },
-  inputFocused: {
-    borderColor: colors.accent,
-    backgroundColor: colors.glassStrong,
-    ...shadowGlowSoft,
+    // على الويب: من غير الإطار المستطيل اللي المتصفح بيرسمه حوالين
+    // حقل الكتابة لما ياخد تركيز — نفس نمط كاتب الشات (chat/[id].tsx):
+    // outlineWidth: 0 لوحده ما شالوش، فلازم outlineStyle: 'none'.
+    outlineWidth: 0,
+    outlineStyle: 'none' as 'solid',
   },
   errorText: { color: colors.danger, fontSize: fonts.sizes.xs, marginTop: 4 },
   card: {

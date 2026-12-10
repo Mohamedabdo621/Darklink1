@@ -19,12 +19,36 @@ module.exports = {
         foregroundImage: './assets/android-icon-foreground.png',
       },
       package: 'com.alex.darklink',
+      // Explicit 11 for the GitHub Actions Gradle build (last EAS build was vc10;
+      // eas.json remote autoIncrement only applies to EAS cloud builds, which are
+      // forbidden for this round — the GH build reads versionCode from here).
+      versionCode: 11,
       permissions: [
         'android.permission.RECORD_AUDIO',
         'android.permission.CAMERA',
         'android.permission.READ_MEDIA_IMAGES',
         'android.permission.READ_MEDIA_VIDEO',
         'android.permission.POST_NOTIFICATIONS',
+        'android.permission.REQUEST_INSTALL_PACKAGES',
+      ],
+      intentFilters: [
+        {
+          action: 'VIEW',
+          autoVerify: true,
+          data: [
+            {
+              scheme: 'https',
+              host: 'darklinkeg.vercel.app',
+              pathPrefix: '/post/',
+            },
+            {
+              scheme: 'https',
+              host: 'darklinkeg.vercel.app',
+              pathPrefix: '/r/',
+            },
+          ],
+          category: ['BROWSABLE', 'DEFAULT'],
+        },
       ],
       predictiveBackGestureEnabled: false,
       googleServicesFile,
@@ -42,6 +66,7 @@ module.exports = {
     },
     icon: './assets/icon.png',
     ios: {
+      associatedDomains: ['applinks:darklinkeg.vercel.app'],
       bundleIdentifier: 'com.alex.darklink',
       supportsTablet: true,
     },
@@ -75,9 +100,6 @@ module.exports = {
             './assets/sounds/sound_1_calm.wav',
             './assets/sounds/sound_2_pop.wav',
             './assets/sounds/sound_3_rising.wav',
-            './assets/sounds/sound_4_wa_classic.wav',
-            './assets/sounds/sound_5_wa_pop.wav',
-            './assets/sounds/sound_6_wa_trio.wav',
             './assets/sounds/sound_7_bird.wav',
             './assets/sounds/sound_8_bell.wav',
             './assets/sounds/sound_9_knock.wav',
@@ -92,22 +114,21 @@ module.exports = {
       [
         'expo-splash-screen',
         {
-          backgroundColor: '#07010d',
-          image: './assets/splash-icon.png',
-          imageWidth: 200,
-          resizeMode: 'contain',
+          backgroundColor: '#080711',
+          image: './assets/splash.jpg',
+          resizeMode: 'cover',
         },
       ],
     ],
     scheme: 'darklink',
     slug: 'darklink',
     splash: {
-      backgroundColor: '#07010d',
-      image: './assets/splash-icon.png',
-      resizeMode: 'contain',
+      backgroundColor: '#080711',
+      image: './assets/splash.jpg',
+      resizeMode: 'cover',
     },
     userInterfaceStyle: 'dark',
-    version: '1.0.0',
+    version: '1.1.1',
     web: {
       favicon: './assets/favicon.png',
     },

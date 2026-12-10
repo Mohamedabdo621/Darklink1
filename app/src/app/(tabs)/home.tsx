@@ -1,11 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { Platform, FlatList, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { router, useFocusEffect, useGlobalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
-import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, Logo, Screen } from '../../components/ui';
+import { Logo, Screen } from '../../components/ui';
 import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import { StoryRing } from '../../components/StoryRing';
@@ -15,26 +13,28 @@ import {
   useWebWindowScrollEndReached,
 } from '../../components/WebPageScroll';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
-import { fetchTimeline } from '../../services/timeline';
+import { fetchTimeline, fetchTrending, type TimelineFilter } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
-import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
-import { fetchMyLevel, type MyLevel } from '../../services/levels';
-import { GlassIconChip } from '../../components/GlassIconButton';
+import { shownNameOf, type Post, type PublicProfile, type Story, type TrendingPost } from '../../lib/types';
 import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
 import { fetchUnreadNotifications } from '../../services/notifications';
 import { askNotificationPermissionOnce } from '../../services/push';
+import { appAlert } from '../../lib/dialog';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
-import { fonts, radius, spacing } from '../../theme';
+import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
+import { fetchOnline } from '../../lib/offline/connectivity';
+import { fonts, radius, shadowGlow, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
+
 interface StoryGroup {
   userId: string;
   user: PublicProfile | null;
@@ -51,16 +51,26 @@ interface StoryGroup {
   shownName?: string | null;
 }
 
+// فلتر الفيد — منقول من شاشة المجتمع اللي اتدمجت هنا (item 25):
+// الرئيسية كانت مثبّتة على 'all' والمجتمع كان فيه المبدّل.
+const FILTER_TABS: { key: TimelineFilter; label: string }[] = [
+  { key: 'all', label: 'timeline.filterAll' },
+  { key: 'foryou', label: 'timeline.filterForYou' },
+  { key: 'friends', label: 'timeline.filterFriends' },
+  { key: 'trending', label: 'timeline.filterTrending' },
+  { key: 'saved', label: 'timeline.filterSaved' },
+];
+
 export default function Home() {
   const { colors } = useTheme();
   const isDesktopWeb = useIsDesktopWeb();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile, activeIdentityId, isMyIdentityId } = useAuth();
+  const params = useGlobalSearchParams<{ tag?: string | string[] }>();
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
-  const [myLevel, setMyLevel] = useState<MyLevel | null>(null);
   /** أول تحميل اكتمل؟ — قبلها مفيش أي رقم/حالة بتتعرض: هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
    *  ظاهرة لحد ما الجديد ييجي (مفيش وميض هياكل مع كل رجوع للصفحة). */
   const [firstLoaded, setFirstLoaded] = useState(false);
@@ -78,6 +88,7 @@ export default function Home() {
     storyGroups: StoryGroup[];
   };
   const cacheKey = profile ? `tabcache:home:${profile.id}` : null;
+  const feedCacheKey = profile ? `tabcache:homefeed:${profile.id}` : null;
 
   // استرجاع الكاش عند توفّر البروفايل: البيانات المحفوظة بتظهر فورًا
   // (من غير هياكل) والتحديث بييجي في الخلفية من load(). الحارس بيمنع
@@ -116,7 +127,6 @@ export default function Home() {
     setAvatar(avatarUrl);
     const unread = await fetchUnreadNotifications(profile.id);
     setUnreadNotifs(unread);
-    setMyLevel(await fetchMyLevel());
     // الستوري: تجميع حسب المستخدم + حالة المشاهدة (لافندر / رصاصي)
     const stories = await fetchStories();
     const viewed = await fetchMyViewedStoryIds(profile.id);
@@ -193,40 +203,187 @@ export default function Home() {
     );
   }, [profile]);
 
-  useFocusEffect(
-    useCallback(() => {
-      load();
-      void refreshStorySeen();
-    }, [load, refreshStorySeen]),
-  );
-
-  // فيد المجتمع على الرئيسية — ويب بس: الرئيسية بقت صفحة طويلة واحدة
-  // (تحية → مكافأة يومية → اختصارات → الذكاء الاصطناعي → منشورات
-  // المجتمع) بتحميل لا نهائي على سكرول الصفحة. على الموبايل مفيش أي
-  // تغيير: المنشورات بتفضل في شاشة «المجتمع» بس.
+  // --- الفيد (منقول من المجتمع — item 25) ---
   const [feedPosts, setFeedPosts] = useState<Post[]>([]);
   const [feedBusy, setFeedBusy] = useState(false);
   const [feedDone, setFeedDone] = useState(false);
   const [feedLoaded, setFeedLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [filter, setFilter] = useState<TimelineFilter>('all');
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [trending, setTrending] = useState<TrendingPost[]>([]);
   const feedLoadingRef = useRef(false);
-  const loadFeed = useCallback(async (before?: string) => {
-    if (feedLoadingRef.current) return;
-    feedLoadingRef.current = true;
-    setFeedBusy(true);
-    try {
-      const rows = await fetchTimeline(before, 'all', null);
-      if (rows.length < 20) setFeedDone(true);
-      setFeedPosts((prev) => (before ? [...prev, ...rows] : rows));
-      setFeedLoaded(true);
-    } finally {
-      setFeedBusy(false);
-      feedLoadingRef.current = false;
+  const feedLastLoadRef = useRef(0);
+  const feedNetworkLoadedRef = useRef(false);
+  /** مرآة ref لـ feedLoaded — حارس الـ 60 ثانية في loadFeed لازم
+   *  يقرا حالة العرض من غير closure قديم: الرجوع المبكر مسموح بس
+   *  لو الفيد اتعرض فعلًا (كاش مسترجع أو جلب مكتمل)، وإلا إعادة
+   *  التركيب بتسيب الفيد على هياكل للأبد. */
+  const feedLoadedRef = useRef(false);
+  const filterRef = useRef<TimelineFilter>('all');
+  const tagRef = useRef<string | null>(null);
+
+  type FeedCache = { posts: Post[]; trending: TrendingPost[] };
+  const loadFeed = useCallback(
+    async (before?: string, f: TimelineFilter = filterRef.current, tag: string | null = tagRef.current, force = false) => {
+      const isDefault = !before && f === 'all' && !tag;
+      if (isDefault) {
+        if (feedLoadingRef.current) return;
+        // الحارس مينفعش يسيب الفيد على هياكل: الرجوع المبكر بسبب
+        // كاش الـ 60 ثانية مسموح بس لو الفيد اتعرض فعلًا (كاش مسترجع
+        // أو جلب مكتمل — feedLoadedRef)؛ وإلا كمّل للجلب حتى لو الكاش
+        // طازج، لأن مفيش حاجة ظاهرة للمستخدم أصلًا.
+        if (!force && isCacheFresh(feedLastLoadRef.current, TAB_CACHE_TTL_MS) && feedLoadedRef.current) return;
+        feedLoadingRef.current = true;
+      }
+      try {
+        setFeedBusy(true);
+        const rows = await fetchTimeline(before, f, tag);
+        setFeedBusy(false);
+        if (!before) {
+          setFeedLoaded(true);
+          feedLoadedRef.current = true;
+        }
+        // أوفلاين والكاش فاضي (item 54): نتيجة فاضية هنا مش معناها
+        // "مفيش بوستات" — خلّي البوستات المعروضة (من كاش التبويب)
+        // زي ما هي بدل ما تتمسح بقايمة فاضية.
+        if (!before && rows.length === 0 && !(await fetchOnline())) return;
+        if (rows.length < 20) setFeedDone(true);
+        if (before) {
+          // إزالة التكرار: مع الترتيب الشخصي ممكن بوست من الصفحة الأولى
+          // يظهر تاني في التانية — منمنعش ظهوره مرتين في القايمة.
+          setFeedPosts((prev) => [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))]);
+        } else {
+          setFeedPosts(rows);
+          setFeedDone(rows.length < 20);
+        }
+        if (isDefault) {
+          feedLastLoadRef.current = Date.now();
+          feedNetworkLoadedRef.current = true;
+          if (feedCacheKey) {
+            const prev = await readTabCache<FeedCache>(feedCacheKey);
+            await writeTabCache(feedCacheKey, {
+              posts: rows,
+              trending: prev?.data.trending ?? [],
+            });
+          }
+        }
+      } finally {
+        if (isDefault) feedLoadingRef.current = false;
+      }
+    },
+    [feedCacheKey],
+  );
+
+  const loadTrending = useCallback(async (force = false) => {
+    if (!force && isCacheFresh(feedLastLoadRef.current, TAB_CACHE_TTL_MS)) return;
+    // أوفلاين (item 54): متجبش — الشريط المتخزّن بيفضل زي ما هو
+    // بدل ما يتمسح بقايمة فاضية.
+    if (!(await fetchOnline())) return;
+    const rows = await fetchTrending();
+    setTrending(rows);
+    if (feedCacheKey) {
+      const prev = await readTabCache<FeedCache>(feedCacheKey);
+      await writeTabCache(feedCacheKey, {
+        posts: prev?.data.posts ?? [],
+        trending: rows,
+      });
     }
-  }, []);
+  }, [feedCacheKey]);
+
+  // استرجاع كاش الفيد: البوستات المحفوظة بتظهر فورًا من غير هياكل.
   useEffect(() => {
-    if (Platform.OS !== 'web') return;
+    if (!profile || !feedCacheKey) return;
+    let live = true;
+    readTabCache<FeedCache>(feedCacheKey).then((c) => {
+      if (!live || !c || feedNetworkLoadedRef.current) return;
+      setFeedPosts(c.data.posts);
+      setTrending(c.data.trending);
+      feedLastLoadRef.current = c.savedAt;
+      setFeedLoaded(true);
+      feedLoadedRef.current = true;
+    });
+    return () => {
+      live = false;
+    };
+  }, [profile, feedCacheKey]);
+
+  useEffect(() => {
     void loadFeed();
-  }, [loadFeed]);
+    if (filterRef.current === 'all' && !tagRef.current) void loadTrending();
+  }, [loadFeed, loadTrending]);
+
+  // فتح من هاشتاج # في بوست — فلترة بالتاج (PostCard بيدفع
+  // /(tabs)/home?tag=... بعد حذف شاشة المجتمع).
+  const tagParam = Array.isArray(params.tag) ? params.tag[0] : params.tag;
+  // مزامنة حالة الفلتر مع بارامتر التاج أثناء العرض (مش في effect):
+  // تغيير التاج بيصفّر الفيد وبيبدّل الفلتر قبل الرسم؛ والجلب نفسه
+  // لسه في الـ effect اللي تحت. إعادة prevTagParam لـ undefined لما
+  // التاج يختفي بتخلّي نفس التاج يشتغل تاني لو رجع بعدين.
+  const [prevTagParam, setPrevTagParam] = useState<string | undefined>(undefined);
+  if (tagParam && tagParam !== prevTagParam) {
+    setPrevTagParam(tagParam);
+    setActiveTag(tagParam);
+    setFilter('tag');
+    setFeedPosts([]);
+    setFeedDone(false);
+  } else if (!tagParam && prevTagParam !== undefined) {
+    setPrevTagParam(undefined);
+  }
+  useEffect(() => {
+    if (!tagParam) return;
+    tagRef.current = tagParam;
+    filterRef.current = 'tag';
+    // الجلب في استمرار غير متزامن (مش setState متزامن جوه الـ effect):
+    // loadFeed بتحدّث الحالة بس بعد await الجلب.
+    void (async () => {
+      await loadFeed(undefined, 'tag', tagParam, true);
+    })();
+  }, [tagParam, loadFeed]);
+
+  useFocusEffect(
+    useCallback(() => {
+      load();
+      void refreshStorySeen();
+      void loadFeed();
+      if (filterRef.current === 'all' && !tagRef.current) void loadTrending();
+    }, [load, refreshStorySeen, loadFeed, loadTrending]),
+  );
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await withTimeout(
+        (async () => {
+          await loadFeed(undefined, filterRef.current, tagRef.current, true);
+          if (filterRef.current === 'all' && !tagRef.current) await loadTrending(true);
+          await load(true);
+        })(),
+        REFRESH_TIMEOUT_MS,
+        'refresh',
+      );
+    } catch {
+      // المهلة خلصت أو التحميل فشل — السهم يتطفى في finally
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadFeed, loadTrending, load]);
+
+  const switchFilter = useCallback(
+    (f: TimelineFilter) => {
+      tagRef.current = null;
+      filterRef.current = f;
+      setActiveTag(null);
+      setFilter(f);
+      setFeedPosts([]);
+      setFeedDone(false);
+      void loadFeed(undefined, f, null, true);
+    },
+    [loadFeed],
+  );
+
+  // تحميل لا نهائي على سكرول الصفحة — ويب بس. على الموبايل الـ FlatList
+  // بتستخدم onEndReached.
   useWebWindowScrollEndReached(
     useCallback(() => {
       if (feedDone || feedBusy || feedPosts.length === 0) return;
@@ -235,275 +392,294 @@ export default function Home() {
     Platform.OS === 'web',
   );
 
+  // قائمة ⋮ في الهيدر — خصوصية الحالة (item 8؛ الشاشة نفسها عند الوكيل G)
+  const onHeaderMenu = useCallback(() => {
+    appAlert('', undefined, [
+      { text: t('home.storyPrivacy'), onPress: () => router.push('/story-privacy') },
+      { text: t('common.cancel'), style: 'cancel' },
+    ]);
+  }, [t]);
+
   if (!profile) return <Screen>{null}</Screen>;
 
   const name = shownNameOf(profile);
   // مجموعتي أنا (لو عندي ستوريهات) — بتظهر أول واحد في الصف
   const myGroup = storyGroups.find((g) => g.mine);
 
-  return (
-    <TabSwipe current="home">
-      <Screen>
-      <WebPageScroll showsVerticalScrollIndicator={false}>
-        <View
-          style={[
-            styles.header,
-            // على ديسكتوب الويب بس: الشريط العلوي بيثبت فوق والصفحة
-            // بتسكرول تحته — من غيره كان بيختفي مع السكرول. خلفية معتمة
-            // + zIndex عشان المحتوى اللي بيعدّي تحته ميبانش من خلاله
-            // ولا يغطيه (الأخوات اللي بعده في الـ DOM بتترسم فوقه
-            // من غير zIndex صريح).
-            isDesktopWeb
-              ? ({
-                  position: 'sticky',
-                  top: 0,
-                  zIndex: 10,
-                  backgroundColor: colors.bg,
-                  marginVertical: 0,
-                  paddingVertical: spacing.md,
-                } as unknown as ViewStyle)
-              : null,
-          ]}>
-          <View style={{ width: 40 }} />
-          <Logo size={24} />
-          <TouchableOpacity
-            onPress={() => router.push('/notifications')}
-            style={styles.bell}>
-            <Ionicons name="notifications-outline" size={24} color={colors.text} />
-            {/* الشارة بتظهر بس بعد ما عدد غير المقروء يتحمل فعلًا:
-                قبلها 0 مش معناها "مفيش إشعارات" — معناها "لسه متحملش".
-                والعدد بيتصفّر بجد لما تفتح صفحة الإشعارات (هي اللي بتعلّم
-                الكل كمقروء)، فمقارنة لقطتين قبل/بعد فتحها مش اختلاف ثيم. */}
-            {firstLoaded && unreadNotifs > 0 ? (
-              <View style={styles.bellBadge}>
-                <Text style={{ color: colors.white, fontSize: 9, fontWeight: '700' }}>
-                  {unreadNotifs}
-                </Text>
-              </View>
-            ) : null}
-          </TouchableOpacity>
-        </View>
+  const header = (
+    <>
+      <View
+        style={[
+          styles.header,
+          // على ديسكتوب الويب بس: الشريط العلوي بيثبت فوق والصفحة
+          // بتسكرول تحته — من غيره كان بيختفي مع السكرول. خلفية معتمة
+          // + zIndex عشان المحتوى اللي بيعدّي تحته ميبانش من خلاله
+          // ولا يغطيه (الأخوات اللي بعده في الـ DOM بتترسم فوقه
+          // من غير zIndex صريح).
+          isDesktopWeb
+            ? ({
+                position: 'sticky',
+                top: 0,
+                zIndex: 10,
+                backgroundColor: colors.bg,
+                marginVertical: 0,
+                paddingVertical: spacing.md,
+              } as unknown as ViewStyle)
+            : null,
+        ]}>
+        <TouchableOpacity onPress={onHeaderMenu} hitSlop={8} style={styles.menuButton}>
+          <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
+        </TouchableOpacity>
+        <Logo size={24} />
+        <TouchableOpacity
+          onPress={() => router.push('/notifications')}
+          style={styles.bell}>
+          <Ionicons name="notifications-outline" size={24} color={colors.text} />
+          {/* الشارة بتظهر بس بعد ما عدد غير المقروء يتحمل فعلًا:
+              قبلها 0 مش معناها "مفيش إشعارات" — معناها "لسه متحملش".
+              والعدد بيتصفّر بجد لما تفتح صفحة الإشعارات (هي اللي بتعلّم
+              الكل كمقروء)، فمقارنة لقطتين قبل/بعد فتحها مش اختلاف ثيم. */}
+          {firstLoaded && unreadNotifs > 0 ? (
+            <View style={styles.bellBadge}>
+              <Text style={{ color: colors.white, fontSize: 9, fontWeight: '700' }}>
+                {unreadNotifs}
+              </Text>
+            </View>
+          ) : null}
+        </TouchableOpacity>
+      </View>
 
-        {/* شريط الستوري */}
-        {!firstLoaded ? (
-          <View style={{ flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md }}>
-            {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} width={68} height={68} borderRadius={34} />
-            ))}
+      {/* شريط الستوري */}
+      {!firstLoaded ? (
+        <View style={{ flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md }}>
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} width={68} height={68} borderRadius={34} />
+          ))}
+        </View>
+      ) : (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ marginBottom: spacing.md }}
+        contentContainerStyle={{ gap: spacing.md, paddingVertical: 2 }}>
+        {/* "قصتي": خلية أنا من غير حلقة لافندر (item 11) — Avatar عادي
+            + علامة + بتضيف قصة جديدة على طول. الدوس عليها يفتح الستوري
+            بتاعي (وضع المالك) لو عندي ستوريهات، وإلا إنشاء قصة جديدة. */}
+        <TouchableOpacity
+          style={styles.storyItem}
+          onPress={() =>
+            myGroup
+              ? router.push({
+                  pathname: '/story-viewer',
+                  params: { userId: profile.id },
+                })
+              : router.push('/story-new')
+          }>
+          <View>
+            <Avatar uri={avatar} name={name} size={72} />
+            <TouchableOpacity
+              style={styles.storyPlus}
+              onPress={() => router.push('/story-new')}>
+              <Text style={{ color: colors.onPrimary, fontSize: 13, fontWeight: '700' }}>
+                +
+              </Text>
+            </TouchableOpacity>
           </View>
-        ) : (
+          <Text style={styles.storyLabel}>{t('home.yourStory')}</Text>
+        </TouchableOpacity>
+        {storyGroups
+          .filter((g) => !g.mine)
+          .map((g) => (
+            <TouchableOpacity
+              key={g.userId}
+              style={styles.storyItem}
+              onPress={() =>
+                router.push({
+                  pathname: '/story-viewer',
+                  params: { userId: g.userId },
+                })
+              }>
+              <StoryRing
+                uri={g.avatar}
+                name={g.shownName ?? g.user?.shown_name}
+                size={72}
+                seen={g.hasUnseen === false}
+              />
+              <Text style={styles.storyLabel} numberOfLines={1}>
+                {g.shownName ?? g.user?.shown_name ?? '—'}
+              </Text>
+            </TouchableOpacity>
+          ))}
+      </ScrollView>
+      )}
+
+      {/* صندوق إنشاء بوست — دوسة بتفتح شاشة النشر */}
+      <TouchableOpacity
+        style={styles.createBox}
+        activeOpacity={0.8}
+        onPress={() => router.push('/compose-post')}>
+        <Avatar uri={avatar} name={name} size={40} />
+        <Text style={styles.createPlaceholder}>{t('home.createPost')}</Text>
+        <Ionicons name="image-outline" size={22} color={colors.muted} />
+      </TouchableOpacity>
+
+      {/* فلتر الفيد — منقول من المجتمع */}
+      {activeTag ? (
+        <TouchableOpacity
+          style={styles.tagChip}
+          onPress={() => switchFilter('all')}>
+          <Text style={styles.tagChipText}>#{activeTag}</Text>
+          <Ionicons name="close" size={16} color={colors.onPrimary} />
+        </TouchableOpacity>
+      ) : (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           style={{ marginBottom: spacing.md }}
-          contentContainerStyle={{ gap: spacing.md, paddingVertical: 2 }}>
-          {/* "قصتي": لو عندي ستوريهات الدوس عليها يفتح الستوري بتاعي (وضع المالك)،
-              ولو مفيش يفتح إنشاء قصة جديدة — وعلامة + بتضيف قصة جديدة على طول */}
-          <TouchableOpacity
-            style={styles.storyItem}
-            onPress={() =>
-              myGroup
-                ? router.push({
-                    pathname: '/story-viewer',
-                    params: { userId: profile.id },
-                  })
-                : router.push('/story-new')
-            }>
-            <View>
-              {myGroup ? (
-                <StoryRing uri={avatar} name={name} size={72} seen={false} />
-              ) : (
-                <Avatar uri={avatar} name={name} size={72} />
-              )}
+          contentContainerStyle={{ gap: spacing.sm }}>
+          {FILTER_TABS.map((tab) => (
+            <TouchableOpacity
+              key={tab.key}
+              onPress={() => switchFilter(tab.key)}
+              style={styles.filterChip}>
+              <Text
+                style={[
+                  styles.filterText,
+                  filter === tab.key && { color: colors.primaryBright },
+                ]}>
+                {t(tab.label)}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      )}
+
+      {/* شريط الرائج — بس في عرض الكل ومن غير تاج */}
+      {filter === 'all' && !activeTag && trending.length > 0 ? (
+        <View style={styles.trendBox}>
+          <Text style={styles.trendTitle}>🔥 {t('timeline.trendingToday')}</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {trending.map((p) => (
               <TouchableOpacity
-                style={styles.storyPlus}
-                onPress={() => router.push('/story-new')}>
-                <Text style={{ color: colors.onPrimary, fontSize: 13, fontWeight: '700' }}>
-                  +
-                </Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.storyLabel}>{t('home.yourStory')}</Text>
-          </TouchableOpacity>
-          {storyGroups
-            .filter((g) => !g.mine)
-            .map((g) => (
-              <TouchableOpacity
-                key={g.userId}
-                style={styles.storyItem}
+                key={p.id}
+                style={styles.trendCard}
                 onPress={() =>
-                  router.push({
-                    pathname: '/story-viewer',
-                    params: { userId: g.userId },
-                  })
+                  router.push({ pathname: '/post/[id]', params: { id: p.id } })
                 }>
-                <StoryRing
-                  uri={g.avatar}
-                  name={g.shownName ?? g.user?.shown_name}
-                  size={72}
-                  seen={g.hasUnseen === false}
-                />
-                <Text style={styles.storyLabel} numberOfLines={1}>
-                  {g.shownName ?? g.user?.shown_name ?? '—'}
+                <Text style={styles.trendName} numberOfLines={1}>
+                  {p.shown_name}
                 </Text>
+                <Text style={styles.trendBody} numberOfLines={2}>
+                  {p.body}
+                </Text>
+                <Text style={styles.trendLikes}>❤️ {p.likes_count}</Text>
               </TouchableOpacity>
             ))}
-        </ScrollView>
-        )}
-
-        <GlowCard style={styles.identityCard}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-            <Avatar uri={avatar} name={name} size={68} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-                {t('home.welcome')}
-              </Text>
-              <Text style={styles.name}>{name}</Text>
-              <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
-                @{profile.anonymous_alias}
-              </Text>
-            </View>
-          </View>
-        </GlowCard>
-
-        {/* شريط المستوى — الضغط عليه يودي للبروفايل */}
-        {myLevel ? (
-          <TouchableOpacity
-            onPress={() => router.push('/(tabs)/profile')}
-            style={styles.levelBar}
-            activeOpacity={0.8}>
-            <View style={styles.levelBarRow}>
-              <GlassIconChip name="star-outline" size={14} color={colors.gold} />
-              <Text style={{ color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md }}>
-                {t('level.level')} {myLevel.level}
-              </Text>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-                {myLevel.xp} {t('level.xp')}
-                {myLevel.next_at
-                  ? ` • ${t('level.nextAt', { at: myLevel.next_at })}`
-                  : ` • ${t('level.max')}`}
-              </Text>
-            </View>
-            {myLevel.next_at ? (
-              <View style={styles.levelBarBg}>
-                <View
-                  style={[
-                    styles.levelBarFill,
-                    {
-                      width: `${Math.min(100, Math.round((myLevel.xp / myLevel.next_at) * 100))}%`,
-                    },
-                  ]}
-                />
-              </View>
-            ) : null}
-          </TouchableOpacity>
-        ) : null}
-
-        <Text style={styles.sectionTitle}>{t('home.shortcuts')}</Text>
-        <View style={styles.grid}>
-          <Shortcut
-            icon="compass"
-            label={t('tabs.discover')}
-            onPress={() => router.push('/(tabs)/discover')}
-          />
-          <Shortcut
-            icon="chatbubbles"
-            label={t('tabs.chats')}
-            onPress={() => router.push('/(tabs)/chats')}
-          />
-          <Shortcut
-            icon="pencil"
-            label={t('home.editProfile')}
-            onPress={() => router.push('/edit-profile')}
-          />
-          <Shortcut
-            icon="settings"
-            label={t('home.settings')}
-            onPress={() => router.push('/settings')}
-          />
-          <Shortcut
-            icon="person"
-            label={t('tabs.profile')}
-            onPress={() => router.push('/(tabs)/profile')}
-          />
-          <Shortcut
-            icon="sparkles"
-            label={t('ai.title')}
-            onPress={() => router.push('/ai-chat')}
-          />
+          </ScrollView>
         </View>
-        {Platform.OS === 'web' ? (
-          <View style={{ marginTop: spacing.xl }}>
-            <Text style={styles.sectionTitle}>{t('timeline.title')}</Text>
-            {!feedLoaded ? (
-              <>
-                <SkeletonPost />
-                <SkeletonPost />
-              </>
-            ) : (
-              feedPosts.map((post) => (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  currentUserId={activeIdentityId}
-                  isAdmin={profile.is_admin}
-                  onChanged={(updated) =>
-                    setFeedPosts((prev) =>
-                      prev.map((p) => (p.id === updated.id ? updated : p)),
-                    )
-                  }
-                  onDeleted={(deletedId) =>
-                    setFeedPosts((prev) =>
-                      prev.filter((p) => p.id !== deletedId),
-                    )
-                  }
-                  onOpenComments={(p) =>
-                    router.push({
-                      pathname: '/post/[id]',
-                      params: { id: p.id },
-                    })
-                  }
-                />
-              ))
-            )}
-            {feedBusy && feedLoaded ? <SkeletonPost /> : null}
-          </View>
-        ) : null}
-        {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
-            المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
-        <View style={{ height: Platform.OS === 'web' ? 86 : 0 }} />
-      </WebPageScroll>
-    </Screen>
-    </TabSwipe>
+      ) : null}
+    </>
   );
-}
 
-function Shortcut({
-  icon,
-  label,
-  onPress,
-}: {
-  icon: string;
-  label: string;
-  onPress: () => void;
-}) {
-  const { colors, resolved } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  // بلاطة زجاجية واحدة (نفس نظام GlowCard): BlurView فوق خلفية شفافة،
-  // من غير أي ظل/elevation — الـ elevation مع خلفية شفافة على أندرويد
-  // كان بيرسم مستطيل صلب (مربعات بيضاء في الفاتح / غامقة في الداكن).
+  const renderPost = ({ item: post }: { item: Post }) => (
+    <PostCard
+      key={post.id}
+      post={post}
+      currentUserId={activeIdentityId}
+      isAdmin={profile.is_admin}
+      onChanged={(updated) =>
+        setFeedPosts((prev) =>
+          prev.map((p) => (p.id === updated.id ? updated : p)),
+        )
+      }
+      onDeleted={(deletedId) =>
+        setFeedPosts((prev) =>
+          prev.filter((p) => p.id !== deletedId),
+        )
+      }
+      onOpenComments={(p) =>
+        router.push({
+          pathname: '/post/[id]',
+          params: { id: p.id },
+        })
+      }
+    />
+  );
+
+  const feedEmpty = !feedLoaded || (feedBusy && feedPosts.length === 0) ? (
+    <View style={{ marginTop: spacing.md }}>
+      <SkeletonPost />
+      <SkeletonPost />
+      <SkeletonPost />
+    </View>
+  ) : feedPosts.length === 0 ? (
+    <Text style={{ color: colors.muted, marginBottom: spacing.lg }}>
+      {filter === 'friends'
+        ? t('timeline.noFriendsPosts')
+        : filter === 'saved'
+          ? t('timeline.noSavedPosts')
+          : t('timeline.noPosts')}
+    </Text>
+  ) : null;
+
+  // الويب: الصفحة نفسها بتسكرول (WebPageScroll) زي المجتمع قبل كده.
+  if (Platform.OS === 'web') {
+    return (
+      <Screen>
+        <WebPageScroll showsVerticalScrollIndicator={false}>
+          {header}
+          {feedEmpty}
+          {feedPosts.map((post) => renderPost({ item: post }))}
+          {feedBusy && feedLoaded ? <SkeletonPost /> : null}
+          <View style={{ height: 86 }} />
+        </WebPageScroll>
+        <TouchableOpacity
+          onPress={() => router.push('/compose-post')}
+          style={[
+            styles.fab,
+            ({
+              position: 'fixed',
+              bottom: isDesktopWeb ? 24 : 102,
+              zIndex: 10,
+            } as unknown as ViewStyle),
+          ]}
+          hitSlop={8}>
+          <Ionicons name="add" size={28} color={colors.onPrimary} />
+        </TouchableOpacity>
+      </Screen>
+    );
+  }
+
   return (
-    <TouchableOpacity onPress={onPress} style={styles.shortcut}>
-      <BlurView
-        intensity={resolved === 'light' ? 20 : 32}
-        tint={resolved === 'light' ? 'light' : 'dark'}
-        style={StyleSheet.absoluteFill}
+    <Screen>
+      <FlatList
+        data={feedPosts}
+        keyExtractor={(p) => p.id}
+        renderItem={renderPost}
+        ListHeaderComponent={header}
+        ListEmptyComponent={feedEmpty ?? undefined}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }
+        onEndReached={() => {
+          if (!feedDone && !feedBusy && feedPosts.length > 0) {
+            void loadFeed(feedPosts[feedPosts.length - 1]?.created_at);
+          }
+        }}
+        onEndReachedThreshold={0.4}
+        ListFooterComponent={
+          feedBusy && feedLoaded ? <SkeletonPost /> : undefined
+        }
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: spacing.xl }}
       />
-      <View style={styles.shortcutContent}>
-        <Ionicons name={icon as never} size={28} color={colors.primaryBright} />
-        <Text style={styles.shortcutLabel}>{label}</Text>
-      </View>
-    </TouchableOpacity>
+      <TouchableOpacity
+        onPress={() => router.push('/compose-post')}
+        style={styles.fab}
+        hitSlop={8}>
+        <Ionicons name="add" size={28} color={colors.onPrimary} />
+      </TouchableOpacity>
+    </Screen>
   );
 }
 
@@ -514,6 +690,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     marginVertical: spacing.md,
   },
+  menuButton: { width: 40, alignItems: 'center' },
   bell: { width: 40, alignItems: 'center' },
   bellBadge: {
     position: 'absolute',
@@ -528,7 +705,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 4,
   },
   storyItem: { alignItems: 'center', width: 68 },
-  storyAvatar: { width: 54, height: 54, borderRadius: 27 },
   storyPlus: {
     position: 'absolute',
     bottom: -2,
@@ -548,50 +724,68 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: 5,
     textAlign: 'center',
   },
-  identityCard: { marginBottom: spacing.md },
-  levelBar: { marginBottom: spacing.md },
-  levelBarRow: {
+  /** صندوق إنشاء بوست — صف بسيط من غير كرت: صورة + نص باهت + أيقونة */
+  createBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-  },
-  levelBarBg: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.surfaceLight,
-    overflow: 'hidden',
-    marginTop: spacing.xs,
-  },
-  levelBarFill: { height: '100%', backgroundColor: colors.gold, borderRadius: 3 },
-  avatar: { width: 56, height: 56, borderRadius: 28 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
-  },
-  name: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
-  sectionTitle: {
-    color: colors.text,
-    fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
+    gap: spacing.md,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: 2,
     marginBottom: spacing.md,
   },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  shortcut: {
-    width: '30%',
-    backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.lg,
-    overflow: 'hidden',
+  createPlaceholder: {
+    flex: 1,
+    color: colors.faint,
+    fontSize: fonts.sizes.md,
   },
-  shortcutContent: {
-    position: 'relative',
+  /** تبويبات الفيد نصية من غير حبوب ولا حدود (Minimal + Premium +
+   *  Familiar): النشط نص لافندر، والباقي نص باهت — مفيش خلفية
+   *  ولا بوردر، والتمييز باللون بس. */
+  filterChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+  },
+  filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
+  tagChip: {
+    flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'flex-start',
     gap: spacing.sm,
+    backgroundColor: colors.primary,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    marginBottom: spacing.md,
   },
-  shortcutLabel: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
+  tagChipText: { color: colors.onPrimary, fontWeight: '700' },
+  trendBox: { marginBottom: spacing.md },
+  trendTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+    marginBottom: spacing.sm,
+  },
+  /** كارت الرائج مسطّح: شفاف من غير خلفية ولا حدود — نفس لغة
+   *  البوستات (item 26)؛ المحتوى جواه (الاسم/النص/اللايكات) زي ما هو. */
+  trendCard: {
+    width: 220,
+    marginEnd: spacing.sm,
+    padding: spacing.md,
+  },
+  trendName: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
+  trendBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 19, marginTop: 4 },
+  trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 6, fontWeight: '700' },
+  /** زر منشور جديد عايم — فوق الشريط السفلي على الطرف */
+  fab: {
+    position: 'absolute',
+    bottom: spacing.lg,
+    start: spacing.lg,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadowGlow,
+  },
 });
