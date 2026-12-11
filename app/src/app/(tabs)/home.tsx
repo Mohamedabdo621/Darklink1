@@ -837,7 +837,10 @@ export default function Home() {
           userId={previewUser?.userId ?? ''}
         />
         <TouchableOpacity
-          onPress={() => router.push('/compose-post')}
+          onPress={() => {
+            Haptics.selectionAsync().catch(() => {});
+            router.push('/ai-chat');
+          }}
           style={[
             styles.fab,
             ({
@@ -846,8 +849,9 @@ export default function Home() {
               zIndex: 10,
             } as unknown as ViewStyle),
           ]}
-          hitSlop={8}>
-          <Ionicons name="add" size={28} color={colors.onPrimary} />
+          hitSlop={8}
+          accessibilityLabel="Nova AI">
+          <Ionicons name="sparkles" size={24} color={colors.onPrimary} />
         </TouchableOpacity>
       </Screen>
     );
@@ -915,10 +919,14 @@ export default function Home() {
         userId={previewUser?.userId ?? ''}
       />
       <TouchableOpacity
-        onPress={() => router.push('/compose-post')}
+        onPress={() => {
+          Haptics.selectionAsync().catch(() => {});
+          router.push('/ai-chat');
+        }}
         style={styles.fab}
-        hitSlop={8}>
-        <Ionicons name="add" size={28} color={colors.onPrimary} />
+        hitSlop={8}
+        accessibilityLabel="Nova AI">
+        <Ionicons name="sparkles" size={24} color={colors.onPrimary} />
       </TouchableOpacity>
     </Screen>
   );
@@ -1057,7 +1065,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   trendLikesRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
   trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700', fontFamily: fonts.family.arabic },
-  /** زر منشور جديد عايم — فوق الشريط السفلي على الطرف */
+  /** زر Nova AI عايم — فوق الشريط السفلي على الطرف (الرئيسية بس) */
   fab: {
     position: 'absolute',
     bottom: spacing.lg,

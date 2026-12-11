@@ -1,7 +1,7 @@
 import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Redirect, router, usePathname } from 'expo-router';
+import { Redirect, usePathname } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
 import type { TabTriggerSlotProps } from 'expo-router/ui';
 import { Ionicons } from '@expo/vector-icons';
@@ -30,7 +30,8 @@ import ChatsScreen from './chats';
 import ProfileScreen from './profile';
 
 // 4 تبويبات (المجتمع اتدمج في الرئيسية — item 25): الترتيب RTL
-// والرئيسية في أقصى اليمين. زر + في النص اختصار Nova AI (مش إنشاء).
+// والرئيسية في أقصى اليمين. Nova AI مش في الشريط — زر عايم على
+// الرئيسية بس (قرار أليكس 2026-12-11).
 const TABS = [
   { name: 'home', href: '/(tabs)/home', icon: 'home-outline', iconFocused: 'home', labelKey: 'tabs.home' },
   { name: 'discover', href: '/(tabs)/discover', icon: 'compass-outline', iconFocused: 'compass', labelKey: 'tabs.discover' },
@@ -96,26 +97,6 @@ const TabButton = forwardRef<
     </Pressable>
   );
 });
-
-/** زر Nova في نص الشريط — دايرة لافندر مملية بأيقونة شرارات،
- *  بيفتح مساعد Nova AI. مش زر إنشاء (قرار أليكس 2026-12-11). */
-function NovaTabButton() {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  return (
-    <Pressable
-      onPress={() => {
-        Haptics.selectionAsync().catch(() => {});
-        router.push('/ai-chat');
-      }}
-      style={styles.novaTab}
-      accessibilityLabel="Nova AI">
-      <View style={styles.novaCircle}>
-        <Ionicons name="sparkles" size={24} color={colors.onPrimary} />
-      </View>
-    </Pressable>
-  );
-}
 
 export default function TabsLayout() {
   const { colors, resolved } = useTheme();
@@ -293,23 +274,7 @@ export default function TabsLayout() {
                 pointerEvents="none"
                 style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
               />
-              {TABS.slice(0, 2).map((tab) => (
-                <TabTrigger
-                  key={tab.name}
-                  name={tab.name}
-                  href={tab.href}
-                  asChild>
-                  <TabButton
-                    name={tab.name}
-                    icon={tab.icon}
-                    iconFocused={tab.iconFocused}
-                    label={t(tab.labelKey)}
-                    badge={tab.name === 'chats' ? unreadChats : 0}
-                  />
-                </TabTrigger>
-              ))}
-              <NovaTabButton />
-              {TABS.slice(2).map((tab) => (
+              {TABS.map((tab) => (
                 <TabTrigger
                   key={tab.name}
                   name={tab.name}
@@ -396,9 +361,7 @@ export default function TabsLayout() {
       </PagerView>
       {isDesktopWeb ? null : (
         <View style={styles.flatBar}>
-          {TABS.slice(0, 2).map((tab, i) => renderTab(tab, i))}
-          <NovaTabButton />
-          {TABS.slice(2).map((tab, i) => renderTab(tab, i + 2))}
+          {TABS.map((tab, i) => renderTab(tab, i))}
         </View>
       )}
     </View>
@@ -444,21 +407,6 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
   },
   flatTab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
-  /** زر Nova في نص الشريط */
-  novaTab: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  novaCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: colors.accent,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 4,
-  },
   iconWrap: { position: 'relative' },
   // شارة عدد الرسايل غير المقروءة على أيقونة المحادثات — نص أبيض على
   // بنفسجي التطبيق (ذهبي + نص غامق في الثيم الكلاسيك)، بحد من لون
