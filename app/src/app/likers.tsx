@@ -1,6 +1,5 @@
 import React, { useCallback, useState, useMemo } from 'react';
 import {
-  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,8 +8,10 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useTranslation } from 'react-i18next';
 import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
+import { Skeleton } from '../components/Skeleton';
 import { supabase } from '../lib/supabase';
 import type { PublicProfile } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
@@ -30,6 +31,7 @@ interface LikerRow {
 export default function Likers() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { t } = useTranslation();
   const { type, id } = useLocalSearchParams<{ type: 'post' | 'story'; id: string }>();
   const isStory = type === 'story';
   const [rows, setRows] = useState<LikerRow[]>([]);
@@ -45,17 +47,21 @@ export default function Likers() {
       .select('user_id')
       .eq(key, id)
       .order('created_at', { ascending: false });
-    const out: LikerRow[] = [];
-    for (const r of (data ?? []) as { user_id: string }[]) {
-      const p = await fetchPublicProfile(r.user_id);
-      if (p) {
-        out.push({
-          user_id: r.user_id,
-          profile: p,
-          avatar: await avatarSignedUrl(p.avatar_url),
-        });
-      }
-    }
+    // البند 66 (القسم الرابع): الجلب بالتوازي بدل التسلسل
+    // مستخدماً مستخدماً — بروفايل + صورة لكل صف في نفس الوقت
+    const out = (
+      await Promise.all(
+        ((data ?? []) as { user_id: string }[]).map(async (r) => {
+          const p = await fetchPublicProfile(r.user_id);
+          if (!p) return null;
+          return {
+            user_id: r.user_id,
+            profile: p,
+            avatar: await avatarSignedUrl(p.avatar_url),
+          } satisfies LikerRow;
+        }),
+      )
+    ).filter((r): r is LikerRow => r !== null);
     setRows(out);
     setLoaded(true);
   }, [id, isStory]);
@@ -72,18 +78,28 @@ export default function Likers() {
         <TouchableOpacity onPress={() => router.back()}>
           <Ionicons name="chevron-back" size={24} color={colors.text} />
         </TouchableOpacity>
-        <Text style={styles.title}>{isStory ? 'إعجابات القصة' : 'الإعجابات'}</Text>
+        {/* البند 66: العدّاد في العنوان؛ البند 77: العنوان مترجم */}
+        <Text style={styles.title}>
+          {isStory ? t('likers.storyTitle') : t('likers.title')}
+          {loaded && rows.length > 0 ? ` (${rows.length})` : ''}
+        </Text>
         <View style={{ width: 22 }} />
       </View>
 
       {!loaded ? (
-        <ActivityIndicator
-          size="large"
-          color={colors.primaryBright}
-          style={{ marginTop: spacing.xxl }}
-        />
+        <View style={{ gap: spacing.md, marginTop: spacing.md }}>
+          {[0, 1, 2].map((i) => (
+            <View key={i} style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'center' }}>
+              <Skeleton width={46} height={46} borderRadius={23} />
+              <View style={{ flex: 1, gap: 6 }}>
+                <Skeleton width="50%" height={14} borderRadius={7} />
+                <Skeleton width="35%" height={12} borderRadius={6} />
+              </View>
+            </View>
+          ))}
+        </View>
       ) : rows.length === 0 ? (
-        <Text style={styles.empty}>لا يوجد إعجابات بعد</Text>
+        <Text style={styles.empty}>{t('likers.empty')}</Text>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false}>
           {rows.map((r) => (

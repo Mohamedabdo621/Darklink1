@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { NeonInput, Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
@@ -71,8 +72,17 @@ export default function Discover() {
    *  (RPCs موجودة)؛ لو العرض جاب الحقلين بعدين الصف بيستخدمهم. */
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
   const [followerIds, setFollowerIds] = useState<Set<string>>(new Set());
+  /** البند 68 (القسم الرابع): أزرار متابعة مشغولة حالياً — مؤشر
+   *  بدل الدوسة الميتة */
+  const [followBusyIds, setFollowBusyIds] = useState<Set<string>>(new Set());
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchRef = useRef('');
+  /** البند 72: «جارٍ البحث» — زمن الانتظار 400ms + الجلب نفسه */
+  const [searchPending, setSearchPending] = useState(false);
+  /** البند 11: دوسة البروفايل تتفتح بدوسة مقصودة بس — أثناء
+   *  تقليب القايمة الدوسات بتتجاهل */
+  const listScrollingRef = useRef(false);
+  const scrollEndTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** كاش أولي (العرض الافتراضي بس: أول صفحة من غير بحث) +
    *  خنق 60 ثانية — نفس نمط home. القايمة عامة فالمفتاح من غير
    *  معرّف مستخدم. */
@@ -180,6 +190,8 @@ export default function Discover() {
   const onSearch = (v: string) => {
     setSearch(v);
     searchRef.current = v;
+    // البند 72: مؤشر «جارٍ البحث» من أول ضغطة لحد ما النتايج توصل
+    setSearchPending(true);
     if (searchTimer.current) clearTimeout(searchTimer.current);
     searchTimer.current = setTimeout(async () => {
       const term = v.trim();
@@ -189,14 +201,25 @@ export default function Discover() {
         const one = await fetchPublicProfile(term);
         setItems(one ? [one as DiscoverProfile] : []);
         setEnded(true);
+        setSearchPending(false);
         return;
       }
-      load(0, term, true);
+      await load(0, term, true);
       if (contentTab === 'posts' || contentTab === 'media') {
-        void loadContent(term);
+        await loadContent(term);
       }
+      setSearchPending(false);
     }, 400);
   };
+
+  /** البند 72: مسح البحث — بيرجع القايمة الافتراضية */
+  const clearSearch = useCallback(() => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    setSearch('');
+    searchRef.current = '';
+    setSearchPending(false);
+    void load(0, '', true);
+  }, [load]);
 
   const switchContentTab = (tab: ContentTab) => {
     setContentTab(tab);
@@ -250,7 +273,9 @@ export default function Discover() {
 
   const onToggleFollow = useCallback(
     async (item: DiscoverProfile) => {
+      if (followBusyIds.has(item.id)) return;
       const wasFollowing = followingIds.has(item.id);
+      setFollowBusyIds((prev) => new Set(prev).add(item.id));
       setFollowingIds((prev) => {
         const next = new Set(prev);
         if (wasFollowing) next.delete(item.id);
@@ -258,6 +283,11 @@ export default function Discover() {
         return next;
       });
       const res = await toggleFollow(item.id);
+      setFollowBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
       if (!res.ok || res.following === wasFollowing) {
         // فشل — رجّع الحالة
         setFollowingIds((prev) => {
@@ -268,7 +298,7 @@ export default function Discover() {
         });
       }
     },
-    [followingIds],
+    [followingIds, followBusyIds],
   );
 
   // اقتراحات حيّة تحت البحث: من النتايج المحمّلة (اسم + @username)
@@ -285,37 +315,59 @@ export default function Discover() {
   }, [items, query]);
 
   const openProfile = (item: PublicProfile) => {
+    // البند 11: لمسة أثناء تقليب القايمة متفتحش حاجة — الدوسة
+    // المقصودة والقايمة واقفة بس هي اللي بتفتح البروفايل
+    if (listScrollingRef.current) return;
     router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } });
   };
+
+  /** البند 11: تتبّع تقليب القايمة — الدوسات بتتجاهل من أول
+   *  السحب لحد ~150ms بعد وقوف القايمة */
+  const onListScrollBegin = useCallback(() => {
+    if (scrollEndTimer.current) clearTimeout(scrollEndTimer.current);
+    listScrollingRef.current = true;
+  }, []);
+  const onListScrollEnd = useCallback(() => {
+    if (scrollEndTimer.current) clearTimeout(scrollEndTimer.current);
+    scrollEndTimer.current = setTimeout(() => {
+      listScrollingRef.current = false;
+    }, 150);
+  }, []);
 
   const header = (
     <>
       <Text style={styles.title}>{t('discover.title')}</Text>
-      <NeonInput
-        value={search}
-        onChangeText={onSearch}
-        placeholder={t('discover.searchPlaceholder')}
-        autoCapitalize="none"
-      />
+      {/* البند 72: مؤشر بحث + زر مسح جنب الحقل */}
+      <View style={styles.searchRow}>
+        <View style={{ flex: 1 }}>
+          <NeonInput
+            value={search}
+            onChangeText={onSearch}
+            placeholder={t('discover.searchPlaceholder')}
+            autoCapitalize="none"
+          />
+        </View>
+        {searchPending || (loading && query) ? (
+          <ActivityIndicator
+            color={colors.muted}
+            style={styles.searchSideBtn}
+          />
+        ) : search ? (
+          <TouchableOpacity
+            onPress={clearSearch}
+            hitSlop={8}
+            style={styles.searchSideBtn}
+            accessibilityLabel="clear-search">
+            <Ionicons name="close-circle" size={24} color={colors.muted} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
       {/* اقتراحات حيّة تحت البحث — صف (اسم + @username)، الدوسة
-          بتفتح الملف */}
+          بتفتح الملف؛ الصورة الحقيقية مش البديلة (البند 72) */}
       {suggestions.length > 0 ? (
         <View style={styles.suggestBox}>
           {suggestions.map((s) => (
-            <TouchableOpacity
-              key={s.id}
-              style={styles.suggestRow}
-              onPress={() => openProfile(s)}>
-              <Avatar uri={null} name={s.shown_name} size={36} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.suggestName} numberOfLines={1}>
-                  {s.shown_name}
-                </Text>
-                <Text style={styles.suggestHandle} numberOfLines={1}>
-                  @{s.username ?? s.anonymous_alias ?? '—'}
-                </Text>
-              </View>
-            </TouchableOpacity>
+            <SuggestRow key={s.id} item={s} onOpen={() => openProfile(s)} />
           ))}
         </View>
       ) : null}
@@ -329,6 +381,7 @@ export default function Discover() {
           <TouchableOpacity
             key={tab.key}
             onPress={() => switchContentTab(tab.key)}
+            hitSlop={6}
             style={[styles.filterChip, contentTab === tab.key && styles.filterChipActive]}>
             <Text
               style={[
@@ -351,6 +404,7 @@ export default function Discover() {
       item={item}
       friend={isFriend(item)}
       following={followingIds.has(item.id)}
+      followBusy={followBusyIds.has(item.id)}
       onToggleFollow={() => void onToggleFollow(item)}
       onOpen={() => openProfile(item)}
     />
@@ -446,13 +500,14 @@ export default function Discover() {
             {loading && items.length > 0 ? (
               <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
             ) : null}
+            {/* البند 73: قسم الاستكشاف قبل سطر النهاية */}
+            {exploreSection}
             {ended && items.length > 0 ? (
               <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
             ) : null}
             {items.length === 0 && !loading ? (
               <Text style={styles.empty}>{t('discover.noResults')}</Text>
             ) : null}
-            {exploreSection}
           </View>
         )}
         <View style={{ height: 96 }} />
@@ -464,6 +519,7 @@ export default function Discover() {
     return (
       <Screen>
         <FlatList
+          key="discover-posts-list"
           data={contentPosts}
           keyExtractor={(p) => p.id}
           ListHeaderComponent={header}
@@ -489,6 +545,7 @@ export default function Discover() {
     return (
       <Screen>
         <FlatList
+          key="discover-media-list"
           data={mediaPosts}
           keyExtractor={(p) => p.id}
           numColumns={3}
@@ -512,12 +569,16 @@ export default function Discover() {
   return (
     <Screen>
       <FlatList
+        key="discover-people-list"
         data={items}
         keyExtractor={(item) => item.id}
         ListHeaderComponent={header}
         contentContainerStyle={{ paddingBottom: spacing.xl }}
         refreshing={refreshing}
         onRefresh={onRefresh}
+        onScrollBeginDrag={onListScrollBegin}
+        onScrollEndDrag={onListScrollEnd}
+        onMomentumScrollEnd={onListScrollEnd}
         onEndReached={() => {
           if (!loading && !ended) load(page + 1, search, false);
         }}
@@ -533,10 +594,12 @@ export default function Discover() {
           <>
             {loading && items.length > 0 ? (
               <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
-            ) : ended && items.length > 0 ? (
+            ) : null}
+            {/* البند 73: قسم الاستكشاف قبل سطر النهاية */}
+            {exploreSection}
+            {ended && items.length > 0 ? (
               <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
             ) : null}
-            {exploreSection}
           </>
         )}
         renderItem={renderPerson}
@@ -584,17 +647,55 @@ function MutualAvatars({ paths }: { paths: string[] }) {
   );
 }
 
+/** صف اقتراح بحث — بيحلّ الصورة الحقيقية (البند 72) بدل
+ *  البديلة بالأحرف الأولى */
+function SuggestRow({
+  item,
+  onOpen,
+}: {
+  item: DiscoverProfile;
+  onOpen: () => void;
+}) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [avatar, setAvatar] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    avatarSignedUrl(item.avatar_url).then((u) => {
+      if (live) setAvatar(u);
+    });
+    return () => {
+      live = false;
+    };
+  }, [item.avatar_url]);
+  return (
+    <TouchableOpacity style={styles.suggestRow} onPress={onOpen}>
+      <Avatar uri={avatar} name={item.shown_name} size={36} />
+      <View style={{ flex: 1 }}>
+        <Text style={styles.suggestName} numberOfLines={1}>
+          {item.shown_name}
+        </Text>
+        <Text style={styles.suggestHandle} numberOfLines={1}>
+          @{item.username ?? item.anonymous_alias ?? '—'}
+        </Text>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
 /** صف اكتشاف عمودي — مش بطاقة مربعة (item 16) */
 function DiscoverRow({
   item,
   friend,
   following,
+  followBusy,
   onToggleFollow,
   onOpen,
 }: {
   item: DiscoverProfile;
   friend: boolean;
   following: boolean;
+  followBusy: boolean;
   onToggleFollow: () => void;
   onOpen: () => void;
 }) {
@@ -652,13 +753,22 @@ function DiscoverRow({
         </View>
       ) : (
         <TouchableOpacity
-          style={[styles.followBtn, following && styles.followBtnOn]}
+          style={[
+            styles.followBtn,
+            following && styles.followBtnOn,
+            followBusy && { opacity: 0.6 },
+          ]}
           onPress={onToggleFollow}
+          disabled={followBusy}
           activeOpacity={0.8}>
-          <Text
-            style={[styles.followBtnText, following && { color: colors.text }]}>
-            {following ? t('timeline.following') : t('timeline.follow')}
-          </Text>
+          {followBusy ? (
+            <ActivityIndicator size="small" color={following ? colors.text : colors.onPrimary} />
+          ) : (
+            <Text
+              style={[styles.followBtnText, following && { color: colors.text }]}>
+              {following ? t('timeline.following') : t('timeline.follow')}
+            </Text>
+          )}
         </TouchableOpacity>
       )}
     </TouchableOpacity>
@@ -686,7 +796,8 @@ function MediaCell({ post }: { post: Post }) {
       {url ? (
         <Image source={{ uri: url }} style={styles.mediaImg} contentFit="cover" />
       ) : (
-        <View style={[styles.mediaImg, { backgroundColor: colors.surfaceLight }]} />
+        // البند 78 (القسم الرابع): هيكل وميض بدل مربع رمادي سادة
+        <Skeleton width="100%" height="100%" />
       )}
       {post.media_type === 'video' ? (
         <Text style={styles.mediaVideoMark}>▶</Text>
@@ -696,16 +807,30 @@ function MediaCell({ post }: { post: Post }) {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
+  /** البند 13: شيبس اكتشف أوضح — نص أفتح وخط أتقل، سطح باين،
+   *  ودوسة أكبر. المفعّلة تفضل بنفسجي. */
   filterChip: {
     borderWidth: 1,
     borderColor: colors.stroke,
-    backgroundColor: colors.card,
+    backgroundColor: colors.surface,
     borderRadius: radius.full,
-    paddingHorizontal: 13,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
   filterChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
+  filterText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.bold },
+  /** البند 72: صف البحث — الحقل + مؤشر/زر مسح جنبه */
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
+  searchSideBtn: {
+    width: 40,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
@@ -760,13 +885,22 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 6,
   },
   friendBadgeText: { color: '#22c55e', fontSize: fonts.sizes.sm, fontWeight: '700' },
+  /** زر المتابعة الموحّد (البند 68 — القسم الرابع): متابعة = تعبئة
+   *  أساسية؛ أتابعه = محيطي محايد (مش سطح رمادي يبان معطّل) */
   followBtn: {
     backgroundColor: colors.primary,
     borderRadius: radius.full,
     paddingHorizontal: 16,
     paddingVertical: 7,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  followBtnOn: { backgroundColor: colors.surfaceLight },
+  followBtnOn: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: colors.stroke,
+  },
   followBtnText: { color: colors.onPrimary, fontSize: fonts.sizes.sm, fontWeight: '700' },
   mediaGrid: {
     flexDirection: 'row',

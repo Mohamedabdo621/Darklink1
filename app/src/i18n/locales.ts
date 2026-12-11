@@ -256,6 +256,20 @@ export const ar = {
     groupStorage: 'التخزين',
     groupAccount: 'الحساب',
     soundPageTitle: 'صوت الإشعار',
+    /** البند 74 (القسم الرابع): عناوين فرعية لمجموعات المظهر */
+    appearanceLanguage: 'اللغة',
+    appearanceTheme: 'الثيم',
+    appearanceAccent: 'لون التمييز',
+    appearanceFontSize: 'حجم الخط',
+    /** البند 71: فشل مزامنة تفضيلات الإشعارات */
+    notifSaveFailed: 'تعذّر الحفظ — تحقق من الاتصال',
+    /** البند 79: تأكيد إلغاء الحظر */
+    unblockConfirmTitle: 'إلغاء حظر؟',
+    unblockConfirmBody: 'هيرجع يقدر يبعتلك ويشوف منشوراتك.',
+    /** البند 80: تسمية أثناء مسح التخزين */
+    clearingStorage: 'جارٍ المسح…',
+    /** البند 83: تسمية أوضح لحذف الحساب */
+    deleteAccountFinal: 'حذف الحساب نهائياً',
   },
   discover: {
     title: 'اكتشف',
@@ -285,6 +299,27 @@ export const ar = {
     follow: 'متابعة',
     following: 'أتابعه ✓',
     friends: 'أصدقاء ✓',
+    /** البند 77 (القسم الرابع): تسميات كانت مكتوبة يدوياً */
+    followsYou: 'يتابعك',
+    followers: 'المتابعون',
+    followingTab: 'يتابع',
+    /** البند 69: تأكيد الحظر + تراجع بعده */
+    blockConfirmTitle: 'حظر المستخدم؟',
+    blockConfirmBody: 'مش هيقدر يبعتلك رسايل أو يشوف منشوراتك. فك الحظر من الإعدادات.',
+    blockedUndoHint: 'تم الحظر — تقدر تتراجع دلوقتي أو تفك الحظر من الإعدادات.',
+    undo: 'تراجع',
+  },
+  /** البند 77: عناوين قوائم المتابعة/الإعجابات — كانت حرفية */
+  followers: {
+    title: 'المتابعون',
+    followingTitle: 'يتابع',
+    emptyFollowers: 'لسه مفيش متابعين',
+    emptyFollowing: 'لسه مبيتابعش حد',
+  },
+  likers: {
+    title: 'الإعجابات',
+    storyTitle: 'إعجابات القصة',
+    empty: 'لا يوجد إعجابات بعد',
   },
   chats: {
     title: 'المحادثات',
@@ -578,6 +613,8 @@ export const ar = {
     xp: 'نقطة خبرة',
     nextAt: 'المستوى الجاي عند {{at}}',
     max: 'أعلى مستوى',
+    /** البند 81 (القسم الرابع): تقدّم المستوى */
+    xpToNext: '{{count}} نقطة للمستوى {{level}}',
   },
   admin: {
     title: 'لوحة الإدارة',
@@ -944,6 +981,15 @@ export const en: typeof ar = {
     groupStorage: 'Storage',
     groupAccount: 'Account',
     soundPageTitle: 'Notification sound',
+    appearanceLanguage: 'Language',
+    appearanceTheme: 'Theme',
+    appearanceAccent: 'Accent color',
+    appearanceFontSize: 'Font size',
+    notifSaveFailed: "Couldn't save — check your connection",
+    unblockConfirmTitle: 'Unblock?',
+    unblockConfirmBody: 'They will be able to message you and see your posts again.',
+    clearingStorage: 'Clearing…',
+    deleteAccountFinal: 'Delete account permanently',
   },
   discover: {
     title: 'Discover',
@@ -973,6 +1019,24 @@ export const en: typeof ar = {
     follow: 'Follow',
     following: 'Following ✓',
     friends: 'Friends ✓',
+    followsYou: 'Follows you',
+    followers: 'Followers',
+    followingTab: 'Following',
+    blockConfirmTitle: 'Block this user?',
+    blockConfirmBody: "They won't be able to message you or see your posts. Unblock from Settings.",
+    blockedUndoHint: 'Blocked — you can undo now or unblock from Settings.',
+    undo: 'Undo',
+  },
+  followers: {
+    title: 'Followers',
+    followingTitle: 'Following',
+    emptyFollowers: 'No followers yet',
+    emptyFollowing: 'Not following anyone yet',
+  },
+  likers: {
+    title: 'Likes',
+    storyTitle: 'Story likes',
+    empty: 'No likes yet',
   },
   chats: {
     title: 'Chats',
@@ -1266,6 +1330,7 @@ export const en: typeof ar = {
     xp: 'XP',
     nextAt: 'Next level at {{at}}',
     max: 'Max level',
+    xpToNext: '{{count}} XP to level {{level}}',
   },
   admin: {
     title: 'Admin dashboard',

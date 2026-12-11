@@ -16,12 +16,7 @@ import { Screen, ToggleRow } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import {
-  loadChatWallpaper,
-  saveChatWallpaper,
-  type ChatWallpaper,
-  type FontSize,
-} from '../contexts/ThemeContext';
+import { type FontSize } from '../contexts/ThemeContext';
 import {
   authenticateBiometric,
   biometricsAvailable,
@@ -80,12 +75,6 @@ const SOUND_LABEL_KEYS: Record<number, string> = {
   10: 'settings.notifSound10',
 };
 
-const WALLPAPER_OPTIONS: { key: ChatWallpaper; label: string }[] = [
-  // اختيار واحد بس — حسب الثيم (افتراضي). الفاتحة/الغامقة/بدون خلفية
-  // اتشالوا بطلب Alex (2026-11-28): الثيم الافتراضي بس.
-  { key: 'default', label: 'حسب الثيم (افتراضي)' },
-];
-
 const FONT_OPTIONS: { key: FontSize; label: string }[] = [
   { key: 'small', label: 'صغير' },
   { key: 'medium', label: 'متوسط' },
@@ -110,7 +99,6 @@ export default function Settings() {
   >([]);
   const [lockOn, setLockOn] = React.useState(false);
   const [saverOn, setSaverOn] = React.useState(false);
-  const [wallpaper, setWallpaper] = React.useState<ChatWallpaper>('default');
   const [notifPrefs, setNotifPrefs] = React.useState<Record<NotificationType, boolean>>(
     () =>
       Object.fromEntries(NOTIF_TYPES.map((n) => [n.key, true])) as Record<
@@ -141,6 +129,8 @@ export default function Settings() {
   const [cacheBytes, setCacheBytes] = React.useState<number | null>(null);
   const [clearingCache, setClearingCache] = React.useState(false);
   const [cacheMsg, setCacheMsg] = React.useState('');
+  /** البند 71: خطأ مزامنة تفضيلات الإشعارات — بيظهر تحت القسم */
+  const [notifError, setNotifError] = React.useState('');
 
   const refreshStorage = async () => {
     if (Platform.OS === 'web') {
@@ -158,7 +148,6 @@ export default function Settings() {
     (async () => {
       setLockOn(await isLockEnabled());
       setSaverOn(await loadDataSaver());
-      setWallpaper(await loadChatWallpaper());
       setVibrateOn(await isNotificationVibrationEnabled());
       setSoundFile(await getNotificationSound());
       try {
@@ -228,8 +217,10 @@ export default function Settings() {
   };
 
   const onToggleNotif = async (key: NotificationType, v: boolean) => {
+    const prev = notifPrefs;
     const next = { ...notifPrefs, [key]: v };
     setNotifPrefs(next);
+    setNotifError('');
     const disabled = Object.entries(next)
       .filter(([, on]) => !on)
       .map(([k]) => k);
@@ -238,15 +229,17 @@ export default function Settings() {
     } catch {
       // تجاهل
     }
-    // مزامنة مع الخادم — push-send بيحترمها قبل الإرسال
+    // مزامنة مع الخادم — push-send بيحترمها قبل الإرسال.
+    // البند 71: لو المزامنة فشلت، المفتاح بيرجع لوضعه وبيظهر خطأ
+    // — مش بيفضل كاذب إن الإعداد اتغيّر.
     if (profile?.id) {
-      try {
-        await supabase
-          .from('profiles')
-          .update({ notif_disabled: disabled })
-          .eq('id', profile.id);
-      } catch {
-        // تجاهل — المحلي بيضل، والخادم بيتزامن في الفتحة الجاية
+      const { error } = await supabase
+        .from('profiles')
+        .update({ notif_disabled: disabled })
+        .eq('id', profile.id);
+      if (error) {
+        setNotifPrefs(prev);
+        setNotifError(t('settings.notifSaveFailed'));
       }
     }
   };
@@ -299,11 +292,6 @@ export default function Settings() {
       setPreviewId(null);
     }
   }, [previewStatus.playing, previewStatus.didJustFinish, previewId]);
-
-  const onPickWallpaper = async (w: ChatWallpaper) => {
-    setWallpaper(w);
-    await saveChatWallpaper(w);
-  };
 
   /** تفعيل/إيقاف قفل التطبيق — التفعيل يحتاج بصمة مسجلة أو PIN،
    *  والإيقاف يحتاج تأكيد بالبصمة أو الـ PIN الأول. */
@@ -401,16 +389,26 @@ export default function Settings() {
 
   const unblock = async (otherId: string) => {
     if (!profile) return;
-    if (await unblockUser(profile.id, otherId)) {
-      setBlockedList((prev) => prev.filter((b) => b.id !== otherId));
-    }
+    // البند 79: إلغاء الحظر بتأكيد — قرار خصوصية
+    appAlert(t('settings.unblockConfirmTitle'), t('settings.unblockConfirmBody'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('settings.unblock'),
+        onPress: async () => {
+          if (await unblockUser(profile.id, otherId)) {
+            setBlockedList((prev) => prev.filter((b) => b.id !== otherId));
+          }
+        },
+      },
+    ]);
   };
 
+  /** البند 74: اللغة بتتطبّق فوراً زي الثيم — من غير تنبيه
+   *  «يلزم إعادة تشغيل». */
   const changeLanguage = async (lang: Language) => {
     if (!profile) return;
     await setLanguage(lang);
     await supabase.from('profiles').update({ language: lang }).eq('id', profile.id);
-    appAlert(t('settings.language'), t('settings.restartNeeded'));
   };
 
   const doLogout = async () => {
@@ -462,17 +460,13 @@ export default function Settings() {
             </Text>
           </TouchableOpacity>
           {NOTIFICATION_SOUNDS.map((snd) => (
-            <TouchableOpacity
-              key={snd.id}
-              style={styles.row}
-              onPress={() => void onPickSound(snd.file)}>
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: spacing.sm,
-                  flex: 1,
-                }}>
+            // البند 75: زر المعاينة برّه منطقة لمس صف الاختيار —
+            // الصف نفسه View، والاختيار على منطقة النص، والمعاينة
+            // زر مستقل جنبه (hitSlop 12)
+            <View key={snd.id} style={styles.soundRow}>
+              <TouchableOpacity
+                style={styles.soundPick}
+                onPress={() => void onPickSound(snd.file)}>
                 <GlassIconChip
                   name={
                     soundFile === snd.file
@@ -482,11 +476,11 @@ export default function Settings() {
                   size={14}
                 />
                 <Text
-                  style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                  style={{ color: colors.text, fontSize: fonts.sizes.md, flex: 1 }}>
                   {t(SOUND_LABEL_KEYS[snd.id] ?? 'settings.notifSound7')}
                 </Text>
-              </View>
-              <TouchableOpacity onPress={() => playPreview(snd)} hitSlop={8}>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => playPreview(snd)} hitSlop={12}>
                 <GlassIconChip
                   name={
                     previewId === snd.id && previewStatus.playing
@@ -496,7 +490,7 @@ export default function Settings() {
                   size={14}
                 />
               </TouchableOpacity>
-            </TouchableOpacity>
+            </View>
           ))}
           <View style={{ height: spacing.xxl }} />
         </WebPageScroll>
@@ -507,8 +501,11 @@ export default function Settings() {
   return (
     <Screen title={t('settings.title')}>
       <WebPageScroll showsVerticalScrollIndicator={false}>
-        {/* المظهر: اللغة + الثيم + لون التمييز (بند 18) + حجم الخط + خلفية الشات */}
+        {/* المظهر (البند 74): عناوين فرعية لكل مجموعة بدل قايمة
+            واحدة متطابقة؛ وصف الخلفية اتشال خالص (خيار واحد ميت)؛
+            وكل خيار خط بيظهر بحجمه الخاص */}
         <Text style={styles.section}>{t('settings.groupAppearance')}</Text>
+        <Text style={styles.subSection}>{t('settings.appearanceLanguage')}</Text>
         <View style={styles.flatSection}>
           {(['ar', 'en'] as Language[]).map((l) => (
             <TouchableOpacity key={l} onPress={() => changeLanguage(l)} style={styles.row}>
@@ -518,6 +515,9 @@ export default function Settings() {
               {i18n.language === l ? <Text style={{ color: colors.accent }}>✓</Text> : null}
             </TouchableOpacity>
           ))}
+        </View>
+        <Text style={styles.subSection}>{t('settings.appearanceTheme')}</Text>
+        <View style={styles.flatSection}>
           {(
             [
               ['dark', t('settings.themeDark')],
@@ -529,6 +529,9 @@ export default function Settings() {
               {mode === m ? <Text style={{ color: colors.accent }}>✓</Text> : null}
             </TouchableOpacity>
           ))}
+        </View>
+        <Text style={styles.subSection}>{t('settings.appearanceAccent')}</Text>
+        <View style={styles.flatSection}>
           <TouchableOpacity
             style={styles.row}
             onPress={() => void onPickAccent('purple')}>
@@ -545,31 +548,27 @@ export default function Settings() {
             </Text>
             {accent === 'calm-blue' ? <Text style={{ color: colors.accent }}>✓</Text> : null}
           </TouchableOpacity>
+        </View>
+        <Text style={styles.subSection}>{t('settings.appearanceFontSize')}</Text>
+        <View style={styles.flatSection}>
           {FONT_OPTIONS.map((f) => (
             <TouchableOpacity
               key={f.key}
               onPress={() => void setFontSize(f.key)}
               style={styles.row}>
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+              <Text
+                style={{
+                  color: colors.text,
+                  fontSize:
+                    f.key === 'small'
+                      ? fonts.sizes.sm
+                      : f.key === 'large'
+                        ? fonts.sizes.lg
+                        : fonts.sizes.md,
+                }}>
                 {f.label}
               </Text>
               {fontSize === f.key ? <Text style={{ color: colors.accent }}>✓</Text> : null}
-            </TouchableOpacity>
-          ))}
-          {WALLPAPER_OPTIONS.map((w) => (
-            <TouchableOpacity
-              key={w.key}
-              onPress={() => void onPickWallpaper(w.key)}
-              style={styles.row}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-                <View style={[styles.wpThumb, { backgroundColor: colors.primary }]} />
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                  {w.label}
-                </Text>
-              </View>
-              {wallpaper === w.key ? (
-                <Text style={{ color: colors.accent }}>✓</Text>
-              ) : null}
             </TouchableOpacity>
           ))}
         </View>
@@ -587,6 +586,10 @@ export default function Settings() {
               />
             </View>
           ))}
+          {/* البند 71: خطأ مزامنة تفضيلات الإشعارات */}
+          {notifError ? (
+            <Text style={styles.inlineError}>{notifError}</Text>
+          ) : null}
           <View style={styles.toggleWrap}>
             <ToggleRow
               title={t('settings.notifVibrate')}
@@ -640,19 +643,22 @@ export default function Settings() {
               </Text>
             </View>
           </TouchableOpacity>
+          {/* البند 79: حالة الفراغ نص باهت عادي مش صف؛ وإلغاء
+              الحظر زر مبطّن بهدف لمس كامل */}
           {blockedList.length === 0 ? (
-            <View style={styles.row}>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.md }}>
-                {t('settings.blockedUsers')} — {t('settings.noBlocked')}
-              </Text>
-            </View>
+            <Text style={styles.emptyNote}>
+              {t('settings.blockedUsers')} — {t('settings.noBlocked')}
+            </Text>
           ) : (
             blockedList.map((b) => (
               <View key={b.id} style={styles.row}>
                 <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                   {b.name}
                 </Text>
-                <TouchableOpacity onPress={() => unblock(b.id)}>
+                <TouchableOpacity
+                  style={styles.unblockBtn}
+                  onPress={() => void unblock(b.id)}
+                  hitSlop={8}>
                   <Text style={{ color: colors.accent, fontWeight: '700' }}>
                     {t('settings.unblock')}
                   </Text>
@@ -673,14 +679,20 @@ export default function Settings() {
               {Platform.OS === 'web' ? 'المتصفح بيديره' : fmtBytes(cacheBytes)}
             </Text>
           </View>
-          <TouchableOpacity
-            style={[styles.clearBtn, (Platform.OS === 'web' || clearingCache) && { opacity: 0.5 }]}
-            disabled={Platform.OS === 'web' || clearingCache}
-            onPress={() => void onClearCache()}>
-            <Text style={styles.clearBtnText}>
-              {clearingCache ? '...' : t('settings.clearStorage')}
-            </Text>
-          </TouchableOpacity>
+          {/* البند 80: على الويب الزر مخفي خالص بدل عرضه معطّلاً؛
+              وأثناء المسح فيه مؤشر + تسمية «جارٍ المسح…» */}
+          {Platform.OS !== 'web' ? (
+            <TouchableOpacity
+              style={[styles.clearBtn, clearingCache && { opacity: 0.7 }]}
+              disabled={clearingCache}
+              onPress={() => void onClearCache()}>
+              {clearingCache ? (
+                <Text style={styles.clearBtnText}>{t('settings.clearingStorage')}</Text>
+              ) : (
+                <Text style={styles.clearBtnText}>{t('settings.clearStorage')}</Text>
+              )}
+            </TouchableOpacity>
+          ) : null}
           {cacheMsg ? (
             <Text style={{ color: colors.success, fontSize: fonts.sizes.sm, marginTop: spacing.sm }}>
               {cacheMsg}
@@ -709,11 +721,14 @@ export default function Settings() {
               </Text>
             </View>
           </TouchableOpacity>
+          {/* البند 83: فاصل + مسافة فوق «حذف الحساب نهائياً» —
+              مش صف عادي جنب تسجيل الخروج */}
+          <View style={styles.deleteSeparator} />
           <TouchableOpacity style={styles.row} onPress={deleteAccount}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="trash-outline" size={14} danger />
               <Text style={{ color: colors.danger, fontSize: fonts.sizes.md }}>
-                {t('settings.deleteAccount')}
+                {t('settings.deleteAccountFinal')}
               </Text>
             </View>
           </TouchableOpacity>
@@ -736,6 +751,57 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
     marginTop: spacing.lg,
+    marginBottom: spacing.sm,
+  },
+  /** البند 74: عنوان فرعي لمجموعة داخل قسم المظهر */
+  subSection: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+    marginTop: spacing.md,
+    marginBottom: spacing.xs,
+  },
+  /** البند 75: صف صوت — View مش TouchableOpacity، والاختيار
+   *  والمعاينة زرّان مستقلان */
+  soundRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.stroke,
+  },
+  soundPick: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flex: 1,
+  },
+  /** البند 71: خطأ مزامنة الإشعارات */
+  inlineError: {
+    color: colors.danger,
+    fontSize: fonts.sizes.sm,
+    paddingVertical: spacing.sm,
+  },
+  /** البند 79: حالة فراغ المحظورين — نص باهت مش صف */
+  emptyNote: {
+    color: colors.muted,
+    fontSize: fonts.sizes.md,
+    paddingVertical: spacing.sm,
+  },
+  /** البند 79: زر إلغاء حظر مبطّن */
+  unblockBtn: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  /** البند 83: فاصل فوق حذف الحساب */
+  deleteSeparator: {
+    height: spacing.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.stroke,
     marginBottom: spacing.sm,
   },
   /** صف عنوان قسم: شريحة أيقونة زجاجية + العنوان */
@@ -772,5 +838,4 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   /** حشوة أفقية حوالين صفوف المفاتيح (ToggleRow) — بتمنع المفتاح
    *  من اللزوق في طرف الكارت والقصّ من اليمين في الثيمين. */
   toggleWrap: { paddingHorizontal: spacing.sm },
-  wpThumb: { width: 34, height: 52, borderRadius: 6 },
 });

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
-import { I18nManager, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { WebPageScroll } from '../../components/WebPageScroll';
@@ -8,17 +9,19 @@ import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../../components/ui';
 import { Skeleton } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
+import { StoryRing } from '../../components/StoryRing';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import type { AppDialogButton } from '../../lib/dialog';
 import { shownNameOf } from '../../lib/types';
 import { fetchTimeline, postMediaUrl } from '../../services/timeline';
 import { fetchPublicProfile } from '../../services/social';
+import { fetchStories, fetchMyViewedStoryIds } from '../../services/stories';
 import { fetchMyLevel, type MyLevel } from '../../services/levels';
 import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
-import { fonts, radius, spacing } from '../../theme';
+import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -40,7 +43,16 @@ export default function ProfileTab() {
   const [myPosts, setMyPosts] = useState<Post[]>([]);
   const [savedPosts, setSavedPosts] = useState<Post[]>([]);
   const [postsLoaded, setPostsLoaded] = useState(false);
+  /** البند 84 (القسم الرابع): المحفوظات ليها حارس تحميل خاص بيها */
+  const [savedLoaded, setSavedLoaded] = useState(false);
   const [myLevel, setMyLevel] = useState<MyLevel | null>(null);
+  /** البند 81: تفاصيل المستوى (شريط التقدّم) — ظاهرة افتراضيًا */
+  const [levelExpanded, setLevelExpanded] = useState(true);
+  /** البند 21: هل عندي ستوري نشطة؟ (لحلقة الستوري حوالين صورتي) */
+  const [myStory, setMyStory] = useState<{ has: boolean; seen: boolean }>({
+    has: false,
+    seen: true,
+  });
   /** عدّادات المتابعة — بتيجي من get_public_profile (null لحد ما الهجرة تتطبق) */
   const [followersCount, setFollowersCount] = useState<number | null>(null);
   const [followingCount, setFollowingCount] = useState<number | null>(null);
@@ -60,11 +72,12 @@ export default function ProfileTab() {
     });
   };
 
-  /** قائمة ⋮ العلوية — تعديل الملف + لوحة الإدارة (للأدمن بس).
-   *  بند «إعدادات الخصوصية» اتشال (item 3). */
+  /** قائمة ⋮ العلوية — تعديل الملف + الإعدادات (البند 15) +
+   *  لوحة الإدارة (للأدمن بس). */
   const onTopMenu = useCallback(() => {
     const items: AppDialogButton[] = [
       { text: t('profile.editProfile'), onPress: () => router.push('/edit-profile') },
+      { text: t('settings.title'), onPress: () => router.push('/settings') },
     ];
     if (profile?.is_admin) {
       items.push({ text: t('admin.title'), onPress: () => router.push('/admin') });
@@ -86,21 +99,36 @@ export default function ProfileTab() {
     return all;
   }, []);
 
+  /** البند 84 (القسم الرابع): الجلب بالتوازي بدل التسلسل —
+   *  الصورة والمستوى والبوستات والملف العام في نفس الوقت */
   const load = useCallback(async () => {
     if (!profile) return;
-    setAvatar(await avatarSignedUrl(profile.avatar_url));
-    setMyLevel(await fetchMyLevel());
-    const mine = await loadAllMine();
+    const [avatarUrl, level, mine, pub, stories, viewed] = await Promise.all([
+      avatarSignedUrl(profile.avatar_url),
+      fetchMyLevel(),
+      loadAllMine(),
+      fetchPublicProfile(profile.id),
+      fetchStories(),
+      fetchMyViewedStoryIds(profile.id),
+    ]);
+    setAvatar(avatarUrl);
+    setMyLevel(level);
     setMyPosts(mine);
     setPostsLoaded(true);
-    const pub = await fetchPublicProfile(profile.id);
     if (pub) {
       setFollowersCount(pub.followers_count ?? null);
       setFollowingCount(pub.following_count ?? null);
     }
+    // البند 21: ستوريّي النشطة — لافندر طول ما عندي ستوري
+    const mineStories = stories.filter((s) => s.user_id === profile.id);
+    setMyStory({
+      has: mineStories.length > 0,
+      seen: mineStories.length === 0 || mineStories.every((s) => viewed.has(s.id)),
+    });
   }, [profile, loadAllMine]);
 
   const loadSaved = useCallback(async () => {
+    setSavedLoaded(false);
     const all: Post[] = [];
     let before: string | undefined;
     for (let i = 0; i < 5; i++) {
@@ -110,6 +138,7 @@ export default function ProfileTab() {
       before = rows[rows.length - 1]?.created_at;
     }
     setSavedPosts(all);
+    setSavedLoaded(true);
   }, []);
 
   useFocusEffect(
@@ -151,55 +180,99 @@ export default function ProfileTab() {
   return (
     <Screen>
       <WebPageScroll showsVerticalScrollIndicator={false}>
-        {/* الشريط العلوي: «مين زار بروفايلي» رابط صغير شمال + قائمة ⋮ يمين.
-            في RTL أول عنصر بيروح يمين، فترتيب العناصر [⋮، الزوار]
-            بيحط ⋮ يمين والزوار شمال في العربي والإنجليزي. */}
+        {/* البند 20: غلاف فوق يملا الفراغ — تدرّج بنفسجي، والصورة
+            الشخصية متداخلة على حافته */}
+        <LinearGradient
+          colors={[...gradients.primary, colors.bg]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 0, y: 1 }}
+          style={styles.cover}
+        />
+        {/* الشريط العلوي: قائمة ⋮ بس (الزوار بقت زر أيقونة جنب التعديل) */}
         <View style={styles.topBar}>
           <TouchableOpacity onPress={onTopMenu} hitSlop={8} style={styles.menuButton}>
             <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
           </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.visitorsLink}
-            onPress={() => router.push('/profile-visitors')}>
-            <Ionicons name="eye-outline" size={16} color={colors.muted} />
-            <Text style={styles.visitorsLinkText}>{t('visitors.title')}</Text>
-          </TouchableOpacity>
         </View>
 
-        {/* الهوية: صورة + اسم + @handle + مستوى + نبذة */}
-        <View style={{ alignItems: 'center', marginTop: spacing.md }}>
+        {/* الهوية: صورة (بحلقة ستوري — البند 21) + اسم + @handle +
+            مستوى + نبذة */}
+        <View style={styles.identity}>
           <TouchableOpacity
-            activeOpacity={avatar ? 0.7 : 1}
+            activeOpacity={myStory.has ? 0.7 : avatar ? 0.7 : 1}
             onPress={() => {
-              if (avatar) {
+              if (myStory.has) {
+                // البند 21: الدوسة على صورتي بتفتح الستوري بتاعي
+                router.push({
+                  pathname: '/story-viewer',
+                  params: { userId: profile.id },
+                });
+              } else if (avatar) {
                 router.push({
                   pathname: '/media-viewer',
                   params: { url: avatar, type: 'image', source: 'profile' },
                 });
               }
             }}>
-            <Avatar uri={avatar} name={shownNameOf(profile)} size={110} />
+            {myStory.has ? (
+              <StoryRing uri={avatar} name={shownNameOf(profile)} size={110} seen={myStory.seen} />
+            ) : (
+              <Avatar uri={avatar} name={shownNameOf(profile)} size={110} />
+            )}
           </TouchableOpacity>
           <Text style={styles.name}>{shownNameOf(profile)}</Text>
           <Text style={{ color: colors.faint }}>{handle}</Text>
           {myLevel ? (
-            <View style={styles.levelChip}>
+            <TouchableOpacity
+              style={styles.levelChip}
+              onPress={() => setLevelExpanded((v) => !v)}
+              hitSlop={6}>
               <Text style={styles.levelChipText}>
                 ⭐ {t('level.level')} {myLevel.level}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+          {/* البند 81: شريط تقدّم المستوى + كام نقطة للمستوى الجاي */}
+          {myLevel && levelExpanded && myLevel.next_at !== null ? (
+            <View style={styles.levelProgress}>
+              <View style={styles.levelBar}>
+                <View
+                  style={[
+                    styles.levelBarFill,
+                    {
+                      width: `${Math.min(
+                        100,
+                        Math.round((myLevel.xp / myLevel.next_at) * 100),
+                      )}%`,
+                    },
+                  ]}
+                />
+              </View>
+              <Text style={styles.levelProgressText}>
+                {t('level.xpToNext', {
+                  count: Math.max(0, myLevel.next_at - myLevel.xp),
+                  level: myLevel.level + 1,
+                })}
               </Text>
             </View>
           ) : null}
           {profile.bio ? (
             <Text style={styles.bio}>{profile.bio}</Text>
           ) : null}
-          {/* عدّادات — دوسة بتفتح قائمة الأسماء */}
+          {/* عدّادات — دوسة بتفتح قائمة الأسماء؛ البند 76: المنشورات
+              قابلة للدوس (بتنقل لتبويب المنشورات)، والأرقام هياكل
+              أثناء التحميل بدل «—» */}
           <View style={styles.statsRow}>
-            <View style={styles.stat}>
-              <Text style={styles.statNum}>
-                {postsLoaded ? myPosts.length : '—'}
-              </Text>
+            <TouchableOpacity
+              style={styles.stat}
+              onPress={() => setContentTab('posts')}>
+              {postsLoaded ? (
+                <Text style={styles.statNum}>{myPosts.length}</Text>
+              ) : (
+                <Skeleton width={28} height={18} borderRadius={9} />
+              )}
               <Text style={styles.statLabel}>{t('profile.tabPosts')}</Text>
-            </View>
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.stat}
               onPress={() =>
@@ -208,9 +281,11 @@ export default function ProfileTab() {
                   params: { userId: profile.id, type: 'followers' },
                 })
               }>
-              <Text style={styles.statNum}>
-                {followersCount !== null ? followersCount : '—'}
-              </Text>
+              {followersCount !== null ? (
+                <Text style={styles.statNum}>{followersCount}</Text>
+              ) : (
+                <Skeleton width={28} height={18} borderRadius={9} />
+              )}
               <Text style={styles.statLabel}>{t('profile.followers')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -221,15 +296,18 @@ export default function ProfileTab() {
                   params: { userId: profile.id, type: 'following' },
                 })
               }>
-              <Text style={styles.statNum}>
-                {followingCount !== null ? followingCount : '—'}
-              </Text>
+              {followingCount !== null ? (
+                <Text style={styles.statNum}>{followingCount}</Text>
+              ) : (
+                <Skeleton width={28} height={18} borderRadius={9} />
+              )}
               <Text style={styles.statLabel}>{t('profile.following')}</Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* زراران: تعديل / مشاركة */}
+        {/* البند 20: زر بنفسجي واحد للتعديل + زرّا أيقونة صغيرين
+            (مشاركة + زوار) بدل الزرارين الكبار */}
         <View style={styles.actionsRow}>
           <View style={{ flex: 1 }}>
             <NeonButton
@@ -238,14 +316,20 @@ export default function ProfileTab() {
               onPress={() => router.push('/edit-profile')}
             />
           </View>
-          <View style={{ flex: 1 }}>
-            <NeonButton
-              title={t('profile.shareProfile')}
-              icon="share-social-outline"
-              variant="ghost"
-              onPress={() => void shareProfile()}
-            />
-          </View>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => void shareProfile()}
+            hitSlop={6}
+            accessibilityLabel={t('profile.shareProfile')}>
+            <Ionicons name="share-social-outline" size={20} color={colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => router.push('/profile-visitors')}
+            hitSlop={6}
+            accessibilityLabel={t('visitors.title')}>
+            <Ionicons name="eye-outline" size={20} color={colors.text} />
+          </TouchableOpacity>
         </View>
 
         {/* تبويبات المحتوى */}
@@ -278,21 +362,13 @@ export default function ProfileTab() {
             ) : myPosts.length === 0 ? (
               <Text style={styles.empty}>{t('timeline.noPosts')}</Text>
             ) : (
-              myPosts.map((p) => (
-                <PostCard
-                  key={p.id}
-                  post={p}
-                  currentUserId={activeIdentityId}
-                  isAdmin={profile.is_admin}
-                  onChanged={(np) =>
-                    setMyPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)))
-                  }
-                  onDeleted={(id) => setMyPosts((prev) => prev.filter((x) => x.id !== id))}
-                  onOpenComments={(pp) =>
-                    router.push({ pathname: '/post/[id]', params: { id: pp.id } })
-                  }
-                />
-              ))
+              // البند 20: تبويب المنشورات شبكة صور 3 أعمدة زي انستجرام
+              // بدل كارت واحد سايب مساحة فاضية تحته
+              <View style={styles.photoGrid}>
+                {myPosts.map((p) => (
+                  <ProfilePostCell key={p.id} post={p} />
+                ))}
+              </View>
             )}
           </View>
         ) : contentTab === 'media' ? (
@@ -311,7 +387,9 @@ export default function ProfileTab() {
           </View>
         ) : (
           <View>
-            {savedPosts.length === 0 ? (
+            {!savedLoaded ? (
+              <Skeleton width="100%" height={180} borderRadius={12} />
+            ) : savedPosts.length === 0 ? (
               <Text style={styles.empty}>{t('timeline.noSavedPosts')}</Text>
             ) : (
               savedPosts.map((p) => (
@@ -341,6 +419,46 @@ export default function ProfileTab() {
   );
 }
 
+/** خلية في شبكة المنشورات (البند 20): صورة للبوستات اللي فيها
+ *  وسائط، وبلاطة نصية مختصرة للبوستات النصية — الدوسة بتفتح البوست */
+function ProfilePostCell({ post }: { post: Post }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!post.media_path) return;
+    let live = true;
+    postMediaUrl(post.media_path).then((u) => {
+      if (live) setUrl(u);
+    });
+    return () => {
+      live = false;
+    };
+  }, [post.media_path]);
+  return (
+    <TouchableOpacity
+      style={styles.photoCell}
+      onPress={() => router.push({ pathname: '/post/[id]', params: { id: post.id } })}>
+      {post.media_path ? (
+        url ? (
+          <Image source={{ uri: url }} style={styles.photoImg} contentFit="cover" />
+        ) : (
+          <Skeleton width="100%" height="100%" />
+        )
+      ) : (
+        <View style={[styles.photoImg, styles.textCell]}>
+          <Text style={styles.textCellText} numberOfLines={6}>
+            {post.body ?? ''}
+          </Text>
+        </View>
+      )}
+      {post.media_type === 'video' ? (
+        <Text style={styles.photoVideoMark}>▶</Text>
+      ) : null}
+    </TouchableOpacity>
+  );
+}
+
 /** خلية في شبكة الصور والفيديوهات */
 function ProfileMediaCell({ post }: { post: Post }) {
   const { colors } = useTheme();
@@ -362,7 +480,8 @@ function ProfileMediaCell({ post }: { post: Post }) {
       {url ? (
         <Image source={{ uri: url }} style={styles.photoImg} contentFit="cover" />
       ) : (
-        <View style={[styles.photoImg, { backgroundColor: colors.surfaceLight }]} />
+        // البند 78 (القسم الرابع): هيكل وميض بدل مربع رمادي سادة
+        <Skeleton width="100%" height="100%" />
       )}
       {post.media_type === 'video' ? (
         <Text style={styles.photoVideoMark}>▶</Text>
@@ -372,27 +491,58 @@ function ProfileMediaCell({ post }: { post: Post }) {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  /** الشريط العلوي: الزوار شمال + ⋮ يمين في العربي والإنجليزي */
-  topBar: {
-    flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
-    justifyContent: 'space-between',
+  /** البند 20: غلاف البروفايل — تدرّج بنفسجي يملا الفراغ فوق */
+  cover: {
+    height: 150,
+    marginHorizontal: -16,
+    marginTop: -16,
+  },
+  /** الهوية متداخلة على حافة الغلاف */
+  identity: {
     alignItems: 'center',
-    marginTop: spacing.lg,
+    marginTop: -55,
+  },
+  /** البند 20: زر أيقونة صغير (مشاركة / زوار) جنب زر التعديل */
+  iconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+  },
+  /** البند 81: تقدّم المستوى تحت الشريحة */
+  levelProgress: {
+    alignItems: 'center',
+    marginTop: spacing.sm,
+    gap: 4,
+  },
+  levelBar: {
+    width: 160,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.surfaceLight,
+    overflow: 'hidden',
+  },
+  levelBarFill: {
+    height: '100%',
+    backgroundColor: colors.primary,
+    borderRadius: 2,
+  },
+  levelProgressText: {
+    color: colors.muted,
+    fontSize: fonts.sizes.xs,
+  },
+  /** الشريط العلوي: قائمة ⋮ بس، في الطرف (البند 20: الزوار بقت
+   *  زر أيقونة جنب زر التعديل) */
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    marginTop: spacing.sm,
   },
   menuButton: { padding: 8, borderRadius: 20 },
-  /** «مين زار بروفايلي» — رابط صغير من غير شريحة/حدود */
-  visitorsLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 8,
-    paddingHorizontal: 4,
-  },
-  visitorsLinkText: {
-    color: colors.muted,
-    fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.medium,
-  },
   name: {
     color: colors.text,
     fontSize: fonts.sizes.xxl,
@@ -470,6 +620,19 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     overflow: 'hidden',
   },
   photoImg: { width: '100%', height: '100%' },
+  /** بلاطة نصية في شبكة المنشورات (البند 20) */
+  textCell: {
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.sm,
+  },
+  textCellText: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    lineHeight: 18,
+    textAlign: 'center',
+  },
   photoVideoMark: {
     position: 'absolute',
     top: 6,
