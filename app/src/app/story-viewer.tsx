@@ -917,14 +917,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
   },
+  /** ع6: صندوق التعليق بلا حد — التعبئة الشفافة بس (عشان يتقري
+   *  فوق الصورة)، من غير borderWidth/borderColor */
   commentBox: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     backgroundColor: 'rgba(255,255,255,0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.25)',
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 8,
