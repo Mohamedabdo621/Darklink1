@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Logo, Screen } from '../../components/ui';
 import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
-import { StoryRing } from '../../components/StoryRing';
+import { StoryRing, STORY_RING_UNSEEN } from '../../components/StoryRing';
 import PostCard from '../../components/PostCard';
 import {
   WebPageScroll,
@@ -520,7 +520,7 @@ export default function Home() {
         onPress={() => router.push('/compose-post')}>
         <Avatar uri={avatar} name={name} size={40} />
         <Text style={styles.createPlaceholder}>{t('home.createPost')}</Text>
-        <Ionicons name="image-outline" size={22} color={colors.muted} />
+        <Ionicons name="image-outline" size={22} color={STORY_RING_UNSEEN} />
       </TouchableOpacity>
 
       {/* فلتر الفيد — منقول من المجتمع */}
@@ -724,18 +724,21 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: 5,
     textAlign: 'center',
   },
-  /** صندوق إنشاء بوست — صف بسيط من غير كرت: صورة + نص باهت + أيقونة */
+  /** صندوق إنشاء بوست (البند 9) — حبة مملوءة مدوّرة: خلفية سطح
+   *  خفيفة + نص أوضح + أيقونة الصورة باللافندر — من غير أي حد أو بوردر. */
   createBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.full,
     paddingVertical: spacing.sm,
-    paddingHorizontal: 2,
+    paddingHorizontal: spacing.md,
     marginBottom: spacing.md,
   },
   createPlaceholder: {
     flex: 1,
-    color: colors.faint,
+    color: colors.muted,
     fontSize: fonts.sizes.md,
   },
   /** تبويبات الفيد نصية من غير حبوب ولا حدود (Minimal + Premium +
