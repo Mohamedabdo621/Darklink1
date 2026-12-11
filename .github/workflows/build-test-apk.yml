@@ -63,19 +63,19 @@ jobs:
       - name: Verify APK version
         run: |
           APK="app/android/app/build/outputs/apk/release/app-release.apk"
-          "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" | grep -q "versionCode='11'" || { echo "VERSIONCODE MISMATCH — expected 11"; exit 1; }
-          "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" | grep -q "versionName='1.1.1'" || { echo "VERSIONNAME MISMATCH — expected 1.1.1"; exit 1; }
-          echo "APK verified: versionCode 11 + versionName 1.1.1 (debug-signed trial build)"
+          "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" | grep -q "versionCode='12'" || { echo "VERSIONCODE MISMATCH — expected 12"; exit 1; }
+          "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" | grep -q "versionName='1.1.2'" || { echo "VERSIONNAME MISMATCH — expected 1.1.2"; exit 1; }
+          echo "APK verified: versionCode 12 + versionName 1.1.2 (debug-signed trial build)"
 
       - name: Publish test release with the APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test-apk-1.1.1-vc11
-          name: Test APK — 1.1.1 (vc11)
+          tag_name: test-apk-1.1.2-vc12
+          name: Test APK — 1.1.2 (vc12)
           body: |
-            Test build of DARKLINK 1.1.1 (versionCode 11) for trying on a phone.
+            Test build of DARKLINK 1.1.2 (versionCode 12) for trying on a phone.
             Self-contained: the JS bundle is inside the APK, no dev server needed.
             Debug-signed trial build (EAS keystore not used) — uninstall the previous trial build first, it will not update in place (different signature).
-            Fix round: pager/router decoupling, feed restore on mount, de-boxed auth inputs, onboarding paging, de-boxed home chips + trending cards.
+            Fix round: all 106 plan items (chat-row swipe → long-press menu, profile redesign, gradient story rings + Notes, E2EE verify repair, forward limit 5, edit-post limit 5000, dead TabSwipe removed).
           files: app/android/app/build/outputs/apk/release/app-release.apk
           fail_on_unmatched_files: true
