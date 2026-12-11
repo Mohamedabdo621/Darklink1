@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Platform, FlatList, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { I18nManager, Modal, Platform, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { router, useFocusEffect, useGlobalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { Logo, Screen } from '../../components/ui';
+import { Logo, NeonButton, Screen } from '../../components/ui';
 import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import { StoryRing, STORY_RING_UNSEEN } from '../../components/StoryRing';
@@ -13,10 +13,23 @@ import {
   useWebWindowScrollEndReached,
 } from '../../components/WebPageScroll';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
-import { fetchTimeline, type TimelineFilter } from '../../services/timeline';
+import {
+  fetchFollowing,
+  fetchTimeline,
+  type TimelineFilter,
+} from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
 import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
 import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
+import {
+  NOTE_MAX_CHARS,
+  deleteMyNote,
+  fetchNotesForUsers,
+  upsertMyNote,
+  type ProfileNote,
+} from '../../services/notes';
+import { getOrCreateConversation } from '../../services/chat';
+import { appAlert } from '../../lib/dialog';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
 import { fetchUnreadNotifications } from '../../services/notifications';
@@ -50,6 +63,52 @@ interface StoryGroup {
   shownName?: string | null;
 }
 
+/** البند 106: فقاعة الملاحظة فوق الصورة في صف الستوري (زي انستجرام) —
+ *  بيضا بنص غامق في الثيمين، وذيل صغير تحتها بيشاور على الصورة. */
+function NoteBubble({ text, onPress }: { text: string; onPress: () => void }) {
+  return (
+    <View style={noteBubbleStyles.wrap} pointerEvents="box-none">
+      <TouchableOpacity
+        onPress={onPress}
+        hitSlop={4}
+        style={noteBubbleStyles.bubble}>
+        <Text style={noteBubbleStyles.text} numberOfLines={2}>
+          {text}
+        </Text>
+        <View style={noteBubbleStyles.tail} />
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+const noteBubbleStyles = StyleSheet.create({
+  wrap: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 2,
+  },
+  bubble: {
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    maxWidth: 100,
+    alignItems: 'center',
+  },
+  text: { color: '#111111', fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  tail: {
+    position: 'absolute',
+    bottom: -4,
+    width: 10,
+    height: 10,
+    backgroundColor: '#ffffff',
+    transform: [{ rotate: '45deg' }],
+  },
+});
+
 export default function Home() {
   const { colors } = useTheme();
   const isDesktopWeb = useIsDesktopWeb();
@@ -60,6 +119,16 @@ export default function Home() {
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
+  /** البند 106: الملاحظات النشطة حسب المستخدم + اللي بيتابعهم وعندهم
+   *  ملاحظة من غير ستوري (خلية لوحدها في الصف) */
+  const [notesByUser, setNotesByUser] = useState<Record<string, ProfileNote>>({});
+  const [noteOnlyUsers, setNoteOnlyUsers] = useState<
+    { userId: string; avatar: string | null; name: string }[]
+  >([]);
+  /** محرر الملاحظة بتاعتي (إنشاء/تعديل/حذف) */
+  const [noteEditorOpen, setNoteEditorOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [noteSaving, setNoteSaving] = useState(false);
   /** أول تحميل اكتمل؟ — قبلها مفيش أي رقم/حالة بتتعرض: هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
    *  ظاهرة لحد ما الجديد ييجي (مفيش وميض هياكل مع كل رجوع للصفحة). */
   const [firstLoaded, setFirstLoaded] = useState(false);
@@ -151,6 +220,32 @@ export default function Home() {
     }
     groups.sort((a, b) => Number(b.mine) - Number(a.mine));
     setStoryGroups(groups);
+    // البند 106: الملاحظات — للي بيتابعهم + أنا (RLS بيفلتر لوحده
+    // للي مسموح أشوفهم)؛ اللي عنده ملاحظة من غير ستوري بيظهر خلية
+    // لوحدها في الصف (زي انستجرام).
+    const following = await fetchFollowing(profile.id);
+    const noteUserIds = [
+      ...new Set([
+        ...groups.map((g) => g.userId),
+        ...following.map((f) => f.user_id),
+        profile.id,
+      ]),
+    ];
+    const notes = await fetchNotesForUsers(noteUserIds);
+    const noteMap: Record<string, ProfileNote> = {};
+    for (const n of notes) noteMap[n.user_id] = n;
+    setNotesByUser(noteMap);
+    const groupIds = new Set(groups.map((g) => g.userId));
+    const only = await Promise.all(
+      following
+        .filter((f) => noteMap[f.user_id] && !groupIds.has(f.user_id))
+        .map(async (f) => ({
+          userId: f.user_id,
+          avatar: await avatarSignedUrl(f.avatar_url),
+          name: f.shown_name,
+        })),
+    );
+    setNoteOnlyUsers(only);
     setFirstLoaded(true);
     lastLoadRef.current = Date.now();
     networkLoadedRef.current = true;
@@ -364,6 +459,52 @@ export default function Home() {
     router.push('/story-privacy');
   }, []);
 
+  // ---------- البند 106: الملاحظات ----------
+  const myNote = profile ? (notesByUser[profile.id] ?? null) : null;
+
+  const openNoteEditor = useCallback(() => {
+    setNoteDraft(myNote?.text ?? '');
+    setNoteEditorOpen(true);
+  }, [myNote?.text]);
+
+  const saveNote = async () => {
+    if (!profile || !noteDraft.trim() || noteSaving) return;
+    setNoteSaving(true);
+    const saved = await upsertMyNote(profile.id, noteDraft);
+    setNoteSaving(false);
+    if (saved) {
+      setNotesByUser((prev) => ({ ...prev, [profile.id]: saved }));
+      setNoteEditorOpen(false);
+    } else {
+      appAlert(t('common.error'), t('common.error'));
+    }
+  };
+
+  const deleteNote = async () => {
+    if (!profile) return;
+    setNoteSaving(true);
+    const ok = await deleteMyNote(profile.id);
+    setNoteSaving(false);
+    if (ok) {
+      setNotesByUser((prev) => {
+        const next = { ...prev };
+        delete next[profile.id];
+        return next;
+      });
+      setNoteEditorOpen(false);
+    } else {
+      appAlert(t('common.error'), t('common.error'));
+    }
+  };
+
+  /** الدوسة على فقاعة ملاحظة حد تاني بتفتح شات معاه */
+  const openNoteChat = async (userId: string) => {
+    const cid = await getOrCreateConversation(userId);
+    if (cid) {
+      router.push({ pathname: '/chat/[id]', params: { id: cid } });
+    }
+  };
+
   if (!profile) return <Screen>{null}</Screen>;
 
   const name = shownNameOf(profile);
@@ -426,9 +567,11 @@ export default function Home() {
         showsHorizontalScrollIndicator={false}
         style={{ marginBottom: spacing.md }}
         contentContainerStyle={{ gap: spacing.md, paddingVertical: 2 }}>
-        {/* "قصتي": خلية أنا من غير حلقة لافندر (item 11) — Avatar عادي
-            + علامة + بتضيف قصة جديدة على طول. الدوس عليها يفتح الستوري
-            بتاعي (وضع المالك) لو عندي ستوريهات، وإلا إنشاء قصة جديدة. */}
+        {/* "قصتي": البند 106 — حلقة تدرّج لما يكون عندي ستوري نشط
+            (بيعكس قرار «بلا برواز» القديم)، وعلامة + زي ما هي.
+            الدوسة بتفتح الستوري بتاعي (وضع المالك) لو عندي ستوريهات،
+            وإلا إنشاء قصة جديدة؛ والضغطة المطوّلة بتفتح محرر الملاحظة.
+            فقاعة ملاحظتي فوق الصورة — الدوسة عليها بتفتح المحرر. */}
         <TouchableOpacity
           style={styles.storyItem}
           onPress={() =>
@@ -438,9 +581,17 @@ export default function Home() {
                   params: { userId: profile.id },
                 })
               : router.push('/story-new')
-          }>
+          }
+          onLongPress={openNoteEditor}>
+          {myNote ? (
+            <NoteBubble text={myNote.text} onPress={openNoteEditor} />
+          ) : null}
           <View>
-            <Avatar uri={avatar} name={name} size={72} />
+            {myGroup ? (
+              <StoryRing uri={avatar} name={name} size={72} seen={false} gradient />
+            ) : (
+              <Avatar uri={avatar} name={name} size={72} />
+            )}
             <TouchableOpacity
               style={styles.storyPlus}
               hitSlop={8}
@@ -464,17 +615,45 @@ export default function Home() {
                   params: { userId: g.userId },
                 })
               }>
+              {/* البند 106: فقاعة الملاحظة فوق الصورة — الدوسة عليها
+                  بتفتح شات مع صاحبها؛ والحلقة بتدرّج انستجرام للغير-مشاهَد */}
+              {notesByUser[g.userId] ? (
+                <NoteBubble
+                  text={notesByUser[g.userId].text}
+                  onPress={() => void openNoteChat(g.userId)}
+                />
+              ) : null}
               <StoryRing
                 uri={g.avatar}
                 name={g.shownName ?? g.user?.shown_name}
                 size={72}
                 seen={g.hasUnseen === false}
+                gradient
               />
               <Text style={styles.storyLabel} numberOfLines={1}>
                 {g.shownName ?? g.user?.shown_name ?? g.user?.username ?? ''}
               </Text>
             </TouchableOpacity>
           ))}
+        {/* البند 106: اللي بيتابعهم وعندهم ملاحظة من غير ستوري —
+            خلية لوحدها في الصف (صورة من غير حلقة + فقاعة الملاحظة) */}
+        {noteOnlyUsers.map((u) => (
+          <TouchableOpacity
+            key={u.userId}
+            style={styles.storyItem}
+            onPress={() => void openNoteChat(u.userId)}>
+            {notesByUser[u.userId] ? (
+              <NoteBubble
+                text={notesByUser[u.userId].text}
+                onPress={() => void openNoteChat(u.userId)}
+              />
+            ) : null}
+            <Avatar uri={u.avatar} name={u.name} size={72} />
+            <Text style={styles.storyLabel} numberOfLines={1}>
+              {u.name}
+            </Text>
+          </TouchableOpacity>
+        ))}
       </ScrollView>
       )}
 
@@ -549,6 +728,64 @@ export default function Home() {
   ) : null;
 
   // الويب: الصفحة نفسها بتسكرول (WebPageScroll) زي المجتمع قبل كده.
+  // البند 106: محرر الملاحظة — ورقة واحدة بتتشارك بين فرعي الويب
+  // والموبايل (Modal بيترسم فوق كل حاجة مهما كان مكانه في الشجرة)
+  const noteEditor = (
+    <Modal
+      transparent
+      visible={noteEditorOpen}
+      animationType="fade"
+      onRequestClose={() => setNoteEditorOpen(false)}>
+      <Pressable
+        style={styles.sheetBackdrop}
+        onPress={() => setNoteEditorOpen(false)}>
+        <Pressable style={styles.sheet} onPress={() => {}}>
+          <Text style={styles.sheetTitle}>{t('notes.writeTitle')}</Text>
+          <Text style={styles.noteHint}>{t('notes.hint')}</Text>
+          <TextInput
+            value={noteDraft}
+            onChangeText={(v) => setNoteDraft(v.slice(0, NOTE_MAX_CHARS))}
+            placeholder={t('notes.placeholder')}
+            placeholderTextColor={colors.faint}
+            style={styles.noteInput}
+            multiline
+            maxLength={NOTE_MAX_CHARS}
+            autoFocus
+          />
+          <Text
+            style={[
+              styles.noteCounter,
+              noteDraft.length >= NOTE_MAX_CHARS - 5 && { color: colors.danger },
+            ]}>
+            {noteDraft.length}/{NOTE_MAX_CHARS}
+          </Text>
+          <NeonButton
+            title={t('common.save')}
+            onPress={() => void saveNote()}
+            loading={noteSaving}
+            disabled={!noteDraft.trim()}
+          />
+          {myNote ? (
+            <TouchableOpacity
+              onPress={() => void deleteNote()}
+              style={styles.backBtn}>
+              <Text style={{ color: colors.danger, fontWeight: '700' }}>
+                {t('common.delete')}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            onPress={() => setNoteEditorOpen(false)}
+            style={styles.backBtn}>
+            <Text style={{ color: colors.muted, fontWeight: '700' }}>
+              {t('common.cancel')}
+            </Text>
+          </TouchableOpacity>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+
   if (Platform.OS === 'web') {
     return (
       <Screen>
@@ -559,6 +796,7 @@ export default function Home() {
           {feedBusy && feedLoaded ? <SkeletonPost /> : null}
           <View style={{ height: 86 }} />
         </WebPageScroll>
+        {noteEditor}
         <TouchableOpacity
           onPress={() => router.push('/ai-chat')}
           style={[
@@ -605,6 +843,7 @@ export default function Home() {
         hitSlop={8}>
         <Ionicons name="sparkles" size={28} color={colors.onPrimary} />
       </TouchableOpacity>
+      {noteEditor}
     </Screen>
   );
 }
@@ -630,7 +869,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
-  storyItem: { alignItems: 'center', width: 68 },
+  storyItem: {
+    alignItems: 'center',
+    width: 68,
+    /* البند 106: مسافة فوق الصورة لفقاعة الملاحظة (بتتداخل مع
+       أعلى الصورة شوية زي انستجرام) */
+    paddingTop: 34,
+  },
   storyPlus: {
     position: 'absolute',
     bottom: -2,
@@ -692,4 +937,38 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     ...shadowGlow,
   },
+  /** البند 106: ورقة محرر الملاحظة */
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(3,0,8,0.6)',
+    justifyContent: 'flex-end',
+  },
+  sheet: {
+    backgroundColor: colors.surface,
+    borderTopStartRadius: 22,
+    borderTopEndRadius: 22,
+    padding: spacing.lg,
+  },
+  sheetTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.lg,
+    fontWeight: fonts.weights.bold,
+    marginBottom: spacing.sm,
+  },
+  noteHint: { color: colors.muted, fontSize: fonts.sizes.sm, marginBottom: spacing.md },
+  noteInput: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    paddingVertical: spacing.sm,
+    minHeight: 64,
+    textAlignVertical: 'top',
+    textAlign: I18nManager.isRTL ? 'right' : 'left',
+  },
+  noteCounter: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    textAlign: 'left',
+    marginBottom: spacing.md,
+  },
+  backBtn: { alignItems: 'center', paddingVertical: spacing.md },
 });

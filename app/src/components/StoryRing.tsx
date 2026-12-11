@@ -1,5 +1,6 @@
 import React from 'react';
 import { View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Avatar } from './Avatar';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -12,6 +13,16 @@ import { useTheme } from '../contexts/ThemeContext';
 export const STORY_RING_UNSEEN = '#a78bfa';
 export const STORY_RING_SEEN = '#9ca3af';
 
+/** البند 106: تدرّج انستجرام لحلقة الستوري في صف الرئيسية
+ *  (للغير-مشاهَد بس؛ المشاهَد بيفضل رصاصي سادة). */
+export const STORY_RING_GRADIENT = [
+  '#feda75',
+  '#fa7e1e',
+  '#d62976',
+  '#962fbf',
+  '#4f5bd5',
+] as const;
+
 const RING_WIDTH = 2.5;
 const RING_GAP = 3;
 
@@ -20,14 +31,39 @@ export function StoryRing({
   name,
   size = 72,
   seen,
+  gradient = false,
 }: {
   uri?: string | null;
   name?: string | null;
   size?: number;
   /** true = كل ستوريهات الشخص دي اتشافت → رصاصي؛ false = فيه غير مشاهَد → لافندر متوهج */
   seen: boolean;
+  /** البند 106: true = الغير-مشاهَد بتدرّج انستجرام بدل اللافندر
+   *  السادة — لصف الرئيسية بس؛ البروفايلات بتفضل سادة */
+  gradient?: boolean;
 }) {
   const { colors } = useTheme();
+  // البند 106: حلقة التدرّج دايرة LinearGradient بحشوة = سمك الحلقة،
+  // والصورة جواها مباشرة من غير فجوة — فمفيش قرص بلون ثابت يغطي
+  // خلفية الموجة اللي ورا الصف.
+  if (gradient && !seen) {
+    return (
+      <LinearGradient
+        colors={[...STORY_RING_GRADIENT]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          padding: RING_WIDTH,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}>
+        <Avatar uri={uri} name={name} size={size - 2 * RING_WIDTH} />
+      </LinearGradient>
+    );
+  }
   const color = seen ? STORY_RING_SEEN : colors.primaryBright;
   const inner = size - 2 * (RING_WIDTH + RING_GAP);
   return (

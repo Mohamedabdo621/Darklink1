@@ -94,6 +94,11 @@ export const ar = {
     storyPrivacy: 'خصوصية الستوري',
     createPost: 'بم تفكر؟',
   },
+  notes: {
+    writeTitle: 'اكتب ملاحظة',
+    placeholder: 'شارك ملاحظة قصيرة…',
+    hint: 'بتظهر للي بيتابعوك بس، وبتختفي بعد 24 ساعة.',
+  },
   ai: {
     title: 'Nova AI',
     online: 'متصل الآن',
@@ -849,6 +854,11 @@ export const en: typeof ar = {
     settings: 'Settings',
     storyPrivacy: 'Story privacy',
     createPost: "What's on your mind?",
+  },
+  notes: {
+    writeTitle: 'Write a note',
+    placeholder: 'Share a short note…',
+    hint: 'Visible to your followers only, disappears after 24 hours.',
   },
   ai: {
     title: 'Nova AI',
