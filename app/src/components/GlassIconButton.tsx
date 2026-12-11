@@ -43,7 +43,7 @@ export function GlassIconButton({
   return (
     <TouchableOpacity
       onPress={onPress}
-      hitSlop={hitSlop ?? 6}
+      hitSlop={hitSlop ?? 12}
       style={[
         styles.box,
         {

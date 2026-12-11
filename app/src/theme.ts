@@ -120,7 +120,7 @@ export const lightColors: ThemePalette = {
   gold: '#d97706',
   text: '#111111',
   muted: '#616161',
-  faint: '#9a9a9a',
+  faint: '#757575',
   danger: '#e11d48',
   dangerSoft: 'rgba(225, 29, 72, 0.80)',
   success: '#059669',

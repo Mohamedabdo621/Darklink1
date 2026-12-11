@@ -32,8 +32,8 @@ function FadeIn({ children, style }: { children: React.ReactNode; style?: ViewSt
   const [translate] = useState(() => new Animated.Value(8));
   useEffect(() => {
     Animated.parallel([
-      Animated.timing(opacity, { toValue: 1, duration: 280, useNativeDriver: true }),
-      Animated.timing(translate, { toValue: 0, duration: 280, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 1, duration: 120, useNativeDriver: true }),
+      Animated.timing(translate, { toValue: 0, duration: 120, useNativeDriver: true }),
     ]).start();
   }, [opacity, translate]);
   return (
@@ -101,46 +101,9 @@ export function Logo({ size = 40 }: { size?: number }) {
   );
 }
 
-/** هيكل تحميل (skeleton): مستطيل نابض بدل الشاشة الفارغة أثناء
- *  تحميل البيانات — بلا مكتبات جديدة (Animated مدمجة). */
-export function Skeleton({
-  width,
-  height,
-  circle,
-  style,
-}: {
-  width?: number | string;
-  height: number;
-  circle?: boolean;
-  style?: ViewStyle;
-}) {
-  const { colors } = useTheme();
-  const [opacity] = useState(() => new Animated.Value(0.35));
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(opacity, { toValue: 0.7, duration: 700, useNativeDriver: true }),
-        Animated.timing(opacity, { toValue: 0.35, duration: 700, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [opacity]);
-  return (
-    <Animated.View
-      style={[
-        {
-          width: width ?? '100%',
-          height,
-          borderRadius: circle ? height / 2 : radius.md,
-          backgroundColor: colors.card,
-          opacity,
-        },
-        style,
-      ]}
-    />
-  );
-}
+/** هيكل تحميل (skeleton) — المكوّن الموحّد من `components/Skeleton.tsx`
+ *  (نفس الاسم والتوقيت في كل الشاشات) — يُعاد تصديره من هنا للتوافق. */
+export { Skeleton } from './Skeleton';
 
 /** زر مسطّح: بنفسجي هادي مصمت (primaryCalm) للأساسي، دهبي مصمت
  *  للـ gold — من غير تدرّج ولا توهج ولا لمعة. الـ ghost/danger سطح
@@ -171,7 +134,13 @@ export function NeonButton({
     Animated.spring(scale, { toValue: 1, useNativeDriver: true, speed: 60, bounciness: 6 }).start();
 
   const iconColor =
-    variant === 'ghost' ? colors.text : variant === 'danger' ? colors.danger : colors.onPrimary;
+    variant === 'ghost'
+      ? colors.text
+      : variant === 'danger'
+        ? colors.danger
+        : variant === 'gold'
+          ? '#111111'
+          : colors.onPrimary;
   // hover على الويب بس — onHoverIn/Out هما الطريقة المكتوبة في أنواع
   // RN 0.88 (حالة hovered مش موجودة في PressableStateCallbackType).
   const [hovered, setHovered] = useState(false);
@@ -183,13 +152,18 @@ export function NeonButton({
           styles.btnText,
           variant === 'ghost' && styles.ghostBtnText,
           variant === 'danger' && { color: colors.danger },
+          variant === 'gold' && { color: '#111111' },
         ]}>
         {title}
       </Text>
     </View>
   );
 
-  const content = loading ? <ActivityIndicator color={colors.onPrimary} /> : label;
+  const content = loading ? (
+    <ActivityIndicator color={variant === 'gold' ? '#111111' : colors.onPrimary} />
+  ) : (
+    label
+  );
 
   if (variant === 'ghost' || variant === 'danger') {
     return (
@@ -246,15 +220,26 @@ export function NeonInput({
 }: TextInputProps & { label?: string; error?: string }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [focused, setFocused] = useState(false);
   return (
     <View style={{ marginBottom: spacing.md }}>
-      {label ? <Text style={styles.label}>{label}</Text> : null}
+      {label ? (
+        <Text style={[styles.label, focused && { color: colors.primaryBright }]}>{label}</Text>
+      ) : null}
       <TextInput
         placeholderTextColor={colors.faint}
         selectionColor={colors.primaryBright}
         cursorColor={colors.primaryBright}
         style={styles.input}
         {...props}
+        onFocus={(e) => {
+          setFocused(true);
+          props.onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setFocused(false);
+          props.onBlur?.(e);
+        }}
       />
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
     </View>
@@ -352,8 +337,6 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   headerTitle: {
     flex: 1,
@@ -420,8 +403,6 @@ const makeStyles = (colors: ThemeColors) => {
   errorText: { color: colors.danger, fontSize: fonts.sizes.xs, marginTop: 4 },
   card: {
     backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     padding: spacing.lg,
     overflow: 'hidden',
@@ -444,8 +425,6 @@ const makeStyles = (colors: ThemeColors) => {
   toggleTitle: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.medium },
   toggleDesc: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
   chip: {
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.full,
     paddingHorizontal: 10,
     paddingVertical: 3,
