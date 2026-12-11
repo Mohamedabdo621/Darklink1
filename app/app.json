@@ -99,8 +99,8 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#080711",
-          "image": "./assets/splash.jpg",
-          "resizeMode": "cover"
+          "image": "./assets/icon.png",
+          "resizeMode": "contain"
         }
       ]
     ],
@@ -108,8 +108,8 @@
     "slug": "darklink",
     "splash": {
       "backgroundColor": "#080711",
-      "image": "./assets/splash.jpg",
-      "resizeMode": "cover"
+      "image": "./assets/icon.png",
+      "resizeMode": "contain"
     },
     "userInterfaceStyle": "dark",
     "version": "1.1.1",

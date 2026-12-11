@@ -44,19 +44,49 @@ function FadeIn({ children, style }: { children: React.ReactNode; style?: ViewSt
   );
 }
 
+/** زر رجوع موحّد (ع5): السهم بيتقلب مع اتجاه اللغة (يمين في العربي)،
+ *  وهدف اللمس 44px كامل — بدل `chevron-back` المثبّت (بيشاور غلط
+ *  في RTL) ونص «‹» الصغير في شاشات الستوري. من غير onPress بيرجع
+ *  للخلف عادي. */
+export function BackButton({ onPress }: { onPress?: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={() => (onPress ? onPress() : router.back())}
+      hitSlop={12}
+      style={{
+        minWidth: 44,
+        minHeight: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+      accessibilityLabel="back">
+      <Ionicons
+        name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'}
+        size={26}
+        color={colors.text}
+      />
+    </Pressable>
+  );
+}
+
 /** الشاشة الموحّدة: خلفية + دخول متدرّج. `title` اختياري — لو اتمرّر
  *  بيظهر شريط علوي فيه زر رجوع + العنوان (للصفحات اللي برّه التبويبات
  *  زي الإعدادات والمتجر وبروفايل المستخدم — كانت بلا رجوع ولا شريط).
- *  الخلفية: صورة الأورورا (غامقة/فاتحة حسب الثيم) ورا كل حاجة،
- *  والحاوية نفسها شفافة عشان الصورة تبان. */
+ *  `onBack` اختياري — لو اتمرّر، زر الرجوع بينفّذه بدل router.back()
+ *  (مثلاً فحص تغييرات غير محفوظة قبل الخروج). الخلفية: صورة
+ *  الأورورا (غامقة/فاتحة حسب الثيم) ورا كل حاجة، والحاوية نفسها
+ *  شفافة عشان الصورة تبان. */
 export function Screen({
   children,
   style,
   title,
+  onBack,
 }: {
   children: React.ReactNode;
   style?: ViewStyle;
   title?: string;
+  onBack?: () => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -65,17 +95,7 @@ export function Screen({
       <FadeIn>
         {title ? (
           <View style={styles.header}>
-            <Pressable
-              onPress={() => router.back()}
-              hitSlop={12}
-              style={styles.backBtn}
-              accessibilityLabel="back">
-              <Ionicons
-                name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'}
-                size={26}
-                color={colors.text}
-              />
-            </Pressable>
+            <BackButton onPress={onBack} />
             <Text style={styles.headerTitle} numberOfLines={1}>
               {title}
             </Text>

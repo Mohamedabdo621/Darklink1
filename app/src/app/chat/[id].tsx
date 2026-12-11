@@ -362,6 +362,10 @@ export default function ChatScreen({
   const [actionMsg, setActionMsg] = useState<Message | null>(null);
   /** رسالة بانتظار اختيار هدف إعادة التوجيه (item 47) */
   const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
+  /** البند 14: حد إعادة التوجيه — 5 شاتات للرسالة الواحدة في
+   *  الجلسة (زي واتساب: الفوروارد الواحد لـ 5 شاتات كحد أقصى).
+   *  عدّاد محلي لكل رسالة؛ بيتصفّر لما الشاشة تتقفل وتتفتح. */
+  const forwardCountsRef = useRef<Record<string, number>>({});
   /** أهداف إعادة التوجيه (محادثاتي) — بتتجاب لما المنتقي يتفتح */
   const [forwardTargets, setForwardTargets] = useState<
     { id: string; name: string; avatar: string | null }[]
@@ -1834,8 +1838,14 @@ export default function ChatScreen({
   const doForward = useCallback(
     async (targetId: string) => {
       if (!forwardMsg || forwardSending) return;
-      setForwardSending(true);
       const src = forwardMsg;
+      // البند 14: الرسالة دي اتبعتت لـ 5 شاتات قبل كده في الجلسة
+      // دي — وقّف هنا بدل ما تسمح بانتشار بلا حد.
+      if ((forwardCountsRef.current[src.id] ?? 0) >= 5) {
+        appAlert(t('common.error'), t('chat.forwardLimitReached'));
+        return;
+      }
+      setForwardSending(true);
       const sent =
         src.type === 'text'
           ? await forwardTextMessage(targetId, activeIdentityId, src)
@@ -1850,6 +1860,8 @@ export default function ChatScreen({
         appAlert(t('common.error'), t('chat.forwardFailed'));
         return;
       }
+      forwardCountsRef.current[src.id] =
+        (forwardCountsRef.current[src.id] ?? 0) + 1;
       setForwardMsg(null);
       setForwardTarget(null);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -2460,6 +2472,70 @@ export default function ChatScreen({
         }
       },
     );
+  };
+
+  /** البند 14: «إبلاغ + حظر» بضغطة واحدة — البلاغ بيشمل عيّنات
+   *  (آخر 3 رسايل نصية من المُبلَّغ عنه في المحادثة دي) عشان
+   *  الإدارة تراجع السياق مش رسالة واحدة، وبعدين الحظر فوراً. */
+  const reportAndBlock = (
+    targetUserId: string,
+    messageId?: string,
+    content?: string | null,
+  ) => {
+    const samples = messages
+      .filter(
+        (mm) =>
+          mm.sender_id === targetUserId &&
+          mm.type === 'text' &&
+          !mm.is_deleted &&
+          !mm.decryptFailed,
+      )
+      .slice(-3)
+      .map((mm) => ({
+        id: mm.id,
+        body: mm.body ?? '',
+        created_at: mm.created_at,
+      }));
+    appPrompt(
+      t('userProfile.report'),
+      t('userProfile.reportReason') +
+        (content ? `\n\n${t('chat.reportIncludesContent')}` : ''),
+      t('common.send'),
+      async (reason) => {
+        if (!reason?.trim()) return;
+        const ok = await reportUser(
+          me.id,
+          targetUserId,
+          reason.trim(),
+          messageId,
+          content ?? null,
+          samples,
+        );
+        if (!ok) return;
+        if (await blockUser(me.id, targetUserId)) {
+          setBlockedByMe(true);
+          appAlert('✓', t('chat.reportAndBlockDone'));
+        }
+      },
+    );
+  };
+
+  /** إبلاغ + حظر من قايمة الـ ⋮ (على مستوى المستخدم كله) */
+  const onReportAndBlock = () => {
+    if (!otherId) return;
+    setMenuOpen(false);
+    reportAndBlock(otherId);
+  };
+
+  /** إبلاغ + حظر من ورقة الرسالة (على رسالة معيّنة — النص
+   *  المفكوك بيتبعت مع البلاغ بموافقة صريحة زي sheetReport) */
+  const sheetReportAndBlock = (m: Message) => {
+    setActionMsg(null);
+    const content =
+      m.wasEncrypted && m.type === 'text' && !m.decryptFailed && !m.is_deleted
+        ? (m.body ?? null)
+        : null;
+    reportAndBlock(m.sender_id, m.id, content);
   };
 
   // خلفية الشات (item 32): أخت الشات من عائلة الموجات — موجات على
@@ -3225,6 +3301,16 @@ export default function ChatScreen({
                 <Text style={styles.sheetRowText}>{t('chat.reportMessage')}</Text>
               </TouchableOpacity>
             ) : null}
+            {actionMsg && !isMyIdentityId(actionMsg.sender_id) ? (
+              <TouchableOpacity
+                style={styles.sheetRow}
+                onPress={() => sheetReportAndBlock(actionMsg)}>
+                <GlassIconChip name="flag-outline" danger />
+                <Text style={[styles.sheetRowText, { color: colors.danger }]}>
+                  {t('chat.reportMessageAndBlock')}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity
               style={styles.sheetRow}
               onPress={() => setActionMsg(null)}>
@@ -3455,6 +3541,12 @@ export default function ChatScreen({
               <GlassIconChip name="flag-outline" danger />
               <Text style={[styles.sheetRowText, { color: colors.danger }]}>
                 {t('chat.menuReport')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.sheetRow} onPress={onReportAndBlock}>
+              <GlassIconChip name="flag-outline" danger />
+              <Text style={[styles.sheetRowText, { color: colors.danger }]}>
+                {t('chat.reportAndBlock')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -4410,12 +4502,18 @@ const MessageBubble = React.memo(function MessageBubble({
     !groupLast ? styles.bubbleNoTail : null,
     highlighted ? styles.bubbleHighlight : null,
   ];
-  /** لافتة «مُعاد توجيهها» فوق محتوى الرسالة (item 47) */
-  const forwardedLabel = m.is_forwarded ? (
-    <Text style={[styles.forwardedLabel, mine && { color: colors.onPrimary, opacity: 0.75 }]}>
-      {t('chat.forwarded')}
-    </Text>
-  ) : null;
+  /** لافتة «مُعاد توجيهها» فوق محتوى الرسالة (item 47) —
+   *  البند 14: 5 مرات أو أكتر = «أُعيد توجيهها عدة مرات» */
+  const forwardedLabel =
+    m.forward_count != null && m.forward_count >= 5 ? (
+      <Text style={[styles.forwardedLabel, mine && { color: colors.onPrimary, opacity: 0.75 }]}>
+        {t('chat.forwardedManyTimes')}
+      </Text>
+    ) : m.is_forwarded ? (
+      <Text style={[styles.forwardedLabel, mine && { color: colors.onPrimary, opacity: 0.75 }]}>
+        {t('chat.forwarded')}
+      </Text>
+    ) : null;
   const bubbleInner = (
     <>
         {forwardedLabel}

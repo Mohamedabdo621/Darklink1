@@ -134,6 +134,13 @@ export default function Onboarding() {
               </View>
               <View style={styles.webCta}>
                 <NeonButton title={t('onboarding.getStarted')} onPress={finish} />
+                {/* البند 90: تخطي على الويب برضه — رابط نصي تحت الزر */}
+                <TouchableOpacity
+                  onPress={() => void finish()}
+                  hitSlop={8}
+                  style={styles.skipBtn}>
+                  <Text style={styles.skipText}>{t('onboarding.skip')}</Text>
+                </TouchableOpacity>
               </View>
             </View>
             {isDesktopWeb ? (
@@ -179,6 +186,16 @@ export default function Onboarding() {
 
   return (
     <Screen>
+      {/* البند 90: زر «تخطي» في الزاوية العلوية — الشرائح الأربع
+          مش مفروضة؛ الدوسة بتستدعي finish() الموجودة أصلاً */}
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+        <TouchableOpacity
+          onPress={() => void finish()}
+          hitSlop={8}
+          style={styles.skipBtn}>
+          <Text style={styles.skipText}>{t('onboarding.skip')}</Text>
+        </TouchableOpacity>
+      </View>
       <View style={{ alignItems: 'center', marginTop: spacing.xl }}>
         <Logo size={34} />
         <Text style={styles.tagline}>{t('common.tagline')}</Text>
@@ -276,7 +293,26 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.full,
     paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: 'center',
+    /* البند 89: حد 1px عشان اللغة المختارة تبان فعلاً — من غيره
+       borderColor المحدد عند الاختيار مكانش بيعمل حاجة */
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  /** البند 90: زر تخطي نصي بهدف لمس كامل */
+  skipBtn: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  skipText: {
+    color: colors.muted,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
   },
   slide: { alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.lg },
   /** دايرة زجاجية كبيرة لأيقونة الشريحة */

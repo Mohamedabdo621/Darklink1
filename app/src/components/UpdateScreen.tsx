@@ -6,9 +6,8 @@
 // بس: 'optional' (فيه «بعدين») أو 'forced' (مفيش «بعدين»، والجملة الوحيدة
 // هي «لازم تحدّث عشان تستخدم التطبيق» — جملة «انتهت مهلة ٣ أيام» ممنوعة
 // تمامًا في أي مكان في التطبيق).
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Linking,
   StyleSheet,
   Text,
@@ -38,6 +37,14 @@ export default function UpdateScreen({
   const [phase, setPhase] = useState<Phase>('idle');
   const [pct, setPct] = useState(0);
   const [apkUri, setApkUri] = useState<string | null>(null);
+  /** البند 93: بايتات التنزيل + الوقت المتبقّي (من سرعة التنزيل) */
+  const [bytes, setBytes] = useState({ written: 0, total: 0 });
+  const [etaSec, setEtaSec] = useState<number | null>(null);
+  const taskRef = useRef<ReturnType<typeof createDownloadResumable> | null>(null);
+  const cancelledRef = useRef(false);
+  const speedRef = useRef<{ bytes: number; at: number } | null>(null);
+
+  const fmtMB = (b: number) => `${(b / 1048576).toFixed(1)} MB`;
 
   const onUpdate = async () => {
     if (info.channel === 'play') {
@@ -45,6 +52,10 @@ export default function UpdateScreen({
       return;
     }
     if (!info.downloadUrl) return;
+    cancelledRef.current = false;
+    speedRef.current = null;
+    setBytes({ written: 0, total: 0 });
+    setEtaSec(null);
     setPhase('downloading');
     setPct(0);
     try {
@@ -52,9 +63,22 @@ export default function UpdateScreen({
       const task = createDownloadResumable(info.downloadUrl, target, {}, (p) => {
         if (p.totalBytesExpectedToWrite > 0) {
           setPct(Math.round((p.totalBytesWritten / p.totalBytesExpectedToWrite) * 100));
+          setBytes({ written: p.totalBytesWritten, total: p.totalBytesExpectedToWrite });
+          // سرعة لحظية → وقت متبقٍّ (بيتحدّث مع كل تقدّم)
+          const now = Date.now();
+          const prev = speedRef.current;
+          speedRef.current = { bytes: p.totalBytesWritten, at: now };
+          if (prev && now > prev.at) {
+            const speed = (p.totalBytesWritten - prev.bytes) / ((now - prev.at) / 1000);
+            if (speed > 0) {
+              setEtaSec((p.totalBytesExpectedToWrite - p.totalBytesWritten) / speed);
+            }
+          }
         }
       });
+      taskRef.current = task;
       const res = await task.downloadAsync();
+      taskRef.current = null;
       if (res && res.status >= 200 && res.status < 300) {
         setApkUri(res.uri);
         setPhase('downloaded');
@@ -62,8 +86,27 @@ export default function UpdateScreen({
         setPhase('failed');
       }
     } catch {
-      setPhase('failed');
+      taskRef.current = null;
+      // الإلغاء اليدوي مش فشل — بيرجع للحالة العادية من غير رسالة خطأ
+      if (!cancelledRef.current) setPhase('failed');
     }
+  };
+
+  /** البند 93: إلغاء أثناء التنزيل — بيوقف المهمة (قابلة للاستئناف
+   *  من زر التحديث) وبيفضل على الشاشة؛ للإجباري الشاشة بتفضل
+   *  مانعة والتحديث بيتعاد من الأول. */
+  const onCancelDownload = async () => {
+    cancelledRef.current = true;
+    try {
+      await taskRef.current?.cancelAsync();
+    } catch {
+      // المهمة خلصت/اتلغت أصلاً
+    }
+    taskRef.current = null;
+    setPhase('idle');
+    setPct(0);
+    setBytes({ written: 0, total: 0 });
+    setEtaSec(null);
   };
 
   const onInstall = () => {
@@ -74,8 +117,10 @@ export default function UpdateScreen({
     Linking.openURL(apkUri).catch(() => {});
   };
 
+  // البند 93: الثلاثي الميت اتصلّح — قناة المتجر ليها تسمية
+  // مختلفة (بتفتح المتجر) عن قناة الـ APK (بتنزّل)
   const actionLabel =
-    info.channel === 'play' ? t('update.update') : t('update.update');
+    info.channel === 'play' ? t('update.openStore') : t('update.update');
   const title = forced ? t('update.forcedTitle') : t('update.title');
 
   const body = (
@@ -108,6 +153,28 @@ export default function UpdateScreen({
           <Text style={styles.progressText}>
             {t('update.downloading', { pct })}
           </Text>
+          {/* البند 93: حجم الملف + الوقت المتبقّي — عشان المستخدم
+              يقدّر تنزيل 90MB؛ والمؤشر المكرر تحت الشريط اتشال */}
+          {bytes.total > 0 ? (
+            <Text style={styles.progressText}>
+              {t('update.downloadSize', {
+                done: fmtMB(bytes.written),
+                total: fmtMB(bytes.total),
+              })}
+              {etaSec != null && etaSec > 0
+                ? ` • ${
+                    etaSec >= 60
+                      ? t('update.timeRemainingMinutes', { n: Math.ceil(etaSec / 60) })
+                      : t('update.timeRemainingSeconds', { n: Math.ceil(etaSec) })
+                  }`
+                : ''}
+            </Text>
+          ) : null}
+          <TouchableOpacity
+            onPress={() => void onCancelDownload()}
+            style={styles.dismissBtn}>
+            <Text style={styles.dismissText}>{t('common.cancel')}</Text>
+          </TouchableOpacity>
         </View>
       ) : phase === 'downloaded' ? (
         <TouchableOpacity style={styles.primaryBtn} onPress={onInstall}>
@@ -125,11 +192,6 @@ export default function UpdateScreen({
         <TouchableOpacity onPress={onDismiss} style={styles.dismissBtn}>
           <Text style={styles.dismissText}>{t('update.later')}</Text>
         </TouchableOpacity>
-      ) : null}
-      {phase === 'downloading' ? (
-        <View style={{ alignItems: 'center', paddingVertical: spacing.sm }}>
-          <ActivityIndicator color={colors.primary} />
-        </View>
       ) : null}
     </View>
   );

@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Screen } from '../components/ui';
+import { Screen, BackButton } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { Skeleton } from '../components/Skeleton';
 import { avatarSignedUrl } from '../services/profile';
@@ -51,9 +51,8 @@ export default function FollowList() {
   return (
     <Screen>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
-        </TouchableOpacity>
+        {/* ع5: زر رجوع موحّد — سهم بيتقلب مع RTL + هدف 44px */}
+        <BackButton />
         {/* البند 66: العدّاد في العنوان؛ البند 77: العنوان مترجم */}
         <Text style={styles.title}>
           {isFollowers ? t('followers.title') : t('followers.followingTitle')}

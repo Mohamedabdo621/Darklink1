@@ -9,7 +9,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Screen } from '../components/ui';
+import { Screen, BackButton } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { Skeleton } from '../components/Skeleton';
 import { supabase } from '../lib/supabase';
@@ -75,9 +75,8 @@ export default function Likers() {
   return (
     <Screen>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
-        </TouchableOpacity>
+        {/* ع5: زر رجوع موحّد — سهم بيتقلب مع RTL + هدف 44px */}
+        <BackButton />
         {/* البند 66: العدّاد في العنوان؛ البند 77: العنوان مترجم */}
         <Text style={styles.title}>
           {isStory ? t('likers.storyTitle') : t('likers.title')}

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Redirect } from 'expo-router';
 import { useAuth, getCachedProfile } from '../contexts/AuthContext';
@@ -37,6 +37,9 @@ export default function Index() {
   }, []);
 
   if (loading || seen === null || !cacheReady) {
+    // البند 4: أول شاشة داخل التطبيق — شعار D كبير فوق الموجة
+    // الكاملة (AppBackground ورا الـ Stack كله)، بدل شعار نصي صغير؛
+    // السبلاش الأصلي نفسه بقى شعار D مربع بس على #080711 (app.json).
     return (
       <View
         style={{
@@ -46,7 +49,10 @@ export default function Index() {
           justifyContent: 'center',
           gap: 24,
         }}>
-        <Logo size={38} />
+        <Image
+          source={require('../../assets/icon.png')}
+          style={{ width: 120, height: 120, borderRadius: 28 }}
+        />
         <ActivityIndicator color={colors.primary} />
       </View>
     );
