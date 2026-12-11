@@ -363,8 +363,9 @@ const makeStyles = (colors: ThemeColors) => {
   },
   logo: {
     color: colors.text,
+    fontFamily: fonts.family.latin,
     fontWeight: fonts.weights.black,
-    letterSpacing: 3,
+    letterSpacing: 2,
   },
   logoAccent: {
     color: colors.primaryCalm,

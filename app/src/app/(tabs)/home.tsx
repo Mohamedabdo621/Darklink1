@@ -1,19 +1,25 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Platform, FlatList, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { Animated, BackHandler, Platform, FlatList, RefreshControl, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { router, useFocusEffect, useGlobalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
+import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
 import { Logo, Screen } from '../../components/ui';
 import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import { StoryRing } from '../../components/StoryRing';
+import { Chip } from '../../components/Chip';
+import { ActionBar, type ActionBarAction } from '../../components/ActionBar';
+import { AvatarPreview } from '../../components/AvatarPreview';
 import PostCard from '../../components/PostCard';
+import { onTabReselect } from '../../lib/tabEvents';
 import {
   WebPageScroll,
   useWebWindowScrollEndReached,
 } from '../../components/WebPageScroll';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
-import { fetchTimeline, fetchTrending, type TimelineFilter } from '../../services/timeline';
+import { fetchTimeline, fetchTrending, deletePost, reportPost, toggleSavePost, type TimelineFilter } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
 import { shownNameOf, type Post, type PublicProfile, type Story, type TrendingPost } from '../../lib/types';
 import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
@@ -21,7 +27,7 @@ import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
 import { fetchUnreadNotifications } from '../../services/notifications';
 import { askNotificationPermissionOnce } from '../../services/push';
-import { appAlert } from '../../lib/dialog';
+import { appAlert, appPrompt } from '../../lib/dialog';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
@@ -30,7 +36,7 @@ import {
 } from '../../lib/tabCache';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fetchOnline } from '../../lib/offline/connectivity';
-import { fonts, radius, shadowGlow, spacing } from '../../theme';
+import { fonts, radius, shadowGlowSoft, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -62,7 +68,7 @@ const FILTER_TABS: { key: TimelineFilter; label: string }[] = [
 ];
 
 export default function Home() {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const isDesktopWeb = useIsDesktopWeb();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
@@ -71,6 +77,22 @@ export default function Home() {
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
+  // وضع التحديد (ضغطة مطوّلة على بوست — نموذج واتساب): الشريط العلوي
+  // بيتحوّل لشريط إجراءات، والضغط على البوستات بيضيف/يشيل من التحديد.
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // معاينة أفاتار (ضغطة مطوّلة على صورة ستوري)
+  const [previewUser, setPreviewUser] = useState<{
+    userId: string;
+    name: string | null;
+    avatar: string | null;
+  } | null>(null);
+  // الشريط العلوي بينكمش مع السحب لتحت وبيرجع مع السحب لفوق
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const headerTranslate = useMemo(
+    () => Animated.multiply(Animated.diffClamp(scrollY, 0, 56), -1),
+    [scrollY],
+  );
+  const listRef = useRef<FlatList<Post>>(null);
   /** أول تحميل اكتمل؟ — قبلها مفيش أي رقم/حالة بتتعرض: هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
    *  ظاهرة لحد ما الجديد ييجي (مفيش وميض هياكل مع كل رجوع للصفحة). */
   const [firstLoaded, setFirstLoaded] = useState(false);
@@ -392,6 +414,140 @@ export default function Home() {
     Platform.OS === 'web',
   );
 
+  // الضغط على تبويب الرئيسية وهو نشط — رجوع لأول الفيد
+  useEffect(
+    () =>
+      onTabReselect('home', () => {
+        listRef.current?.scrollToOffset({ offset: 0, animated: true });
+      }),
+    [],
+  );
+
+  // زر رجوع أندرويد في وضع التحديد بيخرج منه بدل ما يخرج من الشاشة
+  useEffect(() => {
+    if (selectedIds.length === 0) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelectedIds([]);
+      return true;
+    });
+    return () => sub.remove();
+  }, [selectedIds.length]);
+
+  const selectionMode = selectedIds.length > 0;
+  const selectedPosts = useMemo(
+    () => feedPosts.filter((p) => selectedIds.includes(p.id)),
+    [feedPosts, selectedIds],
+  );
+  const allSelectedMine =
+    selectedPosts.length > 0 &&
+    selectedPosts.every((p) => p.is_mine ?? p.author_id === activeIdentityId);
+
+  const handleLongPressPost = useCallback((post: Post) => {
+    setSelectedIds((prev) =>
+      prev.includes(post.id) ? prev : [...prev, post.id],
+    );
+  }, []);
+
+  const handleToggleSelect = useCallback((post: Post) => {
+    setSelectedIds((prev) =>
+      prev.includes(post.id)
+        ? prev.filter((id) => id !== post.id)
+        : [...prev, post.id],
+    );
+  }, []);
+
+  const clearSelection = useCallback(() => setSelectedIds([]), []);
+
+  const doSelectionSave = useCallback(async () => {
+    const targets = selectedPosts.filter((p) => !p.saved_by_me);
+    for (const p of targets) {
+      await toggleSavePost(p.id);
+    }
+    if (targets.length > 0) {
+      setFeedPosts((prev) =>
+        prev.map((p) =>
+          targets.some((x) => x.id === p.id) ? { ...p, saved_by_me: true } : p,
+        ),
+      );
+    }
+    clearSelection();
+  }, [selectedPosts, clearSelection]);
+
+  const doSelectionShare = useCallback(async () => {
+    const first = selectedPosts[0];
+    if (!first) return;
+    await Share.share({
+      message: `${first.shown_name}: ${first.body}\nhttps://darklinkeg.vercel.app/post/${first.id}`,
+    });
+    clearSelection();
+  }, [selectedPosts, clearSelection]);
+
+  const doSelectionDelete = useCallback(() => {
+    appAlert(t('timeline.delete'), t('timeline.deleteConfirm'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('timeline.delete'),
+        onPress: () => {
+          void (async () => {
+            for (const p of selectedPosts) {
+              await deletePost(p.id);
+            }
+            setFeedPosts((prev) =>
+              prev.filter((p) => !selectedIds.includes(p.id)),
+            );
+            clearSelection();
+          })();
+        },
+      },
+    ]);
+  }, [selectedPosts, selectedIds, clearSelection, t]);
+
+  const doSelectionReport = useCallback(() => {
+    const first = selectedPosts[0];
+    if (!first) return;
+    appPrompt(t('timeline.report'), undefined, t('common.send'), async (reason) => {
+      const res = await reportPost(first.id, reason ?? '');
+      if (res.ok) appAlert('✓', t('timeline.reported'));
+      clearSelection();
+    });
+  }, [selectedPosts, clearSelection, t]);
+
+  const selectionActions: ActionBarAction[] = [
+    {
+      key: 'save',
+      icon: 'bookmark-outline',
+      label: t('home.selectionSave'),
+      onPress: () => void doSelectionSave(),
+    },
+    {
+      key: 'share',
+      icon: 'share-social-outline',
+      label: t('home.selectionShare'),
+      onPress: () => void doSelectionShare(),
+    },
+    ...(allSelectedMine
+      ? [
+          {
+            key: 'delete',
+            icon: 'trash-outline',
+            label: t('home.selectionDelete'),
+            danger: true,
+            onPress: doSelectionDelete,
+          } as ActionBarAction,
+        ]
+      : []),
+    ...(selectedPosts.length === 1 && !allSelectedMine
+      ? [
+          {
+            key: 'report',
+            icon: 'flag-outline',
+            label: t('home.selectionReport'),
+            onPress: () => void doSelectionReport(),
+          } as ActionBarAction,
+        ]
+      : []),
+  ];
+
   // قائمة ⋮ في الهيدر — خصوصية الحالة (item 8؛ الشاشة نفسها عند الوكيل G)
   const onHeaderMenu = useCallback(() => {
     appAlert('', undefined, [
@@ -406,48 +562,60 @@ export default function Home() {
   // مجموعتي أنا (لو عندي ستوريهات) — بتظهر أول واحد في الصف
   const myGroup = storyGroups.find((g) => g.mine);
 
+  // الشريط العلوي (اللوجو + الجرس): على الويب في مكانه الطبيعي،
+  // وعلى الموبايل طبقة عائمة فوق الفيد بتنكمش مع السحب لتحت
+  // وبترجع مع السحب لفوق — وبتتبدّل بشريط التحديد في وضع التحديد.
+  const topBarContent = (
+    <>
+      <TouchableOpacity onPress={onHeaderMenu} hitSlop={8} style={styles.menuButton}>
+        <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
+      </TouchableOpacity>
+      <Logo size={24} />
+      <TouchableOpacity
+        onPress={() => router.push('/notifications')}
+        hitSlop={8}
+        style={styles.bell}>
+        <Ionicons name="notifications-outline" size={24} color={colors.text} />
+        {/* الشارة بتظهر بس بعد ما عدد غير المقروء يتحمل فعلًا:
+            قبلها 0 مش معناها "مفيش إشعارات" — معناها "لسه متحملش".
+            والعدد بيتصفّر بجد لما تفتح صفحة الإشعارات (هي اللي بتعلّم
+            الكل كمقروء)، فمقارنة لقطتين قبل/بعد فتحها مش اختلاف ثيم. */}
+        {firstLoaded && unreadNotifs > 0 ? (
+          <View style={styles.bellBadge}>
+            <Text style={{ color: colors.onPrimary, fontSize: 9, fontWeight: '700' }}>
+              {unreadNotifs}
+            </Text>
+          </View>
+        ) : null}
+      </TouchableOpacity>
+    </>
+  );
+
   const header = (
     <>
-      <View
-        style={[
-          styles.header,
-          // على ديسكتوب الويب بس: الشريط العلوي بيثبت فوق والصفحة
-          // بتسكرول تحته — من غيره كان بيختفي مع السكرول. خلفية معتمة
-          // + zIndex عشان المحتوى اللي بيعدّي تحته ميبانش من خلاله
-          // ولا يغطيه (الأخوات اللي بعده في الـ DOM بتترسم فوقه
-          // من غير zIndex صريح).
-          isDesktopWeb
-            ? ({
-                position: 'sticky',
-                top: 0,
-                zIndex: 10,
-                backgroundColor: colors.bg,
-                marginVertical: 0,
-                paddingVertical: spacing.md,
-              } as unknown as ViewStyle)
-            : null,
-        ]}>
-        <TouchableOpacity onPress={onHeaderMenu} hitSlop={8} style={styles.menuButton}>
-          <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
-        </TouchableOpacity>
-        <Logo size={24} />
-        <TouchableOpacity
-          onPress={() => router.push('/notifications')}
-          style={styles.bell}>
-          <Ionicons name="notifications-outline" size={24} color={colors.text} />
-          {/* الشارة بتظهر بس بعد ما عدد غير المقروء يتحمل فعلًا:
-              قبلها 0 مش معناها "مفيش إشعارات" — معناها "لسه متحملش".
-              والعدد بيتصفّر بجد لما تفتح صفحة الإشعارات (هي اللي بتعلّم
-              الكل كمقروء)، فمقارنة لقطتين قبل/بعد فتحها مش اختلاف ثيم. */}
-          {firstLoaded && unreadNotifs > 0 ? (
-            <View style={styles.bellBadge}>
-              <Text style={{ color: colors.white, fontSize: 9, fontWeight: '700' }}>
-                {unreadNotifs}
-              </Text>
-            </View>
-          ) : null}
-        </TouchableOpacity>
-      </View>
+      {Platform.OS === 'web' ? (
+        <View
+          style={[
+            styles.header,
+            // على ديسكتوب الويب بس: الشريط العلوي بيثبت فوق والصفحة
+            // بتسكرول تحته — من غيره كان بيختفي مع السكرول. خلفية معتمة
+            // + zIndex عشان المحتوى اللي بيعدّي تحته ميبانش من خلاله
+            // ولا يغطيه (الأخوات اللي بعده في الـ DOM بتترسم فوقه
+            // من غير zIndex صريح).
+            isDesktopWeb
+              ? ({
+                  position: 'sticky',
+                  top: 0,
+                  zIndex: 10,
+                  backgroundColor: colors.bg,
+                  marginVertical: 0,
+                  paddingVertical: spacing.md,
+                } as unknown as ViewStyle)
+              : null,
+          ]}>
+          {topBarContent}
+        </View>
+      ) : null}
 
       {/* شريط الستوري */}
       {!firstLoaded ? (
@@ -462,8 +630,9 @@ export default function Home() {
         showsHorizontalScrollIndicator={false}
         style={{ marginBottom: spacing.md }}
         contentContainerStyle={{ gap: spacing.md, paddingVertical: 2 }}>
-        {/* "قصتي": خلية أنا من غير حلقة لافندر (item 11) — Avatar عادي
-            + علامة + بتضيف قصة جديدة على طول. الدوس عليها يفتح الستوري
+        {/* "قصتي": لو عندي ستوريهات بتظهر بحلقة لافندر زي باقي
+            الستوريهات، وإلا أفاتار عادي من غير حلقة — وعلامة +
+            بتضيف قصة جديدة على طول. الدوس عليها يفتح الستوري
             بتاعي (وضع المالك) لو عندي ستوريهات، وإلا إنشاء قصة جديدة. */}
         <TouchableOpacity
           style={styles.storyItem}
@@ -476,7 +645,11 @@ export default function Home() {
               : router.push('/story-new')
           }>
           <View>
-            <Avatar uri={avatar} name={name} size={72} />
+            {myGroup ? (
+              <StoryRing uri={avatar} name={name} size={72} seen={false} />
+            ) : (
+              <Avatar uri={avatar} name={name} size={72} />
+            )}
             <TouchableOpacity
               style={styles.storyPlus}
               onPress={() => router.push('/story-new')}>
@@ -498,7 +671,16 @@ export default function Home() {
                   pathname: '/story-viewer',
                   params: { userId: g.userId },
                 })
-              }>
+              }
+              onLongPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                setPreviewUser({
+                  userId: g.userId,
+                  name: g.shownName ?? g.user?.shown_name ?? null,
+                  avatar: g.avatar,
+                });
+              }}
+              delayLongPress={350}>
               <StoryRing
                 uri={g.avatar}
                 name={g.shownName ?? g.user?.shown_name}
@@ -513,14 +695,14 @@ export default function Home() {
       </ScrollView>
       )}
 
-      {/* صندوق إنشاء بوست — دوسة بتفتح شاشة النشر */}
+      {/* صندوق إنشاء بوست — حبة مملية: دوسة بتفتح شاشة النشر */}
       <TouchableOpacity
         style={styles.createBox}
         activeOpacity={0.8}
         onPress={() => router.push('/compose-post')}>
         <Avatar uri={avatar} name={name} size={40} />
         <Text style={styles.createPlaceholder}>{t('home.createPost')}</Text>
-        <Ionicons name="image-outline" size={22} color={colors.muted} />
+        <Ionicons name="image-outline" size={22} color={colors.accent} />
       </TouchableOpacity>
 
       {/* فلتر الفيد — منقول من المجتمع */}
@@ -538,18 +720,15 @@ export default function Home() {
           style={{ marginBottom: spacing.md }}
           contentContainerStyle={{ gap: spacing.sm }}>
           {FILTER_TABS.map((tab) => (
-            <TouchableOpacity
-              key={tab.key}
-              onPress={() => switchFilter(tab.key)}
-              style={styles.filterChip}>
-              <Text
-                style={[
-                  styles.filterText,
-                  filter === tab.key && { color: colors.primaryBright },
-                ]}>
-                {t(tab.label)}
-              </Text>
-            </TouchableOpacity>
+            <View key={tab.key} style={styles.filterTabWrap}>
+              <Chip
+                label={t(tab.label)}
+                variant="text"
+                active={filter === tab.key}
+                onPress={() => switchFilter(tab.key)}
+              />
+              {filter === tab.key ? <View style={styles.filterIndicator} /> : null}
+            </View>
           ))}
         </ScrollView>
       )}
@@ -557,7 +736,7 @@ export default function Home() {
       {/* شريط الرائج — بس في عرض الكل ومن غير تاج */}
       {filter === 'all' && !activeTag && trending.length > 0 ? (
         <View style={styles.trendBox}>
-          <Text style={styles.trendTitle}>🔥 {t('timeline.trendingToday')}</Text>
+          <Text style={styles.trendTitle}>{t('timeline.trendingToday')}</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             {trending.map((p) => (
               <TouchableOpacity
@@ -572,7 +751,10 @@ export default function Home() {
                 <Text style={styles.trendBody} numberOfLines={2}>
                   {p.body}
                 </Text>
-                <Text style={styles.trendLikes}>❤️ {p.likes_count}</Text>
+                <View style={styles.trendLikesRow}>
+                  <Ionicons name="heart" size={14} color={colors.accent} />
+                  <Text style={styles.trendLikes}>{p.likes_count}</Text>
+                </View>
               </TouchableOpacity>
             ))}
           </ScrollView>
@@ -603,6 +785,10 @@ export default function Home() {
           params: { id: p.id },
         })
       }
+      selectionMode={selectionMode}
+      selected={selectedIds.includes(post.id)}
+      onLongPressPost={handleLongPressPost}
+      onToggleSelect={handleToggleSelect}
     />
   );
 
@@ -626,6 +812,16 @@ export default function Home() {
   if (Platform.OS === 'web') {
     return (
       <Screen>
+        {selectionMode ? (
+          <View style={styles.topBarWrap}>
+            <ActionBar
+              count={selectedIds.length}
+              countLabel={t('home.selectedCount')}
+              actions={selectionActions}
+              onClose={clearSelection}
+            />
+          </View>
+        ) : null}
         <WebPageScroll showsVerticalScrollIndicator={false}>
           {header}
           {feedEmpty}
@@ -633,6 +829,13 @@ export default function Home() {
           {feedBusy && feedLoaded ? <SkeletonPost /> : null}
           <View style={{ height: 86 }} />
         </WebPageScroll>
+        <AvatarPreview
+          visible={previewUser !== null}
+          onClose={() => setPreviewUser(null)}
+          name={previewUser?.name}
+          avatarUrl={previewUser?.avatar}
+          userId={previewUser?.userId ?? ''}
+        />
         <TouchableOpacity
           onPress={() => router.push('/compose-post')}
           style={[
@@ -652,15 +855,46 @@ export default function Home() {
 
   return (
     <Screen>
+      {selectionMode ? (
+        <View style={styles.topBarWrap}>
+          <ActionBar
+            count={selectedIds.length}
+            countLabel={t('home.selectedCount')}
+            actions={selectionActions}
+            onClose={clearSelection}
+          />
+        </View>
+      ) : (
+        <Animated.View
+          style={[styles.topBarWrap, { transform: [{ translateY: headerTranslate }] }]}>
+          <BlurView
+            intensity={resolved === 'light' ? 70 : 80}
+            tint={resolved === 'light' ? 'light' : 'dark'}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.topBarInner}>{topBarContent}</View>
+        </Animated.View>
+      )}
       <FlatList
+        ref={listRef}
         data={feedPosts}
         keyExtractor={(p) => p.id}
         renderItem={renderPost}
         ListHeaderComponent={header}
         ListEmptyComponent={feedEmpty ?? undefined}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={[colors.accent]}
+            tintColor={colors.accent}
+          />
         }
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+          { useNativeDriver: true },
+        )}
+        scrollEventThrottle={16}
         onEndReached={() => {
           if (!feedDone && !feedBusy && feedPosts.length > 0) {
             void loadFeed(feedPosts[feedPosts.length - 1]?.created_at);
@@ -671,7 +905,14 @@ export default function Home() {
           feedBusy && feedLoaded ? <SkeletonPost /> : undefined
         }
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: spacing.xl }}
+        contentContainerStyle={{ paddingBottom: spacing.xl, paddingTop: 64 }}
+      />
+      <AvatarPreview
+        visible={previewUser !== null}
+        onClose={() => setPreviewUser(null)}
+        name={previewUser?.name}
+        avatarUrl={previewUser?.avatar}
+        userId={previewUser?.userId ?? ''}
       />
       <TouchableOpacity
         onPress={() => router.push('/compose-post')}
@@ -690,13 +931,33 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     marginVertical: spacing.md,
   },
-  menuButton: { width: 40, alignItems: 'center' },
-  bell: { width: 40, alignItems: 'center' },
+  /** الشريط العلوي العائم على الموبايل (بينكمش مع السحب) — أو شريط
+   *  التحديد لما وضع التحديد شغال. فوق الفيد، والخلفية بلور عشان
+   *  موجات الخلفية تبان من وراه. */
+  topBarWrap: {
+    position: 'absolute',
+    top: 0,
+    start: 0,
+    end: 0,
+    height: 56,
+    zIndex: 10,
+  },
+  topBarInner: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.stroke,
+  },
+  menuButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  bell: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   bellBadge: {
     position: 'absolute',
-    top: -4,
+    top: 2,
     end: 2,
-    backgroundColor: colors.danger,
+    backgroundColor: colors.accent,
     borderRadius: 9,
     minWidth: 17,
     height: 17,
@@ -720,32 +981,38 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   storyLabel: {
     color: colors.text,
-    fontSize: fonts.sizes.xs,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.family.arabic,
     marginTop: 5,
     textAlign: 'center',
   },
-  /** صندوق إنشاء بوست — صف بسيط من غير كرت: صورة + نص باهت + أيقونة */
+  /** صندوق إنشاء بوست — حبة مملية بسطح التطبيق */
   createBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.full,
     paddingVertical: spacing.sm,
-    paddingHorizontal: 2,
+    paddingHorizontal: spacing.md,
     marginBottom: spacing.md,
+    ...shadowGlowSoft,
   },
   createPlaceholder: {
     flex: 1,
-    color: colors.faint,
+    color: colors.muted,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.family.arabic,
   },
-  /** تبويبات الفيد نصية من غير حبوب ولا حدود (Minimal + Premium +
-   *  Familiar): النشط نص لافندر، والباقي نص باهت — مفيش خلفية
-   *  ولا بوردر، والتمييز باللون بس. */
-  filterChip: {
-    paddingHorizontal: 13,
-    paddingVertical: 6,
+  /** تبويبات الفيد نصية — النشط نص لافندر + خط تحته */
+  filterTabWrap: { alignItems: 'center' },
+  filterIndicator: {
+    width: 24,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: colors.accent,
+    marginTop: 2,
   },
-  filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
   tagChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -757,24 +1024,39 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: spacing.sm,
     marginBottom: spacing.md,
   },
-  tagChipText: { color: colors.onPrimary, fontWeight: '700' },
+  tagChipText: { color: colors.onPrimary, fontWeight: '700', fontFamily: fonts.family.arabic },
   trendBox: { marginBottom: spacing.md },
   trendTitle: {
     color: colors.text,
-    fontSize: fonts.sizes.md,
+    fontSize: fonts.sizes.lg,
     fontWeight: fonts.weights.bold,
+    fontFamily: fonts.family.arabic,
     marginBottom: spacing.sm,
   },
-  /** كارت الرائج مسطّح: شفاف من غير خلفية ولا حدود — نفس لغة
-   *  البوستات (item 26)؛ المحتوى جواه (الاسم/النص/اللايكات) زي ما هو. */
+  /** كارت الرائج: سطح التطبيق بزوايا مدورة وظل خفيف */
   trendCard: {
     width: 220,
     marginEnd: spacing.sm,
     padding: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    ...shadowGlowSoft,
   },
-  trendName: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
-  trendBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 19, marginTop: 4 },
-  trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 6, fontWeight: '700' },
+  trendName: {
+    color: colors.primaryBright,
+    fontWeight: '700',
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.family.arabic,
+  },
+  trendBody: {
+    color: colors.text,
+    fontSize: fonts.sizes.sm,
+    lineHeight: 20,
+    fontFamily: fonts.family.arabic,
+    marginTop: 4,
+  },
+  trendLikesRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
+  trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700', fontFamily: fonts.family.arabic },
   /** زر منشور جديد عايم — فوق الشريط السفلي على الطرف */
   fab: {
     position: 'absolute',
@@ -786,6 +1068,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    ...shadowGlow,
+    ...shadowGlowSoft,
   },
 });

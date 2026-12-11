@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useTheme } from '../contexts/ThemeContext';
+import { fonts } from '../theme';
 
 /** الحرف الأول من الاسم (يدعم العربي والإنجليزي) */
 function initialOf(name?: string | null): string {
@@ -9,7 +10,7 @@ function initialOf(name?: string | null): string {
   return ch || '؟';
 }
 
-/** دائرة زجاجية شفافة بالحرف الأول — بديل الصورة الرمزية الافتراضية */
+/** دائرة بالحرف الأول على خلفية لافندر باهتة — بديل الصورة الرمزية الافتراضية */
 export function AvatarInitial({ name, size }: { name?: string | null; size: number }) {
   const { colors } = useTheme();
   return (
@@ -20,15 +21,14 @@ export function AvatarInitial({ name, size }: { name?: string | null; size: numb
         borderRadius: size / 2,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: colors.glass,
-        borderWidth: 1,
-        borderColor: colors.glassBorder,
+        backgroundColor: colors.tint,
       }}>
       <Text
         style={{
-          color: colors.text,
+          color: colors.primaryBright,
           fontSize: Math.round(size * 0.42),
           fontWeight: '700',
+          fontFamily: fonts.family.arabic,
         }}>
         {initialOf(name)}
       </Text>

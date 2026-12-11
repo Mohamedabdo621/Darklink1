@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ErrorUtils, Platform, View } from 'react-native';
 import { router, Stack } from 'expo-router';
 import * as Linking from 'expo-linking';
+import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -203,6 +204,20 @@ function ThemedRoot() {
 }
 
 export default function RootLayout() {
+  // خطوط إعادة التصميم (Cairo للعربي + Inter للاتيني — ملفات متغيرة
+  // OFL في assets/fonts): بتتحمّل في الخلفية، والنص بيقع على خط
+  // النظام لحد ما تجهز — البداية مبتستناهاش.
+  const [fontsLoaded] = useFonts([
+    {
+      fontFamily: 'Cairo',
+      fontDefinitions: [{ path: require('../assets/fonts/Cairo-Variable.ttf') }],
+    },
+    {
+      fontFamily: 'Inter',
+      fontDefinitions: [{ path: require('../assets/fonts/Inter-Variable.ttf') }],
+    },
+  ]);
+  void fontsLoaded;
   // مفيش شاشة انتظار هنا خالص: الشجرة بتتركّب فورًا والتطبيق بيفتح
   // على المحتوى على طول — الفيديو الافتتاحي اتشال (2026-12-05).
   // i18n بتتحمّل في الخلفية، ولما تخلص بنسمح بالتنقل من الإشعارات.

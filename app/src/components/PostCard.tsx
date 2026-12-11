@@ -3,6 +3,7 @@ import {
   Animated,
   Dimensions,
   FlatList,
+  Pressable,
   Share,
   StyleSheet,
   Text,
@@ -13,12 +14,20 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import Reanimated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+} from 'react-native-reanimated';
 import { router } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { NeonButton } from './ui';
 import { Avatar } from './Avatar';
+import { AvatarPreview } from './AvatarPreview';
 import VoiceBubble from './VoiceBubble';
 import { appAlert, appPrompt } from '../lib/dialog';
 import { loadDataSaver } from '../lib/dataSaver';
@@ -115,6 +124,7 @@ function CarouselVideo({ url }: { url: string }) {
       style={{
         width: '100%',
         height: 260,
+        borderRadius: 18,
         backgroundColor: colors.surfaceLight,
       }}
       nativeControls
@@ -130,6 +140,10 @@ export default function PostCard({
   onChanged,
   onDeleted,
   onOpenComments,
+  selectionMode = false,
+  selected = false,
+  onLongPressPost,
+  onToggleSelect,
 }: {
   post: Post;
   currentUserId: string;
@@ -137,6 +151,11 @@ export default function PostCard({
   onChanged: (p: Post) => void;
   onDeleted: (id: string) => void;
   onOpenComments: (p: Post) => void;
+  /** وضع التحديد (ضغطة مطوّلة — نموذج واتساب): الكارت كله بيبقى قابل للتحديد */
+  selectionMode?: boolean;
+  selected?: boolean;
+  onLongPressPost?: (post: Post) => void;
+  onToggleSelect?: (post: Post) => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -213,8 +232,13 @@ export default function PostCard({
 
   // دخول ناعم للبوست الجديد
   const [enter] = useState(() => new Animated.Value(0));
-  // نبضة زر اللايك
-  const [likePop] = useState(() => new Animated.Value(1));
+  // نبضة زر اللايك (reanimated — على خيط الواجهة)
+  const likeScale = useSharedValue(1);
+  const likeAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: likeScale.value }],
+  }));
+  // بطاقة معاينة الأفاتار (ضغطة مطوّلة على صورة الكاتب)
+  const [previewOpen, setPreviewOpen] = useState(false);
   // القلب الكبير في النص
   const [bigHeart] = useState(() => new Animated.Value(0));
   // القلوب الصغيرة الطايرة
@@ -330,17 +354,27 @@ export default function PostCard({
     const wasLiked = liked;
     setLiked(!wasLiked);
     setLikes((n) => n + (wasLiked ? -1 : 1));
-    Animated.sequence([
-      Animated.spring(likePop, { toValue: 1.35, useNativeDriver: true, speed: 40 }),
-      Animated.spring(likePop, { toValue: 1, useNativeDriver: true, speed: 20 }),
-    ]).start();
+    // قيمة مشتركة من reanimated — بتتعدّل بالتصميم، مش حالة ريأكت.
+    // eslint-disable-next-line react-hooks/immutability
+    likeScale.value = withSequence(
+      withSpring(1.35, { damping: 8, stiffness: 400 }),
+      withSpring(1, { damping: 10, stiffness: 300 }),
+    );
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const res = await togglePostLike(post.id);
     if (res.ok && res.liked !== undefined) {
       setLiked(res.liked);
       if (res.likes !== undefined) setLikes(res.likes);
       onChanged({ ...post, liked_by_me: res.liked, likes_count: res.likes ?? likes });
     }
-  }, [liked, likePop, post, likes, onChanged]);
+  }, [liked, likeScale, post, likes, onChanged]);
+
+  /** ضغطة مطوّلة على البوست (النص/الصورة/الاسم) — دخول وضع التحديد */
+  const handleLongPress = useCallback(() => {
+    if (!onLongPressPost) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    onLongPressPost(post);
+  }, [onLongPressPost, post]);
 
   const onTap = useCallback(() => {
     const now = Date.now();
@@ -537,12 +571,17 @@ export default function PostCard({
         opacity: enter,
         transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
       }}>
-      <View style={styles.card}>
+      <View style={[styles.card, selected && styles.cardSelected]}>
         <View style={styles.header}>
           <TouchableOpacity
             onPress={() =>
               router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
-            }>
+            }
+            onLongPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+              setPreviewOpen(true);
+            }}
+            delayLongPress={350}>
             <Avatar uri={avatarUrl} name={post.shown_name} size={44} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
@@ -551,7 +590,9 @@ export default function PostCard({
                 style={{ flexShrink: 1, minWidth: 0 }}
                 onPress={() =>
                   router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
-                }>
+                }
+                onLongPress={handleLongPress}
+                delayLongPress={350}>
                 <Text style={styles.name} numberOfLines={1}>
                   {post.shown_name}
                 </Text>
@@ -575,7 +616,7 @@ export default function PostCard({
               </Text>
             </TouchableOpacity>
           ) : null}
-          <TouchableOpacity onPress={onMenu} hitSlop={8}>
+          <TouchableOpacity onPress={onMenu} hitSlop={8} style={styles.menuBtn}>
             <Ionicons name="ellipsis-horizontal" size={22} color={colors.muted} />
           </TouchableOpacity>
         </View>
@@ -597,7 +638,11 @@ export default function PostCard({
             </View>
           </View>
         ) : (
-          <TouchableOpacity activeOpacity={1} onPress={onTap}>
+          <TouchableOpacity
+            activeOpacity={1}
+            onPress={onTap}
+            onLongPress={handleLongPress}
+            delayLongPress={350}>
             {post.body ? <RichBody text={shownBody} style={styles.body} /> : null}
             {isLongBody ? (
               <TouchableOpacity
@@ -802,43 +847,81 @@ export default function PostCard({
         ) : null}
 
         <View style={styles.actions}>
-          <View style={styles.actionBtn}>
-            <TouchableOpacity onPress={doLike} hitSlop={6}>
-              <Animated.View style={{ transform: [{ scale: likePop }] }}>
-                <Ionicons
-                  name={liked ? 'heart' : 'heart-outline'}
-                  size={26}
-                  color={liked ? colors.pink : colors.muted}
-                />
-              </Animated.View>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={openLikers} hitSlop={6}>
-              <Text style={styles.actionCount}>{likes}</Text>
-            </TouchableOpacity>
+          <View style={styles.actionGroup}>
+            <View style={styles.actionBtn}>
+              <Pressable
+                onPress={() => void doLike()}
+                hitSlop={4}
+                style={({ pressed }) => [styles.actionIcon, pressed && styles.pressed]}
+                accessibilityLabel={t('timeline.likesCount', { count: likes })}>
+                <Reanimated.View style={likeAnimatedStyle}>
+                  <Ionicons
+                    name={liked ? 'heart' : 'heart-outline'}
+                    size={24}
+                    color={liked ? colors.accent : colors.muted}
+                  />
+                </Reanimated.View>
+              </Pressable>
+              <Pressable
+                onPress={openLikers}
+                hitSlop={4}
+                style={({ pressed }) => [styles.actionIcon, pressed && styles.pressed]}>
+                <Text style={styles.actionCount}>{likes}</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              onPress={() => onOpenComments(post)}
+              style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}>
+              <Ionicons name="chatbubble-outline" size={24} color={colors.muted} />
+              <Text style={styles.actionCount}>{post.comments_count}</Text>
+            </Pressable>
+            <Pressable
+              onPress={openQuoteRepost}
+              style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}>
+              <Ionicons
+                name={reposted ? 'repeat' : 'repeat-outline'}
+                size={24}
+                color={reposted ? colors.accent : colors.muted}
+              />
+              <Text style={styles.actionCount}>{reposts}</Text>
+            </Pressable>
           </View>
-          <TouchableOpacity onPress={() => onOpenComments(post)} style={styles.actionBtn}>
-            <Ionicons name="chatbubble-outline" size={24} color={colors.muted} />
-            <Text style={styles.actionCount}>{post.comments_count}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={openQuoteRepost} style={styles.actionBtn}>
-            <Ionicons
-              name={reposted ? 'repeat' : 'repeat-outline'}
-              size={24}
-              color={reposted ? colors.accent : colors.muted}
-            />
-            <Text style={styles.actionCount}>{reposts}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => void doSave()} style={styles.actionBtn}>
-            <Ionicons
-              name={saved ? 'bookmark' : 'bookmark-outline'}
-              size={24}
-              color={saved ? colors.accent : colors.muted}
-            />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={onShare} style={styles.actionBtn}>
-            <Ionicons name="share-social-outline" size={24} color={colors.muted} />
-          </TouchableOpacity>
+          <View style={styles.actionGroup}>
+            <Pressable
+              onPress={() => void doSave()}
+              style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}>
+              <Ionicons
+                name={saved ? 'bookmark' : 'bookmark-outline'}
+                size={24}
+                color={saved ? colors.accent : colors.muted}
+              />
+            </Pressable>
+            <Pressable
+              onPress={onShare}
+              style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}>
+              <Ionicons name="share-social-outline" size={24} color={colors.muted} />
+            </Pressable>
+          </View>
         </View>
+        {selectionMode ? (
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => onToggleSelect?.(post)}
+            accessibilityLabel="toggle select"
+          />
+        ) : null}
+        {selected ? (
+          <View style={styles.selectedBadge} pointerEvents="none">
+            <Ionicons name="checkmark" size={14} color={colors.onPrimary} />
+          </View>
+        ) : null}
+        <AvatarPreview
+          visible={previewOpen}
+          onClose={() => setPreviewOpen(false)}
+          name={post.shown_name}
+          avatarUrl={avatarUrl}
+          userId={post.author_id}
+        />
       </View>
     </Animated.View>
   );
@@ -852,29 +935,60 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.stroke,
   },
+  /** الكارت المحدد في وضع التحديد — خلفية لافندر باهتة + زوايا مدورة */
+  cardSelected: {
+    backgroundColor: colors.tint,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    borderBottomWidth: 0,
+  },
+  /** علامة ✓ للمحدد — فوق الكارت على الطرف */
+  selectedBadge: {
+    position: 'absolute',
+    top: spacing.sm,
+    end: spacing.sm,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  menuBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   avatar: { width: 38, height: 38, borderRadius: 19 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md, flexShrink: 1 },
+  name: {
+    color: colors.text,
+    fontWeight: '700',
+    fontSize: 16,
+    fontFamily: fonts.family.arabic,
+    flexShrink: 1,
+  },
   /** شارة «يتابعك» — بتظهر جنب اسم كاتب البوست لما يكون بيتابعني */
   followsYouBadge: {
-    backgroundColor: 'rgba(168,85,247,0.15)',
+    backgroundColor: colors.tint,
     borderRadius: radius.full,
     paddingHorizontal: 7,
     paddingVertical: 2,
   },
-  followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: '700' },
-  time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
-  body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23 },
+  followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: '700', fontFamily: fonts.family.arabic },
+  time: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2, fontFamily: fonts.family.arabic },
+  body: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    lineHeight: fonts.lineHeights.body,
+    fontFamily: fonts.family.arabic,
+  },
   /** زرار "عرض المزيد / عرض أقل" للنص الطويل في التايم لاين */
   showMoreBtn: { marginTop: spacing.xs, alignSelf: 'flex-start' },
-  showMoreText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  showMoreText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700', fontFamily: fonts.family.arabic },
   /** كاروسيل الوسائط المتعددة + النقط */
-  carouselWrap: { marginTop: spacing.sm, marginHorizontal: -spacing.lg },
+  carouselWrap: { marginTop: spacing.sm },
   carouselDots: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -884,11 +998,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.stroke },
   carouselDotActive: { backgroundColor: colors.primary, width: 16 },
+  /** صورة البوست: مدخولة بزوايا مدورة 18 — مش full-bleed */
   postImg: {
     width: '100%',
     height: 260,
     marginTop: spacing.sm,
-    marginHorizontal: -spacing.lg,
+    borderRadius: 18,
     backgroundColor: colors.surfaceLight,
   },
   // جوه الكاروسيل: الغلاف نفسه ممدود أصلًا، فالصورة من غير هامش سالب
@@ -897,7 +1012,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     width: '100%',
     height: 260,
     marginTop: spacing.sm,
-    marginHorizontal: -spacing.lg,
+    borderRadius: 18,
     backgroundColor: colors.surfaceLight,
   },
   voiceRow: {
@@ -923,7 +1038,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surfaceLight,
   },
   poll: { marginTop: spacing.md, gap: spacing.sm },
-  pollQ: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
+  pollQ: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md, fontFamily: fonts.family.arabic },
   pollOpt: {
     position: 'relative',
     overflow: 'hidden',
@@ -935,14 +1050,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     backgroundColor: colors.surfaceLight,
   },
-  pollOptMine: { backgroundColor: 'rgba(168,85,247,0.22)' },
+  pollOptMine: { backgroundColor: colors.tint },
   pollBar: {
     position: 'absolute',
     top: 0,
     bottom: 0,
     // شريط نسبة التصويت بيبدأ من بداية السطر (يمين في العربي)
     start: 0,
-    backgroundColor: 'rgba(168,85,247,0.22)',
+    backgroundColor: colors.tint,
     // صريح تحت النص — من غيره الطبقة بتعتمد على ترتيب الإخوات بس
     zIndex: 0,
   },
@@ -953,6 +1068,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     color: colors.text,
     fontSize: fonts.sizes.md,
     fontWeight: '600',
+    fontFamily: fonts.family.arabic,
     flexShrink: 1,
     zIndex: 1,
   },
@@ -968,8 +1084,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
   },
-  followChipOn: { backgroundColor: 'rgba(168,85,247,0.15)' },
-  followText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  followChipOn: { backgroundColor: colors.tint },
+  followText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700', fontFamily: fonts.family.arabic },
   followTextOn: { color: colors.primaryBright },
   editInput: {
     color: colors.text,
@@ -1012,12 +1128,27 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.lg,
-    marginTop: spacing.md,
-    paddingTop: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.stroke,
+    justifyContent: 'space-between',
+    marginTop: spacing.sm,
   },
-  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  actionCount: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  /** مجموعة أكشنات (لايك/تعليق/إعادة — أو حفظ/مشاركة على الطرف التاني) */
+  actionGroup: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  /** زرار أكشن — هدف لمس 44px على الأقل */
+  actionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 4,
+  },
+  /** أيقونة/عدد جوه زرار الأكشن — منطقة لمس 44px */
+  actionIcon: { minWidth: 40, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  pressed: { opacity: 0.6 },
+  actionCount: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontWeight: '700',
+    fontFamily: fonts.family.arabic,
+  },
 });
