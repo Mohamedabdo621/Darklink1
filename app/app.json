@@ -6,7 +6,7 @@
         "foregroundImage": "./assets/android-icon-foreground.png"
       },
       "package": "com.alex.darklink",
-      "versionCode": 11,
+      "versionCode": 12,
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.CAMERA",
@@ -112,7 +112,7 @@
       "resizeMode": "contain"
     },
     "userInterfaceStyle": "dark",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "web": {
       "favicon": "./assets/favicon.png"
     },
