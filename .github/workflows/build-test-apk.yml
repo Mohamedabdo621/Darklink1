@@ -63,19 +63,19 @@ jobs:
       - name: Verify APK version
         run: |
           APK="app/android/app/build/outputs/apk/release/app-release.apk"
-          "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" | grep -q "versionCode='13'" || { echo "VERSIONCODE MISMATCH — expected 13"; exit 1; }
-          "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" | grep -q "versionName='1.1.3'" || { echo "VERSIONNAME MISMATCH — expected 1.1.3"; exit 1; }
-          echo "APK verified: versionCode 13 + versionName 1.1.3 (debug-signed trial build)"
+          "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" | grep -q "versionCode='14'" || { echo "VERSIONCODE MISMATCH — expected 14"; exit 1; }
+          "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" | grep -q "versionName='1.1.4'" || { echo "VERSIONNAME MISMATCH — expected 1.1.4"; exit 1; }
+          echo "APK verified: versionCode 14 + versionName 1.1.4 (debug-signed trial build)"
 
       - name: Publish test release with the APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test-apk-1.1.3-vc13
-          name: Test APK — 1.1.3 (vc13)
+          tag_name: test-apk-1.1.4-vc14
+          name: Test APK — 1.1.4 (vc14)
           body: |
-            Test build of DARKLINK 1.1.3 (versionCode 13) for trying on a phone.
+            Test build of DARKLINK 1.1.4 (versionCode 14) for trying on a phone.
             Self-contained: the JS bundle is inside the APK, no dev server needed.
             Debug-signed trial build (EAS keystore not used) — uninstall the previous trial build first, it will not update in place (different signature).
-            Redesign: Home, Discover, Chats, inner chat, Profile + Nova floating button on Home only.
+            Crash fix: VirtualizedList lists are now Animated.FlatList (Home, Chats, Discover).
           files: app/android/app/build/outputs/apk/release/app-release.apk
           fail_on_unmatched_files: true
