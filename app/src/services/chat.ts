@@ -246,6 +246,22 @@ export async function fetchReactions(
   return out;
 }
 
+/** مَن تفاعل على رسالة (البند 60): صفوف خام بالإيموجي وصاحبه —
+ *  الأسماء بتتحلّ في الشاشة من البروفايلات. */
+export async function fetchReactionUsers(
+  messageId: string,
+): Promise<{ emoji: string; userId: string }[]> {
+  const { data } = await supabase
+    .from('message_reactions')
+    .select('user_id, emoji')
+    .eq('message_id', messageId)
+    .order('created_at', { ascending: true });
+  return ((data ?? []) as { user_id: string; emoji: string }[]).map((r) => ({
+    emoji: r.emoji,
+    userId: r.user_id,
+  }));
+}
+
 /** إضافة/تغيير/إزالة تفاعلي على رسالة (نفس الإيموجي = إزالة) */
 export async function toggleReaction(
   messageId: string,

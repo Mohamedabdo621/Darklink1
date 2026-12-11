@@ -112,6 +112,8 @@ export const ar = {
     deleteTitle: 'حذف المحادثة؟',
     deleteBody: 'المحادثة هتتحذف نهائيًا ومش هتقدر ترجعها.',
     emptyMsg: 'اكتب حاجة الأول',
+    stopTyping: 'إيقاف الكتابة',
+    limitReached: 'وصلت للحد اليومي — جرّب بكرة',
   },
   profile: {
     title: 'الملف الشخصي',
@@ -798,6 +800,8 @@ export const en: typeof ar = {
     deleteTitle: 'Delete conversation?',
     deleteBody: 'The conversation will be permanently deleted.',
     emptyMsg: 'Write something first',
+    stopTyping: 'Stop typing',
+    limitReached: "You've reached today's limit — try again tomorrow",
   },
   profile: {
     title: 'Profile',

@@ -12,6 +12,9 @@ export interface VoicePlaybackSnapshot {
   playing: boolean;
   currentTime: number;
   duration: number;
+  /** true لو التشغيل الحالي بدأ تلقائيًا من السلسلة (advance) —
+   *  عشان الفقاعة تعرض مؤشر «تشغيل تلقائي» مع زر إيقاف (البند 62) */
+  autoAdvanced: boolean;
 }
 
 const EMPTY_SNAPSHOT: VoicePlaybackSnapshot = {
@@ -19,6 +22,7 @@ const EMPTY_SNAPSHOT: VoicePlaybackSnapshot = {
   playing: false,
   currentTime: 0,
   duration: 0,
+  autoAdvanced: false,
 };
 
 let player: AudioPlayer | null = null;
@@ -34,6 +38,9 @@ const rateRegistry = new Map<string, number>();
 /** ترتيب الرسايل الصوتية في الشات الحالي (من الأقدم للأحدث) — بيتضبط
  *  لما المستخدم يدوس تشغيل على رسالة في شات؛ بوستات المجتمع ملهاش قايمة */
 let queue: string[] = [];
+/** التشغيل التلقائي المتتابع مفعّل؟ — المستخدم يقدر يوقفه من مؤشر
+ *  «تشغيل تلقائي» على الفقاعة (البند 62) */
+let autoAdvanceEnabled = true;
 /** حارس ضد معالجة نفس حدث الانتهاء مرتين (didJustFinish ممكن يتكرر) */
 let finishedGuard = '';
 
@@ -64,6 +71,7 @@ function onStatus(status: AudioStatus) {
     playing: status.playing,
     currentTime: status.currentTime,
     duration: status.duration,
+    autoAdvanced: snapshot.autoAdvanced,
   };
   if (
     next.playing !== snapshot.playing ||
@@ -90,20 +98,24 @@ function getPlayer(): AudioPlayer {
   return player;
 }
 
-function startPlayback(id: string, uri: string) {
+function startPlayback(id: string, uri: string, auto = false) {
   const p = getPlayer();
   finishedGuard = '';
   p.replace({ uri });
   p.setPlaybackRate(rateRegistry.get(id) ?? 1, 'high');
-  snapshot = { ...snapshot, currentId: id, currentTime: 0 };
+  snapshot = { ...snapshot, currentId: id, currentTime: 0, autoAdvanced: auto };
   emit();
   p.play();
 }
 
-/** بعد انتهاء رسالة: شغّل اللي بعدها في نفس الشات — لو مفيش، وقّف */
+/** بعد انتهاء رسالة: شغّل اللي بعدها في نفس الشات — لو مفيش، وقّف.
+ *  البند 62: السلسلة بتتوقف لو المستخدم وقفها من المؤشر. */
 function advance() {
   const current = snapshot.currentId;
-  if (!current) return;
+  if (!current || !autoAdvanceEnabled) {
+    clearActive();
+    return;
+  }
   const idx = queue.indexOf(current);
   const nextId = idx >= 0 ? queue[idx + 1] : undefined;
   if (!nextId) {
@@ -117,7 +129,16 @@ function advance() {
     clearActive();
     return;
   }
-  startPlayback(nextId, uri);
+  startPlayback(nextId, uri, true);
+}
+
+/** إيقاف السلسلة التلقائية (البند 62): بيوقف التشغيل الحالي
+ *  وبيمنع أي تقدم تلقائي بعد كده في الجلسة دي */
+export function stopAutoAdvance() {
+  autoAdvanceEnabled = false;
+  if (player && snapshot.playing) player.pause();
+  snapshot = { ...snapshot, autoAdvanced: false };
+  emit();
 }
 
 /** سجّل الـ uri المحلول لرسالة صوتية (بيتنادى من VoiceBubble) */
@@ -158,6 +179,21 @@ export function toggleVoice(
   startPlayback(messageId, uri);
 }
 
+/** نقل التشغيل لثانية معينة (البند 18): لو الرسالة هي النشطة
+ *  بينقّل فيها؛ ولو مش النشطة بيبدأ تشغيلها من الثانية دي. */
+export function seekVoice(messageId: string, seconds: number, uri?: string) {
+  const p = getPlayer();
+  const sec = Math.max(0, seconds);
+  if (snapshot.currentId === messageId) {
+    p.seekTo(sec).catch(() => {});
+    return;
+  }
+  const u = uri ?? uriRegistry.get(messageId);
+  if (!u) return;
+  startPlayback(messageId, u);
+  p.seekTo(sec).catch(() => {});
+}
+
 /** حالة التشغيل لرسالة واحدة — للعرض بس: التقدم بيظهر لما الفقاعة
  *  دي هي النشطة، غير كده صفر والوقت هو المدة الكاملة */
 export function useVoicePlayback(messageId: string) {
@@ -168,5 +204,6 @@ export function useVoicePlayback(messageId: string) {
     playing: isActive && snap.playing,
     currentTime: isActive ? snap.currentTime : 0,
     duration: isActive ? snap.duration : 0,
+    autoAdvanced: isActive && snap.autoAdvanced,
   };
 }

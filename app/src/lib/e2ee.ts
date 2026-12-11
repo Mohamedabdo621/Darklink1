@@ -116,6 +116,36 @@ async function secureSet(key: string, value: string): Promise<void> {
   }
 }
 
+/** حفظ مُتحقَّق منه (البند 22): بيكتب وبعدين يقرا من التخزين الآمن
+ *  ويقارن — لأن secureSet بيبلع الفشل في صمت، والإصلاح كان بينشر
+ *  مفتاح عام جديد من غير ما يتأكد إن الخاص الجديد اتحفظ فعلًا،
+ *  فالمفتاح العام المنشور مبيتطابقش مع الخاص المحفوظ أبدًا
+ *  والإصلاح مبيتقاربش. بيرجع false لو الكتابة ماوصلتش. */
+async function secureSetVerified(key: string, value: string): Promise<boolean> {
+  await secureSet(key, value);
+  const back = await secureGet(key);
+  if (back !== value) {
+    recordE2EEDiagnostic(`secureSet verification failed: ${key} (read-back mismatch)`);
+    return false;
+  }
+  return true;
+}
+
+/** تحقق إن المفتاح العام المنشور على الخادم هو المتوقع بالظبط
+ *  (البند 22): بيقرا الصف من الخادم متجاوزًا الكاش ويقارن —
+ *  الـ upsert لوحده مش دليل إن النشر وصل (RLS/شبكة). */
+async function verifyPublishedKey(identityId: string, expectedPub: string): Promise<boolean> {
+  peerKeyCache.delete(identityId);
+  const published = await getPeerPublicKey(identityId);
+  if (published !== expectedPub) {
+    recordE2EEDiagnostic(
+      `published key verification failed for ${identityId} (read-back != expected)`,
+    );
+    return false;
+  }
+  return true;
+}
+
 /** آخر تشخيص E2EE (سبب فشل التخزين الآمن/الاشتقاق) — للسجلات بس،
  *  عمره ما بيحتوي مادة مفاتيح (أسماء مفاتيح ورسايل خطأ بس). */
 let lastE2EEDiagnostic: string | null = null;
@@ -148,6 +178,9 @@ export async function getMyPublicKey(identityId: string): Promise<string | null>
  * يضمن وجود زوج مفاتيح للهوية: لو موجود بيرجع المفتاح العام، ولو مش
  * موجود بيولّد واحد، يحفظ الخاص في SecureStore، ويرفع العام للخادم.
  * بترجع null لو فشل — المتصل يكمل عادي (الرسايل هتتبعت نص عادي).
+ * (البند 22): المفتاح الجديد مبيتنشرش إلا بعد ما يتأكد إن الخاص
+ * اتحفظ فعلًا (قراءة راجعة) وإن العام وصل الخادم (قراءة راجعة) —
+ * نشر من غير تحقق كان بيخلّي الإصلاح يدور في حلقة مفرغة.
  */
 export async function ensureMyKeypair(identityId: string): Promise<string | null> {
   if (!identityId) return null;
@@ -157,22 +190,40 @@ export async function ensureMyKeypair(identityId: string): Promise<string | null
       // المفتاح العام لازم يبقى على الخادم برضه (ممكن يكون اتولّد
       // قبل ما يترفع لو الرفع فشل قبل كده) — upsert مرة واحدة لكل
       // جلسة، مش مع كل استدعاء (الإرسال بينده ensure كتير).
+      // النشر هنا بيتحقق منه؛ لو فشل، الهوية متتسجلش كمرفوعة
+      // عشان المحاولة الجاية تعيده (مش "الرفع هيتعاد" على أمل).
       if (!uploadedPublicKeys.has(identityId)) {
-        uploadedPublicKeys.add(identityId);
-        await supabase
+        const { error } = await supabase
           .from('e2ee_keys')
           .upsert({ identity_id: identityId, public_key: existing });
+        if (!error && (await verifyPublishedKey(identityId, existing))) {
+          uploadedPublicKeys.add(identityId);
+        } else {
+          recordE2EEDiagnostic(
+            `publish of existing public key unverified for ${identityId}`,
+          );
+        }
       }
       return existing;
     }
     const kp = nacl.box.keyPair();
-    await secureSet(SK_PREFIX + identityId, encodeBase64(kp.secretKey));
     const pub = encodeBase64(kp.publicKey);
-    uploadedPublicKeys.add(identityId);
+    // الخاص لازم يتحفظ الأول — من غيره العام المنشور مالوش لازمة
+    // والطرف التاني مش هيفك حاجة.
+    const stored = await secureSetVerified(SK_PREFIX + identityId, encodeBase64(kp.secretKey));
+    if (!stored) {
+      recordE2EEDiagnostic(`new private key did not persist for ${identityId}; not publishing`);
+      return null;
+    }
     const { error } = await supabase
       .from('e2ee_keys')
       .upsert({ identity_id: identityId, public_key: pub });
-    if (error) return pub; // الخاص محفوظ محليًا؛ الرفع هيتعاد المرة الجاية
+    if (error) {
+      recordE2EEDiagnostic(`public key publish failed for ${identityId}: ${error.message}`);
+      return null;
+    }
+    if (!(await verifyPublishedKey(identityId, pub))) return null;
+    uploadedPublicKeys.add(identityId);
     return pub;
   } catch {
     return null;
@@ -416,9 +467,13 @@ export async function getConversationE2EEState(
   try {
     const myPub = await getMyPublicKey(myIdentityId);
     const published = await getPeerPublicKey(myIdentityId);
-    if (myPub && published && myPub !== published) {
+    // (البند 22): المفتاح العام لازم يكون منشور ومطابق — غيابه
+    // معناه الطرف التاني مبيقدرش يفك رسايلي، فدي حالة كسر.
+    if (myPub && (!published || myPub !== published)) {
       recordE2EEDiagnostic(
-        `published public key mismatch for ${myIdentityId} (local key != e2ee_keys row)`,
+        published
+          ? `published public key mismatch for ${myIdentityId} (local key != e2ee_keys row)`
+          : `my public key is not published for ${myIdentityId}`,
       );
       return { mode: 'broken', peerHasKey: true };
     }
@@ -499,7 +554,14 @@ export async function checkE2EEKeyHealth(
     return health('corrupt-private-key', d);
   }
   const published = await getPeerPublicKey(myIdentityId);
-  if (published && published !== myPub) {
+  if (!published) {
+    // (البند 22): مفتاحي العام مش منشور أصلًا — الطرف التاني
+    // مبيقدرش يفك رسايلي الجديدة، فدي حالة كسر مش «ok».
+    const d = `my public key is not published for ${myIdentityId}`;
+    recordE2EEDiagnostic(d);
+    return health('public-key-mismatch', d);
+  }
+  if (published !== myPub) {
     const d = `published public key mismatch for ${myIdentityId} (local key != e2ee_keys row)`;
     recordE2EEDiagnostic(d);
     return health('public-key-mismatch', d);
@@ -514,11 +576,14 @@ export async function checkE2EEKeyHealth(
 }
 
 /**
- * إصلاح مفاتيح محادثة (item 56): لو فيه مفتاح خاص بيدوّر الزوج
- * (الأرشفة + زوج جديد + نشر العام + مسح المفاتيح المشتركة المخزنة
- * — نفس مسار rotateKeypair بتاع المرحلة 2)، ولو مفيش مفتاح أصلًا
- * بيولّد واحد جديد (ensureMyKeypair). بعدها بيعيد الفحص ويرجّع
+ * إصلاح مفاتيح محادثة (item 56 + البند 22): لو فيه مفتاح خاص بيدوّر
+ * الزوج (الأرشفة + زوج جديد + نشر العام + مسح المفاتيح المشتركة
+ * المخزنة — نفس مسار rotateKeypair بتاع المرحلة 2)، ولو مفيش مفتاح
+ * أصلًا بيولّد واحد جديد (ensureMyKeypair). بعدها بيعيد الفحص ويرجّع
  * نتيجته — المتصل يبعت لو ok، ويفشل بصوت عالٍ لو لسه مش ok.
+ * (البند 22): لو الإصلاح نفسه فشل، النتيجة بترجع الفحص الطازج
+ * بالسبب الدقيق (no-private-key / mismatch / ...) بدل
+ * 'secret-unavailable' العامة — عشان الدعم يعرف السبب الحقيقي.
  * ملحوظة: التدوير بيغيّر مفتاحي العام — الطرف التاني بيفك
  * رسايلي الجديدة عن طريق تحديث المفتاح المشترك عند أول فشل فك
  * (المسار الموجود في decryptTextForConversation).
@@ -535,7 +600,9 @@ export async function repairE2EEKeys(
   if (!repaired) {
     const d = `key repair failed (hadKey=${hadKey}) for ${myIdentityId}`;
     recordE2EEDiagnostic(d);
-    return health('secret-unavailable', d);
+    // الفحص الطازج بيقول السبب الدقيق للحالة الحالية — ممكن يكون
+    // المفتاح القديم لسه سليم (فالفحص يرجّع ok) أو سبب محدد.
+    return checkE2EEKeyHealth(conversationId, myIdentityId, peerIdentityId);
   }
   // المفتاح العام المنشور اتغيّر — امسح الكاش عشان الفحص اللي جاي
   // يقرا الصف الجديد من الخادم مش القيمة القديمة المتخزنة.
@@ -1017,8 +1084,18 @@ export async function rotateKeypair(identityId: string): Promise<boolean> {
     if (!current) return false;
     await archiveCurrentSecretKey(identityId);
     const kp = nacl.box.keyPair();
-    await secureSet(SK_PREFIX + identityId, encodeBase64(kp.secretKey));
     const pub = encodeBase64(kp.publicKey);
+    // (البند 22): الخاص الجديد لازم يتحفظ ويتأكد قبل أي حاجة تانية
+    // — لو الكتابة فشلت، رجّع القديم المؤرشف عشان المحادثة تفضل
+    // شغالة بالمفتاح المنشور الحالي بدل ما تتكسر خالص.
+    const stored = await secureSetVerified(SK_PREFIX + identityId, encodeBase64(kp.secretKey));
+    if (!stored) {
+      const olds = await archivedSecretKeys(identityId);
+      const last = olds[olds.length - 1];
+      if (last) await secureSetVerified(SK_PREFIX + identityId, last);
+      recordE2EEDiagnostic(`rotated private key did not persist for ${identityId}`);
+      return false;
+    }
     // المفاتيح المشتركة المخزنة اتبنت على المفتاح القديم — امسحها
     secretCache.clear();
     peerKeyCache.clear();
@@ -1037,7 +1114,12 @@ export async function rotateKeypair(identityId: string): Promise<boolean> {
     const { error } = await supabase
       .from('e2ee_keys')
       .upsert({ identity_id: identityId, public_key: pub });
-    if (error) return false;
+    if (error) {
+      recordE2EEDiagnostic(`rotated public key publish failed for ${identityId}: ${error.message}`);
+      return false;
+    }
+    // (البند 22): النشر مبيتأكدش إلا بقراءة راجعة من الخادم.
+    if (!(await verifyPublishedKey(identityId, pub))) return false;
     uploadedPublicKeys.add(identityId);
     return true;
   } catch {

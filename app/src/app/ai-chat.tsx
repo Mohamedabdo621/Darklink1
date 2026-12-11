@@ -230,6 +230,18 @@ export default function AiChat() {
     [typingId, stopTyping],
   );
 
+  /** البند 57: زر «إيقاف» ظاهر أثناء الكتابة التدريجية — بيوقف
+   *  المؤقت ويعرض الرد كامل فورًا (مش بيجمّده في نصه). */
+  const stopTypingShowFull = useCallback(() => {
+    if (!typingId) return;
+    const msg = messages.find((m) => m.id === typingId);
+    stopTyping();
+    if (msg) {
+      typedIdsRef.current.add(msg.id);
+      setRevealed((prev) => ({ ...prev, [msg.id]: msg.content }));
+    }
+  }, [typingId, messages, stopTyping]);
+
   const mdStyle = useMemo(
     () => ({
       body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 22 },
@@ -377,6 +389,12 @@ export default function AiChat() {
     async (rawText?: string) => {
       const text = (rawText ?? input).trim();
       if (!text || sending) return;
+      // البند 58: تحقق من الحد اليومي قبل الاتصال بالسيرفر —
+      // مش بعد ما الرسالة تتبعت وتفشل.
+      if (remaining !== null && remaining <= 0) {
+        setInlineError(t('ai.limitReached'));
+        return;
+      }
       stopTyping();
       if (text.length > MAX_INPUT) return;
       setInput('');
@@ -448,7 +466,7 @@ export default function AiChat() {
         setThinking(false);
       }
     },
-    [input, sending, conversationId, loadMessages, t, startTypewriter, stopTyping],
+    [input, sending, conversationId, loadMessages, t, startTypewriter, stopTyping, remaining],
   );
 
   const copyMessage = useCallback(
@@ -548,18 +566,23 @@ export default function AiChat() {
             </View>
           </View>
           <View style={styles.headerActions}>
+            {/* البند 64: أزرار الهيدر موسومة — مش أيقونات مبهمة */}
             <TouchableOpacity
               onPress={() => (view === 'history' ? setView('chat') : (setView('history'), loadHistory()))}
-              style={styles.headerBtn}
+              style={styles.headerActionBtn}
               hitSlop={8}>
               <Ionicons
                 name={view === 'history' ? 'chatbubbles-outline' : 'time-outline'}
                 size={22}
                 color={colors.text}
               />
+              <Text style={styles.headerActionLabel}>
+                {view === 'history' ? t('ai.title') : t('ai.history')}
+              </Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={startNewChat} style={styles.headerBtn} hitSlop={8}>
+            <TouchableOpacity onPress={startNewChat} style={styles.headerActionBtn} hitSlop={8}>
               <Ionicons name="create-outline" size={22} color={colors.text} />
+              <Text style={styles.headerActionLabel}>{t('ai.newChat')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -579,17 +602,21 @@ export default function AiChat() {
                 keyExtractor={(c) => c.id}
                 showsVerticalScrollIndicator={false}
                 renderItem={({ item }) => (
-                  <TouchableOpacity style={styles.convCard} onPress={() => openConversation(item)}>
-                    <View style={{ flex: 1, flexShrink: 1 }}>
+                  // البند 64: زر الحذف برّه منطقة ضغطة الصف — الصف نفسه
+                  // View، وضغطة فتح المحادثة على منطقة النص بس.
+                  <View style={styles.convCard}>
+                    <TouchableOpacity
+                      style={{ flex: 1, flexShrink: 1 }}
+                      onPress={() => openConversation(item)}>
                       <Text style={styles.convTitle} numberOfLines={1}>
                         {item.title || 'Nova AI'}
                       </Text>
                       <Text style={styles.convDate}>{fmtDate(item.updated_at)}</Text>
-                    </View>
+                    </TouchableOpacity>
                     <TouchableOpacity onPress={() => deleteConversation(item)} hitSlop={10}>
                       <Ionicons name="trash-outline" size={20} color={colors.danger} />
                     </TouchableOpacity>
-                  </TouchableOpacity>
+                  </View>
                 )}
               />
             )}
@@ -646,8 +673,22 @@ export default function AiChat() {
                 <Text style={styles.errorText}>{inlineError}</Text>
               </View>
             ) : null}
+            {/* البند 57: زر إيقاف ظاهر أثناء الكتابة التدريجية */}
+            {typingId ? (
+              <TouchableOpacity style={styles.stopTypingBtn} onPress={stopTypingShowFull} hitSlop={8}>
+                <Text style={styles.stopTypingText}>■ {t('ai.stopTyping')}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {/* البند 58: الحد اليومي ظاهر بوضوح (مش faint 11px) —
+                أحمر لما يخلص */}
             {remaining !== null ? (
-              <Text style={styles.remaining}>{t('ai.remaining', { count: remaining })}</Text>
+              <Text
+                style={[
+                  styles.remaining,
+                  remaining === 0 && { color: colors.danger },
+                ]}>
+                {t('ai.remaining', { count: remaining })}
+              </Text>
             ) : null}
             <View style={styles.composer}>
               <TextInput
@@ -673,6 +714,16 @@ export default function AiChat() {
                 <Ionicons name="send" size={20} color={colors.onPrimary} />
               </TouchableOpacity>
             </View>
+            {/* البند 58: عدّاد الحروف ظاهر — حد الـ 2000 مش صامت */}
+            {input.length > 0 ? (
+              <Text
+                style={[
+                  styles.charCount,
+                  input.length >= MAX_INPUT - 100 && { color: colors.danger },
+                ]}>
+                {input.length}/{MAX_INPUT}
+              </Text>
+            ) : null}
           </Reanimated.View>
         )}
       </KeyboardAvoidingView>
@@ -704,6 +755,14 @@ const makeStyles = (colors: ThemeColors) =>
       backgroundColor: 'transparent',
     },
     headerBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+    /** البند 64: زر هيدر موسوم — أيقونة فوق تسمية صغيرة */
+    headerActionBtn: {
+      minWidth: 52,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 2,
+    },
+    headerActionLabel: { color: colors.muted, fontSize: fonts.sizes.xs, marginTop: 1 },
     // مخفي تمامًا (1×1 + شفاف) لكنه بيجبر تحميل وفك ترميز الـ GIF —
     // شوف التعليق فوق الهيدر.
     preloader: { position: 'absolute', width: 1, height: 1, opacity: 0 },
@@ -796,7 +855,35 @@ const makeStyles = (colors: ThemeColors) =>
     },
     errorGif: { width: 56, height: 56, marginBottom: spacing.xs },
     errorText: { color: colors.white, fontSize: fonts.sizes.sm, textAlign: 'center' },
-    remaining: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: 'center', marginBottom: spacing.xs },
+    /** البند 58: الحد اليومي ظاهر — مش faint 11px */
+    remaining: {
+      color: colors.muted,
+      fontSize: fonts.sizes.sm,
+      fontWeight: fonts.weights.bold,
+      textAlign: 'center',
+      marginBottom: spacing.xs,
+    },
+    /** البند 57: زر إيقاف الكتابة التدريجية */
+    stopTypingBtn: {
+      alignSelf: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: radius.full,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      marginBottom: spacing.sm,
+    },
+    stopTypingText: {
+      color: colors.primaryBright,
+      fontSize: fonts.sizes.sm,
+      fontWeight: fonts.weights.bold,
+    },
+    /** البند 58: عدّاد حروف الإدخال */
+    charCount: {
+      color: colors.faint,
+      fontSize: fonts.sizes.xs,
+      textAlign: 'right',
+      marginTop: spacing.xs,
+    },
     composer: {
       flexDirection: 'row',
       alignItems: 'flex-end',
