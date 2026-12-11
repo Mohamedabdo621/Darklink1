@@ -1,19 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
+  Animated as RNAnimated,
+  BackHandler,
   FlatList,
   I18nManager,
   Platform,
-  Pressable,
+  RefreshControl,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
+  type TextInputInstance,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
+import * as Haptics from 'expo-haptics';
+import { BlurView } from 'expo-blur';
 import Swipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, {
   makeMutable,
@@ -22,14 +27,22 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
-import { Avatar } from '../../components/Avatar';
 import { Logo, NeonButton, Screen } from '../../components/ui';
 import ChatScreen from '../chat/[id]';
 import { SkeletonList } from '../../components/Skeleton';
+import { Chip } from '../../components/Chip';
+import { ActionBar, type ActionBarAction } from '../../components/ActionBar';
+import { AvatarPreview } from '../../components/AvatarPreview';
+import {
+  ChatRow,
+  chatRowKey,
+  type ChatRowData,
+} from '../../components/ChatRow';
 import {
   registerOpenRowCloser,
   requestTabSwipe,
 } from '../../lib/tabSwipeLock';
+import { onTabReselect } from '../../lib/tabEvents';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import { formatTimeAr } from '../../lib/format';
@@ -57,30 +70,10 @@ import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
-interface ChatRow {
-  /** id شات الهوية الحالية — null لو لسه متعملش (صف جديد: الضغطة بتنشئه) */
-  conversationId: string | null;
-  /** الطرف التاني — مفتاح تجميع الصف (صف واحد لكل زوج) */
-  otherId: string;
-  other: PublicProfile | null;
-  avatar: string | null;
-  preview: string;
-  time: string;
-  /** آخر نشاط للترتيب (ISO) — لصف جديد: آخر نشاط للزوج في أي نطاق */
-  sortTime: string;
-  unread: number;
-  mine: boolean;
-  pinned: boolean;
-  muted: boolean;
-}
-
-/** مفتاح الصف — الشات نفسه أو معرّف مؤقت لصف لسه متعملش. */
-function chatRowKey(r: ChatRow): string {
-  return r.conversationId ?? `pending:${r.otherId}`;
-}
-
 /** عرض زر إجراء السحب الواحد — لازم يطابق styles.actionBtn */
 const ACTION_WIDTH = 84;
+/** ارتفاع الشريط العلوي العائم (عنوان + بحث) — الانكماش بيخفيه كله */
+const TOP_BAR_HEIGHT = 112;
 /**
  * السحب الكامل = السحب وصل لحوالي عرض الزر كله (85%). أقل من كده سحب
  * قصير: الصف يفضل مفتوح والزرار باين، والتنفيذ بيكون بالدوسة عليه.
@@ -120,10 +113,13 @@ type RowSwipeVelocity = {
  * شوية (dangerSoft) زي الأصل — الشفافية على الزر مش على الصف.
  *
  * اتجاهات السحب (مطابقة للسلوك الحي + مصدر المكتبة): السحب يمين يكشف
- * أزرار الشمال، والسحب شمال يكشف أزرار اليمين — فزرار الحظر على
+ * أزرار الشمال، والسحب شمال يكشف أزرار اليمين — فزرار الكتم على
  * الشمال (renderLeftActions) وزرار الحذف على اليمين (renderRightActions).
- * في العربي (RTL) الاتجاهين بيتعكسوا: الحظر على اليمين والحذف على الشمال
+ * في العربي (RTL) الاتجاهين بيتعكسوا: الكتم على اليمين والحذف على الشمال
  * (شوف isRTL في renderLeftActions وhandleSwipeWillOpen).
+ * «أرشفة» بالمعنى الحرفي مفيش ليها خدمة — الحذف/الإخفاء هو اللي
+ * بيشيل المحادثة من القايمة؛ و«تعليم كمقروء» مفيش ليها خدمة برضه
+ * (مفيش mark-as-unread في services/chat) فمش موجودة هنا.
  */
 function SwipeAction({
   progress,
@@ -141,11 +137,11 @@ function SwipeAction({
   progress: SharedValue<number>;
   dragX: SharedValue<number>;
   methods: SwipeableMethods;
-  kind: 'hide' | 'block';
-  item: ChatRow;
+  kind: 'hide' | 'mute';
+  item: ChatRowData;
   styles: ReturnType<typeof makeStyles>;
   colors: ThemeColors;
-  onPress: (item: ChatRow) => void;
+  onPress: (item: ChatRowData) => void;
   handles: { current: Map<string, SwipeRowHandle> };
   /** عكس تقدّم السحب — سهم التلميح في الصف بيقراه (progress نفسه
    *  بتاع الـ Swipeable مش متاح برّه الـ render actions) */
@@ -209,35 +205,29 @@ function SwipeAction({
   return (
     <Animated.View style={[styles.actions, fade]}>
       <TouchableOpacity
-        style={[styles.actionBtn, { backgroundColor: isHide ? colors.dangerSoft : colors.primary }]}
+        style={[styles.actionBtn, { backgroundColor: isHide ? colors.dangerSoft : colors.accent }]}
         onPress={() => onPress(item)}>
         <Ionicons
-          name={isHide ? 'trash-outline' : 'ban-outline'}
+          name={
+            isHide
+              ? 'trash-outline'
+              : item.muted
+                ? 'volume-high-outline'
+                : 'volume-off-outline'
+          }
           size={22}
-          color={isHide ? colors.white : colors.onPrimary}
+          color={colors.onPrimary}
         />
-        <Text style={[styles.actionLabel, !isHide && { color: colors.onPrimary }]}>
-          {isHide ? t('chats.hide') : t('userProfile.block')}
+        <Text style={styles.actionLabel}>
+          {isHide ? t('chats.hide') : item.muted ? t('chats.unmute') : t('chats.mute')}
         </Text>
       </TouchableOpacity>
     </Animated.View>
   );
 }
 
-/** سهم تلميح السحب — مخفي تمامًا عند الراحة (progress = 0)، وبيظهر
- *  بالتدريج مع السحب بس (نفس نمط أسهم الرد في الشات) — عشان مع
- *  الصفوف الإزاز لون السهم مايبوظش شكل الصف وهو ساكن. */
-function RowChevron({ progress, color }: { progress: SharedValue<number>; color: string }) {
-  const fade = useAnimatedStyle(() => ({ opacity: progress.value }));
-  return (
-    <Animated.View style={fade}>
-      <Ionicons name="chevron-back" size={20} color={color} />
-    </Animated.View>
-  );
-}
-
 export default function Chats() {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   /** اتجاه الواجهة — أزرار السحب بتتعكس معاه (شوف renderLeftActions) */
   const isRTL = I18nManager.isRTL;
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -254,20 +244,36 @@ export default function Chats() {
   /** الصف اللي الماوس فوقه على الويب (hover) — بيتظبط من onHoverIn/Out */
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   /** null = لسه بيتحمل (هياكل)؛ [] بعد التحميل = مفيش محادثات فعلًا */
-  const [rows, setRows] = useState<ChatRow[] | null>(null);
+  const [rows, setRows] = useState<ChatRowData[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   /** فلتر القايمة: الكل / غير المقروءة. «المجموعات» مخفي عمدًا —
    *  المحادثات 1:1 بس (user_a/user_b) ومفيش حقل يميّز المجموعات
    *  في البيانات، فالشريحة كانت هتبقى مكسورة. */
   const [chatFilter, setChatFilter] = useState<'all' | 'unread'>('all');
+  /** الشريط العلوي العائم (موبايل): بينكمش مع السحب لتحت وبيرجع مع
+   *  السحب لفوق — نفس نمط الرئيسية/اكتشف (diffClamp على ارتفاع الشريط). */
+  const [scrollY] = useState(() => new RNAnimated.Value(0));
+  const headerTranslate = useMemo(
+    () => RNAnimated.multiply(RNAnimated.diffClamp(scrollY, 0, TOP_BAR_HEIGHT), -1),
+    [scrollY],
+  );
+  const listRef = useRef<FlatList | null>(null);
+  /** البحث الموسّع في مكانه: الكيبورد مفتوح والنتايج بتبدّل القايمة */
+  const [searchActive, setSearchActive] = useState(false);
+  const searchInputRef = useRef<TextInputInstance | null>(null);
+  /** وضع التحديد (نموذج واتساب): ضغطة مطوّلة على صف بتدخّله */
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectionMode = selectedIds.length > 0;
+  /** معاينة أفاتار (ضغطة مطوّلة على الصورة) — مراسلة / عرض الملف */
+  const [previewRow, setPreviewRow] = useState<ChatRowData | null>(null);
   /** كاش أولي + خنق إعادة الجلب (60 ثانية) — نفس نمط home. */
   const lastLoadRef = useRef(0);
   const loadingRef = useRef(false);
   const networkLoadedRef = useRef(false);
   /** مرآة الصفوف الحالية — تحديث الرقم بيقراها من غير ما يغيّر
    *  هوية الكولباك ويعيد تشغيل تأثير التركيز. */
-  const rowsRef = useRef<ChatRow[] | null>(null);
+  const rowsRef = useRef<ChatRowData[] | null>(null);
   useEffect(() => {
     rowsRef.current = rows;
   }, [rows]);
@@ -277,13 +283,16 @@ export default function Chats() {
   useEffect(() => {
     if (!me || !cacheKey) return;
     let live = true;
-    readTabCache<ChatRow[]>(cacheKey).then((c) => {
+    readTabCache<ChatRowData[]>(cacheKey).then((c) => {
       if (!live || !c || networkLoadedRef.current) return;
       setRows(
         c.data.map((r) => ({
           ...r,
           otherId: r.otherId ?? r.other?.id ?? '',
           sortTime: r.sortTime ?? '',
+          // الكاش القديم (قبل إعادة التصميم) مفيهوش حقول علامات القراءة
+          lastReadAt: r.lastReadAt ?? null,
+          lastDeliveredAt: r.lastDeliveredAt ?? null,
         })),
       );
       lastLoadRef.current = c.savedAt;
@@ -425,7 +434,7 @@ export default function Chats() {
       arr.push(c);
       byPeer.set(otherId, arr);
     }
-    const built: ChatRow[] = [];
+    const built: ChatRowData[] = [];
     for (const [otherId, threads] of byPeer) {
       const mine = threads.reduce((a, b) =>
         (a.last_message_at ?? '') >= (b.last_message_at ?? '') ? a : b,
@@ -474,6 +483,11 @@ export default function Chats() {
         mine: !!last && isMyIdentityId(last.sender_id),
         pinned: mine ? (mine.pinned_for ?? []).some((x) => identityIds.includes(x)) : false,
         muted: mine ? (mine.muted_for ?? []).some((x) => identityIds.includes(x)) : false,
+        // علامات القراءة من آخر رسالة نفسها (select * بيجيبها) —
+        // من غير أي استعلام زيادة
+        lastReadAt: last?.read_at ?? null,
+        lastDeliveredAt:
+          (last as unknown as { delivered_at?: string | null } | null)?.delivered_at ?? null,
       });
     }
     // المثبتة أولًا، وبعدها آخر نشاط — مع الحفاظ على ترتيب آخر رسالة
@@ -534,7 +548,7 @@ export default function Chats() {
   };
 
   /** فتح الشات — بينشئه لو مش موجود. */
-  const openRow = async (item: ChatRow) => {
+  const openRow = async (item: ChatRowData) => {
     if (!me || !item.otherId) return;
     const cid = await getOrCreateConversation(item.otherId);
     if (!cid) {
@@ -559,7 +573,7 @@ export default function Chats() {
    *  الشات ميعيدش التحميل مع كل رسم (load بيعتمد عليها). */
   const onChatResolved = useCallback((id: string) => setSelectedId(id), []);
 
-  const removeRow = (item: ChatRow) => {
+  const removeRow = (item: ChatRowData) => {
     // الصف اتشال (حذف/حظر) — امسح علامة الصف المفتوح لو كان هو
     if (openRowRef.current?.key === chatRowKey(item)) {
       openRowRef.current = null;
@@ -573,7 +587,7 @@ export default function Chats() {
   };
 
   const onHide = (
-    item: ChatRow,
+    item: ChatRowData,
     opts?: { onCancel?: () => void; onDone?: () => void },
   ) => {
     appAlert(t('chats.hide'), t('chats.hideConfirm'), [
@@ -604,7 +618,7 @@ export default function Chats() {
   };
 
   const onBlock = (
-    item: ChatRow,
+    item: ChatRowData,
     opts?: { onCancel?: () => void; onDone?: () => void },
   ) => {
     if (!me || !item.other) return;
@@ -656,7 +670,7 @@ export default function Chats() {
     });
   };
 
-  const handleSwipeClose = (item: ChatRow) => {
+  const handleSwipeClose = (item: ChatRowData) => {
     const key = chatRowKey(item);
     confirmShown.current.delete(key);
     openedFromClosed.current.set(key, false);
@@ -665,41 +679,56 @@ export default function Chats() {
   };
 
   /**
-   * عند الإفلات بعد سحب كامل (من صف مقفول) نسأل نافذة التأكيد المعتادة
-   * قبل التنفيذ — مفيش تنفيذ من غير تأكيد. السحب القصير بيفتح الصف بس
-   * والتنفيذ بيكون بالدوسة على الزرار. اتجاه RIGHT = السحب يمين = الحظر،
-   * وLEFT = السحب شمال = الحذف (حسب مصدر المكتبة والسلوك الحي).
+   * عند الإفلات بعد سحب كامل (من صف مقفول): جهة الحذف بتسأل نافذة
+   * التأكيد المعتادة قبل التنفيذ — مفيش حذف من غير تأكيد؛ وجهة الكتم
+   * بتنفذ على طول من غير تأكيد (قابلة للتراجع) وبتقفل الصف. السحب
+   * القصير بيفتح الصف بس والتنفيذ بيكون بالدوسة على الزرار.
    * ملحوظة: السحب من صف مفتوح أصلًا مبيطلعش نافذة — المسافة المقاسة
    * وقتها بتبدأ من وضع الصف المفتوح فمش مقياس للسحبة الجديدة؛ في الحالة
    * دي الدوسة على الزرار هي طريق التنفيذ.
    */
-  const handleSwipeWillOpen = (item: ChatRow, direction: SwipeDirection) => {
+  const handleSwipeWillOpen = (item: ChatRowData, direction: SwipeDirection) => {
     const key = chatRowKey(item);
     if (!openedFromClosed.current.get(key)) return;
     if (confirmShown.current.get(key)) return;
     const peak = swipeHandles.current.get(key)?.peakDrag.value ?? 0;
     if (peak < FULL_SWIPE_THRESHOLD) return;
-    confirmShown.current.set(key, true);
-    const clearFlag = () => confirmShown.current.delete(key);
-    const cancel = () => closeRow(key);
-    // اتجاه السحب بيتعكس مع الواجهة: يمين = حظر في الإنجليزي،
-    // شمال = حظر في العربي (والعكس للحذف/الإخفاء)
-    const isBlockDir = isRTL
-      ? direction === SwipeDirection.LEFT
-      : direction === SwipeDirection.RIGHT;
-    if (isBlockDir) {
-      onBlock(item, { onCancel: cancel, onDone: clearFlag });
-    } else {
+    // اتجاه السحب بيتعكس مع الواجهة: في العربي جهة الحذف يمين
+    // وجهة الكتم شمال (والعكس في الإنجليزي) — نفس منطق renderLeft/Right
+    const isHideDir = isRTL
+      ? direction === SwipeDirection.RIGHT
+      : direction === SwipeDirection.LEFT;
+    if (isHideDir) {
+      confirmShown.current.set(key, true);
+      const clearFlag = () => confirmShown.current.delete(key);
+      const cancel = () => closeRow(key);
       onHide(item, { onCancel: cancel, onDone: clearFlag });
+    } else {
+      void onMuteSwipe(item);
     }
   };
 
+  /** الكتم من زر السحب: تبديل + قفل الصف بعد التنفيذ */
+  const onMuteSwipe = async (item: ChatRowData) => {
+    await onToggleFlag(item, 'muted_for');
+    closeRow(chatRowKey(item));
+  };
+
   const onToggleFlag = async (
-    item: ChatRow,
+    item: ChatRowData,
     flag: 'pinned_for' | 'muted_for',
   ) => {
     // التثبيت/الكتم على شات موجود بس — صف جديد لسه متعملش
     if (!item.conversationId) return;
+    // التثبيت بحد أقصى 3 محادثات (نموذج واتساب) — الرابعة بتترفض
+    // برسالة بدل ما تتثبت في صمت
+    if (flag === 'pinned_for' && !item.pinned) {
+      const pinnedCount = (rowsRef.current ?? []).filter((r) => r.pinned).length;
+      if (pinnedCount >= 3) {
+        appAlert(t('chats.pinLimitTitle'), t('chats.pinLimit'));
+        return;
+      }
+    }
     const key = chatRowKey(item);
     if (await toggleConversationFlag(item.conversationId, flag)) {
       setRows((prev) => {
@@ -726,19 +755,151 @@ export default function Chats() {
     ]);
   };
 
-  const onRowLongPress = (item: ChatRow) => {
-    appAlert(item.other?.shown_name ?? '', undefined, [
-      {
-        text: item.pinned ? `📌 ${t('chats.unpin')}` : `📌 ${t('chats.pin')}`,
-        onPress: () => onToggleFlag(item, 'pinned_for'),
-      },
-      {
-        text: item.muted ? `🔔 ${t('chats.unmute')}` : `🔇 ${t('chats.mute')}`,
-        onPress: () => onToggleFlag(item, 'muted_for'),
-      },
+  /** وضع التحديد (نموذج واتساب): الضغطة المطوّلة بتدخّله، والدوسة
+   *  على الصفوف بتضيف/بتشيل، وX أو رجوع بيخرج منه. */
+  const clearSelection = useCallback(() => setSelectedIds([]), []);
+
+  const toggleSelect = useCallback((item: ChatRowData) => {
+    const key = chatRowKey(item);
+    setSelectedIds((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+  }, []);
+
+  const enterSelection = useCallback((item: ChatRowData) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    // أي صف مفتوح بالسحب بيتقفل قبل دخول وضع التحديد
+    swipeHandles.current.forEach((handle) => handle.methods.close());
+    setSelectedIds([chatRowKey(item)]);
+  }, []);
+
+  const selectedRows = useMemo(
+    () => (rows ?? []).filter((r) => selectedIds.includes(chatRowKey(r))),
+    [rows, selectedIds],
+  );
+  const allPinned =
+    selectedRows.length > 0 && selectedRows.every((r) => r.pinned);
+  const allMuted =
+    selectedRows.length > 0 && selectedRows.every((r) => r.muted);
+
+  /** تثبيت/إلغاء تثبيت المحدد — الكل أو مفيش (لو الكل مثبت يتفك،
+   *  ولو فيه واحد مش مثبت يتثبت الكل)؛ مع احترام حد الـ 3 */
+  const doSelectionPinToggle = async () => {
+    if (selectedRows.length === 0) return;
+    if (!allPinned) {
+      const pinnedCount = (rows ?? []).filter((r) => r.pinned).length;
+      const toPin = selectedRows.filter((r) => !r.pinned).length;
+      if (pinnedCount + toPin > 3) {
+        appAlert(t('chats.pinLimitTitle'), t('chats.pinLimit'));
+        return;
+      }
+    }
+    for (const r of selectedRows) {
+      if (allPinned || !r.pinned) await onToggleFlag(r, 'pinned_for');
+    }
+    clearSelection();
+  };
+
+  /** كتم/إلغاء كتم المحدد — الكل أو مفيش */
+  const doSelectionMuteToggle = async () => {
+    for (const r of selectedRows) {
+      if (r.muted !== !allMuted) await onToggleFlag(r, 'muted_for');
+    }
+    clearSelection();
+  };
+
+  /** حذف المحدد — نافذة تأكيد واحدة للكل (مش نافذة لكل صف) */
+  const doSelectionHide = () => {
+    if (selectedRows.length === 0) return;
+    appAlert(t('chats.hide'), t('chats.hideConfirm'), [
       { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('common.delete'),
+        style: 'destructive',
+        onPress: async () => {
+          for (const r of selectedRows) {
+            if (r.conversationId) {
+              if (await hideConversation(r.conversationId)) removeRow(r);
+            } else {
+              removeRow(r);
+            }
+          }
+          clearSelection();
+        },
+      },
     ]);
   };
+
+  /** حظر المحدد — صف واحد بس (الحظر جماعي ملوش معنى) */
+  const doSelectionBlock = () => {
+    const first = selectedRows[0];
+    if (!first) return;
+    onBlock(first, { onDone: clearSelection });
+  };
+
+  const selectionActions: ActionBarAction[] = [
+    {
+      key: 'pin',
+      icon: allPinned ? 'pin' : 'pin-outline',
+      label: allPinned ? t('chats.unpin') : t('chats.pin'),
+      onPress: () => void doSelectionPinToggle(),
+    },
+    {
+      key: 'mute',
+      icon: allMuted ? 'volume-high-outline' : 'volume-off-outline',
+      label: allMuted ? t('chats.unmute') : t('chats.mute'),
+      onPress: () => void doSelectionMuteToggle(),
+    },
+    {
+      key: 'hide',
+      icon: 'trash-outline',
+      label: t('chats.hide'),
+      danger: true,
+      onPress: doSelectionHide,
+    },
+    {
+      key: 'block',
+      icon: 'ban-outline',
+      label: t('userProfile.block'),
+      danger: true,
+      disabled: selectedRows.length !== 1,
+      onPress: doSelectionBlock,
+    },
+  ];
+
+  /** إلغاء البحث: الكيبورد بيتقفل والكلمة بتتمسح والقايمة الافتراضية بترجع */
+  const cancelSearch = useCallback(() => {
+    searchInputRef.current?.blur();
+    setSearchActive(false);
+    setQuery('');
+  }, []);
+
+  /** الضغط على تبويب المحادثات وهو نشط — رجوع لأول القايمة */
+  useEffect(
+    () =>
+      onTabReselect('chats', () => {
+        listRef.current?.scrollToOffset({ offset: 0, animated: true });
+      }),
+    [],
+  );
+
+  /** زر رجوع أندرويد: الأول بيخرج من وضع التحديد، وبعدين بيقفل البحث
+   *  الموسّع، وبعدين السلوك الافتراضي */
+  useEffect(() => {
+    if (!selectionMode && !searchActive) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (selectionMode) {
+        clearSelection();
+        return true;
+      }
+      if (searchActive) {
+        cancelSearch();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [selectionMode, searchActive, cancelSearch, clearSelection]);
 
   /** بحث بالاسم في المحادثات — الكتم هنا هو نفسه muted_for في القاعدة
    *  (بيتكتم من القائمة الطويلة أو من جوه الشات)، والـ 🔇 باينة جنب
@@ -757,86 +918,169 @@ export default function Chats() {
     );
   }, [rows, query, chatFilter]);
 
+  // حقل البحث — حبة مملية مدوّرة (من غير حدود، زي الكومبوزر في الرئيسية)
+  const searchField = (
+    <View style={styles.searchBox}>
+      <Ionicons name="search-outline" size={18} color={colors.muted} />
+      <TextInput
+        ref={searchInputRef}
+        style={styles.searchInput}
+        value={query}
+        onChangeText={setQuery}
+        onFocus={() => {
+          setSearchActive(true);
+          // الشريط يرجع يبان كامل أول ما البحث يتفتح
+          scrollY.setValue(0);
+        }}
+        placeholder={t('discover.searchPlaceholder')}
+        placeholderTextColor={colors.faint}
+        returnKeyType="search"
+      />
+      {query ? (
+        <TouchableOpacity onPress={() => setQuery('')} hitSlop={8}>
+          <Ionicons name="close-circle" size={18} color={colors.muted} />
+        </TouchableOpacity>
+      ) : null}
+      {searchActive ? (
+        <TouchableOpacity onPress={cancelSearch} hitSlop={8}>
+          <Text style={styles.cancelText}>{t('common.cancel')}</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+
+  // صف العنوان: عنوان كبير + إنشاء محادثة + ⋮
+  const titleRow = (
+    <View style={styles.titleRow}>
+      <Text style={styles.title}>{t('chats.title')}</Text>
+      <View style={{ flex: 1 }} />
+      <TouchableOpacity
+        onPress={() => router.push('/(tabs)/discover')}
+        hitSlop={8}
+        style={styles.iconBtn}
+        accessibilityLabel={t('chats.newChat')}>
+        <Ionicons name="create-outline" size={22} color={colors.text} />
+      </TouchableOpacity>
+      <TouchableOpacity onPress={onMenu} hitSlop={8} style={styles.iconBtn}>
+        <Ionicons name="ellipsis-vertical" size={22} color={colors.text} />
+      </TouchableOpacity>
+    </View>
+  );
+
+  // شرايح الفلتر — النشطة لافندر؛ «المجموعات» مخفية (شوف chatFilter)
+  const chipsContent = (
+    <View style={styles.chipsRow}>
+      <Chip
+        label={t('timeline.filterAll')}
+        active={chatFilter === 'all'}
+        onPress={() => setChatFilter('all')}
+      />
+      <Chip
+        label={`${t('chats.filterUnread')}${unreadTotal > 0 ? ` (${unreadTotal})` : ''}`}
+        active={chatFilter === 'unread'}
+        onPress={() => setChatFilter('unread')}
+      />
+    </View>
+  );
+
+  // الشريط العلوي العائم على الموبايل (عنوان + بحث) — بينكمش مع السحب
+  // لتحت وبيرجع مع السحب لفوق، وبيتبدّل بشريط التحديد في وضع التحديد.
+  // وبيفضل ظاهر كامل والبحث مفتوح (translateY = 0) عشان الحقل
+  // ميختفيش والكيبورد مفتوح.
+  const topBar = selectionMode ? (
+    <View style={styles.selectionBarWrap}>
+      <ActionBar
+        count={selectedIds.length}
+        countLabel={t('chats.selectedCount')}
+        actions={selectionActions}
+        onClose={clearSelection}
+      />
+    </View>
+  ) : (
+    <RNAnimated.View
+      style={[styles.topBarWrap, { transform: [{ translateY: searchActive ? 0 : headerTranslate }] }]}>
+      <BlurView
+        intensity={resolved === 'light' ? 70 : 80}
+        tint={resolved === 'light' ? 'light' : 'dark'}
+        style={StyleSheet.absoluteFill}
+      />
+      <View style={styles.topBarInner}>
+        {titleRow}
+        {searchField}
+      </View>
+    </RNAnimated.View>
+  );
+
   // جسم القايمة (هيدر + بحث + صفوف) — بيتشارك بين عرض الموبايل
   // (جوه Screen) وعرض الديسكتوب (عمود القايمة في الـ master-detail).
-  // البحث + الشرايح ثابتين فوق القايمة (مش بيسكرولوا معاها).
+  // على الموبايل الشريط العلوي عائم وبينكمش، والشرايح في هيدر القايمة
+  // (بتسكرول مع المحتوى)؛ على الويب الهيدر كله في مكانه الطبيعي.
   const listBody = (
     <>
-      {/* هيدر عادي من غير حبة إزاز: بيت + DARKLINK + بحث + ⋮ */}
-      <View style={styles.headerRow}>
-        <TouchableOpacity onPress={() => router.push('/(tabs)/home')} hitSlop={8}>
-          <Ionicons name="home-outline" size={22} color={colors.text} />
-        </TouchableOpacity>
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <Logo size={18} />
+      {Platform.OS === 'web' ? (
+        <View style={styles.webHeader}>
+          {titleRow}
+          {searchField}
+          {chipsContent}
         </View>
-        <TouchableOpacity onPress={() => router.push('/(tabs)/discover')} hitSlop={8}>
-          <Ionicons name="search-outline" size={22} color={colors.text} />
-        </TouchableOpacity>
-        <TouchableOpacity onPress={onMenu} hitSlop={8}>
-          <Ionicons name="ellipsis-vertical" size={22} color={colors.text} />
-        </TouchableOpacity>
-      </View>
-      {/* بحث في المحادثات */}
-      <View style={styles.searchBox}>
-        <Ionicons name="search-outline" size={18} color={colors.muted} />
-        <TextInput
-          style={styles.searchInput}
-          value={query}
-          onChangeText={setQuery}
-          placeholder={t('discover.searchPlaceholder')}
-          placeholderTextColor={colors.faint}
-          returnKeyType="search"
-        />
-        {query ? (
-          <TouchableOpacity onPress={() => setQuery('')} hitSlop={8}>
-            <Ionicons name="close-circle" size={18} color={colors.muted} />
-          </TouchableOpacity>
-        ) : null}
-      </View>
-      {/* شرايح الفلتر — النشطة بنفسجي؛ «المجموعات» مخفية (شوف chatFilter) */}
-      <View style={styles.chipsRow}>
-        <TouchableOpacity
-          onPress={() => setChatFilter('all')}
-          style={[styles.filterChip, chatFilter === 'all' && styles.filterChipActive]}>
-          <Text
-            style={[
-              styles.filterText,
-              chatFilter === 'all' && { color: colors.onPrimary },
-            ]}>
-            {t('timeline.filterAll')}
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => setChatFilter('unread')}
-          style={[styles.filterChip, chatFilter === 'unread' && styles.filterChipActive]}>
-          <Text
-            style={[
-              styles.filterText,
-              chatFilter === 'unread' && { color: colors.onPrimary },
-            ]}>
-            {t('chats.filterUnread')}
-            {unreadTotal > 0 ? ` (${unreadTotal})` : ''}
-          </Text>
-        </TouchableOpacity>
-      </View>
+      ) : (
+        topBar
+      )}
       <FlatList
+        ref={listRef}
         data={filtered}
         keyExtractor={(r) => chatRowKey(r)}
-        refreshing={refreshing}
-        onRefresh={onRefresh}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={[colors.accent]}
+            tintColor={colors.accent}
+          />
+        }
         // مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
         // المحتوى، ومن غيرها آخر الصفوف بتقعد تحته. على الديسكتوب
-        // الشريط السفلي مخفي أصلًا فمفيش حاجة تحتها.
+        // الشريط السفلي مخفي أصلًا فمفيش حاجة تحتها. والمساحة العلوية
+        // على الموبايل بتعدّي الشريط العائم (112) أو شريط التحديد (56).
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingBottom: isDesktopWeb ? 0 : Platform.OS === 'web' ? 86 : 0 }}
+        contentContainerStyle={{
+          paddingTop:
+            Platform.OS === 'web' ? 0 : selectionMode ? 64 : TOP_BAR_HEIGHT + spacing.sm,
+          paddingBottom: isDesktopWeb ? 0 : Platform.OS === 'web' ? 86 : 0,
+        }}
+        ListHeaderComponent={
+          Platform.OS === 'web' ? undefined : (
+            <View style={styles.listHeader}>{chipsContent}</View>
+          )
+        }
+        onScroll={RNAnimated.event(
+          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+          { useNativeDriver: true },
+        )}
+        scrollEventThrottle={16}
         ListEmptyComponent={
           rows === null ? (
             <SkeletonList rows={6} />
           ) : (
-            <Text style={styles.empty}>
-              {query ? 'لا توجد نتائج مطابقة' : t('chats.empty')}
-            </Text>
+            <View style={styles.emptyWrap}>
+              <View style={styles.emptyIcon}>
+                <Ionicons
+                  name="chatbubbles-outline"
+                  size={44}
+                  color={colors.primaryBright}
+                />
+              </View>
+              <Text style={styles.empty}>
+                {query ? t('chats.noResults') : t('chats.empty')}
+              </Text>
+              {query ? null : (
+                <NeonButton
+                  title={t('chats.findPeople')}
+                  icon="compass-outline"
+                  onPress={() => router.push('/(tabs)/discover')}
+                />
+              )}
+            </View>
           )
         }
         renderItem={({ item }) => (
@@ -846,6 +1090,7 @@ export default function Chats() {
             rightThreshold={40}
             overshootLeft={false}
             overshootRight={false}
+            enabled={!selectionMode}
             // سرعة السحب بتتقاس في SwipeAction (ووركلت): السحبة السريعة
             // من صف مقفول بتقلب التبويب عند الإفلات، والبطيئة بتفتح الصف
             onSwipeableOpenStartDrag={() => {
@@ -895,11 +1140,11 @@ export default function Chats() {
                 progress={progress}
                 dragX={dragX}
                 methods={methods}
-                kind={isRTL ? 'hide' : 'block'}
+                kind={isRTL ? 'hide' : 'mute'}
                 item={item}
                 styles={styles}
                 colors={colors}
-                onPress={isRTL ? onHide : onBlock}
+                onPress={isRTL ? onHide : onMuteSwipe}
                 handles={swipeHandles}
                 mirror={getDragProgress(chatRowKey(item))}
                 velocity={getSwipeVelocity(chatRowKey(item))}
@@ -910,59 +1155,47 @@ export default function Chats() {
                 progress={progress}
                 dragX={dragX}
                 methods={methods}
-                kind={isRTL ? 'block' : 'hide'}
+                kind={isRTL ? 'mute' : 'hide'}
                 item={item}
                 styles={styles}
                 colors={colors}
-                onPress={isRTL ? onBlock : onHide}
+                onPress={isRTL ? onMuteSwipe : onHide}
                 handles={swipeHandles}
                 mirror={getDragProgress(chatRowKey(item))}
                 velocity={getSwipeVelocity(chatRowKey(item))}
               />
             )}>
-      <Pressable
-        style={({ pressed }) => [
-          styles.row,
-          // على الديسكتوب: الصف المختار باين، والـ hover بيفتّح الصف (ويب بس)
-          isDesktopWeb && selectedId === item.conversationId && styles.rowSelected,
-          hoveredId === chatRowKey(item) && Platform.OS === 'web' && styles.rowHover,
-          pressed && { opacity: 0.75 },
-        ]}
-        onHoverIn={() => setHoveredId(chatRowKey(item))}
-        onHoverOut={() =>
-          setHoveredId((cur) => (cur === chatRowKey(item) ? null : cur))
-        }
-        onLongPress={() => onRowLongPress(item)}
-        onPress={() => void openRow(item)}>
-        {/* صف عادي من غير إزاز/حدود/زوايا — فاصل شعري بس (item 24).
-            زراير السحب اللي ورا الصف مخفية عند الراحة (opacity =
-            progress) فمبتظهرش من خلال الصف. */}
-        <View style={{ alignItems: 'flex-end', gap: 5 }}>
-          <Text style={styles.time}>{item.time}</Text>
-          {item.unread > 0 ? (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{item.unread}</Text>
-            </View>
-          ) : null}
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.name} numberOfLines={1}>
-            {item.other?.shown_name ?? '—'}
-            {item.pinned ? ' 📌' : ''}
-            {item.muted ? ' 🔇' : ''}
-          </Text>
-          <Text
-            style={[styles.preview, !item.preview && styles.previewEmpty]}
-            numberOfLines={1}>
-            {item.mine && item.preview ? t('chats.you') : ''}
-            {item.preview || t('chats.noMessages')}
-          </Text>
-        </View>
-        <Avatar uri={item.avatar} name={item.other?.shown_name} size={56} />
-        <RowChevron progress={getDragProgress(chatRowKey(item))} color={colors.muted} />
-      </Pressable>
+            <ChatRow
+              item={item}
+              selected={selectedIds.includes(chatRowKey(item))}
+              desktopSelected={isDesktopWeb && selectedId === item.conversationId}
+              hovered={hoveredId === chatRowKey(item) && Platform.OS === 'web'}
+              dragProgress={getDragProgress(chatRowKey(item))}
+              onPress={() => {
+                if (selectionMode) toggleSelect(item);
+                else void openRow(item);
+              }}
+              onLongPress={() => {
+                if (selectionMode) toggleSelect(item);
+                else enterSelection(item);
+              }}
+              onAvatarLongPress={
+                isDesktopWeb ? undefined : () => setPreviewRow(item)
+              }
+              onHoverIn={() => setHoveredId(chatRowKey(item))}
+              onHoverOut={() =>
+                setHoveredId((cur) => (cur === chatRowKey(item) ? null : cur))
+              }
+            />
           </Swipeable>
         )}
+      />
+      <AvatarPreview
+        visible={previewRow !== null}
+        onClose={() => setPreviewRow(null)}
+        name={previewRow?.other?.shown_name}
+        avatarUrl={previewRow?.avatar}
+        userId={previewRow?.otherId ?? ''}
       />
     </>
   );
@@ -1005,81 +1238,106 @@ export default function Chats() {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  /** هيدر عادي من غير حبة إزاز (العنصر المحدود التاني :1048-1049
-      كان headerPill — اتفكك مع الصفوف) */
-  headerRow: {
+  /** الشريط العلوي العائم على الموبايل (عنوان + بحث) — 112px */
+  topBarWrap: {
+    position: 'absolute',
+    top: 0,
+    start: 0,
+    end: 0,
+    height: TOP_BAR_HEIGHT,
+    zIndex: 10,
+  },
+  /** شريط التحديد العائم — 56px (نفس ارتفاع الـ ActionBar) */
+  selectionBarWrap: {
+    position: 'absolute',
+    top: 0,
+    start: 0,
+    end: 0,
+    height: 56,
+    zIndex: 10,
+  },
+  topBarInner: {
+    flex: 1,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.sm,
+    gap: spacing.sm,
+  },
+  titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
-    marginVertical: spacing.md,
+    height: 44,
   },
   title: {
     color: colors.text,
-    fontSize: fonts.sizes.xl,
+    fontSize: fonts.sizes.xxl,
     fontWeight: fonts.weights.bold,
-    marginVertical: spacing.md,
+    fontFamily: fonts.family.arabic,
   },
+  iconBtn: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  /** هيدر الويب في مكانه الطبيعي (عنوان + بحث + شرايح) */
+  webHeader: {
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  /** حقل البحث — حبة مملية مدوّرة من غير حدود (زي الكومبوزر) */
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
+    backgroundColor: colors.surface,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    marginBottom: spacing.sm,
+    height: 44,
   },
   searchInput: {
     flex: 1,
     color: colors.text,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.family.arabic,
     paddingVertical: 0,
   },
-  /** شرايح فلتر القايمة — النشطة بنفسجي */
+  cancelText: {
+    color: colors.primaryBright,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.medium,
+    fontFamily: fonts.family.arabic,
+  },
+  /** شرايح فلتر القايمة */
   chipsRow: {
     flexDirection: 'row',
     gap: spacing.sm,
-    marginBottom: spacing.sm,
   },
-  filterChip: {
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    backgroundColor: colors.card,
-    borderRadius: radius.full,
-    paddingHorizontal: 13,
-    paddingVertical: 6,
+  /** هيدر القايمة على الموبايل (الشرايح بتسكرول مع المحتوى) */
+  listHeader: {
+    paddingHorizontal: spacing.md,
+    paddingBottom: spacing.sm,
   },
-  filterChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
+  emptyWrap: {
+    alignItems: 'center',
+    marginTop: spacing.xxl,
+    paddingHorizontal: spacing.xl,
+    gap: spacing.md,
+  },
+  emptyIcon: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    backgroundColor: colors.tint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   empty: {
     color: colors.muted,
     textAlign: 'center',
-    marginTop: spacing.xxl,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.family.arabic,
     lineHeight: 24,
-  },
-  /** صف عادي — فاصل شعري بس، من غير حدود/إزاز/زوايا (item 24،
-      وده بيشمل item 14: إزالة الحد البنفسجي) */
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingVertical: 12,
-    paddingHorizontal: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
-  },
-  /** الصف المختار في الـ master-detail على الديسكتوب */
-  rowSelected: {
-    backgroundColor: colors.card,
-  },
-  /** hover على الويب بس (بيتظبط من onHoverIn/Out) */
-  rowHover: {
-    backgroundColor: colors.glassStrong,
   },
   /** ويب ديسكتوب: القايمة + الشات جنب بعض بملء الارتفاع */
   desktopWrap: {
@@ -1124,30 +1382,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   actionLabel: {
-    color: colors.white,
+    color: colors.onPrimary,
     fontSize: fonts.sizes.xs,
     fontWeight: fonts.weights.bold,
     textAlign: 'center',
   },
-  avatar: { width: 52, height: 52, borderRadius: 26 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  name: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  preview: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
-  previewEmpty: { color: colors.faint },
-  time: { color: colors.muted, fontSize: fonts.sizes.xs },
-  /** شارة غير المقروء — مسطّحة لافندر هادي من غير تدرّج (item 24) */
-  badge: {
-    borderRadius: radius.full,
-    minWidth: 20,
-    height: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 5,
-    backgroundColor: colors.primaryCalm,
-  },
-  badgeText: { color: colors.onPrimary, fontSize: fonts.sizes.xs, fontWeight: '700' },
 });
