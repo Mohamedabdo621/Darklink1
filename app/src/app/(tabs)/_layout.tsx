@@ -28,8 +28,8 @@ import DiscoverScreen from './discover';
 import ChatsScreen from './chats';
 import ProfileScreen from './profile';
 
-// 4 تبويبات (المجتمع اتدمج في الرئيسية — item 25): الترتيب LTR
-// والرئيسية في أقصى الشمال دايمًا.
+// 4 تبويبات (المجتمع اتدمج في الرئيسية — item 25): الترتيب RTL
+// (البند 12) والرئيسية في أقصى اليمين دايمًا زي فيسبوك.
 const TABS = [
   { name: 'home', href: '/(tabs)/home', icon: 'home-outline', iconFocused: 'home', labelKey: 'tabs.home' },
   { name: 'discover', href: '/(tabs)/discover', icon: 'compass-outline', iconFocused: 'compass', labelKey: 'tabs.discover' },
@@ -186,6 +186,8 @@ export default function TabsLayout() {
     // صف شات مفتوح مستقر: السحبة دي تقفله بس، متقلبش التبويب
     if (closeOpenRows()) return;
     pendingIndexRef.current = next;
+    // البند 10: اللون النشط يتغير فوراً مع الدوسة — مش لما تستقر الصفحة
+    setActiveIndex(next);
     pagerRef.current?.setPage(next);
     setTimeout(() => {
       if (pendingIndexRef.current === next) pendingIndexRef.current = null;
@@ -214,10 +216,17 @@ export default function TabsLayout() {
     setActiveIndex(routeIndex);
   }, [routeIndex, isWeb]);
 
-  // الحالة النشطة للشريط بتتحدد من onPageSelected بس (لما الصفحة
-  // تستقر): onPageScroll كان بيقلّب الأيقونة عند نص السحبة من
-  // position/offset، وده مش آمن في RTL — ممكن يثبّت تبويب غلط
-  // في نص السحبة.
+  // الحالة النشطة للشريط (البند 10): عند الدوسة بتتغير فوراً في
+  // goToTab؛ وعند السحبة بتتغير عند نص الطريق (onPageScroll فوق 0.5)
+  // وبتتأكد عند الاستقرار في onPageSelected — وبترجع لو السحبة اتلغت.
+  const onPageScroll = useCallback((e: { nativeEvent: { position: number; offset: number } }) => {
+    const { position, offset } = e.nativeEvent;
+    if (pendingIndexRef.current != null) return;
+    const preview = offset > 0.5 ? position + 1 : position;
+    const clamped = Math.max(0, Math.min(TABS.length - 1, preview));
+    if (clamped !== activeIndexRef.current) setActiveIndex(clamped);
+  }, []);
+
   const onPageSelected = useCallback((e: { nativeEvent: { position: number } }) => {
     const pos = e.nativeEvent.position;
     pagerIndexRef.current = pos;
@@ -318,7 +327,8 @@ export default function TabsLayout() {
         offscreenPageLimit={3}
         overdrag={false}
         scrollEnabled={!pagerLocked && !carouselLocked}
-        onPageSelected={onPageSelected}>
+        onPageSelected={onPageSelected}
+        onPageScroll={onPageScroll}>
         <View key="home" style={{ flex: 1 }} collapsable={false}>
           <HomeScreen />
         </View>
@@ -376,8 +386,8 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
   /** شريط زجاجي مستدير عايم — الويب بس (الموبايل بقى مسطّح) */
   bar: {
     flexDirection: 'row',
-    // اتجاه ثابت LTR للشريط نفسه — الرئيسية في أقصى الشمال دايمًا
-    direction: 'ltr',
+    // البند 12: RTL زي فيسبوك — الرئيسية في أقصى اليمين
+    direction: 'rtl',
     backgroundColor: colors.tabBar,
     borderWidth: 1,
     borderColor: colors.glassBorderStrong,
@@ -401,11 +411,14 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
       : {}),
   },
   /** شريط سفلي مسطّح بعرض الشاشة — بلا حدود/بلور/طفو (item 28):
-   *  خلفية سودا شبه شفافة، واسم التبويب تحت الأيقونة النشطة بس. */
+   *  خلفية من توكن tabBar + خط علوي رفيع (البند 6) — داكن 0.35 /
+   *  فاتح أبيض 0.45 — واسم التبويب تحت الأيقونة النشطة بس. */
   flatBar: {
     flexDirection: 'row',
-    direction: 'ltr',
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    direction: 'rtl',
+    backgroundColor: colors.tabBar,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.stroke,
     paddingTop: 8,
     paddingBottom: 8 + bottomInset,
     minHeight: 56 + bottomInset,

@@ -13,15 +13,14 @@ import {
   useWebWindowScrollEndReached,
 } from '../../components/WebPageScroll';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
-import { fetchTimeline, fetchTrending, type TimelineFilter } from '../../services/timeline';
+import { fetchTimeline, type TimelineFilter } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
-import { shownNameOf, type Post, type PublicProfile, type Story, type TrendingPost } from '../../lib/types';
+import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
 import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
 import { fetchUnreadNotifications } from '../../services/notifications';
 import { askNotificationPermissionOnce } from '../../services/push';
-import { appAlert } from '../../lib/dialog';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
@@ -50,16 +49,6 @@ interface StoryGroup {
    *  على الحلّ الحي من الملف عند العرض */
   shownName?: string | null;
 }
-
-// فلتر الفيد — منقول من شاشة المجتمع اللي اتدمجت هنا (item 25):
-// الرئيسية كانت مثبّتة على 'all' والمجتمع كان فيه المبدّل.
-const FILTER_TABS: { key: TimelineFilter; label: string }[] = [
-  { key: 'all', label: 'timeline.filterAll' },
-  { key: 'foryou', label: 'timeline.filterForYou' },
-  { key: 'friends', label: 'timeline.filterFriends' },
-  { key: 'trending', label: 'timeline.filterTrending' },
-  { key: 'saved', label: 'timeline.filterSaved' },
-];
 
 export default function Home() {
   const { colors } = useTheme();
@@ -211,7 +200,6 @@ export default function Home() {
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<TimelineFilter>('all');
   const [activeTag, setActiveTag] = useState<string | null>(null);
-  const [trending, setTrending] = useState<TrendingPost[]>([]);
   const feedLoadingRef = useRef(false);
   const feedLastLoadRef = useRef(0);
   const feedNetworkLoadedRef = useRef(false);
@@ -223,7 +211,7 @@ export default function Home() {
   const filterRef = useRef<TimelineFilter>('all');
   const tagRef = useRef<string | null>(null);
 
-  type FeedCache = { posts: Post[]; trending: TrendingPost[] };
+  type FeedCache = { posts: Post[] };
   const loadFeed = useCallback(
     async (before?: string, f: TimelineFilter = filterRef.current, tag: string | null = tagRef.current, force = false) => {
       const isDefault = !before && f === 'all' && !tag;
@@ -261,10 +249,8 @@ export default function Home() {
           feedLastLoadRef.current = Date.now();
           feedNetworkLoadedRef.current = true;
           if (feedCacheKey) {
-            const prev = await readTabCache<FeedCache>(feedCacheKey);
             await writeTabCache(feedCacheKey, {
               posts: rows,
-              trending: prev?.data.trending ?? [],
             });
           }
         }
@@ -275,22 +261,6 @@ export default function Home() {
     [feedCacheKey],
   );
 
-  const loadTrending = useCallback(async (force = false) => {
-    if (!force && isCacheFresh(feedLastLoadRef.current, TAB_CACHE_TTL_MS)) return;
-    // أوفلاين (item 54): متجبش — الشريط المتخزّن بيفضل زي ما هو
-    // بدل ما يتمسح بقايمة فاضية.
-    if (!(await fetchOnline())) return;
-    const rows = await fetchTrending();
-    setTrending(rows);
-    if (feedCacheKey) {
-      const prev = await readTabCache<FeedCache>(feedCacheKey);
-      await writeTabCache(feedCacheKey, {
-        posts: prev?.data.posts ?? [],
-        trending: rows,
-      });
-    }
-  }, [feedCacheKey]);
-
   // استرجاع كاش الفيد: البوستات المحفوظة بتظهر فورًا من غير هياكل.
   useEffect(() => {
     if (!profile || !feedCacheKey) return;
@@ -298,7 +268,6 @@ export default function Home() {
     readTabCache<FeedCache>(feedCacheKey).then((c) => {
       if (!live || !c || feedNetworkLoadedRef.current) return;
       setFeedPosts(c.data.posts);
-      setTrending(c.data.trending);
       feedLastLoadRef.current = c.savedAt;
       setFeedLoaded(true);
       feedLoadedRef.current = true;
@@ -310,8 +279,7 @@ export default function Home() {
 
   useEffect(() => {
     void loadFeed();
-    if (filterRef.current === 'all' && !tagRef.current) void loadTrending();
-  }, [loadFeed, loadTrending]);
+  }, [loadFeed]);
 
   // فتح من هاشتاج # في بوست — فلترة بالتاج (PostCard بيدفع
   // /(tabs)/home?tag=... بعد حذف شاشة المجتمع).
@@ -346,8 +314,7 @@ export default function Home() {
       load();
       void refreshStorySeen();
       void loadFeed();
-      if (filterRef.current === 'all' && !tagRef.current) void loadTrending();
-    }, [load, refreshStorySeen, loadFeed, loadTrending]),
+    }, [load, refreshStorySeen, loadFeed]),
   );
 
   const onRefresh = useCallback(async () => {
@@ -356,7 +323,6 @@ export default function Home() {
       await withTimeout(
         (async () => {
           await loadFeed(undefined, filterRef.current, tagRef.current, true);
-          if (filterRef.current === 'all' && !tagRef.current) await loadTrending(true);
           await load(true);
         })(),
         REFRESH_TIMEOUT_MS,
@@ -367,7 +333,7 @@ export default function Home() {
     } finally {
       setRefreshing(false);
     }
-  }, [loadFeed, loadTrending, load]);
+  }, [loadFeed, load]);
 
   const switchFilter = useCallback(
     (f: TimelineFilter) => {
@@ -392,13 +358,11 @@ export default function Home() {
     Platform.OS === 'web',
   );
 
-  // قائمة ⋮ في الهيدر — خصوصية الحالة (item 8؛ الشاشة نفسها عند الوكيل G)
+  // قائمة ⋮ في الهيدر — البند 41 (القسم الثاني): الورقة كانت بتخفي
+  // فعلاً واحداً خلف دوسة إضافية — الزر بيروح مباشرة لخصوصية الستوري.
   const onHeaderMenu = useCallback(() => {
-    appAlert('', undefined, [
-      { text: t('home.storyPrivacy'), onPress: () => router.push('/story-privacy') },
-      { text: t('common.cancel'), style: 'cancel' },
-    ]);
-  }, [t]);
+    router.push('/story-privacy');
+  }, []);
 
   if (!profile) return <Screen>{null}</Screen>;
 
@@ -479,8 +443,9 @@ export default function Home() {
             <Avatar uri={avatar} name={name} size={72} />
             <TouchableOpacity
               style={styles.storyPlus}
+              hitSlop={8}
               onPress={() => router.push('/story-new')}>
-              <Text style={{ color: colors.onPrimary, fontSize: 13, fontWeight: '700' }}>
+              <Text style={{ color: colors.onPrimary, fontSize: 16, fontWeight: '700' }}>
                 +
               </Text>
             </TouchableOpacity>
@@ -506,24 +471,31 @@ export default function Home() {
                 seen={g.hasUnseen === false}
               />
               <Text style={styles.storyLabel} numberOfLines={1}>
-                {g.shownName ?? g.user?.shown_name ?? '—'}
+                {g.shownName ?? g.user?.shown_name ?? g.user?.username ?? ''}
               </Text>
             </TouchableOpacity>
           ))}
       </ScrollView>
       )}
 
-      {/* صندوق إنشاء بوست — دوسة بتفتح شاشة النشر */}
+      {/* صندوق إنشاء بوست — دوسة بتفتح شاشة النشر؛ أيقونة الصورة
+          بتفتح المنشئ مع منتقي الصور مفتوح أصلاً (البند 43). */}
       <TouchableOpacity
         style={styles.createBox}
         activeOpacity={0.8}
         onPress={() => router.push('/compose-post')}>
         <Avatar uri={avatar} name={name} size={40} />
         <Text style={styles.createPlaceholder}>{t('home.createPost')}</Text>
-        <Ionicons name="image-outline" size={22} color={STORY_RING_UNSEEN} />
+        <TouchableOpacity
+          hitSlop={8}
+          onPress={() =>
+            router.push({ pathname: '/compose-post', params: { pick: 'photo' } })
+          }>
+          <Ionicons name="image-outline" size={22} color={STORY_RING_UNSEEN} />
+        </TouchableOpacity>
       </TouchableOpacity>
 
-      {/* فلتر الفيد — منقول من المجتمع */}
+      {/* فلتر التاج النشط — بيظهر بس لما يتفتح من هاشتاج */}
       {activeTag ? (
         <TouchableOpacity
           style={styles.tagChip}
@@ -531,52 +503,6 @@ export default function Home() {
           <Text style={styles.tagChipText}>#{activeTag}</Text>
           <Ionicons name="close" size={16} color={colors.onPrimary} />
         </TouchableOpacity>
-      ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ marginBottom: spacing.md }}
-          contentContainerStyle={{ gap: spacing.sm }}>
-          {FILTER_TABS.map((tab) => (
-            <TouchableOpacity
-              key={tab.key}
-              onPress={() => switchFilter(tab.key)}
-              style={styles.filterChip}>
-              <Text
-                style={[
-                  styles.filterText,
-                  filter === tab.key && { color: colors.primaryBright },
-                ]}>
-                {t(tab.label)}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      )}
-
-      {/* شريط الرائج — بس في عرض الكل ومن غير تاج */}
-      {filter === 'all' && !activeTag && trending.length > 0 ? (
-        <View style={styles.trendBox}>
-          <Text style={styles.trendTitle}>🔥 {t('timeline.trendingToday')}</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            {trending.map((p) => (
-              <TouchableOpacity
-                key={p.id}
-                style={styles.trendCard}
-                onPress={() =>
-                  router.push({ pathname: '/post/[id]', params: { id: p.id } })
-                }>
-                <Text style={styles.trendName} numberOfLines={1}>
-                  {p.shown_name}
-                </Text>
-                <Text style={styles.trendBody} numberOfLines={2}>
-                  {p.body}
-                </Text>
-                <Text style={styles.trendLikes}>❤️ {p.likes_count}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        </View>
       ) : null}
     </>
   );
@@ -634,7 +560,7 @@ export default function Home() {
           <View style={{ height: 86 }} />
         </WebPageScroll>
         <TouchableOpacity
-          onPress={() => router.push('/compose-post')}
+          onPress={() => router.push('/ai-chat')}
           style={[
             styles.fab,
             ({
@@ -644,7 +570,7 @@ export default function Home() {
             } as unknown as ViewStyle),
           ]}
           hitSlop={8}>
-          <Ionicons name="add" size={28} color={colors.onPrimary} />
+          <Ionicons name="sparkles" size={28} color={colors.onPrimary} />
         </TouchableOpacity>
       </Screen>
     );
@@ -674,10 +600,10 @@ export default function Home() {
         contentContainerStyle={{ paddingBottom: spacing.xl }}
       />
       <TouchableOpacity
-        onPress={() => router.push('/compose-post')}
+        onPress={() => router.push('/ai-chat')}
         style={styles.fab}
         hitSlop={8}>
-        <Ionicons name="add" size={28} color={colors.onPrimary} />
+        <Ionicons name="sparkles" size={28} color={colors.onPrimary} />
       </TouchableOpacity>
     </Screen>
   );
@@ -709,9 +635,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     position: 'absolute',
     bottom: -2,
     end: -2,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -741,14 +667,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     color: colors.muted,
     fontSize: fonts.sizes.md,
   },
-  /** تبويبات الفيد نصية من غير حبوب ولا حدود (Minimal + Premium +
-   *  Familiar): النشط نص لافندر، والباقي نص باهت — مفيش خلفية
-   *  ولا بوردر، والتمييز باللون بس. */
-  filterChip: {
-    paddingHorizontal: 13,
-    paddingVertical: 6,
-  },
-  filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
   tagChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -761,24 +679,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.md,
   },
   tagChipText: { color: colors.onPrimary, fontWeight: '700' },
-  trendBox: { marginBottom: spacing.md },
-  trendTitle: {
-    color: colors.text,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-    marginBottom: spacing.sm,
-  },
-  /** كارت الرائج مسطّح: شفاف من غير خلفية ولا حدود — نفس لغة
-   *  البوستات (item 26)؛ المحتوى جواه (الاسم/النص/اللايكات) زي ما هو. */
-  trendCard: {
-    width: 220,
-    marginEnd: spacing.sm,
-    padding: spacing.md,
-  },
-  trendName: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
-  trendBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 19, marginTop: 4 },
-  trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 6, fontWeight: '700' },
-  /** زر منشور جديد عايم — فوق الشريط السفلي على الطرف */
+  /** زر Nova AI عايم (البند 3) — فوق الشريط السفلي على الطرف */
   fab: {
     position: 'absolute',
     bottom: spacing.lg,

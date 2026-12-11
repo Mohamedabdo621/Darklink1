@@ -1,15 +1,17 @@
 // DARKLINK — الوسائط المشتركة في محادثة (شبكة صور وفيديوهات)
 // بتتفتح من قائمة الـ 3 نقط في الهيدر — الدوس على عنصر بيفتح العارض بملء الشاشة
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
+  I18nManager,
   Image,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../contexts/ThemeContext';
@@ -27,38 +29,75 @@ export default function ChatMedia() {
   const { conversationId } = useLocalSearchParams<{ conversationId: string }>();
   const [items, setItems] = useState<Message[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const [failed, setFailed] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
-  useEffect(() => {
+  // ع4: الجلب محمي بـ try/catch مع حالة خطأ وزر إعادة محاولة —
+  // بدل الشاشة الفاضية لما الشبكة تقع.
+  const load = useCallback(async () => {
     if (!conversationId) return;
-    (async () => {
+    setLoading(true);
+    setError(false);
+    try {
       const msgs = await fetchConversationMedia(conversationId, activeIdentityId);
       setItems(msgs);
       const map: Record<string, string> = {};
+      const failedMap: Record<string, boolean> = {};
       await Promise.all(
         msgs.map(async (m) => {
           if (m.media_path) {
             // المشفرة بتتفك لملف محلي، والعادية رابط موقّع زي قبل كده.
             const u = await decryptedMediaUri(m, activeIdentityId);
             if (u) map[m.id] = u;
+            else failedMap[m.id] = true;
           }
         }),
       );
       setUrls(map);
+      setFailed(failedMap);
+    } catch {
+      setError(true);
+    } finally {
       setLoading(false);
-    })();
+    }
   }, [conversationId, activeIdentityId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
+
+  // البند 46: إعادة محاولة حلّ رابط بلاطة واحدة فشلت
+  const retryResolve = useCallback(
+    async (m: Message) => {
+      const u = await decryptedMediaUri(m, activeIdentityId);
+      if (!u) return;
+      setUrls((prev) => ({ ...prev, [m.id]: u }));
+      setFailed((prev) => {
+        const next = { ...prev };
+        delete next[m.id];
+        return next;
+      });
+    },
+    [activeIdentityId],
+  );
 
   const open = useCallback(
     (m: Message) => {
       const url = urls[m.id];
-      if (!url) return;
+      // البند 46: الدوس على بلاطة لسه متحلّتش بيعيد المحاولة
+      if (!url) {
+        void retryResolve(m);
+        return;
+      }
       router.push({
         pathname: '/media-viewer',
         params: { url, type: m.type },
       });
     },
-    [urls],
+    [urls, retryResolve],
   );
 
   if (loading) {
@@ -69,11 +108,30 @@ export default function ChatMedia() {
     );
   }
 
+  if (error) {
+    return (
+      <View style={[styles.root, styles.center]}>
+        <Text style={{ color: colors.muted, fontSize: fonts.sizes.md, marginBottom: spacing.md }}>
+          {t('common.error')}
+        </Text>
+        <TouchableOpacity onPress={() => void load()} hitSlop={8}>
+          <Text style={{ color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.md }}>
+            {t('common.retry')}
+          </Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.root}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Text style={{ color: colors.text, fontSize: 22 }}>‹</Text>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} hitSlop={8}>
+          <Ionicons
+            name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'}
+            size={24}
+            color={colors.text}
+          />
         </TouchableOpacity>
         <Text style={styles.title}>{t('chat.menuMedia')}</Text>
       </View>
@@ -97,8 +155,14 @@ export default function ChatMedia() {
                   style={styles.thumb}
                   resizeMode="cover"
                 />
+              ) : failed[item.id] ? (
+                <View style={[styles.thumb, styles.tileState]}>
+                  <Ionicons name="refresh-outline" size={24} color={colors.muted} />
+                </View>
               ) : (
-                <View style={[styles.thumb, styles.tileLoading]} />
+                <View style={[styles.thumb, styles.tileState]}>
+                  <ActivityIndicator color={colors.muted} />
+                </View>
               )}
               {item.type === 'video' ? (
                 <View style={styles.playBadge}>
@@ -138,7 +202,11 @@ const makeStyles = (colors: ThemeColors) =>
       borderRadius: radius.sm,
       backgroundColor: colors.surfaceLight,
     },
-    tileLoading: { backgroundColor: colors.surfaceLight },
+    tileState: {
+      backgroundColor: colors.surfaceLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     playBadge: {
       position: 'absolute',
       top: 0,

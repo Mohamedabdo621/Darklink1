@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Dimensions, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Dimensions, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Image } from 'expo-image';
@@ -66,7 +66,8 @@ const SWIPE_THRESHOLD = 80;
 const MAX_ZOOM = 4;
 
 /**
- * مرحلة العرض لصورة واحدة: قرصة للزوم + سحب للتنقل بين الصور.
+ * مرحلة العرض لصورة واحدة: قرصة للزوم + دبل-تاب للزوم 1×/2× +
+ * سحب للتنقل بين الصور + سحبة لتحت بتقفل العارض (البند 44).
  * مكون مستقل وبيتركّب من الأول (key) مع كل صورة، فالزوم بيرجع
  * لوضعه الطبيعي تلقائيًا لما الصورة تتغير — من غير useEffect
  * يلمس القيم المشتركة.
@@ -75,10 +76,12 @@ function ZoomStage({
   item,
   onSwipeLeft,
   onSwipeRight,
+  onClose,
 }: {
   item: ViewerItem;
   onSwipeLeft: () => void;
   onSwipeRight: () => void;
+  onClose: () => void;
 }) {
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
@@ -86,6 +89,23 @@ function ZoomStage({
   const ty = useSharedValue(0);
   const savedTx = useSharedValue(0);
   const savedTy = useSharedValue(0);
+
+  // البند 44: دبل-تاب بيبدّل الزوم بين 1× و 2×
+  const doubleTap = Gesture.Tap()
+    .numberOfTaps(2)
+    .onEnd(() => {
+      if (scale.value > 1.5) {
+        scale.value = withTiming(1);
+        savedScale.value = 1;
+        tx.value = withTiming(0);
+        ty.value = withTiming(0);
+        savedTx.value = 0;
+        savedTy.value = 0;
+      } else {
+        scale.value = withTiming(2);
+        savedScale.value = 2;
+      }
+    });
 
   const pinch = Gesture.Pinch()
     .onUpdate((e) => {
@@ -113,8 +133,10 @@ function ZoomStage({
         tx.value = Math.max(-maxX, Math.min(maxX, savedTx.value + e.translationX));
         ty.value = Math.max(-maxY, Math.min(maxY, savedTy.value + e.translationY));
       } else {
-        // الصورة بحجمها الطبيعي — السحب بيسحبها لصورة تانية
+        // الصورة بحجمها الطبيعي — السحب بيسحبها لصورة تانية،
+        // والسحبة لتحت بتمشي مع الصباع لحد ما تقفل
         tx.value = e.translationX;
+        ty.value = Math.max(0, e.translationY);
       }
     })
     .onEnd((e) => {
@@ -123,9 +145,17 @@ function ZoomStage({
         savedTy.value = ty.value;
         return;
       }
+      // سحبة لتحت بتقفل العارض (البند 44)
+      if (e.translationY > 120 && Math.abs(e.translationY) > Math.abs(e.translationX)) {
+        runOnJS(onClose)();
+        return;
+      }
       if (e.translationX < -SWIPE_THRESHOLD) runOnJS(onSwipeLeft)();
       else if (e.translationX > SWIPE_THRESHOLD) runOnJS(onSwipeRight)();
-      else tx.value = withTiming(0);
+      else {
+        tx.value = withTiming(0);
+        ty.value = withTiming(0);
+      }
     });
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -133,7 +163,7 @@ function ZoomStage({
   }));
 
   return (
-    <GestureDetector gesture={Gesture.Simultaneous(pinch, pan)}>
+    <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, doubleTap)}>
       <Animated.View style={[styles.stage, animatedStyle]}>
         {item.type === 'video' ? (
           <ViewerVideo key={item.url} url={item.url} active />
@@ -170,18 +200,25 @@ export default function MediaViewer() {
     return Math.max(0, Math.min(items.length - 1, parsed));
   }, [index, items.length]);
   const [activeIndex, setActiveIndex] = useState(startIndex);
+  const [downloading, setDownloading] = useState(false);
   const item = items[activeIndex] ?? null;
 
   const goNext = () => setActiveIndex((cur) => Math.min(items.length - 1, cur + 1));
   const goPrev = () => setActiveIndex((cur) => Math.max(0, cur - 1));
 
-  /** تنزيل الصورة/الفيديو الحالي إلى المعرض (أو تحميله على الويب) */
+  /** تنزيل الصورة/الفيديو الحالي إلى المعرض (أو تحميله على الويب) —
+   *  البند 45: الزرار بيبقى مشغول (سبينر) لحد ما التنزيل يخلص. */
   const onDownload = async () => {
-    if (!item?.url) return;
-    const clean = item.url.split('?')[0];
-    const result = await downloadMedia(item.url, fileNameFromPath(clean));
-    if (result === 'ok') appAlert('✓', t('chat.downloaded'));
-    else appAlert(t('common.error'), t('chat.downloadFailed'));
+    if (!item?.url || downloading) return;
+    setDownloading(true);
+    try {
+      const clean = item.url.split('?')[0];
+      const result = await downloadMedia(item.url, fileNameFromPath(clean));
+      if (result === 'ok') appAlert('✓', t('chat.downloaded'));
+      else appAlert(t('common.error'), t('chat.downloadFailed'));
+    } finally {
+      setDownloading(false);
+    }
   };
 
   return (
@@ -202,17 +239,29 @@ export default function MediaViewer() {
         </View>
       ) : null}
       {!isProfilePhoto ? (
-        <GlassIconButton
-          name="download-outline"
-          size={22}
-          inverse
-          circular
-          onPress={onDownload}
-          style={styles.download}
-        />
+        downloading ? (
+          <View style={[styles.download, styles.downloadBusy]}>
+            <ActivityIndicator color="#fff" />
+          </View>
+        ) : (
+          <GlassIconButton
+            name="download-outline"
+            size={22}
+            inverse
+            circular
+            onPress={onDownload}
+            style={styles.download}
+          />
+        )
       ) : null}
       {item ? (
-        <ZoomStage key={item.url} item={item} onSwipeLeft={goNext} onSwipeRight={goPrev} />
+        <ZoomStage
+          key={item.url}
+          item={item}
+          onSwipeLeft={goNext}
+          onSwipeRight={goPrev}
+          onClose={() => router.back()}
+        />
       ) : null}
     </View>
   );
@@ -244,5 +293,13 @@ const styles = StyleSheet.create({
     bottom: 40,
     alignSelf: 'center',
     zIndex: 10,
+  },
+  downloadBusy: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

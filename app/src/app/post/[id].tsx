@@ -1,11 +1,12 @@
 import React, { useCallback, useState, useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { Image } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
+import PostCard, { timeAgo } from '../../components/PostCard';
+import { SkeletonPost } from '../../components/Skeleton';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import { supabase } from '../../lib/supabase';
@@ -15,9 +16,8 @@ import {
   fetchPost,
   fetchPostComments,
   fetchTimeline,
-  postMediaUrl,
 } from '../../services/timeline';
-import type { Post, PostComment } from '../../lib/types';
+import { shownNameOf, type Post, type PostComment } from '../../lib/types';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -67,8 +67,6 @@ export default function PostDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [post, setPost] = useState<Post | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [postAvatar, setPostAvatar] = useState<string | null>(null);
-  const [imgUrl, setImgUrl] = useState<string | null>(null);
   const [comments, setComments] = useState<CommentRow[]>([]);
   const [avatars, setAvatars] = useState<Record<string, string>>({});
   const [body, setBody] = useState('');
@@ -79,16 +77,15 @@ export default function PostDetail() {
 
   const load = useCallback(async () => {
     if (!id) return;
-    const rows = await fetchTimeline();
-    let found = rows.find((p) => p.id === id) ?? null;
-    // البوست مش في التايم لاين بتاعي (زي البوست الأصلي من إعادة نشر
-    // لكاتب مش بتابعه) — جيبه مباشرة برقمه. لو مش موجود خالص
-    // (اتحذف) بيفضل null والواجهة بتعرض حالة الحذف.
-    if (!found) found = await fetchPost(id);
+    // البند 35: البوست برقمه أولاً — التايم لاين بديل بس لو مش فيه
+    // (زي البوست الأصلي من إعادة نشر لكاتب مش بتابعه). لو مش موجود
+    // خالص (اتحذف) بيفضل null والواجهة بتعرض حالة الحذف.
+    let found = await fetchPost(id);
+    if (!found) {
+      const rows = await fetchTimeline();
+      found = rows.find((p) => p.id === id) ?? null;
+    }
     setPost(found);
-    // صورة الكاتب لقطة مجمّدة (author_avatar_url الجديد، وavatar_url بديل)
-    setPostAvatar(await avatarSignedUrl(found?.author_avatar_url ?? found?.avatar_url ?? null));
-    if (found?.media_path) setImgUrl(await postMediaUrl(found.media_path));
     const cs = await fetchPostComments(id);
     setComments(cs as CommentRow[]);
     const urls: Record<string, string> = {};
@@ -110,41 +107,57 @@ export default function PostDetail() {
 
   const submit = async () => {
     if (!id || !profile || body.trim().length < 1) return;
+    const text = body.trim();
     setBusy(true);
     // تعديل تعليق خاص بي — تحديث مباشر (سياسة post_comments_update_own:
-    // الكاتب بس) + ختم edited_at
+    // الكاتب بس) + ختم edited_at — متفائل (ع2): يبان فوراً، ويرجع عند الفشل
     if (editingComment) {
+      const prev = comments;
+      const now = new Date().toISOString();
+      setComments((cs) =>
+        cs.map((c) => (c.id === editingComment.id ? { ...c, body: text, edited_at: now } : c)),
+      );
+      setBody('');
+      setEditingComment(null);
       const { error } = await supabase
         .from('post_comments')
-        .update({ body: body.trim(), edited_at: new Date().toISOString() })
+        .update({ body: text, edited_at: now })
         .eq('id', editingComment.id);
       setBusy(false);
-      if (!error) {
-        setBody('');
-        setEditingComment(null);
-        load();
-      } else {
+      if (error) {
+        setComments(prev);
         appAlert(t('common.error'), 'تعذّر تعديل التعليق — حاول تاني');
-      }
-      return;
-    }
-    if (replyTo) {
-      const res = await addPostCommentReply(id, activeIdentityId, body.trim(), replyTo.id);
-      setBusy(false);
-      if (res.ok) {
-        setBody('');
-        setReplyTo(null);
-        load();
       } else {
-        appAlert(t('common.error'), 'تعذّر إرسال الرد — حاول تاني');
+        load();
       }
       return;
     }
-    const res = await addPostComment(id, body.trim());
+    // تعليق/رد جديد — متفائل (ع2): يظهر فوراً بمعرّف مؤقت، ويتأكد
+    // من الخادم؛ عند الفشل بيتمسح وبينبّه.
+    const temp: CommentRow = {
+      id: `temp-${Date.now()}`,
+      post_id: id,
+      user_id: activeIdentityId,
+      body: text,
+      created_at: new Date().toISOString(),
+      shown_name: shownNameOf(profile),
+      avatar_url: profile.avatar_url ?? null,
+      is_mine: true,
+      parent_comment_id: replyTo ? replyTo.id : null,
+    };
+    setComments((cs) => [...cs, temp]);
+    setBody('');
+    const replyTarget = replyTo;
+    setReplyTo(null);
+    const res = replyTarget
+      ? await addPostCommentReply(id, activeIdentityId, text, replyTarget.id)
+      : await addPostComment(id, text);
     setBusy(false);
     if (res.ok) {
-      setBody('');
       load();
+    } else {
+      setComments((cs) => cs.filter((c) => c.id !== temp.id));
+      appAlert(t('common.error'), replyTarget ? 'تعذّر إرسال الرد — حاول تاني' : 'تعذّر إرسال التعليق — حاول تاني');
     }
   };
 
@@ -181,7 +194,7 @@ export default function PostDetail() {
             {c.shown_name}
           </Text>
           <Text style={styles.time}>
-            {new Date(c.created_at).toLocaleString()}
+            {timeAgo(t, c.created_at)}
             {c.edited_at ? ' • تم التعديل' : ''}
           </Text>
         </View>
@@ -208,50 +221,25 @@ export default function PostDetail() {
         <TouchableOpacity onPress={() => router.back()} style={styles.back}>
           <Ionicons name="arrow-back" size={24} color={colors.text} />
         </TouchableOpacity>
+        {!loaded ? (
+          <>
+            <SkeletonPost />
+            <SkeletonPost />
+          </>
+        ) : null}
         {post ? (
-          <View style={styles.flatCard}>
-            <TouchableOpacity
-              style={styles.header}
-              onPress={() =>
-                router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
-              }>
-              <Avatar uri={postAvatar} name={post.shown_name} size={44} />
-              <View>
-                <Text style={styles.name}>
-                  {post.shown_name}
-                </Text>
-                <Text style={styles.time}>
-                  {new Date(post.created_at).toLocaleString()}
-                </Text>
-              </View>
-            </TouchableOpacity>
-            <Text style={styles.body}>{post.body}</Text>
-            {imgUrl ? (
-              <Image
-                source={{ uri: imgUrl }}
-                style={styles.postImg}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                recyclingKey={imgUrl}
-              />
-            ) : null}
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: spacing.md,
-                marginTop: spacing.sm,
-              }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Ionicons name="heart" size={15} color={colors.accent} />
-                <Text style={{ color: colors.muted }}>{post.likes_count}</Text>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Ionicons name="chatbubble-outline" size={15} color={colors.muted} />
-                <Text style={{ color: colors.muted }}>{post.comments_count}</Text>
-              </View>
-            </View>
-          </View>
+          // البنود 31/32/33: نفس بطاقة الفيد — النص كامل (fullBody)
+          // + الأكشنز والتصويت والكاروسيل والتعليقات بتتفتح هنا
+          // (onOpenComments فاضي — إحنا أصلاً في صفحة التعليقات)
+          <PostCard
+            post={post}
+            currentUserId={activeIdentityId}
+            isAdmin={profile.is_admin}
+            fullBody
+            onChanged={setPost}
+            onDeleted={() => setPost(null)}
+            onOpenComments={() => {}}
+          />
         ) : null}
 
         {loaded && !post ? (
@@ -300,7 +288,12 @@ export default function PostDetail() {
             placeholderTextColor={colors.faint}
             multiline
           />
-          <NeonButton title={t('timeline.send')} onPress={submit} loading={busy} />
+          <NeonButton
+            title={t('timeline.send')}
+            onPress={submit}
+            loading={busy}
+            disabled={body.trim().length < 1}
+          />
         </View>
           </>
         ) : null}
@@ -314,23 +307,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   flatCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, marginBottom: spacing.sm },
   back: { marginVertical: spacing.sm },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
-  avatar: { width: 38, height: 38, borderRadius: 19 },
-  cAvatar: { width: 30, height: 30, borderRadius: 15 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
   time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
   body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23 },
-  postImg: {
-    width: '100%',
-    height: 260,
-    borderRadius: radius.lg,
-    marginTop: spacing.sm,
-    backgroundColor: colors.surfaceLight,
-  },
   section: {
     color: colors.text,
     fontSize: fonts.sizes.lg,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -12,6 +12,7 @@ import {
 } from 'expo-audio';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../components/ui';
+import { Skeleton } from '../components/Skeleton';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
@@ -63,11 +64,11 @@ async function uploadPostImages(uid: string, uris: string[]): Promise<string[] |
 export default function ComposePost() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { activeIdentityId } = useAuth();
   // إعادة نشر بتعليق: رقم البوست الأصلي من الـ route (بييجي من زرار
   // إعادة النشر في PostCard). من غيره دي شاشة كتابة بوست عادية.
-  const { repostOf } = useLocalSearchParams<{ repostOf?: string }>();
+  const { repostOf, pick } = useLocalSearchParams<{ repostOf?: string; pick?: string }>();
   const repostId =
     typeof repostOf === 'string' && repostOf.length > 0 ? repostOf : undefined;
   const [original, setOriginal] = useState<Post | null>(null);
@@ -118,6 +119,41 @@ export default function ComposePost() {
     setVoiceDuration(null);
   };
 
+  // البند 37: تأكيد قبل التخلص من مسودة — الرجوع بمسودة مكتوبة
+  // أو مرفقات بيسأل الأول، والرجوع من غير مسودة بيخرج على طول.
+  const hasDraft =
+    body.trim().length > 0 || imageUris.length > 0 || mediaUri !== null || pollOn;
+  const isAr = i18n.language?.startsWith('ar');
+  const onBack = () => {
+    if (!hasDraft) {
+      router.back();
+      return;
+    }
+    appAlert(
+      isAr ? 'تجاهل البوست؟' : 'Discard post?',
+      isAr ? 'المسودة والمرفقات هتتمسح' : 'Your draft and attachments will be discarded',
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: isAr ? 'تجاهل' : 'Discard',
+          style: 'destructive',
+          onPress: () => router.back(),
+        },
+      ],
+    );
+  };
+  // تأكيد قبل حذف مرفق (البند 37): الصوت بالذات مكلف إعادة تسجيله.
+  const confirmDiscardMedia = (label: string, onConfirm: () => void) => {
+    appAlert(
+      isAr ? `حذف ${label}؟` : `Remove ${label}?`,
+      undefined,
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: isAr ? 'حذف' : 'Remove', style: 'destructive', onPress: onConfirm },
+      ],
+    );
+  };
+
   /** اختيار صور (لحد 10 إجمالي) — اختيار متعدد من مكتبة الصور */
   const pickPhotos = async () => {
     if (imageUris.length >= MAX_POST_PHOTOS) {
@@ -142,6 +178,17 @@ export default function ComposePost() {
       setImageUris((prev) => [...prev, ...uris].slice(0, MAX_POST_PHOTOS));
     }
   };
+
+  // البند 43: فتح من أيقونة الصورة في الرئيسية — منتقي الصور
+  // بيتفتح لوحده أول ما الشاشة تتحمل (بارامتر pick=photo).
+  const pickOpenedRef = useRef(false);
+  useEffect(() => {
+    if (pick === 'photo' && !pickOpenedRef.current) {
+      pickOpenedRef.current = true;
+      void pickPhotos();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pick]);
 
   const startVoice = async () => {
     const perm = await AudioModule.requestRecordingPermissionsAsync();
@@ -239,10 +286,11 @@ export default function ComposePost() {
           );
     setBusy(false);
     if (res.ok) {
-      appAlert('✓', t('timeline.posted'), [
-        { text: t('common.ok'), onPress: () => router.back() },
-      ]);
-    } else if (res.reason === 'daily_limit') {
+      // البند 36: النشر الناجح بيرجع على طول من غير تنبيه
+      router.back();
+      return;
+    }
+    if (res.reason === 'daily_limit') {
       appAlert(t('common.error'), t('timeline.dailyLimit'));
     } else if (res.reason === 'bad_poll') {
       appAlert(t('common.error'), t('timeline.pollNeedTwo'));
@@ -263,7 +311,7 @@ export default function ComposePost() {
     <Screen>
       <KeyboardAwareScrollView showsVerticalScrollIndicator={false}>
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={onBack}
           style={styles.backBtn}
           hitSlop={8}>
           <Ionicons name="arrow-back" size={24} color={colors.text} />
@@ -295,7 +343,10 @@ export default function ComposePost() {
               <View style={styles.quoteCard}>
                 <Text style={styles.quoteDeleted}>{t('timeline.postDeleted')}</Text>
               </View>
-            ) : null
+            ) : (
+              // البند 48: هيكل تحميل لحد ما البوست الأصلي يوصل
+              <Skeleton width="100%" height={140} borderRadius={radius.lg} />
+            )
           ) : null}
           <TextInput
             style={styles.input}
@@ -311,7 +362,10 @@ export default function ComposePost() {
           {imageUris.length === 1 ? (
             <View>
               <Image source={{ uri: imageUris[0] }} style={styles.preview} />
-              <TouchableOpacity onPress={() => setImageUris([])}>
+              <TouchableOpacity
+                onPress={() =>
+                  confirmDiscardMedia(isAr ? 'الصورة' : 'photo', () => setImageUris([]))
+                }>
                 <Text style={styles.remove}>{t('timeline.removePhoto')}</Text>
               </TouchableOpacity>
             </View>
@@ -324,7 +378,9 @@ export default function ComposePost() {
                   <TouchableOpacity
                     style={styles.thumbX}
                     onPress={() =>
-                      setImageUris(imageUris.filter((_, j) => j !== i))
+                      confirmDiscardMedia(isAr ? 'الصورة' : 'photo', () =>
+                        setImageUris(imageUris.filter((_, j) => j !== i)),
+                      )
                     }>
                     <Ionicons name="close-circle" size={22} color={colors.danger} />
                   </TouchableOpacity>
@@ -341,7 +397,10 @@ export default function ComposePost() {
               <Text style={styles.voiceText}>
                 🎙️ {fmt(voiceDuration ?? 0)}
               </Text>
-              <TouchableOpacity onPress={clearMedia}>
+              <TouchableOpacity
+                onPress={() =>
+                  confirmDiscardMedia(isAr ? 'التسجيل الصوتي' : 'voice recording', clearMedia)
+                }>
                 <Text style={styles.remove}>{t('timeline.removeVoice')}</Text>
               </TouchableOpacity>
             </View>
@@ -421,7 +480,12 @@ export default function ComposePost() {
           ) : null}
         </View>
         <View style={{ marginTop: spacing.lg }}>
-          <NeonButton title={t('timeline.post')} onPress={submit} loading={busy} />
+          <NeonButton
+            title={t('timeline.post')}
+            onPress={submit}
+            loading={busy}
+            disabled={body.trim().length < 1}
+          />
         </View>
       </KeyboardAwareScrollView>
     </Screen>
@@ -478,7 +542,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.sm,
     backgroundColor: colors.surfaceLight,
   },
-  quoteMeta: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: spacing.sm },
+  quoteMeta: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: spacing.sm },
   quoteDeleted: { color: colors.danger, fontSize: fonts.sizes.md, fontWeight: '700' },
   preview: {
     width: '100%',
@@ -534,15 +598,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   pollBox: { gap: spacing.sm, marginTop: spacing.sm },
-  /** حقول الاستطلاع الصغيرة: بتفضل بإطارها الزجاجي المستدير الخفيف،
-   *  بس من غير إطار التركيز المستطيل بتاع المتصفح — نفس نمط الكومبوزر. */
+  /** حقول الاستطلاع الصغيرة (ع6): شفافة من غير خلفية ولا حدود —
+   *  زي NeonInput بالظبط — النص على الكارت مباشرة والمؤشر | بس،
+   *  مع إلغاء إطار التركيز المستطيل بتاع المتصفح. */
   pollInput: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    backgroundColor: colors.surfaceLight,
     outlineWidth: 0,
     outlineStyle: 'none' as 'solid',
     ...( { caretColor: colors.text } as unknown as object ),
