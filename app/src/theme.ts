@@ -45,6 +45,15 @@ export interface ThemePalette {
   white: string;
   /** لون النص/الأيقونة اللي بيقعد فوق سطح بلون التمييز (primary) — أبيض في الوضعين */
   onPrimary: string;
+  /** أسود ثابت (عارض العرض-مرة / ماسح QR) — نفس القيمة في الوضعين */
+  black: string;
+  /** تعتيم داكن فوق الوسائط والاقتباسات وشرائط الستوري */
+  scrim: string;
+  scrimStrong: string;
+  scrimLight: string;
+  /** حدود/خلفية بيضاء شفافة فوق سطح بلون التمييز */
+  onPrimaryBorder: string;
+  onPrimaryFill: string;
   /** خلفية شريط التبويبات السفلي */
   tabBar: string;
   /** توهجات خلفية الشاشة — خافتة جدًا بلون اللافندر */
@@ -86,6 +95,12 @@ export const darkColors: ThemePalette = {
   success: '#34d399',
   white: '#ffffff',
   onPrimary: '#ffffff',
+  black: '#000000',
+  scrim: 'rgba(0,0,0,0.45)',
+  scrimStrong: 'rgba(0,0,0,0.55)',
+  scrimLight: 'rgba(0,0,0,0.25)',
+  onPrimaryBorder: 'rgba(255,255,255,0.4)',
+  onPrimaryFill: 'rgba(255,255,255,0.16)',
   tabBar: '#14121F',
   glowTop: 'rgba(139,123,232,0.06)',
   glowMid: 'rgba(139,123,232,0.03)',
@@ -125,6 +140,12 @@ export const lightColors: ThemePalette = {
   success: '#059669',
   white: '#ffffff',
   onPrimary: '#ffffff',
+  black: '#000000',
+  scrim: 'rgba(0,0,0,0.45)',
+  scrimStrong: 'rgba(0,0,0,0.55)',
+  scrimLight: 'rgba(0,0,0,0.25)',
+  onPrimaryBorder: 'rgba(255,255,255,0.4)',
+  onPrimaryFill: 'rgba(255,255,255,0.16)',
   tabBar: '#FFFFFF',
   glowTop: 'rgba(139,123,232,0.05)',
   glowMid: 'rgba(139,123,232,0.02)',

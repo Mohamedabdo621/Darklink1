@@ -23,13 +23,14 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
+import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import VoiceBubble from '../../components/VoiceBubble';
 import { AppBackground, getBackgroundSource } from '../../components/AppBackground';
 import { setPagerSwipeLocked } from '../(tabs)/_layout';
 import { GlassIconButton, GlassIconChip } from '../../components/GlassIconButton';
+import { BottomSheet } from '../../components/BottomSheet';
 import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
@@ -183,8 +184,8 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
         marginTop: 6,
         borderRadius: 10,
         borderWidth: 1,
-        borderColor: mine ? 'rgba(255,255,255,0.4)' : colors.stroke,
-        backgroundColor: mine ? 'rgba(255,255,255,0.16)' : colors.card,
+        borderColor: mine ? colors.onPrimaryBorder : colors.stroke,
+        backgroundColor: mine ? colors.onPrimaryFill : colors.card,
         paddingHorizontal: 10,
         paddingVertical: 8,
         gap: 2,
@@ -192,6 +193,7 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
       <Text
         style={{
           color: mine ? colors.onPrimary : colors.primaryBright,
+          fontFamily: fonts.family.arabic,
           fontSize: fonts.sizes.sm,
           fontWeight: '700',
         }}
@@ -201,6 +203,7 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
       <Text
         style={{
           color: mine ? colors.onPrimary : colors.text,
+          fontFamily: fonts.family.arabic,
           fontSize: fonts.sizes.sm,
         }}
         numberOfLines={2}>
@@ -264,7 +267,7 @@ export default function ChatScreen({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [other, setOther] = useState<PublicProfile | null>(null);
   const [otherAvatar, setOtherAvatar] = useState<string | null>(null);
-  /** شريط الإرفاق الزجاجي (صورة/كاميرا) — بيتفتح من زرار + */
+  /** شيت الإرفاق السفلي (معرض/كاميرا/عرض-مرة) — بيتفتح من زرار + */
   const [attachOpen, setAttachOpen] = useState(false);
   const [otherId, setOtherId] = useState<string | null>(null);
   /** رقم أمان المحادثة (item 53) — بيتحسب لما ورقة التشفير تتفتح.
@@ -880,6 +883,11 @@ export default function ChatScreen({
     void cancelRecording();
   };
   const listRef = useRef<FlatList<Message | OutboxItem>>(null);
+  /** زر السهم العائم للنزول لآخر رسالة (إعادة تصميم 2026-12-11) */
+  const [scrolledUp, setScrolledUp] = useState(false);
+  const [newBelow, setNewBelow] = useState(0);
+  const scrolledUpRef = useRef(false);
+  const prevLatestIdRef = useRef<string | null>(null);
 
   /** معاينات الستوريهات الأصلية لردود الستوري:
    *  جلبة واحدة لكل story_id، وبتتخزّن في storyMap (مبتتجابش مع كل render). */
@@ -1379,6 +1387,23 @@ export default function ChatScreen({
     () => [...pending, ...messages],
     [pending, messages],
   );
+
+  /** عدّاد الرسايل الجديدة تحت وأنت طالع فوق (إعادة تصميم 2026-12-11):
+   *  من غير ما نلمس معالج الريلتايم — أحدث رسالة في messages بتتغيّر
+   *  فبنعدّها لو من الطرف التاني وأنت بعيد عن آخر رسالة. */
+  useEffect(() => {
+    const latest = messages[0];
+    if (!latest) return;
+    if (
+      prevLatestIdRef.current &&
+      latest.id !== prevLatestIdRef.current &&
+      !isMyIdentityId(latest.sender_id) &&
+      scrolledUpRef.current
+    ) {
+      setNewBelow((n) => n + 1);
+    }
+    prevLatestIdRef.current = latest.id;
+  }, [messages, isMyIdentityId]);
 
   /** ترتيب الرسايل الصوتية من الأقدم للأحدث — للتشغيل التلقائي
    *  المتتابع في المشغّل المشترك (messages مترتبة الأحدث أولًا) */
@@ -2370,15 +2395,9 @@ export default function ChatScreen({
           resizeMode="cover"
         />
       )}
-      {/* الترويسة — شريط زجاجي عائم زي الصورة المرجعية؛
+      {/* الترويسة — شريط مسطّح بلون السطح مع حد سفلي خفيف؛
           مسافة الأمان الحقيقية بتاعة الجهاز (مش رقم ثابت) */}
       <View style={[styles.header, { marginTop: insets.top + spacing.sm }]}>
-        <BlurView
-          intensity={resolved === 'light' ? 20 : 32}
-          tint={resolved === 'light' ? 'light' : 'dark'}
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
-        />
         <TouchableOpacity
           onPress={() => {
             if (onClose) onClose();
@@ -2517,6 +2536,17 @@ export default function ChatScreen({
         ref={listRef}
         data={listData}
         inverted
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          const y = e.nativeEvent.contentOffset.y;
+          const up = y > 150;
+          if (up !== scrolledUpRef.current) {
+            scrolledUpRef.current = up;
+            setScrolledUp(up);
+          }
+          if (y < 40 && newBelow !== 0) setNewBelow(0);
+        }}
+        ListHeaderComponent={typing ? <TypingBubble /> : undefined}
         // القايمة بتتجمد طول الضغطة على المايك — الرسايل ما تتسحبش
         // مع صبعك وأنت بتسجل (زي واتساب)؛ بترجع أول ما ترفع إصبعك
         scrollEnabled={phase !== 'recording'}
@@ -2551,6 +2581,35 @@ export default function ChatScreen({
           );
         }}
       />
+
+      {/* زر النزول لآخر رسالة (إعادة تصميم 2026-12-11): بيظهر لما تطلع
+          فوق في القايمة، ومعاه عدّاد الرسايل الجديدة تحت */}
+      {scrolledUp ? (
+        <TouchableOpacity
+          style={[
+            styles.scrollLatestBtn,
+            {
+              bottom: 96 + insets.bottom,
+              left: isRTL ? 16 : undefined,
+              right: isRTL ? undefined : 16,
+            },
+          ]}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+            listRef.current?.scrollToIndex({ index: 0, animated: true });
+            setNewBelow(0);
+          }}
+          accessibilityLabel={t('chat.scrollToLatest')}>
+          <Ionicons name="chevron-down" size={22} color={colors.text} />
+          {newBelow > 0 ? (
+            <View style={styles.scrollLatestBadge}>
+              <Text style={styles.scrollLatestBadgeText}>
+                {newBelow > 99 ? '99+' : String(newBelow)}
+              </Text>
+            </View>
+          ) : null}
+        </TouchableOpacity>
+      ) : null}
 
       {/* شريط الرد (اقتباس) */}
       {replyTo && phase === 'idle' && !blockedByMe ? (
@@ -2677,53 +2736,66 @@ export default function ChatScreen({
               ))}
             </View>
           ) : null}
-          {/* شريط الإرفاق الزجاجي (صورة/كاميرا/هدية) — زي الصورة المرجعية؛
-              بيتفتح من + وبيتقفل بعد الاختيار أو الإرسال */}
-          {attachOpen && phase === 'idle' && !editing ? (
-            <View style={styles.attachBar}>
-              <BlurView
-                intensity={resolved === 'light' ? 20 : 32}
-                tint={resolved === 'light' ? 'light' : 'dark'}
-                pointerEvents="none"
-                style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
-              />
-              <GlassIconButton
-                name="image-outline"
-                size={22}
-                circular
-                onPress={() => void onAttach()}
-              />
-              <GlassIconButton
-                name="camera-outline"
-                size={22}
-                circular
-                onPress={() => void onCamera()}
-              />
-              {/* عرض-مرة (item 20): «1» في دايرة منقّطة — الصورة الجاية
-                  بتتبعت عرض-مرة (بتتمسح بعد أول مشاهدة)؛ الفيديو لأ. */}
+          {/* شيت الإرفاق السفلي (إعادة تصميم 2026-12-11): معرض / كاميرا /
+              عرض-مرة بس — ملف وموقع مش مدعومين في مسار الإرسال (شوف RUNLOG).
+              زرار + بيفتح/يقفل الشيت؛ المعرض والكاميرا بيقفلوه بعد الاختيار،
+              والعرض-مرة بيفضّل مفتوح عشان حالة التجهيز تبان. */}
+          <BottomSheet visible={attachOpen} onClose={() => setAttachOpen(false)}>
+            <View style={styles.attachSheetRow}>
               <TouchableOpacity
+                style={styles.attachSheetItem}
+                onPress={() => {
+                  void onAttach();
+                  setAttachOpen(false);
+                }}>
+                <View style={styles.attachSheetCircle}>
+                  <Ionicons name="image-outline" size={26} color={colors.accent} />
+                </View>
+                <Text style={styles.attachSheetLabel}>{t('chat.attachGallery')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.attachSheetItem}
+                onPress={() => {
+                  void onCamera();
+                  setAttachOpen(false);
+                }}>
+                <View style={styles.attachSheetCircle}>
+                  <Ionicons name="camera-outline" size={26} color={colors.accent} />
+                </View>
+                <Text style={styles.attachSheetLabel}>{t('chat.attachCamera')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.attachSheetItem}
                 onPress={() => {
                   setViewOnceArmed((v) => !v);
                   Haptics.selectionAsync().catch(() => {});
-                }}
-                hitSlop={8}
-                style={[
-                  styles.viewOnceToggle,
-                  viewOnceArmed && {
-                    backgroundColor: colors.primaryCalm,
-                    borderColor: colors.primaryCalm,
-                  },
-                ]}>
+                }}>
+                <View
+                  style={[
+                    styles.attachSheetCircle,
+                    viewOnceArmed && {
+                      backgroundColor: colors.primaryCalm,
+                      borderColor: colors.primaryCalm,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.attachSheetOne,
+                      viewOnceArmed && { color: colors.onPrimary },
+                    ]}>
+                    1
+                  </Text>
+                </View>
                 <Text
                   style={[
-                    styles.viewOnceToggleText,
-                    viewOnceArmed && { color: colors.onPrimary },
+                    styles.attachSheetLabel,
+                    viewOnceArmed && { color: colors.accent },
                   ]}>
-                  1
+                  {t('chat.attachViewOnce')}
                 </Text>
               </TouchableOpacity>
             </View>
-          ) : null}
+          </BottomSheet>
           {shortRecHint ? (
             <Text style={styles.tooShortHint}>{t('chat.recTooShort')}</Text>
           ) : null}
@@ -3161,7 +3233,7 @@ export default function ChatScreen({
                 <Ionicons name="close" size={22} color={colors.muted} />
               </TouchableOpacity>
               <View style={styles.e2eeVault}>
-                <Ionicons name="lock-closed" size={34} color="#ffffff" />
+                <Ionicons name="lock-closed" size={34} color={colors.onPrimary} />
               </View>
               <Text style={styles.e2eeSheetTitle}>{t('chat.e2eeSheetTitle')}</Text>
               <Text style={styles.e2eeSheetBody}>{t('chat.e2eeSheetBody')}</Text>
@@ -3409,7 +3481,7 @@ function ViewOnceViewer({
           style={styles.voClose}
           hitSlop={10}
           onPress={() => close(!isMine)}>
-          <Ionicons name="close" size={26} color="#ffffff" />
+          <Ionicons name="close" size={26} color={colors.onPrimary} />
         </TouchableOpacity>
       </View>
       {!isMine && shotDetected ? (
@@ -3511,7 +3583,7 @@ function QrScanModal({
       />
       <View style={styles.qrScanFrame} pointerEvents="none" />
       <TouchableOpacity style={styles.qrScanX} hitSlop={10} onPress={onClose}>
-        <Ionicons name="close" size={26} color="#ffffff" />
+        <Ionicons name="close" size={26} color={colors.onPrimary} />
       </TouchableOpacity>
       <Text style={styles.qrScanHint}>{t('chat.e2eeQrScanHint')}</Text>
       {result ? (
@@ -3519,7 +3591,7 @@ function QrScanModal({
           <Ionicons
             name={result === 'match' ? 'checkmark-circle' : 'close-circle'}
             size={30}
-            color={result === 'match' ? '#22c55e' : '#ef4444'}
+            color={result === 'match' ? colors.success : colors.danger}
           />
           <Text style={styles.qrScanResultText}>
             {result === 'match' ? t('chat.e2eeQrMatch') : t('chat.e2eeQrMismatch')}
@@ -3558,6 +3630,53 @@ function SlideEmoji({ e, index, active }: { e: string; index: number; active: Sh
       style={[{ width: 44, height: 48, alignItems: 'center', justifyContent: 'center' }, style]}>
       <Text style={{ fontSize: 26 }}>{e}</Text>
     </Reanimated.View>
+  );
+}
+
+/** نقطة واحدة في فقاعة «بيكتب…» — بتنطّ لفوق وترجع (خيط الواجهة) */
+function TypingDot({ y, color }: { y: SharedValue<number>; color: string }) {
+  const style = useAnimatedStyle(() => ({
+    transform: [{ translateY: y.value }],
+  }));
+  return (
+    <Reanimated.View
+      style={[{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }, style]}
+    />
+  );
+}
+
+/** فقاعة «بيكتب…» (إعادة تصميم 2026-12-11 — طلب Alex): 3 نقط بتنطّ
+ *  بالتسلسل على جهة الطرف التاني في آخر القايمة (ListHeaderComponent
+ *  في القايمة المقلوبة). النص «يكتب…» في الهيدر بيفضل زي ما هو. */
+function TypingBubble() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const dot0 = useSharedValue(0);
+  const dot1 = useSharedValue(0);
+  const dot2 = useSharedValue(0);
+  useEffect(() => {
+    [dot0, dot1, dot2].forEach((d, i) => {
+      d.value = withDelay(
+        i * 150,
+        withRepeat(
+          withSequence(
+            withTiming(-4, { duration: 280 }),
+            withTiming(0, { duration: 280 }),
+          ),
+          -1,
+        ),
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- shared values are stable; start the bounce loop once on mount
+  }, []);
+  return (
+    <View style={styles.typingBubbleRow}>
+      <View style={styles.typingBubble}>
+        <TypingDot y={dot0} color={colors.muted} />
+        <TypingDot y={dot1} color={colors.muted} />
+        <TypingDot y={dot2} color={colors.muted} />
+      </View>
+    </View>
   );
 }
 
@@ -3874,6 +3993,7 @@ const MessageBubble = React.memo(function MessageBubble({
     const now = Date.now();
     if (now - lastTapRef.current < 300) {
       lastTapRef.current = 0;
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       onReactPress(m, '❤️');
     } else {
       lastTapRef.current = now;
@@ -3884,8 +4004,9 @@ const MessageBubble = React.memo(function MessageBubble({
     () => ({
       body: {
         color: mine ? colors.onPrimary : colors.text,
+        fontFamily: fonts.family.arabic,
         fontSize: fonts.sizes.md,
-        lineHeight: 22,
+        lineHeight: fonts.lineHeights.body,
       },
       strong: {
         color: mine ? colors.onPrimary : colors.text,
@@ -3895,26 +4016,26 @@ const MessageBubble = React.memo(function MessageBubble({
       link: { color: mine ? colors.onPrimary : colors.primaryBright },
       code_inline: {
         color: mine ? colors.onPrimary : colors.primaryBright,
-        backgroundColor: mine ? 'rgba(0,0,0,0.25)' : colors.glassStrong,
+        backgroundColor: mine ? colors.scrimLight : colors.glassStrong,
         borderRadius: 6,
         paddingHorizontal: 4,
       },
       fence: {
         color: mine ? colors.onPrimary : colors.text,
-        backgroundColor: mine ? 'rgba(0,0,0,0.25)' : colors.glassStrong,
+        backgroundColor: mine ? colors.scrimLight : colors.glassStrong,
         borderRadius: radius.md,
         padding: spacing.sm,
       },
       code_block: {
         color: mine ? colors.onPrimary : colors.text,
-        backgroundColor: mine ? 'rgba(0,0,0,0.25)' : colors.glassStrong,
+        backgroundColor: mine ? colors.scrimLight : colors.glassStrong,
         borderRadius: radius.md,
         padding: spacing.sm,
       },
       bullet_list: { color: mine ? colors.onPrimary : colors.text },
       ordered_list: { color: mine ? colors.onPrimary : colors.text },
       blockquote: {
-        backgroundColor: mine ? 'rgba(0,0,0,0.25)' : colors.glass,
+        backgroundColor: mine ? colors.scrimLight : colors.glass,
         ...(I18nManager.isRTL
           ? { borderRightColor: colors.primary, borderRightWidth: 3 }
           : { borderLeftColor: colors.primary, borderLeftWidth: 3 }),
@@ -4347,8 +4468,8 @@ const makeStyles = (colors: ThemeColors) => {
   const rtl = I18nManager.isRTL;
   return StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  /** الترويسة: شريط زجاجي عائم (مش لازق في السقف) زي الصورة المرجعية —
-   *  الـ BlurView جوّاه، والخلفية الشفافة احتياطي لو الـ blur مش متاح */
+  /** الترويسة: شريط مسطّح بلون السطح مع حد سفلي خفيف (إعادة تصميم
+   *  2026-12-11) — من غير زجاج/بلور ولا شكل حبّة عائمة */
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -4356,12 +4477,9 @@ const makeStyles = (colors: ThemeColors) => {
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
     minHeight: 60,
-    marginHorizontal: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
-    borderRadius: radius.full,
-    backgroundColor: colors.glass,
-    overflow: 'hidden',
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.stroke,
   },
   backBtn: { paddingHorizontal: 6, paddingVertical: 2 },
   /** بحث داخل الشات: صف تحت الترويسة فيه حقل + عدّاد + أسهم تنقّل */
@@ -4378,8 +4496,8 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.md,
     backgroundColor: colors.card,
   },
-  searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md },
-  searchCount: { color: colors.muted, fontSize: fonts.sizes.sm },
+  searchInput: { flex: 1, color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.md },
+  searchCount: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm },
   /** شريط الرسايل المثبتة: تحت الترويسة — شرايح قابلة للسكرول،
    *  الضغطة بتنطّ للرسالة الأصلية */
   pinnedBar: {
@@ -4398,6 +4516,7 @@ const makeStyles = (colors: ThemeColors) => {
   /** لافتة حالة التشفير فوق الرسايل — سطر صغير هادي في النص */
   e2eeBanner: {
     color: colors.muted,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     textAlign: 'center',
     paddingHorizontal: spacing.md,
@@ -4432,6 +4551,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   e2eeSheetTitle: {
     color: colors.text,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.xl,
     fontWeight: fonts.weights.bold,
     textAlign: 'center',
@@ -4439,6 +4559,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   e2eeSheetBody: {
     color: colors.muted,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     textAlign: 'center',
     lineHeight: 22,
@@ -4475,6 +4596,7 @@ const makeStyles = (colors: ThemeColors) => {
   e2eeSheetRowText: {
     flex: 1,
     color: colors.text,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
   },
   e2eeSheetButton: {
@@ -4486,11 +4608,13 @@ const makeStyles = (colors: ThemeColors) => {
   },
   e2eeSheetButtonText: {
     color: colors.onPrimary,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },
   pinnedBarTitle: {
     color: colors.text,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
   },
@@ -4503,20 +4627,20 @@ const makeStyles = (colors: ThemeColors) => {
     marginEnd: spacing.sm,
     maxWidth: 180,
   },
-  pinnedChipText: { color: colors.muted, fontSize: fonts.sizes.sm },
+  pinnedChipText: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm },
   headerAvatar: { width: 38, height: 38, borderRadius: 19 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerName: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  statusTyping: { color: colors.accent, fontSize: fonts.sizes.xs, marginTop: 1 },
+  headerName: { color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
+  statusTyping: { color: colors.accent, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 1 },
   /** «متصل الآن» في هيدر الشات — من الثيم مش لون ثابت: أخضر غامق
    *  في النهار (واضح على الزجاج الفاتح ومريح للعين) وأخضر ساطع
    *  في الوضع الليلي؛ اللون الفاتح الثابت #4ade80 كان بيبهت في النهار */
-  statusOnline: { color: colors.success, fontSize: fonts.sizes.xs, marginTop: 1 },
-  statusSeen: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 1 },
+  statusOnline: { color: colors.success, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 1 },
+  statusSeen: { color: colors.faint, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 1 },
   /** شارة التفاعل (item 41): برّه الفقاعة، تحت الوقت، في نص عرض
    *  الفقاعة — مسطّحة، من غير حدود ولا دايرة غامقة. بتترسم في صف
    *  القائمة (renderItem) مش جوّه الفقاعة. */
@@ -4528,10 +4652,10 @@ const makeStyles = (colors: ThemeColors) => {
     marginTop: 3,
     alignSelf: 'center',
   },
-  reactionBadgeBelowText: { fontSize: 13, color: colors.text },
+  reactionBadgeBelowText: { fontSize: 13, color: colors.text, fontFamily: fonts.family.arabic },
   sheetBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(3,0,8,0.6)',
+    backgroundColor: colors.backdrop,
     justifyContent: 'flex-end',
     // على الويب: ثبّت الخلفية على الشاشة — من غيره حاوية الـ Modal
     // بتتمدد بطول الصفحة والورقة بتنزل تحت وبتتقص (قايمة الشات الـ 6 عناصر)
@@ -4592,7 +4716,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.stroke,
   },
-  sheetRowText: { color: colors.text, fontSize: fonts.sizes.md, textAlign: rtl ? 'right' : 'left' },
+  sheetRowText: { color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.md, textAlign: rtl ? 'right' : 'left' },
   replyAction: {
     width: 52,
     alignItems: 'center',
@@ -4612,6 +4736,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   replyBarName: {
     color: colors.accent,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.xs,
     fontWeight: fonts.weights.bold,
   },
@@ -4624,9 +4749,9 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  replyBarText: { color: colors.text, fontSize: fonts.sizes.sm, marginTop: 1 },
+  replyBarText: { color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm, marginTop: 1 },
   quote: {
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: colors.scrim,
     borderStartWidth: 3,
     borderStartColor: colors.accent,
     borderRadius: radius.sm,
@@ -4636,16 +4761,17 @@ const makeStyles = (colors: ThemeColors) => {
   },
   quoteName: {
     color: colors.accent,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.xs,
     fontWeight: fonts.weights.bold,
   },
-  quoteText: { color: colors.white, fontSize: fonts.sizes.xs, marginTop: 1 },
+  quoteText: { color: colors.white, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 1 },
   /** معاينة رد الستوري المصغّرة فوق نص الرسالة */
   storyStrip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: colors.scrim,
     borderStartWidth: 3,
     borderStartColor: colors.accent,
     borderRadius: radius.sm,
@@ -4661,11 +4787,12 @@ const makeStyles = (colors: ThemeColors) => {
   },
   storyStripLabel: {
     color: colors.accent,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.xs,
     fontWeight: fonts.weights.bold,
   },
-  storyStripText: { color: colors.white, fontSize: fonts.sizes.xs, marginTop: 1 },
-  storyStripExpired: { color: colors.muted, fontSize: fonts.sizes.xs },
+  storyStripText: { color: colors.white, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 1 },
+  storyStripExpired: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs },
   bubble: {
     borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
@@ -4709,7 +4836,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderWidth: 2,
     borderColor: colors.gold,
   },
-  msgText: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 22 },
+  msgText: { color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.md, lineHeight: fonts.lineHeights.body },
   /** رسالة إيموجي بس: من غير فقاعة (زي واتساب) — إيموجي كبير والوقت صغير تحته */
   emojiOnlyWrap: { marginBottom: 2 },
   emojiOnlyMine: { alignItems: rtl ? 'flex-start' : 'flex-end' },
@@ -4720,16 +4847,17 @@ const makeStyles = (colors: ThemeColors) => {
     gap: 4,
     marginTop: 2,
   },
-  emojiOnlyTime: { color: colors.muted, fontSize: 10 },
-  deleted: { color: colors.faint, fontStyle: 'italic', fontSize: fonts.sizes.sm },
-  time: { color: colors.muted, fontSize: 10, marginTop: 3, textAlign: rtl ? 'left' : 'right' },
+  emojiOnlyTime: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: 10 },
+  deleted: { color: colors.faint, fontFamily: fonts.family.arabic, fontStyle: 'italic', fontSize: fonts.sizes.sm },
+  time: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 3, textAlign: rtl ? 'left' : 'right' },
   mediaImg: { width: 210, height: 210, borderRadius: radius.md },
   videoOverlay: {
     color: colors.white,
+    fontFamily: fonts.family.arabic,
     position: 'absolute',
     bottom: 8,
     start: 8,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: colors.scrimStrong,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.full,
@@ -4740,10 +4868,11 @@ const makeStyles = (colors: ThemeColors) => {
    *  لحبّة "فيديو" عشان ميغطّوش على بعض */
   mediaTime: {
     color: colors.white,
+    fontFamily: fonts.family.arabic,
     position: 'absolute',
     bottom: 8,
     end: 8,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: colors.scrimStrong,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.full,
@@ -4757,7 +4886,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.md,
   },
   videoTile: {
-    backgroundColor: '#1c0733',
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
@@ -4769,7 +4898,7 @@ const makeStyles = (colors: ThemeColors) => {
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: colors.scrim,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -4785,6 +4914,7 @@ const makeStyles = (colors: ThemeColors) => {
   input: {
     flex: 1,
     color: colors.text,
+    fontFamily: fonts.family.arabic,
     paddingVertical: 9,
     maxHeight: 110,
     fontSize: fonts.sizes.md,
@@ -4812,21 +4942,6 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
   },
-  /** شريط الإرفاق الزجاجي (صورة/كاميرا/هدية) — زي الصورة المرجعية */
-  attachBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-    marginHorizontal: spacing.md,
-    marginBottom: spacing.sm,
-    paddingVertical: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
-    borderRadius: radius.full,
-    backgroundColor: colors.glass,
-    overflow: 'hidden',
-  },
   /** فاصل التاريخ في نص الشات — نفس حد النيون لباقي الشاشة */
   datePill: {
     alignSelf: 'center',
@@ -4838,7 +4953,96 @@ const makeStyles = (colors: ThemeColors) => {
     paddingVertical: 4,
     marginVertical: 8,
   },
-  datePillText: { color: colors.muted, fontSize: fonts.sizes.xs },
+  datePillText: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs },
+  /** زر النزول لآخر رسالة (إعادة تصميم 2026-12-11): دايرة عائمة فوق
+   *  الكمبوزر، بتظهر لما تطلع فوق في القايمة */
+  scrollLatestBtn: {
+    position: 'absolute',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.stroke,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: colors.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  scrollLatestBadge: {
+    position: 'absolute',
+    top: -6,
+    end: -6,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  scrollLatestBadgeText: {
+    color: colors.onPrimary,
+    fontFamily: fonts.family.arabic,
+    fontSize: fonts.sizes.sm,
+    fontWeight: fonts.weights.bold,
+  },
+  /** شيت الإرفاق: 3 عناصر في صف (معرض / كاميرا / عرض-مرة) */
+  attachSheetRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingVertical: spacing.sm,
+  },
+  attachSheetItem: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    minWidth: 88,
+  },
+  /** دايرة منقّطة بلون التمييز (نفس لغة زر «1» القديم) — والمجهّزة
+   *  بتتملي بلون التمييز */
+  attachSheetCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1.5,
+    borderStyle: 'dotted',
+    borderColor: colors.primaryCalm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attachSheetLabel: {
+    color: colors.text,
+    fontFamily: fonts.family.arabic,
+    fontSize: fonts.sizes.sm,
+  },
+  attachSheetOne: {
+    color: colors.primaryCalm,
+    fontFamily: fonts.family.arabic,
+    fontSize: fonts.sizes.lg,
+    fontWeight: fonts.weights.bold,
+  },
+  /** فقاعة «بيكتب…» — صف الطرف التاني في آخر القايمة */
+  typingBubbleRow: {
+    alignSelf: rtl ? 'flex-end' : 'flex-start',
+    marginBottom: 10,
+  },
+  /** نفس شكل فقاعة الطرف التاني (surface + ذيل) */
+  typingBubble: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    ...(rtl
+      ? { borderBottomEndRadius: 6 }
+      : { borderBottomStartRadius: 6 }),
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+  },
   /** شريط التحرير فوق حقل الكتابة */
   editBar: {
     flexDirection: 'row',
@@ -4850,7 +5054,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.stroke,
   },
-  editBarText: { color: colors.accent, fontSize: fonts.sizes.sm },
+  editBarText: { color: colors.accent, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm },
   /** صف الإيموجي السريع فوق لوحة الكتابة */
   emojiRowBar: {
     flexDirection: 'row',
@@ -4872,11 +5076,11 @@ const makeStyles = (colors: ThemeColors) => {
     justifyContent: 'center',
     gap: 6,
   },
-  tapToLoadText: { color: colors.muted, fontSize: fonts.sizes.sm },
+  tapToLoadText: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm },
   sendBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -4906,14 +5110,16 @@ const makeStyles = (colors: ThemeColors) => {
   },
   recTimer: {
     color: colors.text,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
     fontVariant: ['tabular-nums'],
   },
-  recHint: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
+  recHint: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm, flex: 1 },
   /** تلميح التسجيل القصير أوي — فوق شريط الكتابة، بيختفي لوحده */
   tooShortHint: {
     color: colors.danger,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     textAlign: 'center',
     marginBottom: 6,
@@ -4973,6 +5179,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   tapHint: {
     color: colors.muted,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.xs,
     textAlign: 'center',
   },
@@ -4994,6 +5201,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   tapPauseText: {
     color: colors.text,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
   },
@@ -5015,6 +5223,7 @@ const makeStyles = (colors: ThemeColors) => {
   /** لافتة «مُعاد توجيهها» فوق محتوى الرسالة (item 47) */
   forwardedLabel: {
     color: colors.muted,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.xs,
     fontStyle: 'italic',
     marginBottom: 2,
@@ -5022,6 +5231,7 @@ const makeStyles = (colors: ThemeColors) => {
   /** رابط «قراءة المزيد» / «عرض أقل» (item 42) — لافندر هادئ */
   readMore: {
     color: colors.primaryCalm,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
     marginTop: 2,
@@ -5039,6 +5249,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   viewOnceToggleText: {
     color: colors.primaryCalm,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },
@@ -5060,18 +5271,21 @@ const makeStyles = (colors: ThemeColors) => {
   },
   viewOnceOneText: {
     color: colors.onPrimary,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },
   /** منتقي هدف إعادة التوجيه (item 47) */
   forwardTitle: {
     color: colors.text,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
     marginBottom: spacing.sm,
   },
   forwardSearch: {
     color: colors.text,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     backgroundColor: colors.card,
     borderRadius: radius.md,
@@ -5087,10 +5301,11 @@ const makeStyles = (colors: ThemeColors) => {
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.stroke,
   },
-  forwardRowText: { flex: 1, color: colors.text, fontSize: fonts.sizes.md },
-  forwardHere: { color: colors.muted, fontSize: fonts.sizes.xs },
+  forwardRowText: { flex: 1, color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.md },
+  forwardHere: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs },
   forwardEmpty: {
     color: colors.muted,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     textAlign: 'center',
     paddingVertical: spacing.md,
@@ -5105,12 +5320,14 @@ const makeStyles = (colors: ThemeColors) => {
   },
   e2eeStage2Label: {
     color: colors.muted,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
     marginBottom: 4,
   },
   e2eeSafetyNumber: {
     color: colors.text,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
     letterSpacing: 1,
@@ -5127,7 +5344,7 @@ const makeStyles = (colors: ThemeColors) => {
   /** عارض صورة العرض-مرة (item 20): ملء الشاشة على أسود */
   voViewer: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: colors.black,
   },
   voPress: { flex: 1 },
   voImage: { width: '100%', height: '100%' },
@@ -5152,6 +5369,7 @@ const makeStyles = (colors: ThemeColors) => {
   voProgressFill: { height: 3, backgroundColor: '#ffffff' },
   voTimer: {
     color: '#ffffff',
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
     fontVariant: ['tabular-nums'],
@@ -5160,7 +5378,7 @@ const makeStyles = (colors: ThemeColors) => {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: colors.scrim,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -5169,6 +5387,7 @@ const makeStyles = (colors: ThemeColors) => {
     bottom: 48,
     alignSelf: 'center',
     color: 'rgba(255,255,255,0.75)',
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
   },
   /** تنبيه لقطة شاشة عدّت رغم المنع (item 20) — نفس مكان التلميح */
@@ -5176,14 +5395,15 @@ const makeStyles = (colors: ThemeColors) => {
     position: 'absolute',
     bottom: 48,
     alignSelf: 'center',
-    color: '#ffb020',
+    color: colors.gold,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
   },
   /** بطاقة رمز QR لرقم الأمان (item 53) */
   e2eeQrBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: colors.backdrop,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -5196,7 +5416,8 @@ const makeStyles = (colors: ThemeColors) => {
     marginHorizontal: spacing.xl,
   },
   e2eeQrNumber: {
-    color: '#111111',
+    color: colors.black,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
     letterSpacing: 1,
@@ -5209,13 +5430,14 @@ const makeStyles = (colors: ThemeColors) => {
   },
   e2eeQrCloseText: {
     color: colors.primary,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },
   /** ماسح رمز QR للطرف الآخر (item 53) */
   qrScan: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: colors.black,
   },
   qrScanFrame: {
     position: 'absolute',
@@ -5224,7 +5446,7 @@ const makeStyles = (colors: ThemeColors) => {
     width: 240,
     height: 240,
     borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.85)',
+    borderColor: colors.onPrimary,
     borderRadius: radius.lg,
   },
   qrScanX: {
@@ -5234,7 +5456,7 @@ const makeStyles = (colors: ThemeColors) => {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: colors.scrim,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -5242,7 +5464,8 @@ const makeStyles = (colors: ThemeColors) => {
     position: 'absolute',
     bottom: 120,
     alignSelf: 'center',
-    color: 'rgba(255,255,255,0.85)',
+    color: colors.onPrimary,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     textAlign: 'center',
     paddingHorizontal: spacing.lg,
@@ -5252,14 +5475,15 @@ const makeStyles = (colors: ThemeColors) => {
     bottom: 48,
     left: spacing.lg,
     right: spacing.lg,
-    backgroundColor: 'rgba(0,0,0,0.8)',
+    backgroundColor: colors.backdrop,
     borderRadius: radius.lg,
     padding: spacing.md,
     alignItems: 'center',
     gap: spacing.sm,
   },
   qrScanResultText: {
-    color: '#ffffff',
+    color: colors.onPrimary,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
     textAlign: 'center',
@@ -5276,17 +5500,19 @@ const makeStyles = (colors: ThemeColors) => {
   },
   qrScanRescanText: {
     color: colors.onPrimary,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },
   qrScanDone: {
-    backgroundColor: 'rgba(255,255,255,0.15)',
+    backgroundColor: colors.onPrimaryFill,
     borderRadius: radius.md,
     paddingVertical: 10,
     paddingHorizontal: spacing.md,
   },
   qrScanDoneText: {
-    color: '#ffffff',
+    color: colors.onPrimary,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },
@@ -5300,6 +5526,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   qrScanDeniedText: {
     color: colors.text,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     textAlign: 'center',
     lineHeight: 22,
@@ -5312,6 +5539,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   qrScanAllowText: {
     color: colors.onPrimary,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },
@@ -5320,6 +5548,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   qrScanCloseText: {
     color: colors.muted,
+    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
   },
   });

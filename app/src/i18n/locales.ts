@@ -441,6 +441,11 @@ export const ar = {
     e2eeUnavailable: 'التشفير مش شغال — اقفل التطبيق وافتحه تاني وحاول تاني، ولو المشكلة فضلت كلّم الدعم',
     e2eeBroken: 'التشفير مش شغال في المحادثة دي — الرسايل مش هتتبعت لحد ما يتصلّح',
     sendFailedGeneric: 'فشل الإرسال، حاول تاني',
+    voiceNote: 'رسالة صوتية',
+    attachGallery: 'المعرض',
+    attachCamera: 'الكاميرا',
+    attachViewOnce: 'عرض مرة واحدة',
+    scrollToLatest: 'الانتقال إلى أحدث رسالة',
   },
   stories: {
     newText: 'اكتب قصة نصية...',
@@ -1151,6 +1156,11 @@ export const en: typeof ar = {
     e2eeUnavailable: "Encryption isn't working — close and reopen the app and try again, or contact support if it keeps failing",
     e2eeBroken: "Encryption isn't working in this chat — messages won't send until it's fixed",
     sendFailedGeneric: 'Send failed, try again',
+    voiceNote: 'Voice message',
+    attachGallery: 'Gallery',
+    attachCamera: 'Camera',
+    attachViewOnce: 'View once',
+    scrollToLatest: 'Jump to latest message',
   },
   stories: {
     newText: 'Write a text story…',
