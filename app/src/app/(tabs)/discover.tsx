@@ -796,7 +796,7 @@ export default function Discover() {
     <Screen>
       {topBar}
       {contentTab === 'posts' ? (
-        <FlatList
+        <Animated.FlatList
           ref={listRef}
           data={contentPosts}
           keyExtractor={(p) => p.id}
@@ -817,7 +817,7 @@ export default function Discover() {
           }
         />
       ) : contentTab === 'media' ? (
-        <FlatList
+        <Animated.FlatList
           ref={listRef}
           data={mediaGridData}
           keyExtractor={(p, i) => p?.id ?? `pad-${i}`}
@@ -844,7 +844,7 @@ export default function Discover() {
           }
         />
       ) : (
-        <FlatList
+        <Animated.FlatList
           ref={listRef}
           data={items}
           keyExtractor={(item) => item.id}

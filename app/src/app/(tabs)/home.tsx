@@ -879,7 +879,7 @@ export default function Home() {
           <View style={styles.topBarInner}>{topBarContent}</View>
         </Animated.View>
       )}
-      <FlatList
+      <Animated.FlatList
         ref={listRef}
         data={feedPosts}
         keyExtractor={(p) => p.id}

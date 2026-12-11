@@ -1026,7 +1026,7 @@ export default function Chats() {
       ) : (
         topBar
       )}
-      <FlatList
+      <RNAnimated.FlatList
         ref={listRef}
         data={filtered}
         keyExtractor={(r) => chatRowKey(r)}
