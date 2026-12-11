@@ -1,20 +1,42 @@
+// DARKLINK — اكتشف (إعادة تصميم 2026-12-11)
+// بحث + تبويبات محتوى + «أشخاص قد تعرفهم» + شبكة محتوى.
+// نموذج واتساب: ضغطة مطوّلة على صف شخص = وضع تحديد + شريط إجراءات،
+// وضغطة مطوّلة على الأفاتار = بطاقة معاينة، وضغطة مطوّلة على صورة
+// في الشبكة = شيت خيارات. البحث بيتوسّع في مكانه، والشريط العلوي
+// بينكمش مع السحب لتحت وبيرجع مع السحب لفوق (زي الرئيسية).
+// الطبقة البصرية والتفاعلية بس — الجلب والخدمات زي ما هي.
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  BackHandler,
   FlatList,
   Platform,
+  Pressable,
+  RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
+  TextInput,
+  type TextInputInstance,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { BlurView } from 'expo-blur';
+import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { NeonInput, Screen } from '../../components/ui';
+import { Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { Skeleton } from '../../components/Skeleton';
+import { Chip } from '../../components/Chip';
+import { BottomSheet } from '../../components/BottomSheet';
+import { ActionBar, type ActionBarAction } from '../../components/ActionBar';
+import { AvatarPreview } from '../../components/AvatarPreview';
+import { FollowButton } from '../../components/FollowButton';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import type { Post, PublicProfile } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
@@ -23,9 +45,11 @@ import {
   fetchPublicProfile,
   isPublicCode,
   searchPostsMedia,
+  blockUser,
+  reportUser,
   type DiscoverProfile,
 } from '../../services/social';
-import { fetchFollowers, fetchFollowing, postMediaUrl, toggleFollow } from '../../services/timeline';
+import { fetchFollowers, fetchFollowing, postMediaUrl, toggleFollow, toggleSavePost } from '../../services/timeline';
 import PostCard from '../../components/PostCard';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -35,6 +59,8 @@ import {
   writeTabCache,
 } from '../../lib/tabCache';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
+import { onTabReselect } from '../../lib/tabEvents';
+import { appAlert, appPrompt } from '../../lib/dialog';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -52,7 +78,7 @@ const CONTENT_TABS: { key: ContentTab; label: string }[] = [
 ];
 
 export default function Discover() {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile: me, activeIdentityId } = useAuth();
@@ -71,6 +97,23 @@ export default function Discover() {
    *  (RPCs موجودة)؛ لو العرض جاب الحقلين بعدين الصف بيستخدمهم. */
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
   const [followerIds, setFollowerIds] = useState<Set<string>>(new Set());
+  // --- التفاعلات (إعادة التصميم): بحث موسّع، وضع تحديد، معاينة
+  // أفاتار، شيت خيارات للصور، وشريط علوي بينكمش مع السحب ---
+  const [searchActive, setSearchActive] = useState(false);
+  const searchInputRef = useRef<TextInputInstance | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [previewUser, setPreviewUser] = useState<{
+    userId: string;
+    name: string | null;
+    avatar: string | null;
+  } | null>(null);
+  const [mediaSheetPost, setMediaSheetPost] = useState<Post | null>(null);
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const headerTranslate = useMemo(
+    () => Animated.multiply(Animated.diffClamp(scrollY, 0, 56), -1),
+    [scrollY],
+  );
+  const listRef = useRef<FlatList<any> | null>(null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchRef = useRef('');
   /** كاش أولي (العرض الافتراضي بس: أول صفحة من غير بحث) +
@@ -177,7 +220,7 @@ export default function Discover() {
     })();
   }, [me, loadContent]);
 
-  const onSearch = (v: string) => {
+  const onSearch = useCallback((v: string) => {
     setSearch(v);
     searchRef.current = v;
     if (searchTimer.current) clearTimeout(searchTimer.current);
@@ -196,10 +239,12 @@ export default function Discover() {
         void loadContent(term);
       }
     }, 400);
-  };
+  }, [load, loadContent, contentTab]);
 
   const switchContentTab = (tab: ContentTab) => {
     setContentTab(tab);
+    // التبويب الجديد بيبدأ من فوق والشريط العلوي ظاهر
+    scrollY.setValue(0);
     if (tab === 'posts' || tab === 'media') {
       void loadContent(searchRef.current.trim());
     }
@@ -219,6 +264,42 @@ export default function Discover() {
       setRefreshing(false);
     }
   };
+
+  // الضغط على تبويب اكتشف وهو نشط — رجوع لأول القايمة
+  useEffect(
+    () =>
+      onTabReselect('discover', () => {
+        listRef.current?.scrollToOffset({ offset: 0, animated: true });
+      }),
+    [],
+  );
+
+  // إلغاء البحث: الكيبورد بيتقفل والكلمة بتتمسح (لو فيه كلمة) والقايمة
+  // الافتراضية بترجع
+  const cancelSearch = useCallback(() => {
+    searchInputRef.current?.blur();
+    setSearchActive(false);
+    if (searchRef.current.trim() !== '') onSearch('');
+  }, [onSearch]);
+
+  // زر رجوع أندرويد: الأول بيخرج من وضع التحديد، وبعدين بيقفل البحث
+  // الموسّع، وبعدين السلوك الافتراضي
+  const selectionMode = selectedIds.length > 0;
+  useEffect(() => {
+    if (!selectionMode && !searchActive) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (selectionMode) {
+        setSelectedIds([]);
+        return true;
+      }
+      if (searchActive) {
+        cancelSearch();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [selectionMode, searchActive, cancelSearch]);
 
   useFocusEffect(
     useCallback(() => {
@@ -271,6 +352,153 @@ export default function Discover() {
     [followingIds],
   );
 
+  // --- وضع التحديد (ضغطة مطوّلة على صف شخص — نموذج واتساب) ---
+  const selectedPeople = useMemo(
+    () => items.filter((it) => selectedIds.includes(it.id)),
+    [items, selectedIds],
+  );
+  const clearSelection = useCallback(() => setSelectedIds([]), []);
+
+  const handleLongPressPerson = useCallback((item: DiscoverProfile) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    setSelectedIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+  }, []);
+
+  const handleToggleSelectPerson = useCallback((item: DiscoverProfile) => {
+    setSelectedIds((prev) =>
+      prev.includes(item.id)
+        ? prev.filter((id) => id !== item.id)
+        : [...prev, item.id],
+    );
+  }, []);
+
+  const anyNotFollowing = selectedPeople.some((p) => !followingIds.has(p.id));
+  const doSelectionFollowToggle = useCallback(async () => {
+    const targets = anyNotFollowing
+      ? selectedPeople.filter((p) => !followingIds.has(p.id))
+      : selectedPeople;
+    for (const p of targets) {
+      await onToggleFollow(p);
+    }
+    clearSelection();
+  }, [selectedPeople, anyNotFollowing, followingIds, onToggleFollow, clearSelection]);
+
+  const doSelectionShare = useCallback(async () => {
+    const first = selectedPeople[0];
+    if (!first) return;
+    await Share.share({
+      message: `${first.shown_name} (@${first.username ?? first.anonymous_alias ?? '—'}) — DARKLINK`,
+    });
+    clearSelection();
+  }, [selectedPeople, clearSelection]);
+
+  const doSelectionReport = useCallback(() => {
+    const first = selectedPeople[0];
+    if (!me || !first) return;
+    appPrompt(
+      t('userProfile.report'),
+      t('userProfile.reportReason'),
+      t('common.send'),
+      async (reason) => {
+        if (!reason?.trim()) return;
+        const ok = await reportUser(me.id, first.id, reason.trim());
+        if (ok) appAlert('✓', t('userProfile.reportSent'));
+        clearSelection();
+      },
+    );
+  }, [me, selectedPeople, clearSelection, t]);
+
+  const doSelectionBlock = useCallback(() => {
+    if (!me || selectedPeople.length === 0) return;
+    appAlert(t('discover.blockConfirm'), undefined, [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('discover.selectionBlock'),
+        style: 'destructive',
+        onPress: () => {
+          void (async () => {
+            const blockedIds: string[] = [];
+            for (const p of selectedPeople) {
+              const ok = await blockUser(me.id, p.id);
+              if (ok) blockedIds.push(p.id);
+            }
+            if (blockedIds.length > 0) {
+              setItems((prev) => prev.filter((it) => !blockedIds.includes(it.id)));
+              appAlert('✓', t('userProfile.blocked'));
+            }
+            clearSelection();
+          })();
+        },
+      },
+    ]);
+  }, [me, selectedPeople, clearSelection, t]);
+
+  const selectionActions: ActionBarAction[] = [
+    {
+      key: 'follow',
+      icon: anyNotFollowing ? 'person-add-outline' : 'person-remove-outline',
+      label: anyNotFollowing
+        ? t('discover.selectionFollow')
+        : t('discover.selectionUnfollow'),
+      onPress: () => void doSelectionFollowToggle(),
+    },
+    {
+      key: 'share',
+      icon: 'share-social-outline',
+      label: t('discover.selectionShare'),
+      onPress: () => void doSelectionShare(),
+    },
+    ...(selectedPeople.length === 1
+      ? [
+          {
+            key: 'report',
+            icon: 'flag-outline',
+            label: t('discover.selectionReport'),
+            onPress: doSelectionReport,
+          } as ActionBarAction,
+        ]
+      : []),
+    {
+      key: 'block',
+      icon: 'ban-outline',
+      label: t('discover.selectionBlock'),
+      danger: true,
+      onPress: doSelectionBlock,
+    },
+  ];
+
+  // --- شيت خيارات صورة في الشبكة (ضغطة مطوّلة) ---
+  const doMediaSave = useCallback(async () => {
+    const p = mediaSheetPost;
+    if (!p) return;
+    const res = await toggleSavePost(p.id);
+    if (res.ok && res.saved !== undefined) {
+      const saved = res.saved;
+      setContentPosts((prev) =>
+        prev.map((x) => (x.id === p.id ? { ...x, saved_by_me: saved } : x)),
+      );
+      setExplorePosts((prev) =>
+        prev.map((x) => (x.id === p.id ? { ...x, saved_by_me: saved } : x)),
+      );
+    }
+    setMediaSheetPost(null);
+  }, [mediaSheetPost]);
+
+  const doMediaShare = useCallback(async () => {
+    const p = mediaSheetPost;
+    if (!p) return;
+    await Share.share({
+      message: `${p.shown_name}: ${p.body}\nhttps://darklinkeg.vercel.app/post/${p.id}`,
+    });
+    setMediaSheetPost(null);
+  }, [mediaSheetPost]);
+
+  const doMediaOpen = useCallback(() => {
+    const p = mediaSheetPost;
+    setMediaSheetPost(null);
+    if (p) router.push({ pathname: '/post/[id]', params: { id: p.id } });
+  }, [mediaSheetPost]);
+
   // اقتراحات حيّة تحت البحث: من النتايج المحمّلة (اسم + @username)
   const query = search.trim().toLowerCase();
   const suggestions = useMemo(() => {
@@ -288,23 +516,54 @@ export default function Discover() {
     router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } });
   };
 
-  const header = (
-    <>
-      <Text style={styles.title}>{t('discover.title')}</Text>
-      <NeonInput
-        value={search}
-        onChangeText={onSearch}
-        placeholder={t('discover.searchPlaceholder')}
-        autoCapitalize="none"
+  // حقل البحث — حبة مملية مدوّرة (من غير حدود، زي الكومبوزر في الرئيسية)
+  const searchField = (
+    <DiscoverSearchField
+      value={search}
+      onChangeText={onSearch}
+      onFocus={() => setSearchActive(true)}
+      inputRef={searchInputRef}
+      active={searchActive}
+      onCancel={cancelSearch}
+    />
+  );
+
+  // الشريط العلوي العائم على الموبايل (بحث) — بينكمش مع السحب لتحت
+  // وبيرجع مع السحب لفوق، وبيتبدّل بشريط التحديد في وضع التحديد
+  const topBar = selectionMode ? (
+    <View style={styles.topBarWrap}>
+      <ActionBar
+        count={selectedIds.length}
+        countLabel={t('discover.selectedCount')}
+        actions={selectionActions}
+        onClose={clearSelection}
       />
+    </View>
+  ) : (
+    <Animated.View
+      style={[styles.topBarWrap, { transform: [{ translateY: headerTranslate }] }]}>
+      <BlurView
+        intensity={resolved === 'light' ? 70 : 80}
+        tint={resolved === 'light' ? 'light' : 'dark'}
+        style={StyleSheet.absoluteFill}
+      />
+      <View style={styles.topBarInner}>{searchField}</View>
+    </Animated.View>
+  );
+
+  const listHeader = (
+    <>
       {/* اقتراحات حيّة تحت البحث — صف (اسم + @username)، الدوسة
           بتفتح الملف */}
       {suggestions.length > 0 ? (
         <View style={styles.suggestBox}>
           {suggestions.map((s) => (
-            <TouchableOpacity
+            <Pressable
               key={s.id}
-              style={styles.suggestRow}
+              style={({ pressed }) => [
+                styles.suggestRow,
+                pressed && { opacity: 0.65 },
+              ]}
               onPress={() => openProfile(s)}>
               <Avatar uri={null} name={s.shown_name} size={36} />
               <View style={{ flex: 1 }}>
@@ -315,29 +574,23 @@ export default function Discover() {
                   @{s.username ?? s.anonymous_alias ?? '—'}
                 </Text>
               </View>
-            </TouchableOpacity>
+            </Pressable>
           ))}
         </View>
       ) : null}
-      {/* تبويبات نوع المحتوى — بدل شرايح الاهتمامات */}
+      {/* تبويبات نوع المحتوى */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         style={{ marginBottom: spacing.md, flexGrow: 0 }}
         contentContainerStyle={{ gap: spacing.sm, paddingStart: 2, paddingEnd: spacing.xl }}>
         {CONTENT_TABS.map((tab) => (
-          <TouchableOpacity
+          <Chip
             key={tab.key}
+            label={t(tab.label)}
+            active={contentTab === tab.key}
             onPress={() => switchContentTab(tab.key)}
-            style={[styles.filterChip, contentTab === tab.key && styles.filterChipActive]}>
-            <Text
-              style={[
-                styles.filterText,
-                contentTab === tab.key && { color: colors.onPrimary },
-              ]}>
-              {t(tab.label)}
-            </Text>
-          </TouchableOpacity>
+          />
         ))}
       </ScrollView>
       {(contentTab === 'all' || contentTab === 'people') && !query ? (
@@ -351,8 +604,19 @@ export default function Discover() {
       item={item}
       friend={isFriend(item)}
       following={followingIds.has(item.id)}
+      selected={selectedIds.includes(item.id)}
+      selectionMode={selectionMode}
       onToggleFollow={() => void onToggleFollow(item)}
       onOpen={() => openProfile(item)}
+      onLongPress={() => handleLongPressPerson(item)}
+      onToggleSelect={() => handleToggleSelectPerson(item)}
+      onAvatarLongPress={(avatarUrl) =>
+        setPreviewUser({
+          userId: item.id,
+          name: item.shown_name,
+          avatar: avatarUrl,
+        })
+      }
     />
   );
 
@@ -380,43 +644,105 @@ export default function Discover() {
     [contentPosts],
   );
 
+  // شبكة الوسائط: آخر صف بيتكمّل بخلايا فاضية عشان الخلايا تفضل
+  // بنفس العرض (numColumns بتمدّد الخلية الأخيرة لوحدها)
+  const mediaGridData = useMemo(() => {
+    const rows: (Post | null)[] = [...mediaPosts];
+    const rem = rows.length % 3;
+    if (rem !== 0) {
+      for (let i = 0; i < 3 - rem; i++) rows.push(null);
+    }
+    return rows;
+  }, [mediaPosts]);
+
   const exploreSection =
     contentTab === 'all' && !query && explorePosts.length > 0 ? (
       <View style={{ marginTop: spacing.lg }}>
         <Text style={styles.sectionTitle}>{t('discover.exploreContent')}</Text>
-        <View style={styles.mediaGrid}>
-          {explorePosts
-            .filter((p) => p.media_path)
-            .slice(0, 9)
-            .map((p) => (
-              <MediaCell key={p.id} post={p} />
-            ))}
-        </View>
-        {explorePosts.filter((p) => p.media_path).length === 0
-          ? explorePosts.slice(0, 5).map((p) => (
-              <PostCard
-                key={p.id}
-                post={p}
-                currentUserId={activeIdentityId}
-                isAdmin={me?.is_admin ?? false}
-                onChanged={() => {}}
-                onDeleted={(id) =>
-                  setExplorePosts((prev) => prev.filter((x) => x.id !== id))
-                }
-                onOpenComments={(pp) =>
-                  router.push({ pathname: '/post/[id]', params: { id: pp.id } })
-                }
-              />
-            ))
-          : null}
+        {explorePosts.filter((p) => p.media_path).length > 0 ? (
+          <MediaGridRows
+            posts={explorePosts.filter((p) => p.media_path).slice(0, 9)}
+            onLongPress={(p) => setMediaSheetPost(p)}
+          />
+        ) : (
+          explorePosts.slice(0, 5).map((p) => (
+            <PostCard
+              key={p.id}
+              post={p}
+              currentUserId={activeIdentityId}
+              isAdmin={me?.is_admin ?? false}
+              onChanged={() => {}}
+              onDeleted={(id) =>
+                setExplorePosts((prev) => prev.filter((x) => x.id !== id))
+              }
+              onOpenComments={(pp) =>
+                router.push({ pathname: '/post/[id]', params: { id: pp.id } })
+              }
+            />
+          ))
+        )}
       </View>
     ) : null;
+
+  const avatarPreview = (
+    <AvatarPreview
+      visible={previewUser !== null}
+      onClose={() => setPreviewUser(null)}
+      name={previewUser?.name}
+      avatarUrl={previewUser?.avatar}
+      userId={previewUser?.userId ?? ''}
+    />
+  );
+
+  const mediaSheet = (
+    <BottomSheet visible={mediaSheetPost !== null} onClose={() => setMediaSheetPost(null)}>
+      <View style={styles.sheetList}>
+        <SheetRow
+          icon="eye-outline"
+          label={t('discover.viewPost')}
+          onPress={doMediaOpen}
+        />
+        <SheetRow
+          icon={mediaSheetPost?.saved_by_me ? 'bookmark' : 'bookmark-outline'}
+          label={
+            mediaSheetPost?.saved_by_me
+              ? t('discover.unsavePost')
+              : t('discover.savePost')
+          }
+          onPress={() => void doMediaSave()}
+        />
+        <SheetRow
+          icon="share-social-outline"
+          label={t('discover.sharePost')}
+          onPress={() => void doMediaShare()}
+        />
+      </View>
+    </BottomSheet>
+  );
+
+  const refreshControl = (
+    <RefreshControl
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+      colors={[colors.accent]}
+      tintColor={colors.accent}
+    />
+  );
+  const scrollProps = {
+    onScroll: Animated.event(
+      [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+      { useNativeDriver: true },
+    ),
+    scrollEventThrottle: 16,
+  };
 
   // --- الويب: الصفحة نفسها بتسكرول (View عادية) ---
   if (Platform.OS === 'web') {
     return (
       <Screen>
-        {header}
+        <Text style={styles.title}>{t('discover.title')}</Text>
+        {searchField}
+        {listHeader}
         {contentTab === 'posts' ? (
           <View>
             {contentLoading ? (
@@ -428,13 +754,16 @@ export default function Discover() {
             )}
           </View>
         ) : contentTab === 'media' ? (
-          <View style={styles.mediaGrid}>
+          <View>
             {contentLoading ? (
               <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
             ) : mediaPosts.length === 0 ? (
               <Text style={styles.empty}>{t('discover.noResults')}</Text>
             ) : (
-              mediaPosts.map((p) => <MediaCell key={p.id} post={p} />)
+              <MediaGridRows
+                posts={mediaPosts}
+                onLongPress={(p) => setMediaSheetPost(p)}
+              />
             )}
           </View>
         ) : (
@@ -456,21 +785,27 @@ export default function Discover() {
           </View>
         )}
         <View style={{ height: 96 }} />
+        {avatarPreview}
+        {mediaSheet}
       </Screen>
     );
   }
 
-  if (contentTab === 'posts') {
-    return (
-      <Screen>
+  // --- الموبايل: قايمة واحدة حسب التبويب + شريط علوي عائم ---
+  return (
+    <Screen>
+      {topBar}
+      {contentTab === 'posts' ? (
         <FlatList
+          ref={listRef}
           data={contentPosts}
           keyExtractor={(p) => p.id}
-          ListHeaderComponent={header}
+          ListHeaderComponent={listHeader}
           renderItem={renderPostCard}
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-          contentContainerStyle={{ paddingBottom: spacing.xl }}
+          refreshControl={refreshControl}
+          {...scrollProps}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: spacing.xl, paddingTop: 64 }}
           ListEmptyComponent={() =>
             contentLoading ? (
               <View style={{ marginTop: spacing.md }}>
@@ -481,22 +816,25 @@ export default function Discover() {
             )
           }
         />
-      </Screen>
-    );
-  }
-
-  if (contentTab === 'media') {
-    return (
-      <Screen>
+      ) : contentTab === 'media' ? (
         <FlatList
-          data={mediaPosts}
-          keyExtractor={(p) => p.id}
+          ref={listRef}
+          data={mediaGridData}
+          keyExtractor={(p, i) => p?.id ?? `pad-${i}`}
           numColumns={3}
-          ListHeaderComponent={header}
-          renderItem={({ item }) => <MediaCell post={item} />}
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-          contentContainerStyle={{ paddingBottom: spacing.xl }}
+          columnWrapperStyle={{ gap: 2 }}
+          ListHeaderComponent={listHeader}
+          renderItem={({ item }) =>
+            item === null ? (
+              <View style={styles.mediaCell} />
+            ) : (
+              <MediaCell post={item} onLongPress={(p) => setMediaSheetPost(p)} />
+            )
+          }
+          refreshControl={refreshControl}
+          {...scrollProps}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: spacing.xl, paddingTop: 64 }}
           ListEmptyComponent={() =>
             contentLoading ? (
               <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
@@ -505,42 +843,42 @@ export default function Discover() {
             )
           }
         />
-      </Screen>
-    );
-  }
-
-  return (
-    <Screen>
-      <FlatList
-        data={items}
-        keyExtractor={(item) => item.id}
-        ListHeaderComponent={header}
-        contentContainerStyle={{ paddingBottom: spacing.xl }}
-        refreshing={refreshing}
-        onRefresh={onRefresh}
-        onEndReached={() => {
-          if (!loading && !ended) load(page + 1, search, false);
-        }}
-        onEndReachedThreshold={0.4}
-        ListEmptyComponent={() =>
-          loading ? (
-            <DiscoverSkeletons />
-          ) : (
-            <Text style={styles.empty}>{t('discover.noResults')}</Text>
-          )
-        }
-        ListFooterComponent={() => (
-          <>
-            {loading && items.length > 0 ? (
-              <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
-            ) : ended && items.length > 0 ? (
-              <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
-            ) : null}
-            {exploreSection}
-          </>
-        )}
-        renderItem={renderPerson}
-      />
+      ) : (
+        <FlatList
+          ref={listRef}
+          data={items}
+          keyExtractor={(item) => item.id}
+          ListHeaderComponent={listHeader}
+          contentContainerStyle={{ paddingBottom: spacing.xl, paddingTop: 64 }}
+          refreshControl={refreshControl}
+          {...scrollProps}
+          showsVerticalScrollIndicator={false}
+          onEndReached={() => {
+            if (!loading && !ended) load(page + 1, search, false);
+          }}
+          onEndReachedThreshold={0.4}
+          ListEmptyComponent={() =>
+            loading ? (
+              <DiscoverSkeletons />
+            ) : (
+              <Text style={styles.empty}>{t('discover.noResults')}</Text>
+            )
+          }
+          ListFooterComponent={() => (
+            <>
+              {loading && items.length > 0 ? (
+                <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
+              ) : ended && items.length > 0 ? (
+                <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
+              ) : null}
+              {exploreSection}
+            </>
+          )}
+          renderItem={renderPerson}
+        />
+      )}
+      {avatarPreview}
+      {mediaSheet}
     </Screen>
   );
 }
@@ -584,19 +922,30 @@ function MutualAvatars({ paths }: { paths: string[] }) {
   );
 }
 
-/** صف اكتشاف عمودي — مش بطاقة مربعة (item 16) */
+/** صف اكتشاف — ضغطة بتفتح الملف، وضغطة مطوّلة بتدخّل وضع التحديد،
+ *  وضغطة مطوّلة على الأفاتار بتفتح بطاقة المعاينة */
 function DiscoverRow({
   item,
   friend,
   following,
+  selected,
+  selectionMode,
   onToggleFollow,
   onOpen,
+  onLongPress,
+  onToggleSelect,
+  onAvatarLongPress,
 }: {
   item: DiscoverProfile;
   friend: boolean;
   following: boolean;
+  selected: boolean;
+  selectionMode: boolean;
   onToggleFollow: () => void;
   onOpen: () => void;
+  onLongPress: () => void;
+  onToggleSelect: () => void;
+  onAvatarLongPress: (avatarUrl: string | null) => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -616,8 +965,33 @@ function DiscoverRow({
   const mutualCount = item.mutual_friends_count ?? 0;
 
   return (
-    <TouchableOpacity style={styles.row} onPress={onOpen} activeOpacity={0.8}>
-      <Avatar uri={avatar} name={item.shown_name} size={56} />
+    <Pressable
+      onPress={() => (selectionMode ? onToggleSelect() : onOpen())}
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      style={({ pressed }) => [
+        styles.row,
+        selected && { backgroundColor: colors.tint },
+        pressed && { opacity: 0.75 },
+      ]}>
+      <TouchableOpacity
+        onPress={onOpen}
+        onLongPress={() => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+          onAvatarLongPress(avatar);
+        }}
+        delayLongPress={350}
+        activeOpacity={0.8}
+        hitSlop={4}>
+        <View>
+          <Avatar uri={avatar} name={item.shown_name} size={56} />
+          {selected ? (
+            <View style={styles.selectedBadge}>
+              <Text style={styles.selectedBadgeText}>✓</Text>
+            </View>
+          ) : null}
+        </View>
+      </TouchableOpacity>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={styles.rowName} numberOfLines={1}>
           {item.shown_name}
@@ -651,22 +1025,21 @@ function DiscoverRow({
           <Text style={styles.friendBadgeText}>{t('discover.friends')} ✓</Text>
         </View>
       ) : (
-        <TouchableOpacity
-          style={[styles.followBtn, following && styles.followBtnOn]}
-          onPress={onToggleFollow}
-          activeOpacity={0.8}>
-          <Text
-            style={[styles.followBtnText, following && { color: colors.text }]}>
-            {following ? t('timeline.following') : t('timeline.follow')}
-          </Text>
-        </TouchableOpacity>
+        <FollowButton following={following} onPress={onToggleFollow} />
       )}
-    </TouchableOpacity>
+    </Pressable>
   );
 }
 
-/** خلية وسائط في شبكة الصور/الفيديوهات وقسم «اكتشف المحتوى» */
-function MediaCell({ post }: { post: Post }) {
+/** خلية وسائط في شبكة الصور/الفيديوهات وقسم «اكتشف المحتوى» —
+ *  ضغطة بتفتح المنشور، وضغطة مطوّلة بتفتح شيت الخيارات */
+function MediaCell({
+  post,
+  onLongPress,
+}: {
+  post: Post;
+  onLongPress?: (post: Post) => void;
+}) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [url, setUrl] = useState<string | null>(null);
@@ -682,7 +1055,14 @@ function MediaCell({ post }: { post: Post }) {
   return (
     <TouchableOpacity
       style={styles.mediaCell}
-      onPress={() => router.push({ pathname: '/post/[id]', params: { id: post.id } })}>
+      activeOpacity={0.85}
+      onPress={() => router.push({ pathname: '/post/[id]', params: { id: post.id } })}
+      onLongPress={() => {
+        if (!onLongPress) return;
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        onLongPress(post);
+      }}
+      delayLongPress={350}>
       {url ? (
         <Image source={{ uri: url }} style={styles.mediaImg} contentFit="cover" />
       ) : (
@@ -695,27 +1075,199 @@ function MediaCell({ post }: { post: Post }) {
   );
 }
 
-const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  filterChip: {
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    backgroundColor: colors.card,
-    borderRadius: radius.full,
-    paddingHorizontal: 13,
-    paddingVertical: 6,
+/** شبكة صور 3 أعمدة بفجوات 2px — صفوف متقطّعة (آخر صف بيتكمّل
+ *  بخلايا فاضية عشان العرض يفضل مظبوط) */
+function MediaGridRows({
+  posts,
+  onLongPress,
+}: {
+  posts: Post[];
+  onLongPress?: (post: Post) => void;
+}) {
+  const rows = chunk(posts, 3);
+  return (
+    <View style={{ gap: 2 }}>
+      {rows.map((row, i) => (
+        <View key={i} style={{ flexDirection: 'row', gap: 2 }}>
+          {row.map((p) => (
+            <MediaCell key={p.id} post={p} onLongPress={onLongPress} />
+          ))}
+          {row.length < 3
+            ? Array.from({ length: 3 - row.length }).map((_, j) => (
+                <View key={`pad-${j}`} style={{ flex: 1, aspectRatio: 1 }} />
+              ))
+            : null}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function chunk<T>(arr: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
+/** صف في شيت الخيارات — أيقونة + نص، 48px على الأقل */
+function SheetRow({
+  icon,
+  label,
+  onPress,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [sheetRowStyles.row, pressed && { opacity: 0.6 }]}>
+      <Ionicons name={icon} size={22} color={colors.text} />
+      <Text style={[sheetRowStyles.label, { color: colors.text }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const sheetRowStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: 48,
+    paddingVertical: spacing.sm,
   },
-  filterChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
+  label: {
+    fontSize: fonts.sizes.md,
+    fontFamily: fonts.family.arabic,
+  },
+});
+
+/** حقل بحث — حبة مملية مدوّرة (من غير حدود) + أيقونة بحث + زر مسح
+ *  + زر إلغاء لما البحث يكون موسّع */
+function DiscoverSearchField({
+  value,
+  onChangeText,
+  onFocus,
+  inputRef,
+  active,
+  onCancel,
+}: {
+  value: string;
+  onChangeText: (v: string) => void;
+  onFocus: () => void;
+  inputRef: React.RefObject<TextInputInstance | null>;
+  active: boolean;
+  onCancel: () => void;
+}) {
+  const { colors } = useTheme();
+  const { t } = useTranslation();
+  return (
+    <View style={[searchFieldStyles.bar, { backgroundColor: colors.surface }]}>
+      <Ionicons name="search-outline" size={20} color={colors.muted} />
+      <TextInput
+        ref={inputRef}
+        value={value}
+        onChangeText={onChangeText}
+        onFocus={onFocus}
+        placeholder={t('discover.searchPlaceholder')}
+        placeholderTextColor={colors.faint}
+        selectionColor={colors.primaryBright}
+        cursorColor={colors.primaryBright}
+        autoCapitalize="none"
+        autoCorrect={false}
+        returnKeyType="search"
+        style={[searchFieldStyles.input, { color: colors.text }]}
+      />
+      {value.length > 0 ? (
+        <TouchableOpacity
+          onPress={() => onChangeText('')}
+          hitSlop={8}
+          style={searchFieldStyles.clearBtn}
+          accessibilityLabel="clear search">
+          <Ionicons name="close-circle" size={20} color={colors.muted} />
+        </TouchableOpacity>
+      ) : null}
+      {active ? (
+        <TouchableOpacity onPress={onCancel} hitSlop={8} style={searchFieldStyles.cancelBtn}>
+          <Text style={[searchFieldStyles.cancelText, { color: colors.primaryBright }]}>
+            {t('common.cancel')}
+          </Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+}
+
+const searchFieldStyles = StyleSheet.create({
+  bar: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    height: 40,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.md,
+  },
+  input: {
+    flex: 1,
+    height: 40,
+    fontSize: fonts.sizes.md,
+    fontFamily: fonts.family.arabic,
+    paddingVertical: 0,
+  },
+  clearBtn: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelBtn: {
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xs,
+  },
+  cancelText: {
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.medium,
+    fontFamily: fonts.family.arabic,
+  },
+});
+
+const makeStyles = (colors: ThemeColors) => StyleSheet.create({
+  /** الشريط العلوي العائم على الموبايل (بحث) — أو شريط التحديد
+   *  لما وضع التحديد شغال. فوق القايمة، والخلفية بلور عشان موجات
+   *  الخلفية تبان من وراه. */
+  topBarWrap: {
+    position: 'absolute',
+    top: 0,
+    start: 0,
+    end: 0,
+    height: 56,
+    zIndex: 10,
+  },
+  topBarInner: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.stroke,
+  },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
     fontWeight: fonts.weights.bold,
+    fontFamily: fonts.family.arabic,
     marginVertical: spacing.md,
   },
   sectionTitle: {
     color: colors.text,
-    fontSize: fonts.sizes.md,
+    fontSize: fonts.sizes.lg,
     fontWeight: fonts.weights.bold,
+    fontFamily: fonts.family.arabic,
     marginBottom: spacing.sm,
   },
   empty: {
@@ -723,6 +1275,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: 'center',
     marginTop: spacing.xl,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.family.arabic,
   },
   /** اقتراحات البحث الحيّة — صفوف اسم + @username تحت البحث */
   suggestBox: {
@@ -734,49 +1287,100 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    minHeight: 44,
     paddingVertical: spacing.sm,
   },
-  suggestName: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '700' },
-  suggestHandle: { color: colors.muted, fontSize: fonts.sizes.sm },
-  /** صف شخص عمودي — فاصل شعري بس، من غير كرت/حدود */
+  suggestName: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.family.arabic,
+  },
+  suggestHandle: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.family.arabic,
+  },
+  /** صف شخص — فاصل شعري بس، من غير كرت/حدود؛ المحدد بياخد
+   *  خلفية tint مدوّرة */
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
     paddingVertical: 12,
+    paddingHorizontal: spacing.sm,
+    marginHorizontal: -spacing.sm,
+    borderRadius: radius.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.stroke,
   },
-  rowName: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  rowHandle: { color: colors.faint, fontSize: fonts.sizes.sm },
-  rowBio: { color: colors.muted, fontSize: fonts.sizes.sm },
-  mutualText: { color: colors.muted, fontSize: fonts.sizes.xs },
-  followersText: { color: colors.faint, fontSize: fonts.sizes.xs },
-  /** شارة «أصدقاء ✓» خضرا — بدل زر المتابعة */
+  rowName: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.family.arabic,
+    lineHeight: fonts.lineHeights.name,
+  },
+  rowHandle: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.family.arabic,
+  },
+  rowBio: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.family.arabic,
+    lineHeight: fonts.lineHeights.meta,
+  },
+  mutualText: {
+    color: colors.muted,
+    fontSize: fonts.sizes.xs,
+    fontFamily: fonts.family.arabic,
+  },
+  followersText: {
+    color: colors.faint,
+    fontSize: fonts.sizes.xs,
+    fontFamily: fonts.family.arabic,
+  },
+  /** علامة ✓ على الأفاتار لما الصف يتحدد (نموذج واتساب) */
+  selectedBadge: {
+    position: 'absolute',
+    bottom: 0,
+    end: 0,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: colors.accent,
+    borderWidth: 2,
+    borderColor: colors.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  selectedBadgeText: {
+    color: colors.onPrimary,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  /** شارة «أصدقاء ✓» خضرا (حالة دلالية، مش لون تمييز) — بدل زر المتابعة */
   friendBadge: {
     backgroundColor: 'rgba(34, 197, 94, 0.15)',
     borderRadius: radius.full,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
-  friendBadgeText: { color: '#22c55e', fontSize: fonts.sizes.sm, fontWeight: '700' },
-  followBtn: {
-    backgroundColor: colors.primary,
-    borderRadius: radius.full,
-    paddingHorizontal: 16,
-    paddingVertical: 7,
+  friendBadgeText: {
+    color: '#22c55e',
+    fontSize: fonts.sizes.sm,
+    fontWeight: '700',
+    fontFamily: fonts.family.arabic,
   },
-  followBtnOn: { backgroundColor: colors.surfaceLight },
-  followBtnText: { color: colors.onPrimary, fontSize: fonts.sizes.sm, fontWeight: '700' },
-  mediaGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 2,
-  },
+  /** خلية وسائط — 3 أعمدة بفجوات 2px وزوايا 12 */
   mediaCell: {
-    width: '32%',
+    flex: 1,
     aspectRatio: 1,
     overflow: 'hidden',
+    borderRadius: 12,
+    marginBottom: 2,
   },
   mediaImg: { width: '100%', height: '100%' },
   mediaVideoMark: {
@@ -787,4 +1391,5 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  sheetList: { paddingBottom: spacing.sm },
 });
