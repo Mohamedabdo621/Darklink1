@@ -22,6 +22,10 @@ import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
 import { fonts, gradients, radius, spacing } from '../../theme';
+import {
+  useTabBarHeight,
+  useTabBarScrollHandler,
+} from '../../lib/tabBarVisibility';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -39,6 +43,9 @@ export default function ProfileTab() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile, activeIdentityId } = useAuth();
+  // البند 107: سكرول البروفايل بيخفي/يظهر شريط التبويبات (زي فيسبوك)
+  const tabBarScroll = useTabBarScrollHandler();
+  const tabBarHeight = useTabBarHeight();
   const [avatar, setAvatar] = useState<string | null>(null);
   const [myPosts, setMyPosts] = useState<Post[]>([]);
   const [savedPosts, setSavedPosts] = useState<Post[]>([]);
@@ -179,7 +186,15 @@ export default function ProfileTab() {
 
   return (
     <Screen>
-      <WebPageScroll showsVerticalScrollIndicator={false}>
+      <WebPageScroll
+        showsVerticalScrollIndicator={false}
+        onScroll={tabBarScroll}
+        scrollEventThrottle={16}
+        // البند 107: على الموبايل بس — الشريط بقى عايم فوق المحتوى
+        // فالصفحة محتاجة مساحة سفلية بارتفاعه.
+        contentContainerStyle={
+          Platform.OS === 'web' ? undefined : { paddingBottom: tabBarHeight }
+        }>
         {/* البند 20: غلاف فوق يملا الفراغ — تدرّج بنفسجي، والصورة
             الشخصية متداخلة على حافته */}
         <LinearGradient

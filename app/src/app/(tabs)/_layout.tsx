@@ -19,6 +19,17 @@ import {
   isTabSwipeLocked,
   registerTabSwipeGo,
 } from '../../lib/tabSwipeLock';
+import Animated, {
+  runOnJS,
+  useAnimatedReaction,
+  useAnimatedStyle,
+} from 'react-native-reanimated';
+import {
+  setTabBarHeight,
+  showTabBar,
+  tabBarHeightSV,
+  tabBarVisibleSV,
+} from '../../lib/tabBarVisibility';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { useUnreadChatsTotal } from '../../lib/useUnreadChatsTotal';
@@ -155,6 +166,21 @@ export default function TabsLayout() {
   const [pagerLocked, setPagerLocked] = useState(false);
   const [carouselLocked, setCarouselLocked] = useState(false);
 
+  // البند 107: الشريط السفلي بيختفي مع النزول ويرجع مع الطلوع (زي فيسبوك).
+  // translateY بيتأنمّ على خيط الـ UI؛ وpointerEvents حالة React لأنها
+  // مبتتأنمّش بالستايل — بتتحدّث بس لما القيمة تستقر على 0 أو 1.
+  const [barHidden, setBarHidden] = useState(false);
+  const barStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: (1 - tabBarVisibleSV.value) * tabBarHeightSV.value }],
+  }));
+  useAnimatedReaction(
+    () => tabBarVisibleSV.value,
+    (v) => {
+      if (v === 0) runOnJS(setBarHidden)(true);
+      else if (v === 1) runOnJS(setBarHidden)(false);
+    },
+  );
+
   useEffect(() => {
     activeIndexRef.current = activeIndex;
   }, [activeIndex]);
@@ -185,6 +211,8 @@ export default function TabsLayout() {
     if (isTabSwipeLocked()) return;
     // صف شات مفتوح مستقر: السحبة دي تقفله بس، متقلبش التبويب
     if (closeOpenRows()) return;
+    // البند 107: تبديل التبويب بالدوسة بيرجّع الشريط لو كان مخفي
+    showTabBar();
     pendingIndexRef.current = next;
     // البند 10: اللون النشط يتغير فوراً مع الدوسة — مش لما تستقر الصفحة
     setActiveIndex(next);
@@ -214,6 +242,8 @@ export default function TabsLayout() {
     pagerRef.current?.setPageWithoutAnimation(routeIndex);
     pagerIndexRef.current = routeIndex;
     setActiveIndex(routeIndex);
+    // البند 107: تبديل التبويب برمجياً (ديب لينك) بيرجّع الشريط برضه
+    showTabBar();
   }, [routeIndex, isWeb]);
 
   // الحالة النشطة للشريط (البند 10): عند الدوسة بتتغير فوراً في
@@ -232,6 +262,8 @@ export default function TabsLayout() {
     pagerIndexRef.current = pos;
     pendingIndexRef.current = null;
     setActiveIndex(pos);
+    // البند 107: تبديل التبويب بالسحبة بيرجّع الشريط لو كان مخفي
+    showTabBar();
     // الـ Pager نفسه هو الملاح — السحبة/الدوسة مبتغيّرش المسار.
     // router.replace(href) هنا كان بيعمل Stack replace بأنيميشن
     // slide_from_right، فكل سحبة كانت بتعيد تركيب كل شاشات
@@ -343,7 +375,14 @@ export default function TabsLayout() {
         </View>
       </PagerView>
       {isDesktopWeb ? null : (
-        <View style={styles.flatBar}>
+        <Animated.View
+          style={[styles.flatBar, barStyle]}
+          pointerEvents={barHidden ? 'none' : 'auto'}
+          onLayout={(e) => {
+            const h = e.nativeEvent.layout.height;
+            tabBarHeightSV.value = h;
+            setTabBarHeight(h);
+          }}>
           {TABS.map((tab, i) => {
             const focused = activeIndex === i;
             return (
@@ -376,7 +415,7 @@ export default function TabsLayout() {
               </Pressable>
             );
           })}
-        </View>
+        </Animated.View>
       )}
     </View>
   );
@@ -412,8 +451,15 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
   },
   /** شريط سفلي مسطّح بعرض الشاشة — بلا حدود/بلور/طفو (item 28):
    *  خلفية من توكن tabBar + خط علوي رفيع (البند 6) — داكن 0.35 /
-   *  فاتح أبيض 0.45 — واسم التبويب تحت الأيقونة النشطة بس. */
+   *  فاتح أبيض 0.45 — واسم التبويب تحت الأيقونة النشطة بس.
+   *  البند 107: عايم فوق الـ Pager (absolute) عشان لما ينزلق لتحت
+   *  ويختفي المحتوى يكسب مساحته بدل ما يفضل شريط فاضي. */
   flatBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 10,
     flexDirection: 'row',
     direction: 'rtl',
     backgroundColor: colors.tabBar,

@@ -37,6 +37,10 @@ import {
 } from '../../lib/tabCache';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fonts, radius, spacing } from '../../theme';
+import {
+  useTabBarHeight,
+  useTabBarScrollHandler,
+} from '../../lib/tabBarVisibility';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -57,6 +61,9 @@ export default function Discover() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile: me, activeIdentityId } = useAuth();
+  // البند 107: سكرول القوايم بيخفي/يظهر شريط التبويبات (زي فيسبوك)
+  const tabBarScroll = useTabBarScrollHandler();
+  const tabBarHeight = useTabBarHeight();
   const [items, setItems] = useState<DiscoverProfile[]>([]);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -526,7 +533,9 @@ export default function Discover() {
           renderItem={renderPostCard}
           refreshing={refreshing}
           onRefresh={onRefresh}
-          contentContainerStyle={{ paddingBottom: spacing.xl }}
+          onScroll={tabBarScroll}
+          scrollEventThrottle={16}
+          contentContainerStyle={{ paddingBottom: spacing.xl + tabBarHeight }}
           ListEmptyComponent={() =>
             contentLoading ? (
               <View style={{ marginTop: spacing.md }}>
@@ -553,7 +562,9 @@ export default function Discover() {
           renderItem={({ item }) => <MediaCell post={item} />}
           refreshing={refreshing}
           onRefresh={onRefresh}
-          contentContainerStyle={{ paddingBottom: spacing.xl }}
+          onScroll={tabBarScroll}
+          scrollEventThrottle={16}
+          contentContainerStyle={{ paddingBottom: spacing.xl + tabBarHeight }}
           ListEmptyComponent={() =>
             contentLoading ? (
               <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
@@ -573,9 +584,11 @@ export default function Discover() {
         data={items}
         keyExtractor={(item) => item.id}
         ListHeaderComponent={header}
-        contentContainerStyle={{ paddingBottom: spacing.xl }}
+        contentContainerStyle={{ paddingBottom: spacing.xl + tabBarHeight }}
         refreshing={refreshing}
         onRefresh={onRefresh}
+        onScroll={tabBarScroll}
+        scrollEventThrottle={16}
         onScrollBeginDrag={onListScrollBegin}
         onScrollEndDrag={onListScrollEnd}
         onMomentumScrollEnd={onListScrollEnd}

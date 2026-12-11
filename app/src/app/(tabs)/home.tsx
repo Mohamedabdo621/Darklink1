@@ -42,6 +42,10 @@ import {
 } from '../../lib/tabCache';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fetchOnline } from '../../lib/offline/connectivity';
+import {
+  useTabBarHeight,
+  useTabBarScrollHandler,
+} from '../../lib/tabBarVisibility';
 import { fonts, radius, shadowGlow, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -115,6 +119,9 @@ export default function Home() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile, activeIdentityId, isMyIdentityId } = useAuth();
+  // البند 107: سكرول الفيد بيخفي/يظهر شريط التبويبات (زي فيسبوك)
+  const tabBarScroll = useTabBarScrollHandler();
+  const tabBarHeight = useTabBarHeight();
   const params = useGlobalSearchParams<{ tag?: string | string[] }>();
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
@@ -835,11 +842,13 @@ export default function Home() {
           feedBusy && feedLoaded ? <SkeletonPost /> : undefined
         }
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: spacing.xl }}
+        onScroll={tabBarScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={{ paddingBottom: spacing.xl + tabBarHeight }}
       />
       <TouchableOpacity
         onPress={() => router.push('/ai-chat')}
-        style={styles.fab}
+        style={[styles.fab, { bottom: spacing.lg + tabBarHeight }]}
         hitSlop={8}>
         <Ionicons name="sparkles" size={28} color={colors.onPrimary} />
       </TouchableOpacity>

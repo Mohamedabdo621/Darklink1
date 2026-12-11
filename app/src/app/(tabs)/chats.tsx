@@ -40,6 +40,10 @@ import {
 } from '../../lib/tabCache';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { REFRESH_TIMEOUT_MS, ROW_FETCH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
+import {
+  useTabBarHeight,
+  useTabBarScrollHandler,
+} from '../../lib/tabBarVisibility';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -71,6 +75,9 @@ export default function Chats() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile: me, activeIdentityId, identityIds, isMyIdentityId } = useAuth();
+  // البند 107: سكرول قايمة الشاتات بيخفي/يظهر شريط التبويبات (زي فيسبوك)
+  const tabBarScroll = useTabBarScrollHandler();
+  const tabBarHeight = useTabBarHeight();
   // ويب ديسكتوب: القايمة + الشات جنب بعض (master-detail) بدل الدفع بملء الشاشة
   const isDesktopWeb = useIsDesktopWeb();
   // ارتفاع الشاشة على الويب: الشات ليه سكرول داخلي ثابت (master-detail)
@@ -531,11 +538,17 @@ export default function Chats() {
         keyExtractor={(r) => chatRowKey(r)}
         refreshing={refreshing}
         onRefresh={onRefresh}
+        // البند 107: على الموبايل بس — القايمة دي مشتركة مع ويب الديسكتوب
+        // والشريط السفلي للموبايل مش موجود هناك أصلاً.
+        onScroll={Platform.OS === 'web' ? undefined : tabBarScroll}
+        scrollEventThrottle={16}
         // مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
         // المحتوى، ومن غيرها آخر الصفوف بتقعد تحته. على الديسكتوب
-        // الشريط السفلي مخفي أصلًا فمفيش حاجة تحتها.
+        // الشريط السفلي مخفي أصلًا فمفيش حاجة تحتها. على الموبايل
+        // (البند 107): الشريط بقى عايم فوق المحتوى فالقايمة محتاجة
+        // مساحة بارتفاعه.
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingBottom: isDesktopWeb ? 0 : Platform.OS === 'web' ? 86 : 0 }}
+        contentContainerStyle={{ paddingBottom: isDesktopWeb ? 0 : Platform.OS === 'web' ? 86 : tabBarHeight }}
         ListEmptyComponent={
           rows === null ? (
             <SkeletonList rows={6} />
