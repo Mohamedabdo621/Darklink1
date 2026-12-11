@@ -1,23 +1,41 @@
-import React, { useCallback, useEffect, useState, useMemo } from 'react';
-import { I18nManager, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+// DARKLINK — الملف الشخصي (إعادة تصميم 2026-12-11)
+// تخطيط مسطّح زي الصور المرجعية: أفاتار كبير + الاسم والبيانات جنبه،
+ // عدّادات، زرارا تعديل/مشاركة (حبوب)، تبويبات بخط تحتي، شبكة 3 أعمدة.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  I18nManager,
+  Platform,
+  Pressable,
+  RefreshControl,
+  Share,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  type ScrollViewInstance,
+} from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { router, useFocusEffect } from 'expo-router';
 import { WebPageScroll } from '../../components/WebPageScroll';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../../components/ui';
 import { Skeleton } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
+import { Chip } from '../../components/Chip';
+import { BottomSheet } from '../../components/BottomSheet';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import type { AppDialogButton } from '../../lib/dialog';
 import { shownNameOf } from '../../lib/types';
-import { fetchTimeline, postMediaUrl } from '../../services/timeline';
+import { fetchTimeline, postMediaUrl, toggleSavePost } from '../../services/timeline';
 import { fetchPublicProfile } from '../../services/social';
 import { fetchMyLevel, type MyLevel } from '../../services/levels';
 import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
+import { onTabReselect } from '../../lib/tabEvents';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -45,6 +63,12 @@ export default function ProfileTab() {
   const [followersCount, setFollowersCount] = useState<number | null>(null);
   const [followingCount, setFollowingCount] = useState<number | null>(null);
   const [contentTab, setContentTab] = useState<ContentTab>('posts');
+  const [refreshing, setRefreshing] = useState(false);
+  /** شيت خيارات صورة في الشبكة (ضغطة مطوّلة) */
+  const [mediaSheetPost, setMediaSheetPost] = useState<Post | null>(null);
+  /** شيت الأفاتار (ضغطة مطوّلة) — عرض الصورة / تعديل الملف */
+  const [avatarSheetOpen, setAvatarSheetOpen] = useState(false);
+  const scrollRef = useRef<ScrollViewInstance | null>(null);
 
   // كود الدعوة هو الكود العام للحساب (A-1…) — من غير مكافآت:
   // رابط الدعوة بيفتح التسجيل بس، ومفيش ربط أكواد ولا جواهر.
@@ -119,6 +143,41 @@ export default function ProfileTab() {
     }, [load, loadSaved]),
   );
 
+  // الضغط على تبويب الملف النشط مرة تانية بيرجع لأول الصفحة
+  // (موبايل: سكرول الـ ScrollView — ويب: سكرول الـ window).
+  useEffect(
+    () =>
+      onTabReselect('profile', () => {
+        if (Platform.OS === 'web') {
+          if (typeof window !== 'undefined') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+          return;
+        }
+        scrollRef.current?.scrollTo({ y: 0, animated: true });
+      }),
+    [],
+  );
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await load();
+      await loadSaved();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [load, loadSaved]);
+
+  const refreshControl = (
+    <RefreshControl
+      refreshing={refreshing}
+      onRefresh={() => void onRefresh()}
+      colors={[colors.accent]}
+      tintColor={colors.accent}
+    />
+  );
+
   const mediaPosts = useMemo(
     () =>
       myPosts.filter(
@@ -127,20 +186,90 @@ export default function ProfileTab() {
     [myPosts],
   );
 
+  /** شبكة الصور 3 أعمدة بفجوات 2px — صفوف متقطّعة (آخر صف بيتكمّل
+   *  بخلايا فاضية عشان العرض يفضل مظبوط، زي Discover). */
+  const mediaRows = useMemo(() => {
+    const rows: Post[][] = [];
+    for (let i = 0; i < mediaPosts.length; i += 3) {
+      rows.push(mediaPosts.slice(i, i + 3));
+    }
+    return rows;
+  }, [mediaPosts]);
+
+  /** فتح الصورة الكبيرة للأفاتار */
+  const openAvatarViewer = useCallback(() => {
+    if (!avatar) return;
+    router.push({
+      pathname: '/media-viewer',
+      params: { url: avatar, type: 'image', source: 'profile' },
+    });
+  }, [avatar]);
+
+  // --- شيت خيارات صورة في الشبكة (ضغطة مطوّلة) — نفس Discover ---
+  const doMediaOpen = useCallback(() => {
+    const p = mediaSheetPost;
+    setMediaSheetPost(null);
+    if (!p) return;
+    router.push({ pathname: '/post/[id]', params: { id: p.id } });
+  }, [mediaSheetPost]);
+
+  const doMediaSave = useCallback(async () => {
+    const p = mediaSheetPost;
+    if (!p) return;
+    const res = await toggleSavePost(p.id);
+    if (res.ok && res.saved !== undefined) {
+      const saved = res.saved;
+      setMyPosts((prev) =>
+        prev.map((x) => (x.id === p.id ? { ...x, saved_by_me: saved } : x)),
+      );
+      setSavedPosts((prev) =>
+        saved
+          ? prev.some((x) => x.id === p.id)
+            ? prev
+            : [{ ...p, saved_by_me: true }, ...prev]
+          : prev.filter((x) => x.id !== p.id),
+      );
+    }
+    setMediaSheetPost(null);
+  }, [mediaSheetPost]);
+
+  const doMediaShare = useCallback(async () => {
+    const p = mediaSheetPost;
+    if (!p) return;
+    await Share.share({
+      message: `${p.shown_name}: ${p.body}\nhttps://darklinkeg.vercel.app/post/${p.id}`,
+    });
+    setMediaSheetPost(null);
+  }, [mediaSheetPost]);
+
   // البروفايل لسه بيتحمل — هياكل بدل صفحة فاضية (زي باقي التبويبات)
   if (!profile) {
     return (
       <Screen>
-        <View style={{ alignItems: 'center', marginTop: spacing.lg, gap: spacing.sm }}>
-          <Skeleton width={110} height={110} borderRadius={55} />
-          <Skeleton width="50%" height={22} borderRadius={8} />
-          <Skeleton width="35%" height={14} borderRadius={7} />
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
-            <Skeleton width={90} height={32} borderRadius={16} />
-            <Skeleton width={90} height={32} borderRadius={16} />
+        <View style={{ marginTop: spacing.lg }}>
+          <View style={{ flexDirection: 'row', gap: spacing.lg, alignItems: 'center' }}>
+            <Skeleton width={110} height={110} borderRadius={55} />
+            <View style={{ flex: 1, gap: spacing.sm }}>
+              <Skeleton width="70%" height={26} borderRadius={8} />
+              <Skeleton width="40%" height={14} borderRadius={7} />
+              <Skeleton width="90%" height={14} borderRadius={7} />
+            </View>
           </View>
+          <View style={{ flexDirection: 'row', gap: spacing.xl, marginTop: spacing.lg }}>
+            <Skeleton width={64} height={20} borderRadius={8} />
+            <Skeleton width={64} height={20} borderRadius={8} />
+            <Skeleton width={64} height={20} borderRadius={8} />
+          </View>
+          <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.lg }}>
+            <View style={{ flex: 1 }}>
+              <Skeleton width="100%" height={48} borderRadius={24} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Skeleton width="100%" height={48} borderRadius={24} />
+            </View>
+          </View>
+          <Skeleton width="100%" height={44} borderRadius={8} style={{ marginTop: spacing.lg }} />
           <Skeleton width="100%" height={120} borderRadius={16} style={{ marginTop: spacing.md }} />
-          <Skeleton width="100%" height={80} borderRadius={16} />
         </View>
       </Screen>
     );
@@ -150,8 +279,11 @@ export default function ProfileTab() {
 
   return (
     <Screen>
-      <WebPageScroll showsVerticalScrollIndicator={false}>
-        {/* الشريط العلوي: «مين زار بروفايلي» رابط صغير شمال + قائمة ⋮ يمين.
+      <WebPageScroll
+        showsVerticalScrollIndicator={false}
+        refreshControl={refreshControl}
+        scrollViewRef={scrollRef}>
+        {/* الشريط العلوي: «مين زار بروفايلي» رابط صغير + قائمة ⋮.
             في RTL أول عنصر بيروح يمين، فترتيب العناصر [⋮، الزوار]
             بيحط ⋮ يمين والزوار شمال في العربي والإنجليزي. */}
         <View style={styles.topBar}>
@@ -166,106 +298,117 @@ export default function ProfileTab() {
           </TouchableOpacity>
         </View>
 
-        {/* الهوية: صورة + اسم + @handle + مستوى + نبذة */}
-        <View style={{ alignItems: 'center', marginTop: spacing.md }}>
+        {/* الهوية: أفاتار كبير في البداية (يمين في العربي) + الاسم
+            والـ @handle والنبذة جنبه — زي الصور المرجعية. */}
+        <View style={styles.identityRow}>
           <TouchableOpacity
-            activeOpacity={avatar ? 0.7 : 1}
-            onPress={() => {
-              if (avatar) {
-                router.push({
-                  pathname: '/media-viewer',
-                  params: { url: avatar, type: 'image', source: 'profile' },
-                });
-              }
-            }}>
+            activeOpacity={0.7}
+            onPress={openAvatarViewer}
+            onLongPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+              setAvatarSheetOpen(true);
+            }}
+            delayLongPress={350}
+            accessibilityRole="button">
             <Avatar uri={avatar} name={shownNameOf(profile)} size={110} />
           </TouchableOpacity>
-          <Text style={styles.name}>{shownNameOf(profile)}</Text>
-          <Text style={{ color: colors.faint }}>{handle}</Text>
-          {myLevel ? (
-            <View style={styles.levelChip}>
-              <Text style={styles.levelChipText}>
-                ⭐ {t('level.level')} {myLevel.level}
-              </Text>
-            </View>
-          ) : null}
-          {profile.bio ? (
-            <Text style={styles.bio}>{profile.bio}</Text>
-          ) : null}
-          {/* عدّادات — دوسة بتفتح قائمة الأسماء */}
-          <View style={styles.statsRow}>
-            <View style={styles.stat}>
-              <Text style={styles.statNum}>
-                {postsLoaded ? myPosts.length : '—'}
-              </Text>
-              <Text style={styles.statLabel}>{t('profile.tabPosts')}</Text>
-            </View>
-            <TouchableOpacity
-              style={styles.stat}
-              onPress={() =>
-                router.push({
-                  pathname: '/follow-list',
-                  params: { userId: profile.id, type: 'followers' },
-                })
-              }>
-              <Text style={styles.statNum}>
-                {followersCount !== null ? followersCount : '—'}
-              </Text>
-              <Text style={styles.statLabel}>{t('profile.followers')}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.stat}
-              onPress={() =>
-                router.push({
-                  pathname: '/follow-list',
-                  params: { userId: profile.id, type: 'following' },
-                })
-              }>
-              <Text style={styles.statNum}>
-                {followingCount !== null ? followingCount : '—'}
-              </Text>
-              <Text style={styles.statLabel}>{t('profile.following')}</Text>
-            </TouchableOpacity>
+          <View style={styles.identityText}>
+            <Text style={styles.name} numberOfLines={2}>
+              {shownNameOf(profile)}
+            </Text>
+            <Text style={styles.handle}>{handle}</Text>
+            {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
           </View>
         </View>
 
-        {/* زراران: تعديل / مشاركة */}
+        {/* شريحة المستوى */}
+        {myLevel ? (
+          <View style={styles.levelChip}>
+            <Ionicons name="star" size={14} color={colors.gold} />
+            <Text style={styles.levelChipText}>
+              {t('level.level')} {myLevel.level}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* عدّادات — دوسة بتفتح قائمة الأسماء */}
+        <View style={styles.statsRow}>
+          <View style={styles.stat}>
+            <Text style={styles.statNum}>{postsLoaded ? myPosts.length : '—'}</Text>
+            <Text style={styles.statLabel}>{t('profile.tabPosts')}</Text>
+          </View>
+          <TouchableOpacity
+            style={styles.stat}
+            onPress={() =>
+              router.push({
+                pathname: '/follow-list',
+                params: { userId: profile.id, type: 'followers' },
+              })
+            }>
+            <Text style={styles.statNum}>
+              {followersCount !== null ? followersCount : '—'}
+            </Text>
+            <Text style={styles.statLabel}>{t('profile.followers')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.stat}
+            onPress={() =>
+              router.push({
+                pathname: '/follow-list',
+                params: { userId: profile.id, type: 'following' },
+              })
+            }>
+            <Text style={styles.statNum}>
+              {followingCount !== null ? followingCount : '—'}
+            </Text>
+            <Text style={styles.statLabel}>{t('profile.following')}</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* زراران حبوب: تعديل (مملية لافندر) / مشاركة (محدّدة) */}
         <View style={styles.actionsRow}>
-          <View style={{ flex: 1 }}>
-            <NeonButton
-              title={t('profile.editProfile')}
-              icon="pencil-outline"
-              onPress={() => router.push('/edit-profile')}
-            />
-          </View>
-          <View style={{ flex: 1 }}>
-            <NeonButton
-              title={t('profile.shareProfile')}
-              icon="share-social-outline"
-              variant="ghost"
-              onPress={() => void shareProfile()}
-            />
-          </View>
+          <Pressable
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              router.push('/edit-profile');
+            }}
+            style={({ pressed }) => [
+              styles.actionPill,
+              styles.actionPillFilled,
+              pressed && { opacity: 0.7 },
+            ]}
+            accessibilityRole="button">
+            <Ionicons name="pencil-outline" size={19} color={colors.onPrimary} />
+            <Text style={styles.actionPillFilledText}>{t('profile.editProfile')}</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              void shareProfile();
+            }}
+            style={({ pressed }) => [
+              styles.actionPill,
+              styles.actionPillOutlined,
+              pressed && { opacity: 0.7 },
+            ]}
+            accessibilityRole="button">
+            <Ionicons name="share-social-outline" size={19} color={colors.text} />
+            <Text style={styles.actionPillOutlinedText}>{t('profile.shareProfile')}</Text>
+          </Pressable>
         </View>
 
-        {/* تبويبات المحتوى */}
+        {/* تبويبات المحتوى — Chip نص + خط تحتي للنشط (زي الرئيسية) */}
         <View style={styles.tabsRow}>
           {CONTENT_TABS.map((tab) => (
-            <TouchableOpacity
-              key={tab.key}
-              onPress={() => setContentTab(tab.key)}
-              style={[
-                styles.contentTab,
-                contentTab === tab.key && styles.contentTabActive,
-              ]}>
-              <Text
-                style={[
-                  styles.contentTabText,
-                  contentTab === tab.key && { color: colors.primaryBright },
-                ]}>
-                {t(tab.label)}
-              </Text>
-            </TouchableOpacity>
+            <View key={tab.key} style={styles.contentTabWrap}>
+              <Chip
+                label={t(tab.label)}
+                variant="text"
+                active={contentTab === tab.key}
+                onPress={() => setContentTab(tab.key)}
+              />
+              {contentTab === tab.key ? <View style={styles.contentTabIndicator} /> : null}
+            </View>
           ))}
         </View>
 
@@ -303,8 +446,21 @@ export default function ProfileTab() {
               <Text style={styles.empty}>{t('timeline.noPosts')}</Text>
             ) : (
               <View style={styles.photoGrid}>
-                {mediaPosts.map((p) => (
-                  <ProfileMediaCell key={p.id} post={p} />
+                {mediaRows.map((row, i) => (
+                  <View key={row[0]?.id ?? `row-${i}`} style={styles.photoRow}>
+                    {row.map((p) => (
+                      <ProfileMediaCell
+                        key={p.id}
+                        post={p}
+                        onLongPress={(pp) => setMediaSheetPost(pp)}
+                      />
+                    ))}
+                    {row.length < 3
+                      ? Array.from({ length: 3 - row.length }).map((_, j) => (
+                          <View key={`pad-${j}`} style={styles.photoCellPad} />
+                        ))
+                      : null}
+                  </View>
                 ))}
               </View>
             )}
@@ -337,12 +493,111 @@ export default function ProfileTab() {
             المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
         <View style={{ height: Platform.OS === 'web' ? 100 : 0 }} />
       </WebPageScroll>
+
+      {/* شيت خيارات صورة في الشبكة */}
+      <BottomSheet visible={mediaSheetPost !== null} onClose={() => setMediaSheetPost(null)}>
+        <View style={styles.sheetList}>
+          <SheetRow
+            icon="eye-outline"
+            label={t('profile.viewPost')}
+            onPress={doMediaOpen}
+          />
+          <SheetRow
+            icon={mediaSheetPost?.saved_by_me ? 'bookmark' : 'bookmark-outline'}
+            label={
+              mediaSheetPost?.saved_by_me
+                ? t('profile.unsavePost')
+                : t('profile.savePost')
+            }
+            onPress={() => void doMediaSave()}
+          />
+          <SheetRow
+            icon="share-social-outline"
+            label={t('profile.sharePost')}
+            onPress={() => void doMediaShare()}
+          />
+        </View>
+      </BottomSheet>
+
+      {/* شيت الأفاتار: عرض الصورة / تعديل الملف.
+          (مش AvatarPreview: زرار «مراسلة» فيه كان هيفتح محادثة مع
+          نفسي — getOrCreateConversation مفيهوش حماية ضد ده.) */}
+      <BottomSheet visible={avatarSheetOpen} onClose={() => setAvatarSheetOpen(false)}>
+        <View style={styles.avatarSheetBody}>
+          <Avatar uri={avatar} name={shownNameOf(profile)} size={96} />
+          <Text style={styles.avatarSheetName}>{shownNameOf(profile)}</Text>
+          <View style={styles.avatarSheetRow}>
+            <View style={{ flex: 1 }}>
+              <NeonButton
+                title={t('profile.viewPhoto')}
+                icon="image-outline"
+                onPress={() => {
+                  setAvatarSheetOpen(false);
+                  openAvatarViewer();
+                }}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <NeonButton
+                title={t('profile.editProfile')}
+                icon="pencil-outline"
+                variant="ghost"
+                onPress={() => {
+                  setAvatarSheetOpen(false);
+                  router.push('/edit-profile');
+                }}
+              />
+            </View>
+          </View>
+        </View>
+      </BottomSheet>
     </Screen>
   );
 }
 
+/** صف في شيت الخيارات — نفس نمط Discover */
+function SheetRow({
+  icon,
+  label,
+  onPress,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [sheetRowStyles.row, pressed && { opacity: 0.6 }]}>
+      <Ionicons name={icon} size={22} color={colors.text} />
+      <Text style={[sheetRowStyles.label, { color: colors.text }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const sheetRowStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: 48,
+    paddingVertical: spacing.sm,
+  },
+  label: {
+    fontSize: fonts.sizes.md,
+    fontFamily: fonts.family.arabic,
+  },
+});
+
 /** خلية في شبكة الصور والفيديوهات */
-function ProfileMediaCell({ post }: { post: Post }) {
+function ProfileMediaCell({
+  post,
+  onLongPress,
+}: {
+  post: Post;
+  onLongPress?: (post: Post) => void;
+}) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [url, setUrl] = useState<string | null>(null);
@@ -358,7 +613,14 @@ function ProfileMediaCell({ post }: { post: Post }) {
   return (
     <TouchableOpacity
       style={styles.photoCell}
-      onPress={() => router.push({ pathname: '/post/[id]', params: { id: post.id } })}>
+      activeOpacity={0.85}
+      onPress={() => router.push({ pathname: '/post/[id]', params: { id: post.id } })}
+      onLongPress={() => {
+        if (!onLongPress) return;
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        onLongPress(post);
+      }}
+      delayLongPress={350}>
       {url ? (
         <Image source={{ uri: url }} style={styles.photoImg} contentFit="cover" />
       ) : (
@@ -372,7 +634,7 @@ function ProfileMediaCell({ post }: { post: Post }) {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  /** الشريط العلوي: الزوار شمال + ⋮ يمين في العربي والإنجليزي */
+  /** الشريط العلوي: الزوار في البداية + ⋮ في النهاية في العربي والإنجليزي */
   topBar: {
     flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
     justifyContent: 'space-between',
@@ -392,46 +654,107 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     color: colors.muted,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.medium,
+    fontFamily: fonts.family.arabic,
+  },
+  /** الهوية: أفاتار في البداية + نص جنبه */
+  identityRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.lg,
+    marginTop: spacing.lg,
+  },
+  identityText: {
+    flex: 1,
+    justifyContent: 'center',
+    gap: 2,
   },
   name: {
     color: colors.text,
     fontSize: fonts.sizes.xxl,
     fontWeight: fonts.weights.black,
-    marginTop: spacing.md,
+    fontFamily: fonts.family.arabic,
+  },
+  handle: {
+    color: colors.faint,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.family.arabic,
   },
   /** شريحة مستوى مدمجة — مش شريط (item 27) */
   levelChip: {
-    marginTop: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    marginTop: spacing.md,
     backgroundColor: colors.surfaceLight,
     borderRadius: radius.full,
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
-  levelChipText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  levelChipText: {
+    color: colors.text,
+    fontSize: fonts.sizes.sm,
+    fontWeight: '700',
+    fontFamily: fonts.family.arabic,
+  },
   bio: {
     color: colors.muted,
     fontSize: fonts.sizes.md,
-    textAlign: 'center',
+    fontFamily: fonts.family.arabic,
     marginTop: spacing.sm,
-    paddingHorizontal: spacing.xl,
-    lineHeight: 21,
+    lineHeight: fonts.lineHeights.body,
   },
   statsRow: {
     flexDirection: 'row',
     gap: spacing.xl,
-    marginTop: spacing.md,
+    marginTop: spacing.lg,
   },
-  stat: { alignItems: 'center', minWidth: 64 },
+  stat: { alignItems: 'flex-start', minWidth: 64 },
   statNum: {
     color: colors.text,
-    fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.black,
+    fontSize: fonts.sizes.xl,
+    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.family.arabic,
   },
-  statLabel: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+  statLabel: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontFamily: fonts.family.arabic,
+    marginTop: 2,
+  },
   actionsRow: {
     flexDirection: 'row',
     gap: spacing.sm,
     marginTop: spacing.lg,
+  },
+  /** زرارا حبوب — مملية لافندر / محدّدة بخط رفيع */
+  actionPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    minHeight: 48,
+    borderRadius: radius.full,
+    paddingVertical: spacing.md,
+  },
+  actionPillFilled: { backgroundColor: colors.primaryCalm },
+  actionPillFilledText: {
+    color: colors.onPrimary,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.family.arabic,
+  },
+  actionPillOutlined: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: colors.stroke,
+  },
+  actionPillOutlinedText: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.family.arabic,
   },
   tabsRow: {
     flexDirection: 'row',
@@ -439,35 +762,38 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.stroke,
   },
-  contentTab: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-  },
-  contentTabActive: { borderBottomColor: colors.primary },
-  contentTabText: {
-    color: colors.muted,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
+  contentTabWrap: { flex: 1, alignItems: 'center' },
+  contentTabIndicator: {
+    width: 24,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: colors.accent,
+    marginTop: 2,
   },
   empty: {
     color: colors.muted,
     textAlign: 'center',
     marginTop: spacing.xl,
     fontSize: fonts.sizes.md,
+    fontFamily: fonts.family.arabic,
   },
   photoGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 2,
     marginTop: spacing.sm,
   },
+  photoRow: {
+    flexDirection: 'row',
+    gap: 2,
+    marginTop: 2,
+  },
   photoCell: {
-    width: '32%',
+    flex: 1,
     aspectRatio: 1,
+    borderRadius: 12,
     overflow: 'hidden',
+  },
+  photoCellPad: {
+    flex: 1,
+    aspectRatio: 1,
   },
   photoImg: { width: '100%', height: '100%' },
   photoVideoMark: {
@@ -477,5 +803,26 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     color: colors.white,
     fontSize: 14,
     fontWeight: '700',
+  },
+  sheetList: {
+    paddingBottom: spacing.sm,
+  },
+  avatarSheetBody: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingBottom: spacing.sm,
+  },
+  avatarSheetName: {
+    color: colors.text,
+    fontSize: fonts.sizes.lg,
+    fontWeight: fonts.weights.bold,
+    fontFamily: fonts.family.arabic,
+    marginTop: spacing.sm,
+  },
+  avatarSheetRow: {
+    flexDirection: 'row',
+    gap: spacing.md,
+    marginTop: spacing.md,
+    alignSelf: 'stretch',
   },
 });

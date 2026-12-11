@@ -140,6 +140,11 @@ export const ar = {
     shareProfile: 'مشاركة الملف الشخصي',
     followers: 'المتابعون',
     following: 'يتابع',
+    viewPost: 'عرض المنشور',
+    savePost: 'حفظ المنشور',
+    unsavePost: 'إلغاء حفظ المنشور',
+    sharePost: 'مشاركة المنشور',
+    viewPhoto: 'عرض الصورة',
   },
   editProfile: {
     title: 'تعديل الملف الشخصي',
@@ -855,6 +860,11 @@ export const en: typeof ar = {
     shareProfile: 'Share profile',
     followers: 'Followers',
     following: 'Following',
+    viewPost: 'View post',
+    savePost: 'Save post',
+    unsavePost: 'Unsave post',
+    sharePost: 'Share post',
+    viewPhoto: 'View photo',
   },
   editProfile: {
     title: 'Edit profile',

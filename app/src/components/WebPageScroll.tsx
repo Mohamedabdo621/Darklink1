@@ -4,6 +4,7 @@ import {
   Pressable,
   ScrollView,
   View,
+  type ScrollViewInstance,
   type ScrollViewProps,
   type StyleProp,
   type ViewStyle,
@@ -25,7 +26,12 @@ import { useIsDesktopWeb } from '../lib/useWebLayout';
 type WebPageScrollProps = Pick<
   ScrollViewProps,
   'style' | 'contentContainerStyle' | 'refreshControl' | 'showsVerticalScrollIndicator'
-> & { children: React.ReactNode };
+> & {
+  children: React.ReactNode;
+  /** مرجع اختياري للـ ScrollView على الموبايل (للسكرول للأعلى عند
+   *  إعادة الضغط على التبويب) — على الويب بيتجاهل (السكرول window). */
+  scrollViewRef?: React.RefObject<ScrollViewInstance | null>;
+};
 
 /** قراية قوية لموضع سكرول الصفحة: window.scrollY هو الأساس،
  *  والبديلان بيغطّوا الحالات اللي بيكون فيها documentElement أو
@@ -52,6 +58,7 @@ export function WebPageScroll({
   contentContainerStyle,
   refreshControl,
   showsVerticalScrollIndicator,
+  scrollViewRef,
 }: WebPageScrollProps) {
   if (Platform.OS === 'web') {
     return (
@@ -62,6 +69,7 @@ export function WebPageScroll({
   }
   return (
     <ScrollView
+      ref={scrollViewRef}
       style={style}
       contentContainerStyle={contentContainerStyle}
       refreshControl={refreshControl}
