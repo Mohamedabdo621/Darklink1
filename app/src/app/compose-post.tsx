@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
-import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -357,7 +357,6 @@ export default function ComposePost() {
             multiline
             autoFocus
           />
-          <Text style={styles.counter}>{body.length}/{POST_BODY_LIMIT}</Text>
 
           {imageUris.length === 1 ? (
             <View>
@@ -525,7 +524,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     // والـ cast ده عشان tsc يعدّيها.
     ...( { caretColor: colors.text } as unknown as object ),
   },
-  counter: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: I18nManager.isRTL ? 'left' : 'right', marginTop: 4 },
   /** بطاقة البوست الأصلي المضمّنة في إعادة النشر بتعليق — للعرض فقط. */
   quoteCard: {
     backgroundColor: colors.surface,
