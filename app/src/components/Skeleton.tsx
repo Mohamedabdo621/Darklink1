@@ -9,14 +9,11 @@ export function Skeleton({
   width,
   height,
   borderRadius = 12,
-  circle,
   style,
 }: {
   width?: number | string;
   height?: number | string;
   borderRadius?: number;
-  /** دائرة كاملة (قطرها = الارتفاع) — للأفاتار */
-  circle?: boolean;
   style?: ViewStyle;
 }) {
   const { resolved } = useTheme();
@@ -37,11 +34,7 @@ export function Skeleton({
         {
           width: width ?? '100%',
           height: height ?? 16,
-          borderRadius: circle
-            ? typeof height === 'number'
-              ? height / 2
-              : 999
-            : borderRadius,
+          borderRadius,
           // شكل رمادي مسطّح باهت (من غير حدود ومن غير صبغة بنفسجي) —
           // لازم يفضل باين كشكل رمادي على الخلفية
           backgroundColor:

@@ -8,9 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import type { AppNotification } from '../lib/types';
 import { registerPushToken, requestNotificationPermission } from '../services/push';
-import { fetchNotifications, markNotificationRead } from '../services/notifications';
-import { fetchLastMessage } from '../services/chat';
-import { fetchPublicProfile } from '../services/social';
+import { fetchNotifications, markAllNotificationsRead } from '../services/notifications';
 import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -26,47 +24,31 @@ const ICONS: Record<AppNotification['type'], GlassIconName> = {
 };
 
 /** صف إشعار واحد — مكون مستقل عشان يترسم في الـ FlatList (موبايل)
- *  وفي قايمة الـ View العادية (ويب) من غير تكرار الـ JSX.
- *  البند 5: الصف بيعرض اسم المرسل + معاينة قصيرة بدل «رسالة جديدة»
- *  العامة؛ والصفوف غير المقروءة ليها تظليل خفيف. */
+ *  وفي قايمة الـ View العادية (ويب) من غير تكرار الـ JSX. */
 function NotificationRow({
   item,
   onOpen,
-  title,
-  preview,
+  text,
 }: {
   item: AppNotification;
   onOpen: (n: AppNotification) => void;
-  title: string;
-  preview: string | null;
+  text: string;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <TouchableOpacity
-      style={[styles.row, !item.is_read && styles.rowUnread]}
-      onPress={() => onOpen(item)}>
-      <GlassIconChip
-        name={ICONS[item.type]}
-        size={18}
-        style={{ backgroundColor: 'rgba(168,85,247,0.12)' }}
-      />
+    <TouchableOpacity style={styles.row} onPress={() => onOpen(item)}>
+      <GlassIconChip name={ICONS[item.type]} size={18} />
       <View style={{ flex: 1 }}>
         <Text
           style={{
             color: colors.text,
             fontSize: fonts.sizes.md,
             fontWeight: item.is_read ? '400' : '700',
-          }}
-          numberOfLines={1}>
-          {title}
+          }}>
+          {text}
         </Text>
-        {preview ? (
-          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }} numberOfLines={1}>
-            {preview}
-          </Text>
-        ) : null}
-        <Text style={{ color: colors.muted, fontSize: fonts.sizes.xs }}>
+        <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
           {new Date(item.created_at).toLocaleString()}
         </Text>
       </View>
@@ -81,51 +63,10 @@ export default function Notifications() {
   const { t } = useTranslation();
   const { profile: me } = useAuth();
   const [items, setItems] = React.useState<AppNotification[]>([]);
-  /** البند 5: اسم المرسل + معاينة لكل إشعار — الـ payload فيه
-   *  sender_id/conversation_id بس، فالاسم والمعاينة بيتحلّوا هنا */
-  const [enriched, setEnriched] = React.useState<
-    Record<string, { name?: string; preview?: string }>
-  >({});
   const load = useCallback(async () => {
     if (!me) return;
     setItems(await fetchNotifications(me.id));
   }, [me]);
-
-  // إثراء القايمة: اسم المرسل من الـ payload، ومعاينة آخر رسالة
-  // لإشعارات الرسايل — بالتوازي، مرة واحدة بعد كل تحميل
-  useEffect(() => {
-    if (items.length === 0) return;
-    let live = true;
-    (async () => {
-      const out: Record<string, { name?: string; preview?: string }> = {};
-      await Promise.all(
-        items.map(async (n) => {
-          const senderId = (n.payload.sender_id ??
-            n.payload.from_user_id ??
-            n.payload.author_id) as string | undefined;
-          if (senderId) {
-            const pub = await fetchPublicProfile(senderId);
-            if (pub) out[n.id] = { ...out[n.id], name: pub.shown_name };
-          }
-          if (
-            (n.type === 'new_message' || n.type === 'voice_note') &&
-            typeof n.payload.conversation_id === 'string'
-          ) {
-            const last = await fetchLastMessage(n.payload.conversation_id);
-            if (last?.body) {
-              out[n.id] = { ...out[n.id], preview: last.body.slice(0, 80) };
-            } else if (n.type === 'voice_note') {
-              out[n.id] = { ...out[n.id], preview: t('notifications.voiceNote') };
-            }
-          }
-        }),
-      );
-      if (live) setEnriched(out);
-    })();
-    return () => {
-      live = false;
-    };
-  }, [items, t]);
 
   useEffect(() => {
     // تحميل الإشعارات عند الفتح (نمط جلب بيانات قياسي)
@@ -151,8 +92,12 @@ export default function Notifications() {
     };
   }, [me, load]);
 
-  /** البند 67: مفيش تعليم جماعي عند مغادرة الشاشة — الإشعار
-   *  بيتعلّم كمقروء لما يتفتح بس (في open). */
+  useEffect(() => {
+    // عند مغادرة الشاشة تُعلّم الكل كمقروء
+    return () => {
+      if (me) markAllNotificationsRead(me.id);
+    };
+  }, [me]);
 
   const textFor = (n: AppNotification): string => {
     // إشعارات الحساب بأنواع فرعية (منشورات/ستوريهات)
@@ -190,26 +135,12 @@ export default function Notifications() {
 
 
   const open = (n: AppNotification) => {
-    // البند 67: الإشعار بيتعلّم كمقروء لما يتفتح — مش عند مغادرة الشاشة
-    if (!n.is_read) {
-      setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
-      void markNotificationRead(n.id);
-    }
     const cid = n.payload.conversation_id;
     if ((n.type === 'new_message' || n.type === 'voice_note') && typeof cid === 'string') {
       // via=notification: الشات بيتفتح زي ما هو (الشات اللي الرسالة فيه)
       router.push({ pathname: '/chat/[id]', params: { id: cid, via: 'notification' } });
-      return;
     }
     const pid = n.payload.post_id;
-    // البند 67: إشعارات الإعجاب/التعليق (نوع أعلى كمان) بتفتح البوست
-    if (
-      (n.type === 'post_like' || n.type === 'post_comment') &&
-      typeof pid === 'string'
-    ) {
-      router.push({ pathname: '/post/[id]', params: { id: pid } });
-      return;
-    }
     if (
       n.type === 'account' &&
       typeof n.payload.kind === 'string' &&
@@ -219,7 +150,6 @@ export default function Notifications() {
       typeof pid === 'string'
     ) {
       router.push({ pathname: '/post/[id]', params: { id: pid } });
-      return;
     }
     const authorId = n.payload.author_id;
     if (
@@ -236,26 +166,7 @@ export default function Notifications() {
             ? { userId: authorId, storyId: sid }
             : { userId: authorId },
       });
-      return;
     }
-    // البند 67: تنبيه الأمان بيفتح مركز الثقة؛ تحديث التطبيق
-    // بيفتح الإعدادات (مفيش شاشة تحديث منفصلة) — مفيش دوسة ميتة
-    if (n.type === 'security') {
-      router.push('/trust-center');
-      return;
-    }
-    if (n.type === 'app_update') {
-      router.push('/settings');
-    }
-  };
-
-  /** عنوان الصف (البند 5): اسم المرسل لو معروف، وإلا النص العام */
-  const titleFor = (n: AppNotification): string =>
-    enriched[n.id]?.name ?? textFor(n);
-  /** معاينة الصف (البند 5): نص الرسالة/نوع الإشعار تحت الاسم */
-  const previewFor = (n: AppNotification): string | null => {
-    if (enriched[n.id]?.name) return enriched[n.id]?.preview ?? textFor(n);
-    return null;
   };
 
   return (
@@ -279,8 +190,7 @@ export default function Notifications() {
               key={item.id}
               item={item}
               onOpen={open}
-              title={titleFor(item)}
-              preview={previewFor(item)}
+              text={textFor(item)}
             />
           ))}
           {items.length === 0 ? (
@@ -295,12 +205,7 @@ export default function Notifications() {
           <Text style={styles.empty}>{t('notifications.empty')}</Text>
         )}
         renderItem={({ item }) => (
-          <NotificationRow
-            item={item}
-            onOpen={open}
-            title={titleFor(item)}
-            preview={previewFor(item)}
-          />
+          <NotificationRow item={item} onOpen={open} text={textFor(item)} />
         )}
       />
       )}
@@ -309,11 +214,8 @@ export default function Notifications() {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  /** البند 5: بطاقة التفعيل بحد واضح */
   enableBtn: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: 12,
     paddingVertical: 10,
     alignItems: 'center',
@@ -338,11 +240,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     paddingVertical: spacing.md,
-    paddingHorizontal: spacing.sm,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.stroke,
   },
-  /** البند 5: تظليل خفيف للصفوف غير المقروءة */
-  rowUnread: { backgroundColor: colors.surface },
   dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.accent },
 });

@@ -130,9 +130,6 @@ export async function reportUser(
    *  من المستخدم في واجهة الإبلاغ (E2EE: من غيره الإدارة مش هتقدر
    *  تراجع رسالة مشفرة). */
   content?: string | null,
-  /** عيّنات رسايل من المُبلَّغ عنه (البند 14): آخر 3 رسايل نصية
-   *  منه في المحادثة، عشان الإدارة تراجع السياق مش رسالة واحدة. */
-  samples?: { id: string; body: string; created_at: string }[] | null,
 ): Promise<boolean> {
   const { error } = await supabase.from('reports').insert({
     reporter_id: reporterId,
@@ -140,7 +137,6 @@ export async function reportUser(
     reason,
     message_id: messageId ?? null,
     content: content ?? null,
-    samples: samples ?? null,
   });
   return !error;
 }

@@ -1,25 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  GestureResponderEvent,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
 import { mediaSignedUrl } from '../services/chat';
-import {
-  registerVoiceUri,
-  seekVoice,
-  setVoiceRate,
-  stopAutoAdvance,
-  toggleVoice,
-  useVoicePlayback,
-} from '../lib/voicePlayback';
+import { registerVoiceUri, setVoiceRate, toggleVoice, useVoicePlayback } from '../lib/voicePlayback';
 import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -84,19 +68,7 @@ export default function VoiceBubble({
   /** true لحد ما يتجهز مصدر الصوت (ملف كاش أو رابط موقّع) — زرار
    *  التشغيل بيعرض ActivityIndicator في الفترة دي */
   const [preparing, setPreparing] = useState(true);
-  /** البند 53: true لو تحميل الصوت فشل (رابط منتهي/انقطاع نت) —
-   *  زرار التشغيل بيتحول لزر إعادة محاولة بدل ما يموت بصمت */
-  const [loadFailed, setLoadFailed] = useState(false);
-  /** عدّاد إعادة التحميل — زر إعادة المحاولة بيزوّده فالـ effect
-   *  يعيد تحميل الصوت من الأول */
-  const [reloadNonce, setReloadNonce] = useState(0);
   const [speedIdx, setSpeedIdx] = useState(0);
-  /** البند 18: الثانية اللي المستخدم داس عليها في الموجة — بتظهر
-   *  في مكان الوقت لثانية ونص بعد الدوسة */
-  const [seekHint, setSeekHint] = useState<number | null>(null);
-  const seekHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** عرض منطقة الموجة — عشان نحسب نسبة الدوسة */
-  const [barsWidth, setBarsWidth] = useState(0);
   /** حالة التشغيل من المشغّل المشترك — التقدم/الوقت للفقاعة النشطة بس */
   const playback = useVoicePlayback(messageId);
 
@@ -120,7 +92,6 @@ export default function VoiceBubble({
       // عشان تغيير الرسالة يرجّع زرار التشغيل لحالة التحميل
       setUri(null);
       setPreparing(true);
-      setLoadFailed(false);
       if (!mediaPath) {
         setPreparing(false);
         return;
@@ -149,8 +120,6 @@ export default function VoiceBubble({
         const signed = await mediaSignedUrl(bucket, mediaPath);
         if (!live) return;
         if (!signed) {
-          // البند 53: الرابط متجابش — فشل صريح مع زر إعادة محاولة
-          setLoadFailed(true);
           setPreparing(false);
           return;
         }
@@ -178,17 +147,13 @@ export default function VoiceBubble({
         }
         if (live) setPreparing(false);
       } catch {
-        // البند 53: فشل التحميل كله — زر إعادة محاولة بدل زرار ميت
-        if (live) {
-          setLoadFailed(true);
-          setPreparing(false);
-        }
+        if (live) setPreparing(false);
       }
     })();
     return () => {
       live = false;
     };
-  }, [mediaPath, bucket, decryptedUri, encrypted, reloadNonce]);
+  }, [mediaPath, bucket, decryptedUri, encrypted]);
 
   const duration = playback.duration || durationSec || 0;
   const progress = duration > 0 ? Math.min(1, playback.currentTime / duration) : 0;
@@ -207,32 +172,10 @@ export default function VoiceBubble({
   }, [waveform, durationSec]);
 
   const toggle = () => {
-    // البند 53: لو التحميل فشل، الزرار ده بقى «إعادة محاولة»
-    if (loadFailed) {
-      setReloadNonce((n) => n + 1);
-      return;
-    }
     if (!uri || preparing) return;
     // المشغّل المشترك: دوسة على اللي شغالة بتوقفها، ودوسة على تانية
     // بتوقف الحالية وتشغّل الجديدة — وبتضبط قايمة الشات للتقدم التلقائي
     toggleVoice(messageId, uri, { rate: SPEEDS[speedIdx], queue });
-  };
-
-  /** البند 18: دوسة على الموجة بتنقّل التشغيل للثانية اللي اتداس
-   *  عليها — والوقت بيعرض الثانية دي لثانية ونص */
-  const onBarsPress = (e: GestureResponderEvent) => {
-    if (duration <= 0) return;
-    const ratio = barsWidth > 0 ? Math.min(1, Math.max(0, e.nativeEvent.locationX / barsWidth)) : 0;
-    const sec = ratio * duration;
-    if (seekHintTimer.current) clearTimeout(seekHintTimer.current);
-    setSeekHint(sec);
-    seekHintTimer.current = setTimeout(() => setSeekHint(null), 1500);
-    seekVoice(messageId, sec, uri ?? undefined);
-  };
-
-  /** البند 62: إيقاف السلسلة التلقائية من المؤشر */
-  const stopAuto = () => {
-    stopAutoAdvance();
   };
 
   const cycleSpeed = () => {
@@ -242,68 +185,45 @@ export default function VoiceBubble({
   };
 
   return (
-    <View>
-      <View style={styles.row}>
-        <TouchableOpacity
-          onPress={toggle}
-          disabled={preparing}
-          hitSlop={6}
-          style={[styles.playBtn, mine && styles.playBtnMine]}>
-          {preparing ? (
-            <ActivityIndicator size="small" color={colors.onPrimary} />
-          ) : loadFailed ? (
-            <Ionicons name="refresh" size={20} color={colors.onPrimary} />
-          ) : (
-            <Ionicons name={playback.playing ? 'pause' : 'play'} size={20} color={colors.onPrimary} />
-          )}
-        </TouchableOpacity>
-        <Pressable
-          onPress={onBarsPress}
-          onLayout={(e) => setBarsWidth(e.nativeEvent.layout.width)}
-          style={styles.bars}
-          accessibilityLabel="waveform-seek">
-          {bars.map((h, i) => (
-            <View
-              key={i}
-              style={{
-                width: 3,
-                height: h,
-                borderRadius: 2,
-                backgroundColor:
-                  i / bars.length <= progress
-                    ? mine
-                      ? colors.onPrimary
-                      : colors.accent
-                    : mine
-                      ? 'rgba(255,255,255,0.35)'
-                      : colors.primaryCalm,
-              }}
-            />
-          ))}
-        </Pressable>
-        <Text style={[styles.time, mine && { color: colors.onPrimary }]}>
-          {seekHint !== null
-            ? fmt(seekHint)
-            : fmt(playback.playing || playback.currentTime > 0 ? playback.currentTime : duration)}
-        </Text>
-        <TouchableOpacity onPress={cycleSpeed} style={styles.speedBtn} hitSlop={4}>
-          <Text style={[styles.speedText, mine && { color: colors.onPrimary }]}>
-            {SPEEDS[speedIdx]}x
-          </Text>
-        </TouchableOpacity>
+    <View style={styles.row}>
+      <TouchableOpacity
+        onPress={toggle}
+        disabled={preparing}
+        style={[styles.playBtn, mine && styles.playBtnMine]}>
+        {preparing ? (
+          <ActivityIndicator size="small" color={colors.onPrimary} />
+        ) : (
+          <Ionicons name={playback.playing ? 'pause' : 'play'} size={16} color={colors.onPrimary} />
+        )}
+      </TouchableOpacity>
+      <View style={styles.bars}>
+        {bars.map((h, i) => (
+          <View
+            key={i}
+            style={{
+              width: 3,
+              height: h,
+              borderRadius: 2,
+              backgroundColor:
+                i / bars.length <= progress
+                  ? mine
+                    ? colors.onPrimary
+                    : colors.accent
+                  : mine
+                    ? 'rgba(255,255,255,0.35)'
+                    : colors.primaryCalm,
+            }}
+          />
+        ))}
       </View>
-      {/* البند 62: مؤشر التشغيل التلقائي — بيظهر لما الرسالة دي
-       * بدأت من السلسلة، ومعاه زر إيقاف */}
-      {playback.autoAdvanced ? (
-        <View style={styles.autoRow}>
-          <Text style={[styles.autoText, mine && { color: colors.onPrimary }]}>
-            ▶ تشغيل تلقائي
-          </Text>
-          <TouchableOpacity onPress={stopAuto} hitSlop={6} style={styles.autoStop}>
-            <Ionicons name="close" size={14} color={mine ? colors.onPrimary : colors.muted} />
-          </TouchableOpacity>
-        </View>
-      ) : null}
+      <Text style={[styles.time, mine && { color: colors.onPrimary }]}>
+        {fmt(playback.playing || playback.currentTime > 0 ? playback.currentTime : duration)}
+      </Text>
+      <TouchableOpacity onPress={cycleSpeed} style={styles.speedBtn}>
+        <Text style={[styles.speedText, mine && { color: colors.onPrimary }]}>
+          {SPEEDS[speedIdx]}x
+        </Text>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -316,11 +236,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     minWidth: 170,
     paddingVertical: 2,
   },
-  /** البند 53: زرار التشغيل 44×44 (هدف لمس كامل) */
   playBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -334,30 +253,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     height: 22,
   },
   time: { color: colors.muted, fontSize: fonts.sizes.xs, minWidth: 28 },
-  /** البند 53: حبّة السرعة بارتفاع 44 (هدف لمس كامل) */
   speedBtn: {
     backgroundColor: colors.surface,
     borderRadius: radius.full,
     paddingHorizontal: 7,
     paddingVertical: 2,
-    minHeight: 44,
-    justifyContent: 'center',
   },
   speedText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: '700' },
-  /** البند 62: مؤشر التشغيل التلقائي تحت الصف */
-  autoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    marginTop: 2,
-  },
-  autoText: { color: colors.muted, fontSize: fonts.sizes.xs },
-  autoStop: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
 });

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
-  ActivityIndicator,
   Animated,
   I18nManager,
   Image,
@@ -126,25 +125,6 @@ export default function StoryViewer() {
   // بند 50: مدة الفيديو الحالي (مللي ثانية) + حالة الكتم
   const [videoMs, setVideoMs] = useState<number | null>(null);
   const [videoMuted, setVideoMuted] = useState(false);
-  /** البند 88: إشعار عابر للكتم/إلغاء الكتم (الكتم من زر الهيدر
-   *  بس — الدوسة الوسطى مبقتش بتكتم بصمت) */
-  const [muteNote, setMuteNote] = useState<string | null>(null);
-  const muteNoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const toggleMute = useCallback(() => {
-    setVideoMuted((m) => {
-      const next = !m;
-      setMuteNote(next ? 'muted' : 'unmuted');
-      if (muteNoteTimerRef.current) clearTimeout(muteNoteTimerRef.current);
-      muteNoteTimerRef.current = setTimeout(() => setMuteNote(null), 1500);
-      return next;
-    });
-  }, []);
-  useEffect(
-    () => () => {
-      if (muteNoteTimerRef.current) clearTimeout(muteNoteTimerRef.current);
-    },
-    [],
-  );
   const [sheet, setSheet] = useState<'none' | 'views' | 'comments'>('none');
   const viewedRef = useRef(new Set<string>());
   // شريط التقدم المتحرك: القيمة الحالية (0→1) + آخر قيمة وصلها عند الإيقاف
@@ -312,9 +292,10 @@ export default function StoryViewer() {
       return;
     }
     if (pressMs < HOLD_TAP_MS) {
-      // البند 88: الدوسة الوسطى السريعة مبقتش بتكتم الفيديو —
-      // الكتم بس من زر الصوت في الهيدر (مع إشعار)، عشان الدوسة
-      // اللي قصدها إيقاف مؤقت مكانتش بتكتم بصمت.
+      if (holdZoneRef.current === 'center' && (current?.type as string) === 'video') {
+        setVideoMuted((m) => !m);
+        return;
+      }
       if (holdZoneRef.current === 'start') {
         if (idx > 0) setIdx(idx - 1);
       } else if (holdZoneRef.current === 'end') {
@@ -348,19 +329,8 @@ export default function StoryViewer() {
       });
       return;
     }
-    // البند 100: الفيديو بيستنى مدته الحقيقية — الشريط واقف عند 0
-    // لحد ما onDuration ييجي، بدل ما يزحف بوتيرة 60 ثانية وهمية
-    // ويقفز. والصورة اللي ليها تعليق بتاخد 10 ثواني بدل 5 عشان
-    // التسمية تتقري.
-    const isVideo = (current.type as string) === 'video';
-    if (isVideo && videoMs == null) return;
-    const captionLen =
-      (current as Story & { caption?: string | null }).caption?.length ?? 0;
-    const totalMs = isVideo
-      ? (videoMs ?? STORY_MS)
-      : captionLen > 0
-        ? STORY_MS * 2
-        : STORY_MS;
+    const totalMs =
+      (current.type as string) === 'video' ? (videoMs ?? 60000) : STORY_MS;
     const remaining = Math.max(200, (1 - barValueRef.current) * totalMs);
     const anim = Animated.timing(barAnim, {
       toValue: 1,
@@ -378,10 +348,9 @@ export default function StoryViewer() {
   if (!current) {
     return (
       <Screen>
-        {/* ع4: مؤشر تحميل بدل «…» العارية */}
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <ActivityIndicator color={colors.primaryBright} size="large" />
-        </View>
+        <Text style={{ color: colors.muted, textAlign: 'center', marginTop: spacing.xxl }}>
+          …
+        </Text>
       </Screen>
     );
   }
@@ -449,32 +418,22 @@ export default function StoryViewer() {
   };
 
   /** رد خاص على القصة: نفس النص بيتبعت رسالة خاصة لصاحب القصة
-   *  (زي رد الستوري في إنستجرام) — التعليق العام بيفضل زي ما هو.
-   *  البند 85: الرد الخاص لازم يتسمّى بلا لبس (قفل + «رد خاص»)
-   *  ويعدّي على خطوة تأكيد، عشان مفيش حد يبعت خاص وهو قاصد عام. */
+   *  (زي رد الستوري في إنستجرام) — التعليق العام بيفضل زي ما هو. */
   const onReplyDM = async () => {
     if (!current || !me || !commentText.trim()) return;
     const body = commentText.trim();
-    appAlert(t('stories.privateReply'), t('stories.privateReplyConfirm'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.send'),
-        onPress: async () => {
-          const convId = await getOrCreateConversation(current.user_id);
-          if (!convId) {
-            appAlert(t('common.error'), t('common.error'));
-            return;
-          }
-          const sent = await sendTextMessage(convId, activeIdentityId, `📩 رد على قصتك: ${body}`, null, current.id);
-          if (sent) {
-            setCommentText('');
-            appAlert('✓', t('stories.privateReplySent'));
-          } else {
-            appAlert(t('common.error'), t('common.error'));
-          }
-        },
-      },
-    ]);
+    const convId = await getOrCreateConversation(current.user_id);
+    if (!convId) {
+      appAlert(t('common.error'), t('common.error'));
+      return;
+    }
+    const sent = await sendTextMessage(convId, activeIdentityId, `📩 رد على قصتك: ${body}`, null, current.id);
+    if (sent) {
+      setCommentText('');
+      appAlert('✓', 'تم إرسال الرد برسالة خاصة');
+    } else {
+      appAlert(t('common.error'), t('common.error'));
+    }
   };
 
   return (
@@ -525,7 +484,7 @@ export default function StoryViewer() {
             name={videoMuted ? 'volume-mute' : 'volume-high'}
             size={18}
             inverse
-            onPress={toggleMute}
+            onPress={() => setVideoMuted((m) => !m)}
           />
         ) : null}
         {mine ? (
@@ -557,23 +516,6 @@ export default function StoryViewer() {
           <Text style={styles.storyText}>{current.body}</Text>
         </View>
       )}
-
-      {/* البند 100: مؤشر تحميل لحد ما مدة الفيديو تتعرف — الشريط
-          واقف عند 0 لحد ساعتها */}
-      {(current.type as string) === 'video' && mediaUrl && videoMs == null ? (
-        <View style={styles.videoLoading} pointerEvents="none">
-          <ActivityIndicator color={colors.white} />
-        </View>
-      ) : null}
-
-      {/* البند 88: إشعار عابر للكتم/إلغاء الكتم */}
-      {muteNote ? (
-        <View style={styles.muteNote} pointerEvents="none">
-          <Text style={styles.muteNoteText}>
-            {muteNote === 'muted' ? t('stories.muted') : t('stories.unmuted')}
-          </Text>
-        </View>
-      ) : null}
 
       {/* تعليق قصة الصورة — فوق الصورة وتحت شريط التفاعل، واللمس بيعدّي
           من تحته (pointerEvents none) عشان التنقل بالضغطة يفضل شغال */}
@@ -680,33 +622,17 @@ export default function StoryViewer() {
                   onBlur={() => setCommentFocused(false)}
                   maxLength={500}
                 />
-                {/* البند 100: زر الإرسال باهت ومعطّل والإدخال فاضي */}
-                <TouchableOpacity
-                  onPress={() => void onSendComment()}
-                  hitSlop={6}
-                  disabled={!commentText.trim()}
-                  style={{ opacity: commentText.trim() ? 1 : 0.4 }}>
+                <TouchableOpacity onPress={() => void onSendComment()} hitSlop={6}>
                   <Ionicons name="send" size={20} color={colors.white} />
                 </TouchableOpacity>
               </View>
-              {/* البند 85: الرد الخاص زر مكتوب بقفل — مش أيقونة شبه
-                  زر التعليق — وبيعدّي على تأكيد قبل الإرسال */}
+              {/* رد خاص لصاحب القصة (رسالة خاصة مش تعليق عام) */}
               <TouchableOpacity
-                style={[
-                  styles.privateReplyBtn,
-                  !commentText.trim() && { opacity: 0.4 },
-                ]}
+                style={styles.barBtn}
                 onPress={() => void onReplyDM()}
-                disabled={!commentText.trim()}
                 hitSlop={6}>
-                <Ionicons
-                  name="lock-closed-outline"
-                  size={15}
-                  color={colors.white}
-                />
-                <Text style={styles.privateReplyText}>
-                  {t('stories.privateReply')}
-                </Text>
+                <Ionicons name="chatbubble-ellipses-outline" size={22} color={colors.white} />
+                <Text style={styles.barBtnText}>رد</Text>
               </TouchableOpacity>
             </>
           )}
@@ -882,49 +808,19 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingTop: spacing.sm,
   },
   barBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4 },
-  /** البند 85: زر الرد الخاص — حبّة مكتوبة بقفل، مش أيقونة عارية */
-  privateReplyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-  },
-  privateReplyText: { color: colors.white, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.bold },
-  /** البند 100: مؤشر تحميل الفيديو في نص الشاشة لحد ما مدته تتعرف */
-  videoLoading: {
-    position: 'absolute',
-    top: '45%',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-  },
-  /** البند 88: إشعار عابر للكتم فوق شريط التفاعل */
-  muteNote: {
-    position: 'absolute',
-    bottom: 110,
-    alignSelf: 'center',
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  muteNoteText: { color: colors.white, fontSize: fonts.sizes.sm },
   barBtnText: {
     color: colors.white,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
   },
-  /** ع6: صندوق التعليق بلا حد — التعبئة الشفافة بس (عشان يتقري
-   *  فوق الصورة)، من غير borderWidth/borderColor */
   commentBox: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 8,

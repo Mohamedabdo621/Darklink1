@@ -40,9 +40,6 @@ export default function Support() {
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
   const [tickets, setTickets] = useState<Ticket[]>([]);
-  /** البند 70: علامة اكتمال تحميل التذاكر — نص الفراغ مبيظهرش
-   *  قبل ما التحميل يخلص */
-  const [ticketsLoaded, setTicketsLoaded] = useState(false);
 
   const loadTickets = useCallback(async () => {
     if (!profile?.id) return;
@@ -53,7 +50,6 @@ export default function Support() {
       .order('created_at', { ascending: false })
       .limit(20);
     if (data) setTickets(data as Ticket[]);
-    setTicketsLoaded(true);
   }, [profile]);
 
   useEffect(() => {
@@ -153,52 +149,23 @@ export default function Support() {
             multiline
             maxLength={2000}
           />
-          {/* البند 70: عدّاد حي + زر الإرسال معطّل تحت 10 أحرف */}
-          <Text
-            style={[
-              styles.charCount,
-              body.trim().length < 10 && body.length > 0 && { color: colors.danger },
-            ]}>
-            {body.length}/2000
-          </Text>
           <View style={{ marginTop: spacing.sm }}>
             <NeonButton
-              title={t('support.send')}
-              loading={sending}
-              disabled={sending || body.trim().length < 10}
+              title={sending ? '...' : t('support.send')}
+              disabled={sending}
               onPress={() => void send()}
             />
           </View>
         </View>
         <Text style={styles.section}>{t('support.myTickets')}</Text>
-        {!ticketsLoaded ? (
-          <Text style={styles.empty}>{t('common.loading')}</Text>
-        ) : tickets.length === 0 ? (
+        {tickets.length === 0 ? (
           <Text style={styles.empty}>{t('support.empty')}</Text>
         ) : (
           tickets.map((tk) => (
             <View key={tk.id} style={styles.flatCard}>
-              <View style={styles.ticketHead}>
-                <Text style={{ color: colors.text, fontWeight: '700', flex: 1 }}>
-                  {catLabel(tk.category)}
-                </Text>
-                {/* البند 70: شارة حالة ملوّنة — مفتوحة/تم الرد/مغلقة */}
-                <View
-                  style={[
-                    styles.statusBadge,
-                    tk.status === 'answered' && styles.statusAnswered,
-                    tk.status === 'closed' && styles.statusClosed,
-                  ]}>
-                  <Text
-                    style={[
-                      styles.statusBadgeText,
-                      tk.status === 'answered' && { color: colors.success },
-                      tk.status === 'closed' && { color: colors.muted },
-                    ]}>
-                    {statusLabel(tk.status)}
-                  </Text>
-                </View>
-              </View>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>
+                {catLabel(tk.category)} — {statusLabel(tk.status)}
+              </Text>
               <Text style={styles.meta}>
                 {new Date(tk.created_at).toLocaleString(
                   i18n.language === 'ar' ? 'ar-EG' : 'en-GB',
@@ -246,31 +213,4 @@ const makeStyles = (colors: ThemeColors) =>
     },
     empty: { color: colors.muted, paddingVertical: spacing.sm },
     meta: { color: colors.muted, fontSize: fonts.sizes.sm, marginVertical: 2 },
-    /** البند 70: عدّاد حروف الرسالة */
-    charCount: {
-      color: colors.faint,
-      fontSize: fonts.sizes.xs,
-      textAlign: 'right',
-      marginTop: spacing.xs,
-    },
-    ticketHead: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.sm,
-    },
-    /** البند 70: شارة حالة التذكرة — بنفسجي للمفتوحة،
-     *  أخضر للمجابة، رمادي للمغلقة */
-    statusBadge: {
-      backgroundColor: 'rgba(168,85,247,0.15)',
-      borderRadius: 999,
-      paddingHorizontal: 10,
-      paddingVertical: 3,
-    },
-    statusAnswered: { backgroundColor: 'rgba(34,197,94,0.15)' },
-    statusClosed: { backgroundColor: colors.surfaceLight },
-    statusBadgeText: {
-      color: colors.primaryBright,
-      fontSize: fonts.sizes.xs,
-      fontWeight: '700',
-    },
   });

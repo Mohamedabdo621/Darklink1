@@ -24,12 +24,7 @@ import { useIsDesktopWeb } from '../lib/useWebLayout';
  */
 type WebPageScrollProps = Pick<
   ScrollViewProps,
-  | 'style'
-  | 'contentContainerStyle'
-  | 'refreshControl'
-  | 'showsVerticalScrollIndicator'
-  | 'onScroll'
-  | 'scrollEventThrottle'
+  'style' | 'contentContainerStyle' | 'refreshControl' | 'showsVerticalScrollIndicator'
 > & { children: React.ReactNode };
 
 /** قراية قوية لموضع سكرول الصفحة: window.scrollY هو الأساس،
@@ -57,8 +52,6 @@ export function WebPageScroll({
   contentContainerStyle,
   refreshControl,
   showsVerticalScrollIndicator,
-  onScroll,
-  scrollEventThrottle,
 }: WebPageScrollProps) {
   if (Platform.OS === 'web') {
     return (
@@ -72,9 +65,7 @@ export function WebPageScroll({
       style={style}
       contentContainerStyle={contentContainerStyle}
       refreshControl={refreshControl}
-      showsVerticalScrollIndicator={showsVerticalScrollIndicator}
-      onScroll={onScroll}
-      scrollEventThrottle={scrollEventThrottle}>
+      showsVerticalScrollIndicator={showsVerticalScrollIndicator}>
       {children}
     </ScrollView>
   );

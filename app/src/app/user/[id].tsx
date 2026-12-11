@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { appAlert, appPrompt } from '../../lib/dialog';
@@ -8,7 +8,6 @@ import { useTranslation } from 'react-i18next';
 import { Chip, Screen, Skeleton } from '../../components/ui';
 import { GlassIconChip } from '../../components/GlassIconButton';
 import { Avatar } from '../../components/Avatar';
-import { StoryRing } from '../../components/StoryRing';
 import { formatTimeAr } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import type { PublicProfile } from '../../lib/types';
@@ -24,7 +23,6 @@ import {
   unblockUser,
 } from '../../services/social';
 import { toggleFollow } from '../../services/timeline';
-import { fetchStories, fetchMyViewedStoryIds } from '../../services/stories';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -45,15 +43,6 @@ export default function UserProfile() {
   const [iFollow, setIFollow] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  /** البند 69: حارس دوسة مزدوجة على زر المراسلة */
-  const [chatBusy, setChatBusy] = useState(false);
-  /** البند 82: مؤشر نسخ عابر بدل نافذة منبثقة حاجبة */
-  const [copiedCode, setCopiedCode] = useState(false);
-  /** البند 21: هل صاحب الملف عنده ستوري نشطة؟ (لحلقة الستوري) */
-  const [userStory, setUserStory] = useState<{ has: boolean; seen: boolean }>({
-    has: false,
-    seen: true,
-  });
 
   const load = useCallback(async () => {
     if (!id || !me) return;
@@ -71,18 +60,6 @@ export default function UserProfile() {
     setIFollow((u as PublicProfile & { i_follow?: boolean }).i_follow ?? false);
     setLevel(await fetchUserLevel(u.id));
     setAvatar(await avatarSignedUrl(u.avatar_url));
-    // البند 21: ستوري صاحب الملف النشطة + هل اتشافت
-    const [stories, viewed] = await Promise.all([
-      fetchStories(),
-      fetchMyViewedStoryIds(me.id),
-    ]);
-    const theirStories = stories.filter((s) => s.user_id === u.id);
-    setUserStory({
-      has: theirStories.length > 0,
-      seen:
-        theirStories.length === 0 ||
-        theirStories.every((s) => viewed.has(s.id)),
-    });
     recordProfileVisit(u.id);
     if (u.last_seen_at) {
       const seen = new Date(u.last_seen_at);
@@ -156,50 +133,22 @@ export default function UserProfile() {
   };
 
   const startChat = async () => {
-    // البند 69: حارس دوسة مزدوجة — الزر بيتعطّل أثناء إنشاء المحادثة
-    if (chatBusy) return;
-    setChatBusy(true);
-    try {
-      const cid = await getOrCreateConversation(user.id);
-      if (!cid) {
-        appAlert(t('common.error'), t('chat.blockedNotice'));
-        return;
-      }
-      router.push({ pathname: '/chat/[id]', params: { id: cid } });
-    } finally {
-      setChatBusy(false);
+    const cid = await getOrCreateConversation(user.id);
+    if (!cid) {
+      appAlert(t('common.error'), t('chat.blockedNotice'));
+      return;
     }
+    router.push({ pathname: '/chat/[id]', params: { id: cid } });
   };
 
   const toggleBlock = async () => {
-    if (blocked) {
-      const ok = await unblockUser(me.id, user.id);
-      if (ok) setBlocked(false);
-      return;
+    const ok = blocked
+      ? await unblockUser(me.id, user.id)
+      : await blockUser(me.id, user.id);
+    if (ok) {
+      if (!blocked) appAlert(t('userProfile.blocked'));
+      setBlocked(!blocked);
     }
-    // البند 69: الحظر بتأكيد — قرار خصوصية مبيتاخدش بدوسة عارضة
-    appAlert(t('userProfile.blockConfirmTitle'), t('userProfile.blockConfirmBody'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('userProfile.block'),
-        style: 'destructive',
-        onPress: async () => {
-          const ok = await blockUser(me.id, user.id);
-          if (!ok) return;
-          setBlocked(true);
-          // تراجع فوري بعد الحظر — فك الحظر بعدين من الإعدادات
-          appAlert(t('userProfile.blocked'), t('userProfile.blockedUndoHint'), [
-            { text: t('common.cancel'), style: 'cancel' },
-            {
-              text: t('userProfile.undo'),
-              onPress: async () => {
-                if (await unblockUser(me.id, user.id)) setBlocked(false);
-              },
-            },
-          ]);
-        },
-      },
-    ]);
   };
 
   const report = () => {
@@ -220,32 +169,22 @@ export default function UserProfile() {
       <ScrollView showsVerticalScrollIndicator={false}>
         <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
           <TouchableOpacity
-            activeOpacity={userStory.has ? 0.7 : avatar ? 0.7 : 1}
+            activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
-              if (userStory.has) {
-                // البند 21: الدوسة على الصورة بتفتح ستوري صاحب الملف
-                router.push({
-                  pathname: '/story-viewer',
-                  params: { userId: user.id },
-                });
-              } else if (avatar) {
+              if (avatar) {
                 router.push({
                   pathname: '/media-viewer',
                   params: { url: avatar, type: 'image', source: 'profile' },
                 });
               }
             }}>
-            {userStory.has ? (
-              <StoryRing uri={avatar} name={user.shown_name} size={104} seen={userStory.seen} />
-            ) : (
-              <Avatar uri={avatar} name={user.shown_name} size={104} />
-            )}
+            <Avatar uri={avatar} name={user.shown_name} size={104} />
           </TouchableOpacity>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md }}>
             <Text style={[styles.name, { marginTop: 0 }]}>{user.shown_name}</Text>
             {user.follows_me ? (
               <View style={styles.followsYouBadge}>
-                <Text style={styles.followsYouText}>{t('userProfile.followsYou')}</Text>
+                <Text style={styles.followsYouText}>يتابعك</Text>
               </View>
             ) : null}
           </View>
@@ -268,7 +207,7 @@ export default function UserProfile() {
               <Text style={styles.followNum}>
                 {user.followers_count !== undefined ? user.followers_count : '—'}
               </Text>
-              <Text style={styles.followLabel}>{t('userProfile.followers')}</Text>
+              <Text style={styles.followLabel}>المتابعون</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.followStat}
@@ -281,7 +220,7 @@ export default function UserProfile() {
               <Text style={styles.followNum}>
                 {user.following_count !== undefined ? user.following_count : '—'}
               </Text>
-              <Text style={styles.followLabel}>{t('userProfile.followingTab')}</Text>
+              <Text style={styles.followLabel}>يتابع</Text>
             </TouchableOpacity>
           </View>
           {seenText ? (
@@ -306,15 +245,13 @@ export default function UserProfile() {
           ) : null}
         </View>
 
-        {/* الكود العام للحساب (A-1…) — دوسة بتنسخه؛ البند 82:
-            مؤشر نسخ عابر بدل نافذة منبثقة حاجبة */}
+        {/* الكود العام للحساب (A-1…) — دوسة بتنسخه */}
         {user.public_code ? (
           <TouchableOpacity
             style={styles.accountIdRow}
             onPress={async () => {
               await Clipboard.setStringAsync(user.public_code as string);
-              setCopiedCode(true);
-              setTimeout(() => setCopiedCode(false), 1500);
+              appAlert('✓', t('profile.accountIdCopied'));
             }}>
             <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
               {t('profile.accountId')}
@@ -333,58 +270,42 @@ export default function UserProfile() {
                 }}>
                 {user.public_code}
               </Text>
-              {copiedCode ? (
-                <Text style={{ color: colors.success, fontSize: fonts.sizes.sm }}>
-                  ✓ {t('profile.accountIdCopied')}
-                </Text>
-              ) : (
-                <Ionicons name="copy-outline" size={14} color={colors.muted} />
-              )}
+              <Ionicons name="copy-outline" size={14} color={colors.muted} />
             </View>
           </TouchableOpacity>
         ) : null}
 
         {me.id !== user.id ? (
           <View style={styles.actionRow}>
-            {/* البند 68: زر متابعة موحّد — متابعة = تعبئة أساسية،
-                أتابعه/أصدقاء = محيطي محايد (النص بس اللي بيتغيّر)،
-                ومؤشر أثناء الانشغال بدل الدوسة الميتة */}
             <TouchableOpacity
               style={[
                 styles.followBtn,
-                iFollow ? styles.followBtnOutline : styles.followBtnFollow,
-                followBusy && { opacity: 0.6 },
+                iFollow && user.follows_me
+                  ? styles.followBtnFriends
+                  : iFollow
+                    ? styles.followBtnFollowing
+                    : styles.followBtnFollow,
               ]}
               onPress={() => void onToggleFollow()}
               disabled={followBusy}>
-              {followBusy ? (
-                <ActivityIndicator
-                  size="small"
-                  color={iFollow ? colors.text : colors.onPrimary}
-                />
-              ) : (
-                <Text
-                  style={[
-                    styles.followBtnText,
-                    iFollow && { color: colors.text },
-                  ]}>
-                  {iFollow && user.follows_me
-                    ? t('userProfile.friends')
+              <Text
+                style={[
+                  styles.followBtnText,
+                  iFollow && user.follows_me
+                    ? styles.followBtnTextFriends
                     : iFollow
-                      ? t('userProfile.following')
-                      : t('userProfile.follow')}
-                </Text>
-              )}
+                      ? styles.followBtnTextFollowing
+                      : null,
+                ]}>
+                {iFollow && user.follows_me
+                  ? t('userProfile.friends')
+                  : iFollow
+                    ? t('userProfile.following')
+                    : t('userProfile.follow')}
+              </Text>
             </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.messageBtn, chatBusy && { opacity: 0.6 }]}
-              onPress={() => void startChat()}
-              disabled={chatBusy}>
-              {chatBusy ? (
-                <ActivityIndicator size="small" color={colors.text} />
-              ) : (
-                <Ionicons name="chatbubble-outline" size={18} color={colors.text} />
-              )}
+            <TouchableOpacity style={styles.messageBtn} onPress={startChat}>
+              <Ionicons name="chatbubble-outline" size={18} color={colors.text} />
               <Text style={styles.messageBtnText}>{t('profile.sendMessage')}</Text>
             </TouchableOpacity>
           </View>
@@ -451,20 +372,17 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 48,
   },
-  /** البند 68: متابعة = تعبئة أساسية؛ أتابعه/أصدقاء = محيطي محايد */
-  followBtnFollow: { backgroundColor: colors.primary },
-  followBtnOutline: {
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderColor: colors.stroke,
-  },
+  followBtnFollow: { backgroundColor: colors.primaryCalm },
+  followBtnFollowing: { backgroundColor: colors.surface },
+  followBtnFriends: { backgroundColor: colors.success },
   followBtnText: {
     color: colors.onPrimary,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },
+  followBtnTextFriends: { color: colors.onPrimary },
+  followBtnTextFollowing: { color: colors.text },
   messageBtn: {
     flex: 1,
     flexDirection: 'row',

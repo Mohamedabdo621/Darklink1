@@ -50,7 +50,7 @@ const BURST_HEARTS = [
   { left: '72%', delay: 70, size: 18 },
 ];
 
-export function timeAgo(t: TFunction<'translation', undefined>, iso: string): string {
+function timeAgo(t: TFunction<'translation', undefined>, iso: string): string {
   const s = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
   if (s < 60) return t('timeline.justNow');
   if (s < 3600) return t('timeline.minutesAgo', { count: Math.floor(s / 60) });
@@ -105,8 +105,7 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
 /** حد قص نص البوست الطويل في التايم لاين (البوستات بقت لحد 5000 حرف) */
 const BODY_TRUNCATE_CHARS = 300;
 
-/** فيديو داخل كاروسيل الوسائط المتعددة — لاعب مستقل لكل عنصر.
- *  البند 8: بلا قص — contain + نسبة 16/9 عشان الفيديو يبان كامل. */
+/** فيديو داخل كاروسيل الوسائط المتعددة — لاعب مستقل لكل عنصر */
 function CarouselVideo({ url }: { url: string }) {
   const { colors } = useTheme();
   const player = useVideoPlayer(url);
@@ -115,11 +114,11 @@ function CarouselVideo({ url }: { url: string }) {
       player={player}
       style={{
         width: '100%',
-        aspectRatio: 16 / 9,
+        height: 260,
         backgroundColor: colors.surfaceLight,
       }}
       nativeControls
-      contentFit="contain"
+      contentFit="cover"
     />
   );
 }
@@ -131,7 +130,6 @@ export default function PostCard({
   onChanged,
   onDeleted,
   onOpenComments,
-  fullBody,
 }: {
   post: Post;
   currentUserId: string;
@@ -139,8 +137,6 @@ export default function PostCard({
   onChanged: (p: Post) => void;
   onDeleted: (id: string) => void;
   onOpenComments: (p: Post) => void;
-  /** صفحة البوست: النص كامل من الأول من غير قص "عرض المزيد" */
-  fullBody?: boolean;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -174,19 +170,6 @@ export default function PostCard({
   const [mediaList, setMediaList] = useState<{ path: string; type: string | null }[]>([]);
   const [mediaUrls, setMediaUrls] = useState<(string | null)[]>([]);
   const [carouselIndex, setCarouselIndex] = useState(0);
-  /** نسبة أبعاد كل صورة (البند 8 — طبيعية من غير قص): بتتحل عند
-   *  التحميل، والافتراضي 4/3 لحد ما توصل المقاسات الحقيقية. */
-  const [imgRatios, setImgRatios] = useState<Record<string, number>>({});
-  const onImgLoad = useCallback((url: string) => {
-    return (e: { source: { width: number; height: number } }) => {
-      const { width, height } = e.source;
-      if (width > 0 && height > 0) {
-        setImgRatios((prev) =>
-          prev[url] ? prev : { ...prev, [url]: width / height },
-        );
-      }
-    };
-  }, []);
   // عرض الكاروسيل: قيمة أولية = عرض الشاشة ناقص حواف Screen (16×2)
   // والكارت (16×2)؛ onLayout بيصححها لأي سياق تاني (زي صفحة البوست).
   const [carouselWidth, setCarouselWidth] = useState(
@@ -277,9 +260,8 @@ export default function PostCard({
         if (alive) setRepostImgUrl(u);
       });
     }
-    // صورة الكاتب والاسم بيتحلّوا من الملف الحي على الخادم
-    // (هجرة live_author_identity — البند 19)؛ اللقطة المجمّدة
-    // احتياطي بس لو الملف اتحذف.
+    // صورة الكاتب لقطة مجمّدة من الخادم (author_avatar_url الجديد،
+    // وavatar_url القديم بديل) — مفيش إعادة حلّ للاسم/الصورة من الملف الحي.
     const authorAvatarPath = post.author_avatar_url ?? post.avatar_url;
     if (authorAvatarPath) {
       avatarSignedUrl(authorAvatarPath).then((u) => {
@@ -411,7 +393,7 @@ export default function PostCard({
         viewerTimer.current = setTimeout(() => {
           viewerTimer.current = null;
           openViewer(index);
-        }, 200);
+        }, 320);
       }
     },
     [liked, burst, doLike, openViewer],
@@ -431,55 +413,31 @@ export default function PostCard({
   }, [post.id]);
 
   const doSave = useCallback(async () => {
-    // تحديث متفائل (ع2): يبان فوراً، ويرجع عند الفشل
-    const prev = saved;
-    setSaved(!prev);
     const res = await toggleSavePost(post.id);
     if (res.ok && res.saved !== undefined) {
       setSaved(res.saved);
       onChanged({ ...post, saved_by_me: res.saved });
-    } else {
-      setSaved(prev);
     }
-  }, [post, onChanged, saved]);
+  }, [post, onChanged]);
 
   const doFollow = useCallback(async () => {
-    // تحديث متفائل (ع2): يبان فوراً، ويرجع عند الفشل
-    const prev = following;
-    setFollowing(!prev);
     const res = await toggleFollow(post.author_id);
     if (res.ok && res.following !== undefined) {
       setFollowing(res.following);
       onChanged({ ...post, following_author: res.following });
-    } else {
-      setFollowing(prev);
     }
-  }, [post, onChanged, following]);
+  }, [post, onChanged]);
 
   const doVote = useCallback(
     async (option: number) => {
-      // تحديث متفائل (ع2): الصوت يبان فوراً، ويرجع عند الفشل
-      const prevVotes = votes;
-      const prevMyVote = myVote;
-      const next = [...(votes ?? [])];
-      while (next.length <= option) next.push(0);
-      if (prevMyVote !== null && next[prevMyVote] !== undefined) {
-        next[prevMyVote] = Math.max(0, next[prevMyVote] - 1);
-      }
-      next[option] = (next[option] ?? 0) + 1;
-      setVotes(next);
-      setMyVote(option);
       const res = await votePoll(post.id, option);
       if (res.ok && res.votes) {
         setVotes(res.votes);
         setMyVote(res.my_vote ?? option);
         onChanged({ ...post, poll_votes: res.votes, my_vote: res.my_vote ?? option });
-      } else {
-        setVotes(prevVotes);
-        setMyVote(prevMyVote);
       }
     },
-    [post, onChanged, votes, myVote],
+    [post, onChanged],
   );
 
   const saveEdit = useCallback(async () => {
@@ -490,18 +448,8 @@ export default function PostCard({
     if (res.ok) {
       onChanged({ ...post, body: editBody.trim(), edited: true });
       setEditing(false);
-    } else {
-      // البند 38 (القسم الثاني): الفشل كان صامتاً — المحرر يفضل
-      // مفتوحاً من غير أي تنبيه. (حد الـ 500 حرف بتاع السيرفر
-      // مش معتمد — مش بيتغيّر ولا بيظهر في العدّاد.)
-      appAlert(
-        t('common.error'),
-        i18n.language?.startsWith('ar')
-          ? 'تعذّر حفظ التعديل — تحقق من الاتصال وحاول تاني'
-          : "Couldn't save the edit — check your connection and try again",
-      );
     }
-  }, [editBody, post, onChanged, t, i18n.language]);
+  }, [editBody, post, onChanged]);
 
   const onMenu = useCallback(() => {
     const mine = post.is_mine ?? post.author_id === currentUserId;
@@ -573,7 +521,7 @@ export default function PostCard({
   // قص النص الطويل في التايم لاين + "عرض المزيد"
   const isLongBody = (post.body?.length ?? 0) > BODY_TRUNCATE_CHARS;
   const shownBody =
-    !fullBody && !expanded && isLongBody ? post.body.slice(0, BODY_TRUNCATE_CHARS) : post.body;
+    !expanded && isLongBody ? post.body.slice(0, BODY_TRUNCATE_CHARS) : post.body;
   const showMoreLabel = i18n.language?.startsWith('ar') ? 'عرض المزيد' : 'Show more';
   const showLessLabel = i18n.language?.startsWith('ar') ? 'عرض أقل' : 'Show less';
 
@@ -651,10 +599,10 @@ export default function PostCard({
         ) : (
           <TouchableOpacity activeOpacity={1} onPress={onTap}>
             {post.body ? <RichBody text={shownBody} style={styles.body} /> : null}
-            {!fullBody && isLongBody ? (
+            {isLongBody ? (
               <TouchableOpacity
                 onPress={() => setExpanded((v) => !v)}
-                hitSlop={12}
+                hitSlop={6}
                 style={styles.showMoreBtn}>
                 <Text style={styles.showMoreText}>
                   {expanded ? `${showLessLabel} ▲` : `... ${showMoreLabel}`}
@@ -692,13 +640,8 @@ export default function PostCard({
                       ) : (
                         <Image
                           source={{ uri: item.url }}
-                          style={[
-                            styles.postImg,
-                            styles.carouselImg,
-                            { aspectRatio: imgRatios[item.url] ?? 4 / 3 },
-                          ]}
-                          contentFit="contain"
-                          onLoad={onImgLoad(item.url)}
+                          style={[styles.postImg, styles.carouselImg]}
+                          contentFit="cover"
                           cachePolicy="memory-disk"
                           recyclingKey={item.url}
                         />
@@ -722,9 +665,8 @@ export default function PostCard({
                 ) : (
                   <Image
                     source={{ uri: visibleMedia[0].url }}
-                    style={[styles.postImg, { aspectRatio: imgRatios[visibleMedia[0].url] ?? 4 / 3 }]}
-                    contentFit="contain"
-                    onLoad={onImgLoad(visibleMedia[0].url)}
+                    style={styles.postImg}
+                    contentFit="cover"
                     cachePolicy="memory-disk"
                     recyclingKey={visibleMedia[0].url}
                   />
@@ -736,9 +678,8 @@ export default function PostCard({
                   <TouchableOpacity activeOpacity={1} onPress={() => handlePhotoPress(0)}>
                     <Image
                       source={{ uri: mediaUrl }}
-                      style={[styles.postImg, { aspectRatio: imgRatios[mediaUrl] ?? 4 / 3 }]}
-                      contentFit="contain"
-                      onLoad={onImgLoad(mediaUrl)}
+                      style={styles.postImg}
+                      contentFit="cover"
                       cachePolicy="memory-disk"
                       recyclingKey={mediaUrl}
                     />
@@ -750,7 +691,7 @@ export default function PostCard({
                       player={player}
                       style={styles.postVideo}
                       nativeControls
-                      contentFit="contain"
+                      contentFit="cover"
                     />
                   </TouchableOpacity>
                 ) : null}
@@ -862,11 +803,7 @@ export default function PostCard({
 
         <View style={styles.actions}>
           <View style={styles.actionBtn}>
-            <TouchableOpacity
-              onPress={doLike}
-              onLongPress={openLikers}
-              hitSlop={12}
-              style={styles.actionBtn}>
+            <TouchableOpacity onPress={doLike} hitSlop={6}>
               <Animated.View style={{ transform: [{ scale: likePop }] }}>
                 <Ionicons
                   name={liked ? 'heart' : 'heart-outline'}
@@ -874,6 +811,8 @@ export default function PostCard({
                   color={liked ? colors.pink : colors.muted}
                 />
               </Animated.View>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={openLikers} hitSlop={6}>
               <Text style={styles.actionCount}>{likes}</Text>
             </TouchableOpacity>
           </View>
@@ -945,21 +884,18 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.stroke },
   carouselDotActive: { backgroundColor: colors.primary, width: 16 },
-  // البند 8: صورة بعرض كامل وبدون قص — النسبة الطبيعية من
-  // onLoad (الافتراضي 4/3 لحد ما توصل)، وcontain يمنع القص.
   postImg: {
     width: '100%',
-    aspectRatio: 4 / 3,
+    height: 260,
     marginTop: spacing.sm,
     marginHorizontal: -spacing.lg,
     backgroundColor: colors.surfaceLight,
   },
   // جوه الكاروسيل: الغلاف نفسه ممدود أصلًا، فالصورة من غير هامش سالب
   carouselImg: { marginTop: 0, marginHorizontal: 0 },
-  // البند 8: فيديو بعرض كامل وبدون قص — contain + نسبة 16/9
   postVideo: {
     width: '100%',
-    aspectRatio: 16 / 9,
+    height: 260,
     marginTop: spacing.sm,
     marginHorizontal: -spacing.lg,
     backgroundColor: colors.surfaceLight,

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { ActivityIndicator, Animated, FlatList, I18nManager, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type GestureResponderEvent, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { Animated, FlatList, I18nManager, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type GestureResponderEvent, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
@@ -38,15 +37,12 @@ import { supabase } from '../../lib/supabase';
 import type { Message, PublicProfile, ReplyPreview, Story } from '../../lib/types';
 import { shownNameOf } from '../../lib/types';
 import {
-  checkE2EEKeyHealth,
   computeSafetyNumber,
   createKeyBackup,
-  getLastE2EEDiagnostic,
   hasKeyBackup,
   repairE2EEKeys,
   restoreKeyBackup,
   rotateKeypair,
-  type E2EEKeyHealth,
 } from '../../lib/e2ee';
 import {
   enqueueOutbox,
@@ -67,7 +63,6 @@ import {
   fetchHiddenMessageIds,
   fetchMessages,
   fetchMessagesBefore,
-  fetchReactionUsers,
   fetchReactions,
   fetchReplyPreview,
   fetchStoryPreviews,
@@ -267,9 +262,6 @@ export default function ChatScreen({
   const conversationId = conversationIdProp ?? paramId;
   const { profile: me, activeIdentityId, isMyIdentityId, identityIds } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  /** تحميل أقدم (البند 54): فيه دفعات أقدم لسه متجابتش؟ */
-  const [hasMore, setHasMore] = useState(true);
-  const [loadingOlder, setLoadingOlder] = useState(false);
   const [other, setOther] = useState<PublicProfile | null>(null);
   const [otherAvatar, setOtherAvatar] = useState<string | null>(null);
   /** شريط الإرفاق الزجاجي (صورة/كاميرا) — بيتفتح من زرار + */
@@ -295,11 +287,6 @@ export default function ChatScreen({
   const [e2eeMode, setE2eeMode] = useState<'encrypted' | 'team' | 'no-key' | 'broken' | null>(null);
   /** ورقة معلومات التشفير — بتتفتح من لافتة التشفير فوق الرسايل */
   const [e2eeSheetOpen, setE2eeSheetOpen] = useState(false);
-  /** (البند 22) نتيجة فحص صحة المفاتيح + آخر تشخيص — بتتعرض في
-   *  ورقة التشفير لما الوضع مكسور، عشان الدعم يعرف السبب الدقيق
-   *  بدل الحوار العام «التشفير مش شغال» */
-  const [e2eeHealth, setE2eeHealth] = useState<E2EEKeyHealth | null>(null);
-  const [e2eeDiag, setE2eeDiag] = useState<string | null>(null);
   /** عارض رمز QR لرقم الأمان + ماسح رمز الطرف الآخر (item 53) */
   const [qrViewerOpen, setQrViewerOpen] = useState(false);
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
@@ -310,12 +297,6 @@ export default function ChatScreen({
     setE2eeSheetOpen(true);
     void loadSafetyNumber();
     void hasKeyBackup(activeIdentityId).then(setHasBackup);
-    // (البند 22) فحص طازج للصحة عند فتح الورقة — السبب الدقيق
-    // بيظهر جواها بدل ما المستخدم يشوف حوار عام بس.
-    void checkE2EEKeyHealth(conversationId, activeIdentityId).then((h) => {
-      setE2eeHealth(h);
-      setE2eeDiag(getLastE2EEDiagnostic());
-    });
   };
   /** السحب لتحت بيقفل الورقة (فوق 100px) وإلا بترجع مكانها بنابض —
    *  الإيماءة متثبتة بـ useMemo (هوية ثابتة): كانت بتتولد من جديد مع
@@ -362,35 +343,14 @@ export default function ChatScreen({
   const [actionMsg, setActionMsg] = useState<Message | null>(null);
   /** رسالة بانتظار اختيار هدف إعادة التوجيه (item 47) */
   const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
-  /** البند 14: حد إعادة التوجيه — 5 شاتات للرسالة الواحدة في
-   *  الجلسة (زي واتساب: الفوروارد الواحد لـ 5 شاتات كحد أقصى).
-   *  عدّاد محلي لكل رسالة؛ بيتصفّر لما الشاشة تتقفل وتتفتح. */
-  const forwardCountsRef = useRef<Record<string, number>>({});
   /** أهداف إعادة التوجيه (محادثاتي) — بتتجاب لما المنتقي يتفتح */
   const [forwardTargets, setForwardTargets] = useState<
     { id: string; name: string; avatar: string | null }[]
   >([]);
   const [forwardQuery, setForwardQuery] = useState('');
   const [forwardSending, setForwardSending] = useState(false);
-  /** هدف إعادة التوجيه المختار — بانتظار التأكيد (البند 52) */
-  const [forwardTarget, setForwardTarget] = useState<{
-    id: string;
-    name: string;
-    avatar: string | null;
-  } | null>(null);
-  /** ورقة «مَن تفاعل» (البند 60): الرسالة + صفوف المتفاعلين */
-  const [reactorsMsg, setReactorsMsg] = useState<Message | null>(null);
-  const [reactors, setReactors] = useState<{ emoji: string; name: string }[]>([]);
-  /** شريط التثبيت مطوي؟ (البند 59) — الافتراضي مطوي عشان
-   *  ميتكدّسش فوق الرسايل؛ دوسة الهيدر بتوسّعه */
-  const [pinCollapsed, setPinCollapsed] = useState(true);
   /** زر «1» في شريط الإرفاق — الصورة الجاية بتتبعت عرض-مرة (item 20) */
   const [viewOnceArmed, setViewOnceArmed] = useState(false);
-  /** تلميح التسجيل التدريبي (البند 63): بيظهر مرة واحدة في أول
-   *  تسجيل، وبيختفي لما التسجيل يخلص */
-  const [recCoachSeen, setRecCoachSeen] = useState(false);
-  /** تلميح منتقي الإيموجي (البند 50): بيظهر أول مرة يتفتح المنتقي */
-  const [emojiHintSeen, setEmojiHintSeen] = useState(false);
   /** عارض صورة العرض-مرة المفتوح دلوقتي (item 20) */
   const [voViewer, setVoViewer] = useState<{
     m: ChatMessage;
@@ -555,10 +515,7 @@ export default function ChatScreen({
     const err = getLastChatSendError();
     if (isE2EEUnavailableError(err)) {
       console.warn('[chat] send failed: encryption unavailable', err);
-      // (البند 22) بدل الحوار العام «التشفير مش شغال — اقفل التطبيق
-      // وافتحه تاني»: افتح ورقة التشفير اللي فيها السبب الدقيق
-      // (الحالة + التشخيص) — يقدر ينسخها ويبعتها للدعم.
-      openE2eeSheet();
+      appAlert(t('common.error'), t('chat.e2eeUnavailable'));
       return;
     }
     if (blockedByMe) {
@@ -713,8 +670,6 @@ export default function ChatScreen({
     recSessionRef.current += 1;
     setMicPressed(false);
     setRecPaused(false);
-    // التلميح التدريبي اتشاف (البند 63) — التسجيل خلص
-    setRecCoachSeen(true);
     // لو التسجيل لسه مابدأش أصلًا (إرسال قبل ما التجهيز يخلص) مفيش حاجة تتبعت
     if (!recStartedRef.current) {
       setPhase('idle');
@@ -764,7 +719,6 @@ export default function ChatScreen({
 
   const cancelRecording = async () => {
     recSessionRef.current += 1;
-    setRecCoachSeen(true);
     const wasStarted = recStartedRef.current;
     recStartedRef.current = false;
     // الـ prepared instance اتستهلك — لازم تجهيز جديد بعد الإيقاف
@@ -1008,8 +962,6 @@ export default function ChatScreen({
     hiddenIdsRef.current = hidden;
     const visible = msgs.filter((m) => !hidden.has(m.id));
     setMessages(visible);
-    // البند 54: أقل من 100 يعني مفيش أقدم — مفيش دفعة تانية
-    setHasMore(visible.length >= 100);
     loadStoryInfo(visible);
     void loadPinned();
     setReactions(await fetchReactions(visible.map((m) => m.id), activeIdentityId));
@@ -1439,59 +1391,6 @@ export default function ChatScreen({
     [messages],
   );
 
-  /** تحميل رسايل أقدم (البند 54): لما السكرول يوصل لآخر
-   *  المحمّل — دفعة 100، وبيقف لما الدفعة ترجع أقل من 100. */
-  const loadOlder = useCallback(async () => {
-    if (loadingOlder || !hasMore || !conversationId) return;
-    const real = messages.filter((m) => !m.is_deleted);
-    const oldest = real[real.length - 1];
-    if (!oldest) return;
-    setLoadingOlder(true);
-    try {
-      const older = await fetchMessagesBefore(
-        conversationId,
-        oldest.created_at,
-        activeIdentityId,
-      );
-      const visible = older.filter((m) => !hiddenIdsRef.current.has(m.id));
-      if (!visible.length) {
-        setHasMore(false);
-        return;
-      }
-      setMessages((prev) => [...prev, ...visible]);
-      if (older.length < 100) setHasMore(false);
-    } finally {
-      setLoadingOlder(false);
-    }
-  }, [loadingOlder, hasMore, conversationId, messages, activeIdentityId]);
-
-  /** ورقة «مَن تفاعل» (البند 60): دوسة الشارة بتفتح القايمة
-   *  بدل ما تغيّر التفاعل */
-  const [reactorsLoading, setReactorsLoading] = useState(false);
-  const openReactors = useCallback(
-    async (m: Message) => {
-      setReactorsMsg(m);
-      setReactors([]);
-      setReactorsLoading(true);
-      const rows = await fetchReactionUsers(m.id);
-      const named = await Promise.all(
-        rows.map(async (r) => {
-          let name = '…';
-          try {
-            const pub = await fetchPublicProfile(r.userId);
-            if (pub) name = pub.shown_name;
-          } catch {
-            // الاسم يفضل «…» لو البروفايل متجابش
-          }
-          return { emoji: r.emoji, name };
-        }),
-      );
-      setReactors(named);
-      setReactorsLoading(false);
-    },
-    [setReactorsMsg, setReactors, setReactorsLoading],
-  );
-
   /** النطّ للرسالة الأصلية لما تدوس على اقتباس (زي واتساب) + وميض ذهبي.
    *  لو الأصلية أقدم من آخر ١٠٠ رسالة محمّلة، بنحمّل دفعات أقدم الأول
    *  (٣ دفعات كحد أقصى) وبعدين ننطّ عليها. */
@@ -1605,10 +1504,8 @@ export default function ChatScreen({
       if (it.type === 'image' || it.type === 'video') return h + 230;
       if (it.type === 'voice') return h + 76;
       if (it.type === 'text' && isEmojiOnly(it.body ?? '')) return h + 84;
-      // البند 16: التقدير كان 78px لرسالة سطر واحد والفقاعة
-      // الحقيقية ~40px — فكل رسالة كانت قاعدة في مكان أكبر منها
       const len = (it.body ?? '').length;
-      return h + 18 + Math.ceil(len / 42) * 22;
+      return h + 56 + Math.ceil(len / 42) * 22;
     },
     [listData, dayKey],
   );
@@ -1653,24 +1550,14 @@ export default function ChatScreen({
       const groupLast =
         !next || 'localId' in next || next.sender_id !== item.sender_id;
       const msgReactions = reactions[item.id] ?? EMPTY_REACTIONS;
-      // شارة التفاعل لازقة في الفقاعة نفسها (البند 17 — زي واتساب):
-      // متداخلة في الزاوية السفلية الداخلية للفقاعة (ناحية نص الشاشة)،
-      // مش طافية تحتها في الفراغ. الدوسة بتفتح «مَن تفاعل» (البند 60)
-      // بدل ما تغيّر التفاعل.
+      // شارة التفاعل OUTSIDE الفقاعة — تحت الوقت، في نص عرض الفقاعة
+      // (item 41، تصحيح Alex 2026-12-10): بتترسم هنا في صف القائمة
+      // (برّه الـ Swipeable اللي بيقصّ اللي برّه)، مش جوّه الفقاعة.
       const badge = msgReactions.length ? (
         <TouchableOpacity
-          style={[
-            styles.reactionBadgeOnBubble,
-            mine
-              ? isRTL
-                ? { end: -4 }
-                : { start: -4 }
-              : isRTL
-                ? { start: -4 }
-                : { end: -4 },
-          ]}
+          style={styles.reactionBadgeBelow}
           activeOpacity={0.8}
-          onPress={() => void openReactors(item)}>
+          onPress={() => onReact(item, msgReactions[0].emoji)}>
           <Text style={styles.reactionBadgeBelowText}>
             {msgReactions.map((r) => r.emoji).join('')}
             {msgReactions.length === 1 && msgReactions[0].count > 1
@@ -1732,12 +1619,9 @@ export default function ChatScreen({
               alignSelf: mine ? alignMine : alignOther,
               maxWidth: '75%',
               alignItems: 'center',
-              // الشارة متداخلة تحت الفقاعة بـ 9px — مسافة زيادة
-              // عشان متغطّيش الفقاعة اللي بعدها
-              marginBottom: gap + (msgReactions.length ? 10 : 0),
+              marginBottom: gap,
             }}>
-            <View style={{ position: 'relative', alignSelf: 'stretch' }}>
-              <Swipeable
+            <Swipeable
               ref={(r) => {
                 if (r) swipeRefs.current.set(item.id, r);
                 else swipeRefs.current.delete(item.id);
@@ -1763,7 +1647,6 @@ export default function ChatScreen({
             {badge}
           </View>
         </View>
-        </View>
       );
     },
     [
@@ -1778,7 +1661,6 @@ export default function ChatScreen({
       nameFor,
       snippetFor,
       onReact,
-      openReactors,
       onLongPress,
       handleMediaPress,
       handleLoadMedia,
@@ -1838,14 +1720,8 @@ export default function ChatScreen({
   const doForward = useCallback(
     async (targetId: string) => {
       if (!forwardMsg || forwardSending) return;
-      const src = forwardMsg;
-      // البند 14: الرسالة دي اتبعتت لـ 5 شاتات قبل كده في الجلسة
-      // دي — وقّف هنا بدل ما تسمح بانتشار بلا حد.
-      if ((forwardCountsRef.current[src.id] ?? 0) >= 5) {
-        appAlert(t('common.error'), t('chat.forwardLimitReached'));
-        return;
-      }
       setForwardSending(true);
+      const src = forwardMsg;
       const sent =
         src.type === 'text'
           ? await forwardTextMessage(targetId, activeIdentityId, src)
@@ -1860,10 +1736,7 @@ export default function ChatScreen({
         appAlert(t('common.error'), t('chat.forwardFailed'));
         return;
       }
-      forwardCountsRef.current[src.id] =
-        (forwardCountsRef.current[src.id] ?? 0) + 1;
       setForwardMsg(null);
-      setForwardTarget(null);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       // لو الهدف هو الشات المفتوح نفسه، الرسالة بتوصل من الريلتايم؛
       // غير كده تنبيه خفيف إنها اتبعتت.
@@ -1871,7 +1744,7 @@ export default function ChatScreen({
         appAlert('✓', t('chat.forwardSent'));
       }
     },
-    [forwardMsg, forwardSending, activeIdentityId, conversationId, t, setForwardSending, setForwardMsg, setForwardTarget],
+    [forwardMsg, forwardSending, activeIdentityId, conversationId, t, setForwardSending, setForwardMsg],
   );
 
   // ---------- E2EE المرحلة 2 (item 53): نسخ احتياطي + رقم أمان + تدوير ----------
@@ -2064,16 +1937,14 @@ export default function ChatScreen({
     void sendTextBody(emoji, false);
   };
 
-  /** ضغطة واحدة على زرار الإيموجي (البند 50): بتفتح المنتقي زي
-   *  واتساب/فيسبوك — مش بتبعت فوراً. الإرسال السريع بقى خيار صريح
-   *  موسوم فوق المنتقي (⚡)، وأثناء التحرير الدوسة بتفتح/تقفل
-   *  الشريط زي الأول */
+  /** ضغطة واحدة على زرار الإيموجي: بيبعت الإيموجي السريع فورًا
+   *  (وأثناء التحرير بيفتح/يقفل الشريط زي الأول) */
   const onEmojiPress = () => {
     if (editing) {
       setEmojiOpen((v) => !v);
       return;
     }
-    setEmojiOpen(true);
+    sendQuickEmoji(quickEmoji);
   };
 
   /** الضغطة الواحدة المتواصلة على زرار الإيموجي (زي فيسبوك): الزرار
@@ -2152,7 +2023,7 @@ export default function ChatScreen({
       }
       return;
     }
-    // ضغطة واحدة سريعة من غير حركة — بتفتح المنتقي (البند 50)
+    // ضغطة واحدة سريعة من غير حركة — بتبعت الإيموجي السريع فورًا
     if (!emojiMovedRef.current) onEmojiPress();
   };
 
@@ -2176,7 +2047,6 @@ export default function ChatScreen({
     setQuickEmoji(e);
     void saveQuickEmoji(e);
     setEmojiOpen(false);
-    setEmojiHintSeen(true);
     sendQuickEmoji(e);
   };
 
@@ -2474,70 +2344,6 @@ export default function ChatScreen({
     );
   };
 
-  /** البند 14: «إبلاغ + حظر» بضغطة واحدة — البلاغ بيشمل عيّنات
-   *  (آخر 3 رسايل نصية من المُبلَّغ عنه في المحادثة دي) عشان
-   *  الإدارة تراجع السياق مش رسالة واحدة، وبعدين الحظر فوراً. */
-  const reportAndBlock = (
-    targetUserId: string,
-    messageId?: string,
-    content?: string | null,
-  ) => {
-    const samples = messages
-      .filter(
-        (mm) =>
-          mm.sender_id === targetUserId &&
-          mm.type === 'text' &&
-          !mm.is_deleted &&
-          !mm.decryptFailed,
-      )
-      .slice(-3)
-      .map((mm) => ({
-        id: mm.id,
-        body: mm.body ?? '',
-        created_at: mm.created_at,
-      }));
-    appPrompt(
-      t('userProfile.report'),
-      t('userProfile.reportReason') +
-        (content ? `\n\n${t('chat.reportIncludesContent')}` : ''),
-      t('common.send'),
-      async (reason) => {
-        if (!reason?.trim()) return;
-        const ok = await reportUser(
-          me.id,
-          targetUserId,
-          reason.trim(),
-          messageId,
-          content ?? null,
-          samples,
-        );
-        if (!ok) return;
-        if (await blockUser(me.id, targetUserId)) {
-          setBlockedByMe(true);
-          appAlert('✓', t('chat.reportAndBlockDone'));
-        }
-      },
-    );
-  };
-
-  /** إبلاغ + حظر من قايمة الـ ⋮ (على مستوى المستخدم كله) */
-  const onReportAndBlock = () => {
-    if (!otherId) return;
-    setMenuOpen(false);
-    reportAndBlock(otherId);
-  };
-
-  /** إبلاغ + حظر من ورقة الرسالة (على رسالة معيّنة — النص
-   *  المفكوك بيتبعت مع البلاغ بموافقة صريحة زي sheetReport) */
-  const sheetReportAndBlock = (m: Message) => {
-    setActionMsg(null);
-    const content =
-      m.wasEncrypted && m.type === 'text' && !m.decryptFailed && !m.is_deleted
-        ? (m.body ?? null)
-        : null;
-    reportAndBlock(m.sender_id, m.id, content);
-  };
-
   // خلفية الشات (item 32): أخت الشات من عائلة الموجات — موجات على
   // الأطراف والوسط فاضي عشان الرسايل. 'default' = AppBackground
   // (بيختار الغامق/الفاتح من الثيم)، و'light'/'dark' الصريحين بيفرضوا
@@ -2564,19 +2370,15 @@ export default function ChatScreen({
           resizeMode="cover"
         />
       )}
-      {/* الترويسة (البند 16 — مؤكد من أليكس 01:44): تدرّج رمادي محايد
-          من غير حبّة ولا حد — رمادي غامق شوية في الداكن، ورمادي فاتح
-          شوية في النهار — عشان يشتغل على أي خلفية، وتحت الهيدر خط
-          رفيع بسيط يفصل بين الهيدر والشات */}
-      <LinearGradient
-        colors={
-          resolved === 'light'
-            ? ['rgba(228,228,232,0.96)', 'rgba(242,242,245,0.96)']
-            : ['rgba(46,46,48,0.96)', 'rgba(28,28,30,0.96)']
-        }
-        start={{ x: 0, y: 0 }}
-        end={{ x: 0, y: 1 }}
-        style={[styles.header, { marginTop: insets.top + spacing.sm }]}>
+      {/* الترويسة — شريط زجاجي عائم زي الصورة المرجعية؛
+          مسافة الأمان الحقيقية بتاعة الجهاز (مش رقم ثابت) */}
+      <View style={[styles.header, { marginTop: insets.top + spacing.sm }]}>
+        <BlurView
+          intensity={resolved === 'light' ? 20 : 32}
+          tint={resolved === 'light' ? 'light' : 'dark'}
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
+        />
         <TouchableOpacity
           onPress={() => {
             if (onClose) onClose();
@@ -2628,7 +2430,7 @@ export default function ChatScreen({
           circular
           onPress={() => setMenuOpen(true)}
         />
-      </LinearGradient>
+      </View>
 
       {/* بحث داخل الشات + شريط الرسايل المثبتة */}
       {/* E2EE: لافتة حالة التشفير — مشفرة / فريق (مش مشفرة) /
@@ -2636,19 +2438,19 @@ export default function ChatScreen({
           'broken' يعني السر مش بيشتق أو العام المنشور مش مطابق —
           اللافتة عمرها ما تدّعي «مشفرة» في الحالة دي) */}
       {e2eeMode ? (
-        // البند 59: كل حالات التشفير قابلة للدوس — بتفتح ورقة
-        // المعلومات، مش المشفرة بس
-        <TouchableOpacity activeOpacity={0.7} onPress={openE2eeSheet}>
+        e2eeMode === 'encrypted' ? (
+          <TouchableOpacity activeOpacity={0.7} onPress={openE2eeSheet}>
+            <Text style={styles.e2eeBanner}>{t('chat.encryptedBanner')}</Text>
+          </TouchableOpacity>
+        ) : (
           <Text style={styles.e2eeBanner}>
-            {e2eeMode === 'encrypted'
-              ? t('chat.encryptedBanner')
-              : e2eeMode === 'team'
-                ? t('chat.notEncryptedTeam')
-                : e2eeMode === 'broken'
-                  ? t('chat.e2eeBroken')
-                  : t('chat.notEncryptedNoKey')}
+            {e2eeMode === 'team'
+              ? t('chat.notEncryptedTeam')
+              : e2eeMode === 'broken'
+                ? t('chat.e2eeBroken')
+                : t('chat.notEncryptedNoKey')}
           </Text>
-        </TouchableOpacity>
+        )
       ) : null}
       {searchOpen ? (
         <View style={styles.searchRow}>
@@ -2664,23 +2466,12 @@ export default function ChatScreen({
             autoFocus
           />
           {searchQuery.trim() ? (
-            <Text
-              style={[
-                styles.searchCount,
-                !searchMatches.length && { color: colors.danger },
-              ]}>
+            <Text style={styles.searchCount}>
               {searchMatches.length
                 ? `${searchIdx + 1}/${searchMatches.length}`
                 : t('chat.noResults')}
             </Text>
-          ) : (
-            // البند 55: نطاق البحث موضّح — الرسايل المحمّلة بس
-            <Text style={styles.searchScope}>
-              {i18n.language?.startsWith('ar')
-                ? 'يبحث في الرسائل المحمّلة'
-                : 'Searches loaded messages'}
-            </Text>
-          )}
+          ) : null}
           <TouchableOpacity
             onPress={() => goToSearchMatch(searchIdx - 1)}
             disabled={!searchMatches.length}
@@ -2693,51 +2484,30 @@ export default function ChatScreen({
             hitSlop={8}>
             <Ionicons name="chevron-down" size={22} color={colors.text} />
           </TouchableOpacity>
-          {/* البند 55: زر ✕ بيقفل شريط البحث */}
-          <TouchableOpacity
-            onPress={() => {
-              setSearchOpen(false);
-              setSearchQuery('');
-            }}
-            hitSlop={8}>
-            <Ionicons name="close" size={22} color={colors.muted} />
-          </TouchableOpacity>
         </View>
       ) : null}
       {pinnedBar.length > 0 ? (
         <View style={styles.pinnedBar}>
-          <TouchableOpacity
-            style={styles.pinnedBarHeader}
-            onPress={() => setPinCollapsed((v) => !v)}
-            hitSlop={8}>
-            <Ionicons name="pin" size={16} color={colors.accent} />
-            <Text style={styles.pinnedBarTitle}>
-              {t('chat.pinnedMessages')} ({pinnedBar.length})
-            </Text>
-            <Ionicons
-              name={pinCollapsed ? 'chevron-down' : 'chevron-up'}
-              size={16}
-              color={colors.muted}
-            />
-          </TouchableOpacity>
-          {!pinCollapsed ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
-              {pinnedBar.map((m) => (
-                <TouchableOpacity
-                  key={m.id}
-                  onPress={() => void jumpToMessage(m.id)}
-                  style={styles.pinnedChip}>
-                  <Text numberOfLines={1} style={styles.pinnedChipText}>
-                    {m.type === 'text' && m.body
-                      ? m.decryptFailed
-                        ? t('chat.decryptFailed')
-                        : m.body
-                      : `📎 ${m.type}`}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          ) : null}
+          <Ionicons name="pin" size={16} color={colors.accent} />
+          <Text style={styles.pinnedBarTitle}>
+            {t('chat.pinnedMessages')} ({pinnedBar.length})
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
+            {pinnedBar.map((m) => (
+              <TouchableOpacity
+                key={m.id}
+                onPress={() => void jumpToMessage(m.id)}
+                style={styles.pinnedChip}>
+                <Text numberOfLines={1} style={styles.pinnedChipText}>
+                  {m.type === 'text' && m.body
+                    ? m.decryptFailed
+                      ? t('chat.decryptFailed')
+                      : m.body
+                    : `📎 ${m.type}`}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
         </View>
       ) : null}
 
@@ -2763,29 +2533,6 @@ export default function ChatScreen({
         maxToRenderPerBatch={10}
         initialNumToRender={20}
         updateCellsBatchingPeriod={50}
-        // البند 54: السكرول لأقدم الرسايل بيحمّل دفعة أقدم — بدل
-        // ما السجل يقف بصمت عند 100 رسالة
-        onEndReached={() => void loadOlder()}
-        onEndReachedThreshold={0.3}
-        ListFooterComponent={
-          loadingOlder ? (
-            <View style={{ paddingVertical: spacing.md, alignItems: 'center' }}>
-              <ActivityIndicator color={colors.muted} />
-            </View>
-          ) : !hasMore && messages.length > 0 ? (
-            <Text
-              style={{
-                color: colors.faint,
-                fontSize: fonts.sizes.sm,
-                textAlign: 'center',
-                paddingVertical: spacing.md,
-              }}>
-              {i18n.language?.startsWith('ar')
-                ? 'نهاية السجل'
-                : 'End of history'}
-            </Text>
-          ) : undefined
-        }
         onScrollToIndexFailed={({ index }) => {
           // من غير getItemLayout النطّ ممكن يفشل للرسايل البعيدة —
           // نقدّر مكانها الأول وبعدين نعيد النطّ
@@ -2838,15 +2585,6 @@ export default function ChatScreen({
       {blockedByMe ? (
         <View style={styles.blockedBar}>
           <Text style={{ color: colors.danger }}>{t('chat.blockedNotice')}</Text>
-          {/* البند 65: إلغاء الحظر من الشريط نفسه — مش من قايمة ⋮ */}
-          <TouchableOpacity
-            onPress={() => void onBlockToggle()}
-            hitSlop={8}
-            style={styles.unblockBtn}>
-            <Text style={styles.unblockBtnText}>
-              {i18n.language?.startsWith('ar') ? 'إلغاء الحظر' : 'Unblock'}
-            </Text>
-          </TouchableOpacity>
         </View>
       ) : phase === 'tap' ? (
         <View style={styles.tapRecorder}>
@@ -2918,35 +2656,9 @@ export default function ChatScreen({
             </View>
           ) : null}
           {emojiOpen ? (
-            <>
-              {/* الإرسال السريع — خيار صريح موسوم (البند 50):
-                  دوسة بتبعت الإيموجي المفضّل فوراً */}
-              <TouchableOpacity
-                style={styles.quickEmojiRow}
-                onPress={() => {
-                  sendQuickEmoji(quickEmoji);
-                  setEmojiOpen(false);
-                }}>
-                <Text style={{ fontSize: 20 }}>{quickEmoji}</Text>
-                <Text style={styles.quickEmojiText}>
-                  {i18n.language?.startsWith('ar')
-                    ? 'إرسال سريع'
-                    : 'Quick send'}
-                </Text>
-                <Ionicons name="flash" size={16} color={colors.primaryBright} />
-              </TouchableOpacity>
-              {!emojiHintSeen ? (
-                <TouchableOpacity onPress={() => setEmojiHintSeen(true)}>
-                  <Text style={styles.emojiHint}>
-                    {i18n.language?.startsWith('ar')
-                      ? 'دوسة على أي إيموجي بتبعته فوراً • ضغطة مطوّلة على زرار الإيموجي بتفتح الشريط'
-                      : 'Tap any emoji to send it right away'}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-              <View
-                ref={emojiRowRef}
-                style={styles.emojiRowBar}
+            <View
+              ref={emojiRowRef}
+              style={styles.emojiRowBar}
               onLayout={(e) => {
                 slideRowWRef.current = e.nativeEvent.layout.width;
                 slideRowHRef.current = e.nativeEvent.layout.height;
@@ -2964,7 +2676,6 @@ export default function ChatScreen({
                 <SlideEmoji key={e} e={e} index={i} active={slideActive} />
               ))}
             </View>
-            </>
           ) : null}
           {/* شريط الإرفاق الزجاجي (صورة/كاميرا/هدية) — زي الصورة المرجعية؛
               بيتفتح من + وبيتقفل بعد الاختيار أو الإرسال */}
@@ -2988,9 +2699,8 @@ export default function ChatScreen({
                 circular
                 onPress={() => void onCamera()}
               />
-              {/* عرض-مرة (item 20 + البند 61): زر موسوم «مرة واحدة»
-                  بدل حرف «1» لوحده — الصورة الجاية بتتبعت عرض-مرة
-                  (بتتمسح بعد أول مشاهدة)؛ الفيديو لأ. */}
+              {/* عرض-مرة (item 20): «1» في دايرة منقّطة — الصورة الجاية
+                  بتتبعت عرض-مرة (بتتمسح بعد أول مشاهدة)؛ الفيديو لأ. */}
               <TouchableOpacity
                 onPress={() => {
                   setViewOnceArmed((v) => !v);
@@ -3011,33 +2721,11 @@ export default function ChatScreen({
                   ]}>
                   1
                 </Text>
-                <Text
-                  style={[
-                    styles.viewOnceToggleLabel,
-                    viewOnceArmed && { color: colors.onPrimary },
-                  ]}>
-                  {i18n.language?.startsWith('ar') ? 'مرة واحدة' : 'Once'}
-                </Text>
               </TouchableOpacity>
-              {/* البند 61: ✕ صريحة بتقفل شريط الإرفاق */}
-              <GlassIconButton
-                name="close"
-                size={20}
-                circular
-                onPress={() => setAttachOpen(false)}
-              />
             </View>
           ) : null}
           {shortRecHint ? (
             <Text style={styles.tooShortHint}>{t('chat.recTooShort')}</Text>
-          ) : null}
-          {/* البند 63: تلميح تدريبي مرة واحدة في أول تسجيل */}
-          {phase === 'recording' && !recCoachSeen ? (
-            <Text style={styles.recCoachHint}>
-              {i18n.language?.startsWith('ar')
-                ? 'اضغط مطولاً للتسجيل • دوسة للقفل • اسحب للإلغاء'
-                : 'Hold to record • Tap to lock • Swipe to cancel'}
-            </Text>
           ) : null}
           <Reanimated.View style={[styles.composer, composerMarginStyle]}>
             {/* أيقونة السلة بتظهر وتكبر كل ما السحب باتجاه الإلغاء يقرّب منه —
@@ -3301,16 +2989,6 @@ export default function ChatScreen({
                 <Text style={styles.sheetRowText}>{t('chat.reportMessage')}</Text>
               </TouchableOpacity>
             ) : null}
-            {actionMsg && !isMyIdentityId(actionMsg.sender_id) ? (
-              <TouchableOpacity
-                style={styles.sheetRow}
-                onPress={() => sheetReportAndBlock(actionMsg)}>
-                <GlassIconChip name="flag-outline" danger />
-                <Text style={[styles.sheetRowText, { color: colors.danger }]}>
-                  {t('chat.reportMessageAndBlock')}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
             <TouchableOpacity
               style={styles.sheetRow}
               onPress={() => setActionMsg(null)}>
@@ -3365,138 +3043,49 @@ export default function ChatScreen({
         transparent
         visible={!!forwardMsg}
         animationType="fade"
-        onRequestClose={() => {
-          setForwardMsg(null);
-          setForwardTarget(null);
-        }}>
-        <Pressable
-          style={styles.sheetBackdrop}
-          onPress={() => {
-            setForwardMsg(null);
-            setForwardTarget(null);
-          }}>
+        onRequestClose={() => setForwardMsg(null)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setForwardMsg(null)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
             <View style={styles.sheetHandle} />
             <Text style={styles.forwardTitle}>{t('chat.forwardPickTarget')}</Text>
-            {forwardTarget && forwardMsg ? (
-              // البند 52: تأكيد قبل الإرسال — المستلم + صورته +
-              // معاينة الرسالة، وبعدين إرسال/إلغاء
-              <View>
-                <View style={styles.forwardConfirmRow}>
-                  <Avatar uri={forwardTarget.avatar} name={forwardTarget.name} size={44} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.forwardConfirmName} numberOfLines={1}>
-                      {forwardTarget.name}
-                    </Text>
-                    <Text style={styles.forwardConfirmPreview} numberOfLines={2}>
-                      {forwardMsg.type === 'text'
-                        ? (forwardMsg.body ?? '')
-                        : forwardMsg.type === 'voice'
-                          ? t('chats.voiceNote')
-                          : forwardMsg.type === 'image'
-                            ? t('chats.photo')
-                            : t('chats.video')}
-                    </Text>
-                  </View>
-                </View>
+            <TextInput
+              style={styles.forwardSearch}
+              value={forwardQuery}
+              onChangeText={setForwardQuery}
+              placeholder={t('chat.forwardSearch')}
+              placeholderTextColor={colors.faint}
+            />
+            <FlatList
+              data={forwardTargets.filter((c) =>
+                c.name.toLowerCase().includes(forwardQuery.trim().toLowerCase()),
+              )}
+              keyExtractor={(c) => c.id}
+              style={{ maxHeight: 320 }}
+              renderItem={({ item: c }) => (
                 <TouchableOpacity
-                  style={[
-                    styles.e2eeSheetButton,
-                    forwardSending && { opacity: 0.6 },
-                  ]}
+                  style={styles.forwardRow}
                   disabled={forwardSending}
-                  onPress={() => void doForward(forwardTarget.id)}>
-                  <Text style={styles.e2eeSheetButtonText}>
-                    {forwardSending ? '…' : t('common.send')}
+                  onPress={() => void doForward(c.id)}>
+                  <Avatar uri={c.avatar} name={c.name} size={38} />
+                  <Text style={styles.forwardRowText} numberOfLines={1}>
+                    {c.name}
                   </Text>
+                  {c.id === conversationId ? (
+                    <Text style={styles.forwardHere}>{t('chat.forwardHere')}</Text>
+                  ) : null}
                 </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.sheetRow}
-                  onPress={() => setForwardTarget(null)}>
-                  <Text style={[styles.sheetRowText, { color: colors.muted }]}>
-                    {t('common.back')}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <>
-                <TextInput
-                  style={styles.forwardSearch}
-                  value={forwardQuery}
-                  onChangeText={setForwardQuery}
-                  placeholder={t('chat.forwardSearch')}
-                  placeholderTextColor={colors.faint}
-                />
-                <FlatList
-                  data={forwardTargets.filter((c) =>
-                    c.name.toLowerCase().includes(forwardQuery.trim().toLowerCase()),
-                  )}
-                  keyExtractor={(c) => c.id}
-                  style={{ maxHeight: 320 }}
-                  renderItem={({ item: c }) => (
-                    <TouchableOpacity
-                      style={styles.forwardRow}
-                      disabled={forwardSending}
-                      onPress={() => setForwardTarget(c)}>
-                      <Avatar uri={c.avatar} name={c.name} size={38} />
-                      <Text style={styles.forwardRowText} numberOfLines={1}>
-                        {c.name}
-                      </Text>
-                      {c.id === conversationId ? (
-                        <Text style={styles.forwardHere}>{t('chat.forwardHere')}</Text>
-                      ) : null}
-                    </TouchableOpacity>
-                  )}
-                  ListEmptyComponent={
-                    <Text style={styles.forwardEmpty}>{t('chat.forwardNoChats')}</Text>
-                  }
-                />
-              </>
-            )}
+              )}
+              ListEmptyComponent={
+                <Text style={styles.forwardEmpty}>{t('chat.forwardNoChats')}</Text>
+              }
+            />
             <TouchableOpacity
               style={styles.sheetRow}
-              onPress={() => {
-                setForwardMsg(null);
-                setForwardTarget(null);
-              }}>
+              onPress={() => setForwardMsg(null)}>
               <Text style={[styles.sheetRowText, { color: colors.muted }]}>
                 {t('common.cancel')}
               </Text>
             </TouchableOpacity>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* ورقة «مَن تفاعل» (البند 60): دوسة شارة التفاعل بتفتحها */}
-      <Modal
-        transparent
-        visible={!!reactorsMsg}
-        animationType="fade"
-        onRequestClose={() => setReactorsMsg(null)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setReactorsMsg(null)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
-            <View style={styles.sheetHandle} />
-            <Text style={styles.forwardTitle}>
-              {i18n.language?.startsWith('ar') ? 'التفاعلات' : 'Reactions'}
-            </Text>
-            {reactorsLoading ? (
-              <View style={{ paddingVertical: spacing.lg, alignItems: 'center' }}>
-                <ActivityIndicator color={colors.muted} />
-              </View>
-            ) : reactors.length === 0 ? (
-              <Text style={styles.forwardEmpty}>
-                {i18n.language?.startsWith('ar') ? 'لا توجد تفاعلات' : 'No reactions'}
-              </Text>
-            ) : (
-              reactors.map((r, i) => (
-                <View key={`${i}-${r.emoji}`} style={styles.reactorsRow}>
-                  <Text style={{ fontSize: 22 }}>{r.emoji}</Text>
-                  <Text style={styles.reactorsName} numberOfLines={1}>
-                    {r.name}
-                  </Text>
-                </View>
-              ))
-            )}
           </Pressable>
         </Pressable>
       </Modal>
@@ -3541,12 +3130,6 @@ export default function ChatScreen({
               <GlassIconChip name="flag-outline" danger />
               <Text style={[styles.sheetRowText, { color: colors.danger }]}>
                 {t('chat.menuReport')}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.sheetRow} onPress={onReportAndBlock}>
-              <GlassIconChip name="flag-outline" danger />
-              <Text style={[styles.sheetRowText, { color: colors.danger }]}>
-                {t('chat.reportAndBlock')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -3602,42 +3185,6 @@ export default function ChatScreen({
                   <Text style={styles.e2eeSheetRowText}>{t('chat.e2eeSheetRowFiles')}</Text>
                 </View>
               </View>
-              {/* (البند 22) السبب الدقيق لفشل التشفير — بيظهر لما
-                  الوضع مكسور أو الطرف لسه معندوش مفتاح، مع زر نسخ
-                  عشان يتبعت للدعم بدل الحوار العام */}
-              {(e2eeMode === 'broken' || e2eeMode === 'no-key') && e2eeHealth ? (
-                <View style={styles.e2eeDiagBox}>
-                  <Text style={styles.e2eeDiagTitle}>
-                    {i18n.language?.startsWith('ar')
-                      ? 'حالة التشفير'
-                      : 'Encryption status'}
-                  </Text>
-                  <Text style={styles.e2eeDiagText} selectable>
-                    {e2eeHealth.status}
-                    {e2eeHealth.detail ? ` — ${e2eeHealth.detail}` : ''}
-                  </Text>
-                  {e2eeDiag ? (
-                    <Text style={styles.e2eeDiagText} selectable>
-                      {e2eeDiag}
-                    </Text>
-                  ) : null}
-                  <TouchableOpacity
-                    style={styles.e2eeStage2Row}
-                    onPress={() => {
-                      void Clipboard.setStringAsync(
-                        `${e2eeHealth.status} — ${e2eeHealth.detail}${e2eeDiag ? `\n${e2eeDiag}` : ''}`,
-                      );
-                      Haptics.selectionAsync().catch(() => {});
-                    }}>
-                    <GlassIconChip name="copy-outline" />
-                    <Text style={styles.sheetRowText}>
-                      {i18n.language?.startsWith('ar')
-                        ? 'نسخ التشخيص للدعم'
-                        : 'Copy diagnosis for support'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
               {/* المرحلة 2 (item 53): رقم الأمان + QR + نسخ احتياطي + تدوير.
                   رقم الأمان بيتقارن مع الطرف التاني (قراءة/نسخ/QR) عشان
                   يتأكد مفيش وسيط؛ المسح بيقارن رمز الطرف الآخر بالرقم
@@ -4502,18 +4049,12 @@ const MessageBubble = React.memo(function MessageBubble({
     !groupLast ? styles.bubbleNoTail : null,
     highlighted ? styles.bubbleHighlight : null,
   ];
-  /** لافتة «مُعاد توجيهها» فوق محتوى الرسالة (item 47) —
-   *  البند 14: 5 مرات أو أكتر = «أُعيد توجيهها عدة مرات» */
-  const forwardedLabel =
-    m.forward_count != null && m.forward_count >= 5 ? (
-      <Text style={[styles.forwardedLabel, mine && { color: colors.onPrimary, opacity: 0.75 }]}>
-        {t('chat.forwardedManyTimes')}
-      </Text>
-    ) : m.is_forwarded ? (
-      <Text style={[styles.forwardedLabel, mine && { color: colors.onPrimary, opacity: 0.75 }]}>
-        {t('chat.forwarded')}
-      </Text>
-    ) : null;
+  /** لافتة «مُعاد توجيهها» فوق محتوى الرسالة (item 47) */
+  const forwardedLabel = m.is_forwarded ? (
+    <Text style={[styles.forwardedLabel, mine && { color: colors.onPrimary, opacity: 0.75 }]}>
+      {t('chat.forwarded')}
+    </Text>
+  ) : null;
   const bubbleInner = (
     <>
         {forwardedLabel}
@@ -4806,22 +4347,24 @@ const makeStyles = (colors: ThemeColors) => {
   const rtl = I18nManager.isRTL;
   return StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  /** الترويسة (البند 16): شريط بعرض الشاشة بتدرّج رمادي محايد —
-   *  من غير حبّة ولا حد، وتحت الهيدر خط رفيع بسيط يفصله عن الشات.
-   *  التدرّج نفسه بيتحط كـ LinearGradient في الـ JSX (داكن/فاتح) */
+  /** الترويسة: شريط زجاجي عائم (مش لازق في السقف) زي الصورة المرجعية —
+   *  الـ BlurView جوّاه، والخلفية الشفافة احتياطي لو الـ blur مش متاح */
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
     minHeight: 60,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
+    marginHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.glassBorderStrong,
+    borderRadius: radius.full,
+    backgroundColor: colors.glass,
+    overflow: 'hidden',
   },
   backBtn: { paddingHorizontal: 6, paddingVertical: 2 },
-  /** بحث داخل الشات: صف تحت الترويسة فيه حقل + عدّاد + أسهم تنقّل
-   *  (ع6: من غير أي حد — الخلفية بس بتميّزه) */
+  /** بحث داخل الشات: صف تحت الترويسة فيه حقل + عدّاد + أسهم تنقّل */
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -4830,26 +4373,27 @@ const makeStyles = (colors: ThemeColors) => {
     marginTop: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.stroke,
     borderRadius: radius.md,
     backgroundColor: colors.card,
   },
   searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md },
   searchCount: { color: colors.muted, fontSize: fonts.sizes.sm },
-  searchScope: { color: colors.faint, fontSize: fonts.sizes.xs, flex: 1 },
-  /** شريط الرسايل المثبتة: تحت الترويسة — هيدر قابل للطي (البند 59)
-   *  + شرايح قابلة للسكرول، الضغطة بتنطّ للرسالة الأصلية */
+  /** شريط الرسايل المثبتة: تحت الترويسة — شرايح قابلة للسكرول،
+   *  الضغطة بتنطّ للرسالة الأصلية */
   pinnedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
     marginHorizontal: spacing.md,
     marginTop: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.stroke,
     borderRadius: radius.md,
     backgroundColor: colors.card,
-  },
-  pinnedBarHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
   },
   /** لافتة حالة التشفير فوق الرسايل — سطر صغير هادي في النص */
   e2eeBanner: {
@@ -4933,25 +4477,6 @@ const makeStyles = (colors: ThemeColors) => {
     color: colors.text,
     fontSize: fonts.sizes.md,
   },
-  /** (البند 22) صندوق تشخيص التشفير في ورقة التشفير — السبب الدقيق
-   *  لما الوضع مكسور، مع زر نسخ للدعم */
-  e2eeDiagBox: {
-    backgroundColor: colors.card,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginTop: spacing.md,
-    gap: spacing.xs,
-  },
-  e2eeDiagTitle: {
-    color: colors.danger,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-  },
-  e2eeDiagText: {
-    color: colors.muted,
-    fontSize: fonts.sizes.sm,
-    lineHeight: 20,
-  },
   e2eeSheetButton: {
     backgroundColor: colors.primary,
     borderRadius: radius.md,
@@ -4992,18 +4517,16 @@ const makeStyles = (colors: ThemeColors) => {
    *  في الوضع الليلي؛ اللون الفاتح الثابت #4ade80 كان بيبهت في النهار */
   statusOnline: { color: colors.success, fontSize: fonts.sizes.xs, marginTop: 1 },
   statusSeen: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 1 },
-  /** شارة التفاعل (البند 17): لازقة في الفقاعة نفسها — متداخلة
-   *  في الزاوية السفلية الداخلية (position absolute تحت، والزاوية
-   *  بتتحدد في الـ JSX حسب mine/RTL) — مسطّحة، من غير حدود.
-   *  بتترسم في صف القائمة (renderItem) مش جوّه الفقاعة. */
-  reactionBadgeOnBubble: {
-    position: 'absolute',
-    bottom: -9,
+  /** شارة التفاعل (item 41): برّه الفقاعة، تحت الوقت، في نص عرض
+   *  الفقاعة — مسطّحة، من غير حدود ولا دايرة غامقة. بتترسم في صف
+   *  القائمة (renderItem) مش جوّه الفقاعة. */
+  reactionBadgeBelow: {
     backgroundColor: colors.surface,
     borderRadius: radius.full,
     paddingHorizontal: 8,
     paddingVertical: 3,
-    zIndex: 2,
+    marginTop: 3,
+    alignSelf: 'center',
   },
   reactionBadgeBelowText: { fontSize: 13, color: colors.text },
   sheetBackdrop: {
@@ -5277,18 +4800,19 @@ const makeStyles = (colors: ThemeColors) => {
     // فبيتغطى وبيبان مش موجود — البلور لازم يبقى تحت الكتابة مش فوقها
     zIndex: 1,
   },
-  /** حقل الكتابة الدائري (ع6): زجاجي من غير أي حد — زي المرجع */
+  /** حقل الكتابة الدائري: زجاجي بحد نيون وتوهج خفيف — زي المرجع */
   inputWrap: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorderStrong,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
   },
-  /** شريط الإرفاق الزجاجي (صورة/كاميرا/هدية) — زي الصورة المرجعية
-   *  (ع6: من غير أي حد) */
+  /** شريط الإرفاق الزجاجي (صورة/كاميرا/هدية) — زي الصورة المرجعية */
   attachBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -5297,14 +4821,18 @@ const makeStyles = (colors: ThemeColors) => {
     marginHorizontal: spacing.md,
     marginBottom: spacing.sm,
     paddingVertical: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.glassBorderStrong,
     borderRadius: radius.full,
     backgroundColor: colors.glass,
     overflow: 'hidden',
   },
-  /** فاصل التاريخ في نص الشات (ع6: من غير أي حد) */
+  /** فاصل التاريخ في نص الشات — نفس حد النيون لباقي الشاشة */
   datePill: {
     alignSelf: 'center',
     backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorderStrong,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 4,
@@ -5382,7 +4910,7 @@ const makeStyles = (colors: ThemeColors) => {
     fontWeight: fonts.weights.bold,
     fontVariant: ['tabular-nums'],
   },
-  recHint: { color: colors.text, fontSize: fonts.sizes.sm, flex: 1 },
+  recHint: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
   /** تلميح التسجيل القصير أوي — فوق شريط الكتابة، بيختفي لوحده */
   tooShortHint: {
     color: colors.danger,
@@ -5480,22 +5008,9 @@ const makeStyles = (colors: ThemeColors) => {
   blockedBar: {
     padding: spacing.md,
     alignItems: 'center',
-    gap: spacing.sm,
     backgroundColor: colors.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.stroke,
-  },
-  /** زر إلغاء الحظر في شريط الحظر (البند 65) */
-  unblockBtn: {
-    backgroundColor: colors.primary,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-  },
-  unblockBtnText: {
-    color: colors.onPrimary,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
   },
   /** لافتة «مُعاد توجيهها» فوق محتوى الرسالة (item 47) */
   forwardedLabel: {
@@ -5511,18 +5026,15 @@ const makeStyles = (colors: ThemeColors) => {
     fontWeight: fonts.weights.bold,
     marginTop: 2,
   },
-  /** زر «مرة واحدة» في شريط الإرفاق (البند 61): حبّة موسومة
-   *  «1 • مرة واحدة» بدل دايرة منقّطة فيها «1» لوحدها */
+  /** زر «1» في شريط الإرفاق (item 20): دايرة منقّطة */
   viewOnceToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    minHeight: 40,
-    paddingHorizontal: 12,
+    width: 40,
+    height: 40,
     borderRadius: 20,
     borderWidth: 1.5,
     borderStyle: 'dotted',
     borderColor: colors.primaryCalm,
+    alignItems: 'center',
     justifyContent: 'center',
   },
   viewOnceToggleText: {
@@ -5530,68 +5042,7 @@ const makeStyles = (colors: ThemeColors) => {
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },
-  viewOnceToggleLabel: {
-    color: colors.primaryCalm,
-    fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
-  },
-  /** صف الإرسال السريع فوق منتقي الإيموجي (البند 50) */
-  quickEmojiRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  quickEmojiText: {
-    color: colors.primaryBright,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-    flex: 1,
-  },
-  /** تلميح منتقي الإيموجي — بيظهر أول مرة بس (البند 50) */
-  emojiHint: {
-    color: colors.muted,
-    fontSize: fonts.sizes.sm,
-    textAlign: 'center',
-    paddingHorizontal: spacing.md,
-    paddingBottom: spacing.sm,
-  },
-  /** تلميح التسجيل التدريبي — مرة واحدة في أول تسجيل (البند 63) */
-  recCoachHint: {
-    color: colors.text,
-    fontSize: fonts.sizes.sm,
-    textAlign: 'center',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-  },
-  /** تأكيد إعادة التوجيه (البند 52): المستلم + معاينة الرسالة */
-  forwardConfirmRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingVertical: spacing.md,
-  },
-  forwardConfirmName: {
-    color: colors.text,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-  },
-  forwardConfirmPreview: {
-    color: colors.muted,
-    fontSize: fonts.sizes.sm,
-    marginTop: 2,
-  },
-  /** صف في ورقة «مَن تفاعل» (البند 60) */
-  reactorsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
-  },
-  reactorsName: { color: colors.text, fontSize: fonts.sizes.md, flex: 1 },
+  /** فقاعة العرض-مرة العادية (item 20): «1» + «صورة» */
   viewOnceRow: {
     flexDirection: 'row',
     alignItems: 'center',

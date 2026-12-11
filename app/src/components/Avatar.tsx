@@ -21,6 +21,8 @@ export function AvatarInitial({ name, size }: { name?: string | null; size: numb
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: colors.glass,
+        borderWidth: 1,
+        borderColor: colors.glassBorder,
       }}>
       <Text
         style={{

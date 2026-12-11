@@ -19,12 +19,10 @@ module.exports = {
         foregroundImage: './assets/android-icon-foreground.png',
       },
       package: 'com.alex.darklink',
-      // Explicit 12 for the GitHub Actions Gradle build (last EAS build was vc10;
+      // Explicit 11 for the GitHub Actions Gradle build (last EAS build was vc10;
       // eas.json remote autoIncrement only applies to EAS cloud builds, which are
       // forbidden for this round — the GH build reads versionCode from here).
-      // NOTE: app.config.js overrides app.json — bump the version HERE (and in
-      // app.json) for every trial, or the built APK keeps the old versionCode.
-      versionCode: 12,
+      versionCode: 11,
       permissions: [
         'android.permission.RECORD_AUDIO',
         'android.permission.CAMERA',
@@ -130,7 +128,7 @@ module.exports = {
       resizeMode: 'cover',
     },
     userInterfaceStyle: 'dark',
-    version: '1.1.2',
+    version: '1.1.1',
     web: {
       favicon: './assets/favicon.png',
     },

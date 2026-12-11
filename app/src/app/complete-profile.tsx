@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Linking,
   Modal,
   StyleSheet,
   Text,
@@ -76,10 +75,7 @@ function daysInMonth(month: number, year: number): number {
   return new Date(year, month, 0).getDate();
 }
 
-/** عمود واحد من عجلة التاريخ — قايمة عمودية بتمرير + ضغطة للاختيار.
- *  البند 105: الصف المختار في النص بالظبط — حشوة علوية/سفلية 88px
- *  (نص ارتفاع العجلة 220 − نص الصف 22) + تمرير للمنتصف
- *  (viewPosition 0.5)، وشريط اختيار مركزي بيرسمه الأب. */
+/** عمود واحد من عجلة التاريخ — قايمة عمودية بتمرير + ضغطة للاختيار */
 function WheelColumn({
   items,
   selected,
@@ -94,7 +90,7 @@ function WheelColumn({
   const listRef = React.useRef<FlatList>(null);
   const selIdx = Math.max(0, items.findIndex((i) => i.value === selected));
   React.useEffect(() => {
-    listRef.current?.scrollToIndex({ index: selIdx, animated: false, viewPosition: 0.5 });
+    listRef.current?.scrollToIndex({ index: selIdx, animated: false });
   }, [selIdx]);
   return (
     <FlatList
@@ -105,8 +101,7 @@ function WheelColumn({
       snapToInterval={44}
       decelerationRate="fast"
       initialScrollIndex={selIdx}
-      contentContainerStyle={{ paddingVertical: 88 }}
-      getItemLayout={(_, i) => ({ length: 44, offset: 88 + 44 * i, index: i })}
+      getItemLayout={(_, i) => ({ length: 44, offset: 44 * i, index: i })}
       onMomentumScrollEnd={(e) => {
         const i = Math.round(e.nativeEvent.contentOffset.y / 44);
         const item = items[Math.max(0, Math.min(items.length - 1, i))];
@@ -168,23 +163,6 @@ export default function CompleteProfile() {
   const [birthErr, setBirthErr] = useState('');
   const [underage, setUnderage] = useState(false);
   const [busy, setBusy] = useState(false);
-  /** البند 87: «متابعة» بيعمل تحقق غير متزامن من السيرفر — الزر
-   *  بيورّي تحميل وبيتقفل لحد ما التحقق يخلص */
-  const [nextBusy, setNextBusy] = useState(false);
-
-  // البند 91: حالة زر تأكيد عجلة التاريخ + السبب المضمّن لما يكون
-  // مقفول — عشان ميموتش بصمت
-  const wheelIso = day && month && year ? parseBirthdate(day, month, year) : null;
-  const wheelAge = wheelIso ? calcAge(new Date(wheelIso)) : null;
-  const wheelDisabled =
-    !day || !month || !year || !wheelIso || (wheelAge !== null && wheelAge < 16);
-  const wheelDisabledReason = !day || !month || !year
-    ? t('completeProfile.pickDateFirst')
-    : !wheelIso
-      ? t('completeProfile.birthdateInvalid')
-      : wheelAge !== null && wheelAge < 16
-        ? t('completeProfile.under16Note')
-        : null;
 
   // تعبئة الصورة من الملف لو موجودة
   useEffect(() => {
@@ -196,17 +174,7 @@ export default function CompleteProfile() {
   const pickPhoto = async () => {
     if (!profile) return;
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    // البند 96: رفض الإذن مبيعدّيش بصمت — تنبيه مع زر الإعدادات
-    if (!perm.granted) {
-      appAlert(t('stories.mediaPermissionTitle'), t('stories.mediaPermissionBody'), [
-        { text: t('common.cancel'), style: 'cancel' },
-        {
-          text: t('stories.openSettings'),
-          onPress: () => void Linking.openSettings(),
-        },
-      ]);
-      return;
-    }
+    if (!perm.granted) return;
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: true,
@@ -231,9 +199,6 @@ export default function CompleteProfile() {
   };
 
   const next = async () => {
-    if (nextBusy) return;
-    setNextBusy(true);
-    try {
     if (step === 0) {
       const name = displayName.trim();
       if (!name) {
@@ -301,9 +266,6 @@ export default function CompleteProfile() {
       setBirthErr('');
       setStep(1);
     }
-    } finally {
-      setNextBusy(false);
-    }
   };
 
   const save = async () => {
@@ -351,19 +313,8 @@ export default function CompleteProfile() {
   };
 
   const doSignOut = async () => {
-    // البند 86: تسجيل الخروج بيمسح كل التقدم غير المحفوظ (البيانات
-    // مش بتتحفظ إلا في الحفظ النهائي) — تأكيد قبل ما يخرج.
-    appAlert(t('completeProfile.signOut'), t('completeProfile.signOutConfirm'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('completeProfile.signOut'),
-        style: 'destructive',
-        onPress: async () => {
-          await signOut();
-          router.replace('/(auth)/login');
-        },
-      },
-    ]);
+    await signOut();
+    router.replace('/(auth)/login');
   };
 
   if (!profile) {
@@ -597,25 +548,14 @@ export default function CompleteProfile() {
               })}
             </View>
             <Text style={styles.hint}>
-              {t('interests.pickUpTo')} — {interests.length}/{MAX_INTERESTS}
+              {t('interests.pickUpTo')} {MAX_INTERESTS}
             </Text>
-            {/* البند 92: الوصول للحد الأقصى بيتقال صراحة بدل ما
-                الدوسة تتجاهل بصمت */}
-            {interests.length >= MAX_INTERESTS ? (
-              <Text style={[styles.hint, { color: colors.danger, marginTop: spacing.xs }]}>
-                {t('interests.maxReached')}
-              </Text>
-            ) : null}
           </>
         )}
 
         <View style={{ marginTop: spacing.xl }}>
           {step < 1 ? (
-            <NeonButton
-              title={t('common.continue')}
-              onPress={next}
-              loading={nextBusy}
-            />
+            <NeonButton title={t('common.continue')} onPress={next} />
           ) : (
             <NeonButton
               title={t('completeProfile.finish')}
@@ -632,13 +572,15 @@ export default function CompleteProfile() {
               </Text>
             </TouchableOpacity>
           )}
-          {/* البند 98: «تخطي» اتشال — كان بيعمل نفس «إنهاء» بالظبط
-              (save) فمكانش فعل تاني أصلاً؛ الفعل الأساسي واحد.
-              وتسجيل الخروج مفصول بخط وفوقه مسافة، وبنص مدمّر واضح
-              (البند 86) مش نص باهت جنب باقي الأزرار. */}
-          <View style={styles.signOutSeparator} />
+          {step === 1 && (
+            <TouchableOpacity onPress={save} style={styles.backBtn}>
+              <Text style={{ color: colors.muted, fontWeight: '700' }}>
+                {t('completeProfile.skip')}
+              </Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity onPress={doSignOut} style={styles.backBtn}>
-            <Text style={{ color: colors.danger, fontSize: fonts.sizes.md, fontWeight: '700' }}>
+            <Text style={{ color: colors.faint, fontSize: fonts.sizes.sm }}>
               {t('completeProfile.signOut')}
             </Text>
           </TouchableOpacity>
@@ -657,15 +599,9 @@ export default function CompleteProfile() {
           onPress={() => setShowWheel(false)}>
           <View style={styles.sheet} onStartShouldSetResponder={() => true}>
             <Text style={styles.sheetTitle}>{t('completeProfile.pickBirthdate')}</Text>
-            {/* البند 105: التسميات صف مستقل فوق العجلة — وشريط
-                الاختيار المركزي (top 88) بيتحاذى مع الصف المختار */}
-            <View style={styles.wheelLabelsRow}>
-              <Text style={[styles.wheelLabel, { flex: 1 }]}>{t('completeProfile.day')}</Text>
-              <Text style={[styles.wheelLabel, { flex: 1.4 }]}>{t('completeProfile.month')}</Text>
-              <Text style={[styles.wheelLabel, { flex: 1.2 }]}>{t('completeProfile.year')}</Text>
-            </View>
             <View style={styles.wheelRow}>
               <View style={{ flex: 1 }}>
+                <Text style={styles.wheelLabel}>{t('completeProfile.day')}</Text>
                 <WheelColumn
                   colors={colors}
                   selected={day || '1'}
@@ -688,22 +624,12 @@ export default function CompleteProfile() {
                 />
               </View>
               <View style={{ flex: 1.4 }}>
+                <Text style={styles.wheelLabel}>{t('completeProfile.month')}</Text>
                 <WheelColumn
                   colors={colors}
                   selected={month || '1'}
                   onSelect={(v) => {
                     setMonth(v);
-                    // البند 91: تغيير الشهر ممكن يخلي اليوم غير صالح
-                    // (31 ← فبراير) — اليوم بيتقصّص لآخر يوم صالح
-                    // بدل ما يفضل 31 صامتاً ويموّت زر التأكيد
-                    setDay((d) => {
-                      if (!d) return d;
-                      const max = daysInMonth(
-                        Number(v),
-                        Number(year || new Date().getFullYear()),
-                      );
-                      return Number(d) > max ? String(max) : d;
-                    });
                     setBirthErr('');
                   }}
                   items={AR_MONTHS.map((label, i) => ({
@@ -713,27 +639,16 @@ export default function CompleteProfile() {
                 />
               </View>
               <View style={{ flex: 1.2 }}>
+                <Text style={styles.wheelLabel}>{t('completeProfile.year')}</Text>
                 <WheelColumn
                   colors={colors}
                   selected={year || String(new Date().getFullYear() - 20)}
                   onSelect={(v) => {
                     setYear(v);
-                    // البند 91: تغيير السنة (كبيسة ← عادية) بيقصّص
-                    // 29 فبراير لـ 28
-                    setDay((d) => {
-                      if (!d) return d;
-                      const max = daysInMonth(
-                        Number(month || '1'),
-                        Number(v),
-                      );
-                      return Number(d) > max ? String(max) : d;
-                    });
                     setBirthErr('');
                   }}
                   items={Array.from(
-                    // البند 105: قايمة السنة 101 سنة بس (السنة
-                    // الحالية − 100) بدل 127 سنة من 1900
-                    { length: 101 },
+                    { length: new Date().getFullYear() - 1900 + 1 },
                     (_, i) => {
                       const y = new Date().getFullYear() - i;
                       return { value: String(y), label: String(y) };
@@ -741,7 +656,6 @@ export default function CompleteProfile() {
                   )}
                 />
               </View>
-              <View style={styles.wheelBand} pointerEvents="none" />
             </View>
             {(() => {
               const iso =
@@ -774,20 +688,14 @@ export default function CompleteProfile() {
                   if (calcAge(new Date(iso)) < 16) return;
                   setShowWheel(false);
                 }}
-                disabled={wheelDisabled}
+                disabled={
+                  !day ||
+                  !month ||
+                  !year ||
+                  !parseBirthdate(day, month, year) ||
+                  calcAge(new Date(parseBirthdate(day, month, year) as string)) < 16
+                }
               />
-              {/* البند 91: سبب مضمّن لما التأكيد يكون مقفول */}
-              {wheelDisabled && wheelDisabledReason ? (
-                <Text style={styles.wheelDisabledReason}>{wheelDisabledReason}</Text>
-              ) : null}
-              {/* البند 91: زر إلغاء صريح — مش الدوسة على الخلفية بس */}
-              <TouchableOpacity
-                onPress={() => setShowWheel(false)}
-                style={styles.backBtn}>
-                <Text style={{ color: colors.muted, fontWeight: '700' }}>
-                  {t('common.cancel')}
-                </Text>
-              </TouchableOpacity>
             </View>
             <View style={{ height: spacing.md }} />
           </View>
@@ -878,34 +786,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fonts.weights.bold,
     marginBottom: spacing.md,
   },
-  wheelRow: { flexDirection: 'row', gap: spacing.sm, height: 220, position: 'relative' },
-  /** البند 105: صف التسميات فوق العجلة (مش جوه كل عمود) عشان
-   *  شريط الاختيار المركزي يتحاذى مع الصف المختار */
-  wheelLabelsRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.xs },
-  /** البند 105: شريط اختيار مركزي — خطّان حوالين الصف المختار */
-  wheelBand: {
-    position: 'absolute',
-    top: 88,
-    left: 0,
-    right: 0,
-    height: 44,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: colors.accent,
-  },
-  /** البند 91: سبب تعطيل زر تأكيد العجلة */
-  wheelDisabledReason: {
-    color: colors.danger,
-    fontSize: fonts.sizes.sm,
-    textAlign: 'center',
-    marginTop: spacing.sm,
-    lineHeight: 20,
-  },
+  wheelRow: { flexDirection: 'row', gap: spacing.sm, height: 220 },
   wheelLabel: {
     color: colors.muted,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
     textAlign: 'center',
+    marginBottom: spacing.xs,
   },
   errorText: { color: colors.danger, fontSize: fonts.sizes.sm, marginTop: -spacing.sm },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -913,8 +800,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderRadius: radius.full,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    minHeight: 44,
-    justifyContent: 'center',
     backgroundColor: colors.surface,
   },
   chipActive: { backgroundColor: colors.primaryCalm },
@@ -926,13 +811,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.sm,
   },
   backBtn: { alignItems: 'center', paddingVertical: spacing.md },
-  /** البند 98: فاصل يفصل تسجيل الخروج (مدمّر) عن باقي الأزرار */
-  signOutSeparator: {
-    height: spacing.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
-    marginBottom: spacing.sm,
-  },
   suggestRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',

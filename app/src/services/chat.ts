@@ -37,9 +37,6 @@ export interface ChatMessage extends Message {
   view_once_expires_at?: string | null;
   /** الرسالة دي مُعاد توجيهها (item 47) */
   is_forwarded?: boolean;
-  /** عدد مرات إعادة توجيه السلسلة دي (البند 14): بيتزاد عند كل
-   *  إعادة توجيه — 5 أو أكتر = «أُعيد توجيهها عدة مرات» */
-  forward_count?: number;
   /** تُملأ من العميل بعد الجلب — صورة عرض-مرة انتهت صلاحيتها من غير فتح */
   viewOnceExpired?: boolean;
 }
@@ -247,22 +244,6 @@ export async function fetchReactions(
     }));
   }
   return out;
-}
-
-/** مَن تفاعل على رسالة (البند 60): صفوف خام بالإيموجي وصاحبه —
- *  الأسماء بتتحلّ في الشاشة من البروفايلات. */
-export async function fetchReactionUsers(
-  messageId: string,
-): Promise<{ emoji: string; userId: string }[]> {
-  const { data } = await supabase
-    .from('message_reactions')
-    .select('user_id, emoji')
-    .eq('message_id', messageId)
-    .order('created_at', { ascending: true });
-  return ((data ?? []) as { user_id: string; emoji: string }[]).map((r) => ({
-    emoji: r.emoji,
-    userId: r.user_id,
-  }));
 }
 
 /** إضافة/تغيير/إزالة تفاعلي على رسالة (نفس الإيموجي = إزالة) */
@@ -522,7 +503,6 @@ export async function markViewOnceViewed(m: ChatMessage): Promise<boolean> {
  *  العمود مش موجود الرسالة متتبعتش عادية بالغلط). */
 const OPTIONAL_SERVER_COLS = [
   'is_forwarded',
-  'forward_count',
   'view_once',
   'viewed_at',
   'view_once_expires_at',
@@ -606,7 +586,7 @@ export async function sendTextMessage(
   replyToId?: string | null,
   /** الستوري اللي الرد ده عليها (رد ستوري من story-viewer) */
   storyId?: string | null,
-  opts?: { forwarded?: boolean; forwardCount?: number },
+  opts?: { forwarded?: boolean },
 ) {
   // E2EE (item 56 — مصحَّح، مفيش تدهور صامت لنص عادي):
   // محادثة مشفرة (الطرف عنده مفتاح) لازم تتبعت ظرف مشفر
@@ -639,10 +619,7 @@ export async function sendTextMessage(
     reply_to_id: replyToId ?? null,
     story_id: storyId ?? null,
     ...(opts?.forwarded
-      ? {
-          is_forwarded: true,
-          forward_count: opts.forwardCount ?? 1,
-        } as Partial<Message>
+      ? { is_forwarded: true } as Partial<Message>
       : null),
   });
 }
@@ -730,7 +707,7 @@ export async function sendMediaMessage(
   /** مسار صورة الغلاف للفيديو (أول فريم) — بيتخزن في thumbnail_path
    *  (في الشات المشفر مفيش غلاف أصلًا — الغلاف العادي كان هيسرّب فريم). */
   thumbnailPath?: string | null,
-  opts?: { forwarded?: boolean; forwardCount?: number; viewOnce?: boolean },
+  opts?: { forwarded?: boolean; viewOnce?: boolean },
 ) {
   // E2EE: لو الملف اترفع مشفر، مفتاحه المعلّق بيتحط جوه body الرسالة
   // المشفرة (enc_version=1)؛ وإلا الرسالة نص عادي (enc_version=0).
@@ -776,12 +753,7 @@ export async function sendMediaMessage(
       media_path: mediaPath,
       thumbnail_path: thumbnailPath ?? null,
       reply_to_id: replyToId ?? null,
-      ...(opts?.forwarded
-        ? {
-            is_forwarded: true,
-            forward_count: opts.forwardCount ?? 1,
-          } as Partial<Message>
-        : null),
+      ...(opts?.forwarded ? ({ is_forwarded: true } as Partial<Message>) : null),
       ...(viewOnceFields as Partial<Message> | null),
     },
     opts?.viewOnce ? ['view_once', 'view_once_expires_at'] : [],
@@ -943,13 +915,6 @@ export async function mediaSignedUrl(
 
 // ---------------- إعادة التوجيه (item 47) ----------------
 
-/** عدّاد السلسلة للرسالة المُعاد توجيهها (البند 14): المصدر نفسه
- *  اتوجّه كام مرة قبل كده + 1. رسالة عادية = 1، ومُعاد توجيهها
- *  بتكمل العدّاد بتاعها. */
-function nextForwardCount(source: ChatMessage): number {
-  return (source.forward_count ?? (source.is_forwarded ? 1 : 0)) + 1;
-}
-
 /** إعادة توجيه رسالة نصية — نسخة جديدة في المحادثة الهدف مع لافتة
  *  «مُعاد توجيهها». E2EE: النص بيتفك من المصدر (الرسالة المحمّلة
  *  مفكوكة أصلًا) وبيتشفر من جديد لمحادثة الهدف. */
@@ -967,7 +932,7 @@ export async function forwardTextMessage(
     source.body ?? '',
     null,
     null,
-    { forwarded: true, forwardCount: nextForwardCount(source) },
+    { forwarded: true },
   );
   return m;
 }
@@ -1055,7 +1020,7 @@ export async function forwardMediaMessage(
       path,
       null,
       null,
-      { forwarded: true, forwardCount: nextForwardCount(source) },
+      { forwarded: true },
     );
   } finally {
     // امسح الملف المؤقت (بأفضل جهد — الكاش بيتمسح لوحده)

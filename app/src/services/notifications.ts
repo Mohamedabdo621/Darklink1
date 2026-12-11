@@ -40,9 +40,3 @@ export async function markAllNotificationsRead(userId: string): Promise<void> {
     .eq('user_id', userId)
     .eq('is_read', false);
 }
-
-/** تعليم إشعار واحد كمقروء عند فتحه (البند 67 — القسم الرابع):
- *  مغادرة الشاشة مبتعلّمش الكل كمقروء بصمت. */
-export async function markNotificationRead(id: string): Promise<void> {
-  await supabase.from('notifications').update({ is_read: true }).eq('id', id);
-}

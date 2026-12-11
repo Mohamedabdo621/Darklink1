@@ -7,7 +7,7 @@
 // اللي مرفوض عند الاختيار. الخادم بيرفض الأطول من 60 ثانية كخط
 // دفاع أخير.
 import React, { useState, useMemo } from 'react';
-import { ActivityIndicator, I18nManager, Image, Linking, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -16,13 +16,13 @@ import type { FinishTrimmingEvent, VideoTrimErrorEvent } from 'react-native-vide
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Ionicons } from '@expo/vector-icons';
-import { NeonButton, BackButton, Screen } from '../components/ui';
+import { NeonButton, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { compressImage } from '../lib/compressImage';
 import { createImageStory, createTextStory, createVideoStory } from '../services/stories';
-import { fonts, spacing } from '../theme';
+import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -165,9 +165,6 @@ export default function StoryNew() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [imageUri, setImageUri] = useState<string | null>(null);
-  /** البند 96: الصورة بتتنشر كاملة من غير قصّ (contain) لما
-   *  المستخدم يختار كده في سؤال القصّ — العارض بيعرضها كاملة */
-  const [imageFull, setImageFull] = useState(false);
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [caption, setCaption] = useState('');
   const [showTextEditor, setShowTextEditor] = useState(false);
@@ -214,8 +211,6 @@ export default function StoryNew() {
       } catch {
         // المحرر الأصلي فشل — احتياط: قصّ أول 60 ثانية من غير واجهة،
         // ولو الفيديو أصلًا ≤60 ثانية ارفعه زي ما هو.
-        // البند 96: الرجوع ده مبيحصلش بصمت — المستخدم بيعرف إن
-        // اللي اتنشر أول 60 ثانية مش المقطع اللي اختاره.
         try {
           if (durationMs <= VIDEO_MAX_SECONDS * 1000) {
             setVideoUri(asset.uri);
@@ -225,7 +220,6 @@ export default function StoryNew() {
               endTime: VIDEO_MAX_SECONDS * 1000,
             });
             setVideoUri(toFileUri(outputPath));
-            appAlert(t('common.error'), t('stories.trimFallbackUsed'));
           }
         } catch {
           appAlert(t('common.error'), t('stories.trimFailed'));
@@ -233,56 +227,17 @@ export default function StoryNew() {
       }
       return;
     }
-    // البند 96: الصورة كانت بتتقصّ مركزياً بلا معاينة/اختيار —
-    // دلوقتي المستخدم بيختار: قصّ واملا الشاشة، أو انشرها كاملة
-    // (العارض بيعرضها كاملة بـ contain).
-    const ratio = asset.width / asset.height;
-    if (Math.abs(ratio - screenAspect) <= 0.01) {
-      setImageFull(false);
-      setImageUri(asset.uri);
-      return;
+    try {
+      const cropped = await cropToAspect(asset.uri, asset.width, asset.height, screenAspect);
+      setImageUri(cropped.uri);
+    } catch {
+      appAlert(t('common.error'), 'تعذّر قصّ الصورة — جرّب صورة أخرى');
     }
-    appAlert(t('stories.cropAskTitle'), t('stories.cropAskBody'), [
-      {
-        text: t('stories.postWhole'),
-        onPress: () => {
-          setImageFull(true);
-          setImageUri(asset.uri);
-        },
-      },
-      {
-        text: t('stories.cropFill'),
-        onPress: async () => {
-          try {
-            const cropped = await cropToAspect(asset.uri, asset.width, asset.height, screenAspect);
-            setImageFull(false);
-            setImageUri(cropped.uri);
-          } catch {
-            appAlert(t('common.error'), t('stories.cropFailed'));
-          }
-        },
-      },
-    ]);
-  };
-
-  /** البند 96: رفض الإذن مبيعدّيش بصمت — تنبيه مع زر «افتح
-   *  الإعدادات» (نفس الشيء في complete-profile لمنتقي الصورة). */
-  const permissionAlert = () => {
-    appAlert(t('stories.mediaPermissionTitle'), t('stories.mediaPermissionBody'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('stories.openSettings'),
-        onPress: () => void Linking.openSettings(),
-      },
-    ]);
   };
 
   const pickFromGallery = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      permissionAlert();
-      return;
-    }
+    if (!perm.granted) return;
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images', 'videos'],
       // سقف الاختيار 30 دقيقة — القصّ لـ 60 ثانية بيحصل في المحرر.
@@ -296,10 +251,7 @@ export default function StoryNew() {
 
   const takeWithCamera = async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      permissionAlert();
-      return;
-    }
+    if (!perm.granted) return;
     const res = await ImagePicker.launchCameraAsync({
       mediaTypes: ['images', 'videos'],
       // سقف التسجيل 30 دقيقة — القصّ لـ 60 ثانية بيحصل في المحرر.
@@ -344,7 +296,6 @@ export default function StoryNew() {
 
   const cancelMedia = () => {
     setImageUri(null);
-    setImageFull(false);
     setVideoUri(null);
     setCaption('');
     setUploadPhase('idle');
@@ -375,11 +326,7 @@ export default function StoryNew() {
         {isVideo ? (
           <VideoPreview uri={videoUri as string} />
         ) : (
-          <Image
-            source={{ uri: imageUri as string }}
-            style={StyleSheet.absoluteFill}
-            resizeMode={imageFull ? 'contain' : 'cover'}
-          />
+          <Image source={{ uri: imageUri as string }} style={StyleSheet.absoluteFill} resizeMode="cover" />
         )}
         <View style={[styles.editorTop, { paddingTop: insets.top + spacing.sm }]}>
           <TouchableOpacity onPress={cancelMedia} hitSlop={10} style={styles.editorClose}>
@@ -398,14 +345,6 @@ export default function StoryNew() {
             maxLength={200}
             editable={!busy}
           />
-          {/* البند 97: عدّاد أحرف التعليق — القصّ عند 200 مبقاش صامت */}
-          <Text
-            style={[
-              styles.charCount,
-              caption.length >= 190 && { color: colors.danger },
-            ]}>
-            {caption.length}/200
-          </Text>
           <NeonButton
             title={t('stories.post')}
             onPress={() => void (isVideo ? postVideo() : postImage())}
@@ -444,8 +383,9 @@ export default function StoryNew() {
     return (
       <Screen>
         <View style={styles.header}>
-          {/* ع5: زر رجوع موحّد بدل نص «‹» الصغير */}
-          <BackButton onPress={() => setShowTextEditor(false)} />
+          <TouchableOpacity onPress={() => setShowTextEditor(false)}>
+            <Text style={{ color: colors.text, fontSize: 22 }}>‹</Text>
+          </TouchableOpacity>
           <Text style={styles.title}>{t('stories.textStory')}</Text>
           <View style={{ width: 22 }} />
         </View>
@@ -458,30 +398,11 @@ export default function StoryNew() {
           multiline
           maxLength={200}
         />
-        {/* البند 97: عدّاد أحرف النص — القصّ عند 200 مبقاش صامت */}
-        <Text
-          style={[
-            styles.charCountDark,
-            text.length >= 190 && { color: colors.danger },
-          ]}>
-          {text.length}/200
-        </Text>
-        {/* البند 97: النشر مباشرة من المحرر — المعاينة اختيارية
-            (رابط نصي ثانوي)، مش خطوة إجبارية */}
         <NeonButton
-          title={t('stories.post')}
-          onPress={() => void postText()}
-          loading={busy}
-          disabled={!text.trim()}
-        />
-        <TouchableOpacity
+          title={t('stories.textPreview')}
           onPress={() => text.trim() && setShowTextPreview(true)}
           disabled={!text.trim()}
-          style={styles.backBtn}>
-          <Text style={{ color: colors.muted, fontWeight: '700' }}>
-            {t('stories.textPreview')}
-          </Text>
-        </TouchableOpacity>
+        />
       </Screen>
     );
   }
@@ -500,8 +421,9 @@ export default function StoryNew() {
   return (
     <Screen>
       <View style={styles.header}>
-        {/* ع5: زر رجوع موحّد بدل نص «‹» الصغير */}
-        <BackButton />
+        <TouchableOpacity onPress={() => router.back()}>
+          <Text style={{ color: colors.text, fontSize: 22 }}>‹</Text>
+        </TouchableOpacity>
         <Text style={styles.title}>{t('home.addStory')}</Text>
         <View style={{ width: 22 }} />
       </View>
@@ -535,31 +457,17 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderBottomColor: colors.stroke,
   },
   rowLabel: { flex: 1, color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.medium },
-  /** البند 94 (ع6): مدخل نص الستوري بلا حدود زي NeonInput —
-   *  من غير خلفية مملوءة ولا تدوير (الصندوق المملوء اتشال) */
   input: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
     color: colors.text,
-    fontSize: fonts.sizes.lg,
-    paddingVertical: spacing.md,
+    fontSize: fonts.sizes.md,
+    padding: spacing.md,
     minHeight: 110,
     textAlignVertical: 'top',
     textAlign: I18nManager.isRTL ? 'right' : 'left',
-    marginBottom: spacing.sm,
-  },
-  /** البند 97: عدّاد الأحرف (فوق صورة/فيديو) */
-  charCount: {
-    color: 'rgba(255,255,255,0.75)',
-    fontSize: fonts.sizes.sm,
-    textAlign: 'left',
-  },
-  /** البند 97: عدّاد الأحرف (محرر النص) */
-  charCountDark: {
-    color: colors.muted,
-    fontSize: fonts.sizes.sm,
-    textAlign: 'left',
     marginBottom: spacing.md,
   },
-  backBtn: { alignItems: 'center', paddingVertical: spacing.md },
   editorRoot: { flex: 1, backgroundColor: '#000' },
   editorTop: {
     position: 'absolute',

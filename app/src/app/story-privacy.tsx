@@ -4,7 +4,7 @@
 // الحفظ في profiles.story_audience + story_audience_except /
 // story_audience_only. القراءة نفسها بتمرّ من RLS (can_view_story
 // عند الوكيل A) — مفيش فلترة من العميل. الافتراضي 'all' = سلوك النهاردة.
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   StyleSheet,
@@ -15,9 +15,8 @@ import {
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Ionicons } from '@expo/vector-icons';
-import { Screen, BackButton } from '../components/ui';
+import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
-import { Skeleton } from '../components/Skeleton';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { appAlert } from '../lib/dialog';
@@ -42,13 +41,6 @@ export default function StoryPrivacy() {
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pickerFor, setPickerFor] = useState<'except' | 'only' | null>(null);
-  /** البند 99: لقطة القيم المحفوظة — الرجوع بيتأكد لو فيه تغييرات
-   *  غير محفوظة بدل ما تختفي بصمت */
-  const savedRef = useRef<{
-    audience: StoryAudience;
-    except: string[];
-    only: string[];
-  } | null>(null);
 
   const load = useCallback(async () => {
     if (!me) return;
@@ -60,11 +52,6 @@ export default function StoryPrivacy() {
     setAudience(settings.audience);
     setExcept(settings.except);
     setOnly(settings.only);
-    savedRef.current = {
-      audience: settings.audience,
-      except: settings.except,
-      only: settings.only,
-    };
     // أصدقائي = متابعة متبادلة
     const followerIds = new Set(followers.map((f) => f.user_id));
     setFriends(following.filter((f) => followerIds.has(f.user_id)));
@@ -97,43 +84,11 @@ export default function StoryPrivacy() {
     const ok = await setStoryAudience(me.id, { audience, except, only });
     setBusy(false);
     if (ok) {
-      savedRef.current = { audience, except, only };
       appAlert('✓', t('storyPrivacy.saved'));
       router.back();
     } else {
       appAlert(t('common.error'), t('common.error'));
     }
-  };
-
-  const isDirty = () => {
-    const s = savedRef.current;
-    if (!s) return false;
-    return (
-      audience !== s.audience ||
-      except.join(',') !== s.except.join(',') ||
-      only.join(',') !== s.only.join(',')
-    );
-  };
-
-  /** الرجوع من الشاشة: المنتقي بيتقفل الأول؛ ولو فيه تغييرات غير
-   *  محفوظة بيتأكد قبل ما تختفي (البند 99). */
-  const onBack = () => {
-    if (pickerFor) {
-      setPickerFor(null);
-      return;
-    }
-    if (isDirty()) {
-      appAlert(t('storyPrivacy.unsavedTitle'), t('storyPrivacy.unsavedBody'), [
-        { text: t('common.cancel'), style: 'cancel' },
-        {
-          text: t('storyPrivacy.discardChanges'),
-          style: 'destructive',
-          onPress: () => router.back(),
-        },
-      ]);
-      return;
-    }
-    router.back();
   };
 
   const options: {
@@ -169,24 +124,21 @@ export default function StoryPrivacy() {
   if (!me) return <Screen>{null}</Screen>;
 
   return (
-    <Screen title={t('storyPrivacy.title')} onBack={onBack}>
+    <Screen title={t('storyPrivacy.title')}>
       {!loaded ? (
-        // ع4: هياكل تحميل بدل «…» العارية أثناء الجلب
-        <View style={{ gap: spacing.md, marginTop: spacing.md }}>
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} width="100%" height={48} borderRadius={8} />
-          ))}
-        </View>
+        <Text style={{ color: colors.muted, marginTop: spacing.lg }}>…</Text>
       ) : pickerFor ? (
         <View style={{ flex: 1 }}>
-          <View style={styles.backRow}>
-            <BackButton onPress={() => setPickerFor(null)} />
+          <TouchableOpacity
+            onPress={() => setPickerFor(null)}
+            style={styles.backRow}>
+            <Ionicons name="chevron-back" size={20} color={colors.text} />
             <Text style={styles.backText}>
               {pickerFor === 'except'
                 ? t('storyPrivacy.except')
                 : t('storyPrivacy.only')}
             </Text>
-          </View>
+          </TouchableOpacity>
           <Text style={styles.countLine}>
             {t('storyPrivacy.selected', {
               count: pickerFor === 'except' ? except.length : only.length,
@@ -197,9 +149,7 @@ export default function StoryPrivacy() {
             keyExtractor={(f) => f.user_id}
             showsVerticalScrollIndicator={false}
             ListEmptyComponent={
-              // البند 99: حالة الفراغ بتشرح إن المنتقي بيسرد الأصدقاء
-              // المشتركين بس — مش رسالة «مفيش نتائج» بتاعة البحث
-              <Text style={styles.emptyText}>{t('storyPrivacy.noFriendsYet')}</Text>
+              <Text style={styles.emptyText}>{t('discover.noResults')}</Text>
             }
             renderItem={({ item }) => {
               const picked = (
