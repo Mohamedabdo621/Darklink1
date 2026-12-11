@@ -210,11 +210,11 @@ export default function RootLayout() {
   const [fontsLoaded] = useFonts([
     {
       fontFamily: 'Cairo',
-      fontDefinitions: [{ path: require('../assets/fonts/Cairo-Variable.ttf') }],
+      fontDefinitions: [{ path: require('../../assets/fonts/Cairo-Variable.ttf') }],
     },
     {
       fontFamily: 'Inter',
-      fontDefinitions: [{ path: require('../assets/fonts/Inter-Variable.ttf') }],
+      fontDefinitions: [{ path: require('../../assets/fonts/Inter-Variable.ttf') }],
     },
   ]);
   void fontsLoaded;
