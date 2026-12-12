@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
-  Modal,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -13,7 +11,6 @@ import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { appAlert } from '../lib/dialog';
-import { supabase } from '../lib/supabase';
 import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
 import { Avatar } from '../components/Avatar';
 import { Logo, NeonButton, NeonInput, Screen } from '../components/ui';
@@ -66,75 +63,6 @@ function parseBirthdate(
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-const AR_MONTHS = [
-  'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
-  'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
-];
-
-function daysInMonth(month: number, year: number): number {
-  return new Date(year, month, 0).getDate();
-}
-
-/** عمود واحد من عجلة التاريخ — قايمة عمودية بتمرير + ضغطة للاختيار */
-function WheelColumn({
-  items,
-  selected,
-  onSelect,
-  colors,
-}: {
-  items: { value: string; label: string }[];
-  selected: string;
-  onSelect: (v: string) => void;
-  colors: ThemeColors;
-}) {
-  const listRef = React.useRef<FlatList>(null);
-  const selIdx = Math.max(0, items.findIndex((i) => i.value === selected));
-  React.useEffect(() => {
-    listRef.current?.scrollToIndex({ index: selIdx, animated: false });
-  }, [selIdx]);
-  return (
-    <FlatList
-      ref={listRef}
-      data={items}
-      keyExtractor={(i) => i.value}
-      showsVerticalScrollIndicator={false}
-      snapToInterval={44}
-      decelerationRate="fast"
-      initialScrollIndex={selIdx}
-      getItemLayout={(_, i) => ({ length: 44, offset: 44 * i, index: i })}
-      onMomentumScrollEnd={(e) => {
-        const i = Math.round(e.nativeEvent.contentOffset.y / 44);
-        const item = items[Math.max(0, Math.min(items.length - 1, i))];
-        if (item && item.value !== selected) onSelect(item.value);
-      }}
-      renderItem={({ item }) => {
-        const active = item.value === selected;
-        return (
-          <TouchableOpacity onPress={() => onSelect(item.value)} activeOpacity={0.7}>
-            <View
-              style={{
-                height: 44,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: active ? colors.primaryCalm : 'transparent',
-                borderRadius: radius.md,
-              }}>
-              <Text
-                style={{
-                  color: active ? colors.onPrimary : colors.muted,
-                  fontSize: fonts.sizes.md,
-                  fontWeight: active ? fonts.weights.bold : fonts.weights.regular,
-                }}>
-                {item.label}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        );
-      }}
-    />
-  );
-}
-
 export default function CompleteProfile() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -149,12 +77,6 @@ export default function CompleteProfile() {
   const [gender, setGender] = useState<Gender | null>(
     (profile?.gender as Gender | null) ?? null,
   );
-  // بند 13B: اسم المستخدم بيتجمع في الخطوة 1 (مش من الاسم المستعار)
-  const USERNAME_RE = /^[a-z0-9_.]{3,24}$/;
-  const [username, setUsername] = useState(profile?.username ?? '');
-  const [usernameErr, setUsernameErr] = useState('');
-  // بند 38: عجلة التاريخ — ورقة سفلية بـ 3 أعمدة
-  const [showWheel, setShowWheel] = useState(false);
   const [bio, setBio] = useState(profile?.bio ?? '');
   const [interests, setInterests] = useState<string[]>(profile?.interests ?? []);
   const [avatar, setAvatar] = useState<string | null>(null);
@@ -170,6 +92,8 @@ export default function CompleteProfile() {
       avatarSignedUrl(profile.avatar_url).then((u) => setAvatar(u));
     }
   }, [profile?.avatar_url]);
+
+  const digits = (v: string) => v.replace(/[^0-9]/g, '');
 
   const pickPhoto = async () => {
     if (!profile) return;
@@ -230,25 +154,6 @@ export default function CompleteProfile() {
         setSuggestions([]);
       }
       setNameErr('');
-      // اسم المستخدم: صيغة + تفرّد (profiles_username_key)
-      const uname = username.trim().toLowerCase();
-      if (uname) {
-        if (!USERNAME_RE.test(uname)) {
-          setUsernameErr(t('completeProfile.usernameInvalid'));
-          return;
-        }
-        const { data: taken } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('username', uname)
-          .neq('id', profile?.id ?? '')
-          .maybeSingle();
-        if (taken) {
-          setUsernameErr(t('completeProfile.usernameTaken'));
-          return;
-        }
-      }
-      setUsernameErr('');
       if (!day || !month || !year) {
         setBirthErr(t('completeProfile.birthdateRequired'));
         return;
@@ -279,7 +184,6 @@ export default function CompleteProfile() {
     setBusy(true);
     const fields: Partial<Profile> = {
       display_name: displayName.trim() || null,
-      username: username.trim().toLowerCase() || null,
       identity_mode: 'public' as const,
       birthdate: iso,
       gender: gender ?? null,
@@ -437,40 +341,51 @@ export default function CompleteProfile() {
               الاسم ده بيظهر للناس بس لما يكون «مشاركة معلوماتي» مفعّلة —
               وهي هتتفعّل تلقائيًا لما تكمّل.
             </Text>
-            <NeonInput
-              label={`${t('completeProfile.username')} (${t('common.optional')})`}
-              value={username}
-              onChangeText={(v) => {
-                setUsername(v.toLowerCase());
-                setUsernameErr('');
-              }}
-              autoCapitalize="none"
-              maxLength={24}
-              error={usernameErr}
-              placeholder={t('completeProfile.usernamePlaceholder')}
-            />
-            <Text style={styles.hint}>{t('completeProfile.usernameHint')}</Text>
 
             <Text style={[styles.sectionTitle, { marginTop: spacing.lg }]}>
               {t('completeProfile.birthdate')}
             </Text>
-            <TouchableOpacity
-              style={styles.dateButton}
-              onPress={() => setShowWheel(true)}>
-              <Text style={styles.dateButtonText}>
-                {day && month && year
-                  ? `${day} ${AR_MONTHS[Number(month) - 1] ?? ''} ${year}`
-                  : t('completeProfile.pickBirthdate')}
-              </Text>
-              <Text style={{ color: colors.primaryBright }}>⌄</Text>
-            </TouchableOpacity>
-            {day && month && year && parseBirthdate(day, month, year) ? (
-              <Text style={styles.ageLine}>
-                {t('completeProfile.yourAge', {
-                  age: calcAge(new Date(parseBirthdate(day, month, year) as string)),
-                })}
-              </Text>
-            ) : null}
+            <View style={styles.dateRow}>
+              <View style={{ flex: 1 }}>
+                <NeonInput
+                  label={t('completeProfile.day')}
+                  value={day}
+                  onChangeText={(v) => {
+                    setDay(digits(v));
+                    setBirthErr('');
+                  }}
+                  keyboardType="number-pad"
+                  maxLength={2}
+                  placeholder="15"
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <NeonInput
+                  label={t('completeProfile.month')}
+                  value={month}
+                  onChangeText={(v) => {
+                    setMonth(digits(v));
+                    setBirthErr('');
+                  }}
+                  keyboardType="number-pad"
+                  maxLength={2}
+                  placeholder="06"
+                />
+              </View>
+              <View style={{ flex: 1.4 }}>
+                <NeonInput
+                  label={t('completeProfile.year')}
+                  value={year}
+                  onChangeText={(v) => {
+                    setYear(digits(v));
+                    setBirthErr('');
+                  }}
+                  keyboardType="number-pad"
+                  maxLength={4}
+                  placeholder="1995"
+                />
+              </View>
+            </View>
             {birthErr ? (
               <Text style={styles.errorText}>{birthErr}</Text>
             ) : null}
@@ -586,121 +501,6 @@ export default function CompleteProfile() {
           </TouchableOpacity>
         </View>
       </KeyboardAwareScrollView>
-
-      {/* ورقة عجلة التاريخ السفلية (بند 38) */}
-      <Modal
-        transparent
-        visible={showWheel}
-        animationType="slide"
-        onRequestClose={() => setShowWheel(false)}>
-        <TouchableOpacity
-          style={styles.sheetBackdrop}
-          activeOpacity={1}
-          onPress={() => setShowWheel(false)}>
-          <View style={styles.sheet} onStartShouldSetResponder={() => true}>
-            <Text style={styles.sheetTitle}>{t('completeProfile.pickBirthdate')}</Text>
-            <View style={styles.wheelRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.wheelLabel}>{t('completeProfile.day')}</Text>
-                <WheelColumn
-                  colors={colors}
-                  selected={day || '1'}
-                  onSelect={(v) => {
-                    setDay(v);
-                    setBirthErr('');
-                  }}
-                  items={Array.from(
-                    {
-                      length: daysInMonth(
-                        Number(month || '1'),
-                        Number(year || new Date().getFullYear()),
-                      ),
-                    },
-                    (_, i) => ({
-                      value: String(i + 1),
-                      label: String(i + 1),
-                    }),
-                  )}
-                />
-              </View>
-              <View style={{ flex: 1.4 }}>
-                <Text style={styles.wheelLabel}>{t('completeProfile.month')}</Text>
-                <WheelColumn
-                  colors={colors}
-                  selected={month || '1'}
-                  onSelect={(v) => {
-                    setMonth(v);
-                    setBirthErr('');
-                  }}
-                  items={AR_MONTHS.map((label, i) => ({
-                    value: String(i + 1),
-                    label,
-                  }))}
-                />
-              </View>
-              <View style={{ flex: 1.2 }}>
-                <Text style={styles.wheelLabel}>{t('completeProfile.year')}</Text>
-                <WheelColumn
-                  colors={colors}
-                  selected={year || String(new Date().getFullYear() - 20)}
-                  onSelect={(v) => {
-                    setYear(v);
-                    setBirthErr('');
-                  }}
-                  items={Array.from(
-                    { length: new Date().getFullYear() - 1900 + 1 },
-                    (_, i) => {
-                      const y = new Date().getFullYear() - i;
-                      return { value: String(y), label: String(y) };
-                    },
-                  )}
-                />
-              </View>
-            </View>
-            {(() => {
-              const iso =
-                day && month && year ? parseBirthdate(day, month, year) : null;
-              if (!iso) return null;
-              const age = calcAge(new Date(iso));
-              return (
-                <View style={{ marginTop: spacing.md }}>
-                  <Text style={styles.ageLine}>
-                    {`${day} ${AR_MONTHS[Number(month) - 1] ?? ''} ${year} — ${t(
-                      'completeProfile.yourAge',
-                      { age },
-                    )}`}
-                  </Text>
-                  {age < 16 ? (
-                    <Text style={styles.under16Note}>
-                      {t('completeProfile.under16Note')}
-                    </Text>
-                  ) : null}
-                </View>
-              );
-            })()}
-            <View style={{ marginTop: spacing.lg }}>
-              <NeonButton
-                title={t('completeProfile.confirm')}
-                onPress={() => {
-                  const iso =
-                    day && month && year ? parseBirthdate(day, month, year) : null;
-                  if (!iso) return;
-                  if (calcAge(new Date(iso)) < 16) return;
-                  setShowWheel(false);
-                }}
-                disabled={
-                  !day ||
-                  !month ||
-                  !year ||
-                  !parseBirthdate(day, month, year) ||
-                  calcAge(new Date(parseBirthdate(day, month, year) as string)) < 16
-                }
-              />
-            </View>
-            <View style={{ height: spacing.md }} />
-          </View>
-        </TouchableOpacity>
-      </Modal>
     </Screen>
   );
 }
@@ -751,58 +551,18 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     width: '100%',
     flexShrink: 1,
   },
-  dateButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 14,
-  },
-  dateButtonText: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.medium },
-  ageLine: {
-    color: colors.primaryBright,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-    marginTop: spacing.sm,
-  },
-  under16Note: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: spacing.xs, lineHeight: 20 },
-  sheetBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(3,0,8,0.6)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: colors.surface,
-    borderTopStartRadius: 22,
-    borderTopEndRadius: 22,
-    padding: spacing.lg,
-    maxHeight: '70%',
-  },
-  sheetTitle: {
-    color: colors.text,
-    fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
-    marginBottom: spacing.md,
-  },
-  wheelRow: { flexDirection: 'row', gap: spacing.sm, height: 220 },
-  wheelLabel: {
-    color: colors.muted,
-    fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
-    textAlign: 'center',
-    marginBottom: spacing.xs,
-  },
+  dateRow: { flexDirection: 'row', gap: spacing.md },
   errorText: { color: colors.danger, fontSize: fonts.sizes.sm, marginTop: -spacing.sm },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
+    borderWidth: 1,
+    borderColor: colors.stroke,
     borderRadius: radius.full,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.glass,
   },
-  chipActive: { backgroundColor: colors.primaryCalm },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   changePhoto: {
     color: colors.accent,
     fontSize: fonts.sizes.sm,
@@ -821,10 +581,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   suggestLabel: { color: colors.muted, fontSize: fonts.sizes.sm },
   suggestChip: {
+    borderWidth: 1,
+    borderColor: colors.accent,
     borderRadius: radius.full,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.glass,
   },
   suggestText: {
     color: colors.primaryBright,

@@ -1,13 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Animated, FlatList, I18nManager, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type GestureResponderEvent, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, FlatList, I18nManager, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
-import * as Clipboard from 'expo-clipboard';
-import * as ScreenCapture from 'expo-screen-capture';
-import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
-import QRCode from 'react-native-qrcode-svg';
-import Markdown from 'react-native-markdown-display';
 import { appAlert, appPrompt } from '../../lib/dialog';
 import {
   AudioModule,
@@ -19,32 +14,22 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import VoiceBubble from '../../components/VoiceBubble';
-import { AppBackground, getBackgroundSource } from '../../components/AppBackground';
-import { setPagerSwipeLocked } from '../(tabs)/_layout';
 import { GlassIconButton, GlassIconChip } from '../../components/GlassIconButton';
-import { BottomSheet } from '../../components/BottomSheet';
 import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
 import type { Message, PublicProfile, ReplyPreview, Story } from '../../lib/types';
 import { shownNameOf } from '../../lib/types';
-import {
-  computeSafetyNumber,
-  createKeyBackup,
-  hasKeyBackup,
-  repairE2EEKeys,
-  restoreKeyBackup,
-  rotateKeypair,
-} from '../../lib/e2ee';
 import {
   enqueueOutbox,
   flushOutbox,
@@ -60,24 +45,16 @@ import {
   decryptMessageRows,
   decryptedMediaUri,
   editMessage,
-  fetchConversations,
   fetchHiddenMessageIds,
   fetchMessages,
   fetchMessagesBefore,
   fetchReactions,
   fetchReplyPreview,
   fetchStoryPreviews,
-  forwardMediaMessage,
-  forwardTextMessage,
   getChatE2EEState,
   getLastChatSendError,
   hideMessageForMe,
-  isE2EEUnavailableError,
-  loadCachedChatMessages,
   markConversationRead,
-  markMessageDelivered,
-  markMessagesDelivered,
-  markViewOnceViewed,
   mediaSignedUrl,
   rateLimitMessage,
   REACTION_EMOJIS,
@@ -88,7 +65,6 @@ import {
   toggleConversationFlag,
   toggleReaction,
   uploadChatFile,
-  type ChatMessage,
 } from '../../services/chat';
 import { dismissNotificationsForConversation } from '../../services/push';
 import { avatarSignedUrl } from '../../services/profile';
@@ -116,17 +92,8 @@ const EMOJI_LONG_PRESS_MS = 500;
 const REC_TAP_MS = 200;
 /** مصفوفة تفاعلات فارغة ثابتة — عشان الـ prop ما يتغيرش مع كل ريندر */
 const EMPTY_REACTIONS: { emoji: string; count: number; mine: boolean }[] = [];
-/** "اقرأ المزيد" بعد كام حرف في رسايل الشات (نفس حد البوستات) */
-const READ_MORE_CHARS = 300;
-/** هل النص فيه علامات ماركداون؟ (الـ Markdown أتقل من النص العادي —
- *  بيترسم بس لما العلامات تبقى موجودة فعلًا، عشان أداء القايمة) */
-const HAS_MARKDOWN_RE = /[*_`#\[]/;
-/** مدة عرض صورة العرض-مرة (15 ثانية من الفتح) */
-const VIEW_ONCE_SECONDS = 15;
-/** بادئة محتوى رمز QR لرقم الأمان (item 53): الطرف الماسح بيشيلها
- *  وبيقارن الأرقام بس — وأي QR تاني (رابط مثلًا) بيتعامل كمطابقة
- *  فاشلة مش كرقم أمان. */
-const SAFETY_QR_PREFIX = 'DARKLINK-SAFETY:';
+/** تدرج الفقاعة المرسلة (زي الصورة المرجعية): بنفسجي → فوشيا */
+const SENT_GRADIENT = ['#7c3aed', '#a855f7', '#d946ef'] as const;
 
 /** معاينة روابط: أول رابط في نص الرسالة — العنوان بيتجلب بمهلة 3 ثواني
  *  وبيفشل بصمت (مفيش حظر CORS/شبكة يبطّأ الشات)؛ العناوين بتتخزّن
@@ -184,8 +151,8 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
         marginTop: 6,
         borderRadius: 10,
         borderWidth: 1,
-        borderColor: mine ? colors.onPrimaryBorder : colors.stroke,
-        backgroundColor: mine ? colors.onPrimaryFill : colors.card,
+        borderColor: mine ? 'rgba(255,255,255,0.4)' : colors.stroke,
+        backgroundColor: mine ? 'rgba(255,255,255,0.16)' : colors.card,
         paddingHorizontal: 10,
         paddingVertical: 8,
         gap: 2,
@@ -193,7 +160,6 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
       <Text
         style={{
           color: mine ? colors.onPrimary : colors.primaryBright,
-          fontFamily: fonts.family.arabic,
           fontSize: fonts.sizes.sm,
           fontWeight: '700',
         }}
@@ -203,7 +169,6 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
       <Text
         style={{
           color: mine ? colors.onPrimary : colors.text,
-          fontFamily: fonts.family.arabic,
           fontSize: fonts.sizes.sm,
         }}
         numberOfLines={2}>
@@ -264,70 +229,33 @@ export default function ChatScreen({
   const { id: paramId } = useLocalSearchParams<{ id: string }>();
   const conversationId = conversationIdProp ?? paramId;
   const { profile: me, activeIdentityId, isMyIdentityId, identityIds } = useAuth();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [other, setOther] = useState<PublicProfile | null>(null);
   const [otherAvatar, setOtherAvatar] = useState<string | null>(null);
-  /** شيت الإرفاق السفلي (معرض/كاميرا/عرض-مرة) — بيتفتح من زرار + */
+  /** شريط الإرفاق الزجاجي (صورة/كاميرا) — بيتفتح من زرار + */
   const [attachOpen, setAttachOpen] = useState(false);
   const [otherId, setOtherId] = useState<string | null>(null);
-  /** رقم أمان المحادثة (item 53) — بيتحسب لما ورقة التشفير تتفتح.
-   *  معلَن هنا (قبل loadSafetyNumber) عشان الكولباك ميوصلش
-   *  لـ setSafetyNumber قبل إعلانه (خطأ lint). */
-  const [safetyNumber, setSafetyNumber] = useState<string | null>(null);
-  /** رقم أمان المحادثة (item 53): بصمة من المفتاحين العامين + المشترك —
-   *  بيتحسب لما ورقة التشفير تتفتح، وnull لو المحادثة مش مشفرة. */
-  const loadSafetyNumber = useCallback(async () => {
-    if (!conversationId || !otherId) {
-      setSafetyNumber(null);
-      return;
-    }
-    setSafetyNumber(
-      await computeSafetyNumber(conversationId, activeIdentityId, otherId),
-    );
-  }, [conversationId, activeIdentityId, otherId]);
   /** حالة تشفير المحادثة للافتة فوق الرسايل: مشفرة / فريق (مش مشفرة)
    *  / الطرف التاني لسه معندوش مفتاح — null لحد ما تتجاب */
-  const [e2eeMode, setE2eeMode] = useState<'encrypted' | 'team' | 'no-key' | 'broken' | null>(null);
+  const [e2eeMode, setE2eeMode] = useState<'encrypted' | 'team' | 'no-key' | null>(null);
   /** ورقة معلومات التشفير — بتتفتح من لافتة التشفير فوق الرسايل */
   const [e2eeSheetOpen, setE2eeSheetOpen] = useState(false);
-  /** عارض رمز QR لرقم الأمان + ماسح رمز الطرف الآخر (item 53) */
-  const [qrViewerOpen, setQrViewerOpen] = useState(false);
-  const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const e2eeSheetY = useSharedValue(0);
   const closeE2eeSheet = () => setE2eeSheetOpen(false);
   const openE2eeSheet = () => {
     e2eeSheetY.value = 0;
     setE2eeSheetOpen(true);
-    void loadSafetyNumber();
-    void hasKeyBackup(activeIdentityId).then(setHasBackup);
   };
-  /** السحب لتحت بيقفل الورقة (فوق 100px) وإلا بترجع مكانها بنابض —
-   *  الإيماءة متثبتة بـ useMemo (هوية ثابتة): كانت بتتولد من جديد مع
-   *  كل ريندر والشاشة بتعيد الرسم باستمرار (رسايل/كتابة/حضور) فالسحب
-   *  كان بيتقطع في نصه (item 1b). */
-  const e2eeSheetPan = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetY(10)
-        .onUpdate((e) => {
-          if (e.translationY > 0) {
-            // eslint-disable-next-line react-hooks/immutability -- Reanimated shared values are written via .value by design; this is the documented API for driving the sheet position
-            e2eeSheetY.value = e.translationY;
-          }
-        })
-        .onEnd((e) => {
-          if (e.translationY > 100) {
-            runOnJS(closeE2eeSheet)();
-            return;
-          }
-          // eslint-disable-next-line react-hooks/immutability -- Reanimated shared values are written via .value by design; this is the documented API for springing the sheet back
-          e2eeSheetY.value = withSpring(0);
-        }),
-    // e2eeSheetY قيمة مشتركة ثابتة الهوية فالإيماءة بتفضل نفس الكائن
-    // طول عمر الشاشة؛ closeE2eeSheet بيستدعي setState بس فنسخته
-    // الأولى صح على طول.
-    [e2eeSheetY],
-  );
+  /** السحب لتحت بيقفل الورقة (فوق 100px) وإلا بترجع مكانها بنابض */
+  const e2eeSheetPan = Gesture.Pan()
+    .activeOffsetY(10)
+    .onUpdate((e) => {
+      if (e.translationY > 0) e2eeSheetY.value = e.translationY;
+    })
+    .onEnd((e) => {
+      if (e.translationY > 100) runOnJS(closeE2eeSheet)();
+      else e2eeSheetY.value = withSpring(0);
+    });
   const e2eeSheetAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: e2eeSheetY.value }],
   }));
@@ -344,26 +272,6 @@ export default function ChatScreen({
     Record<string, { emoji: string; count: number; mine: boolean }[]>
   >({});
   const [actionMsg, setActionMsg] = useState<Message | null>(null);
-  /** رسالة بانتظار اختيار هدف إعادة التوجيه (item 47) */
-  const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
-  /** أهداف إعادة التوجيه (محادثاتي) — بتتجاب لما المنتقي يتفتح */
-  const [forwardTargets, setForwardTargets] = useState<
-    { id: string; name: string; avatar: string | null }[]
-  >([]);
-  const [forwardQuery, setForwardQuery] = useState('');
-  const [forwardSending, setForwardSending] = useState(false);
-  /** زر «1» في شريط الإرفاق — الصورة الجاية بتتبعت عرض-مرة (item 20) */
-  const [viewOnceArmed, setViewOnceArmed] = useState(false);
-  /** عارض صورة العرض-مرة المفتوح دلوقتي (item 20) */
-  const [voViewer, setVoViewer] = useState<{
-    m: ChatMessage;
-    url: string;
-    isMine: boolean;
-  } | null>(null);
-  /** فيه نسخة احتياطية للمفتاح على الخادم؟ (بيتفحص مع فتح الورقة) */
-  const [hasBackup, setHasBackup] = useState(false);
-  /** عملية E2EE جارية (نسخ/استعادة/تدوير) — عشان الأزرار متتداسش مرتين */
-  const [e2eeBusy, setE2eeBusy] = useState(false);
   /** الرسايل المثبتة في المحادثة دي (أحدث 5) — بتتجاب عند الفتح +
    *  بتتحدّث متفائلًا عند التثبيت/إلغاء التثبيت؛ الريلتايم بيحدّث
    *  messages فالبار المشتق بيوصله التغيير من الطرف التاني برضه */
@@ -428,13 +336,7 @@ export default function ChatScreen({
     ...RecordingPresets.HIGH_QUALITY,
     isMeteringEnabled: true,
   });
-  /** مدة التسجيل الحالية (مللي ثانية) — ref مش state: المؤقت والموجة
-   *  بيعيشوا في مكوّن RecWaveformLive لوحده (item 12)، فالـ 500ms
-   *  بتاعة useAudioRecorderState مبتعيدش رسم الشاشة كلها مرتين في
-   *  الثانية — الشاشة بتقرا المدة من هنا بس وقت الإرسال/الإلغاء. */
-  const recDurationRef = useRef(0);
-  /** عينات الموجة الصوتية الحقيقية — ref مش state (نفس السبب) */
-  const recWaveRef = useRef<number[]>([]);
+  const recState = useAudioRecorderState(recorder, 500);
   const [phase, setPhase] = useState<'idle' | 'recording' | 'tap'>('idle');
   /** اتجاه الواجهة الحالي — الإلغاء بالسحب بيتعكس معاه (شوف isCancelDx) */
   const isRTL = I18nManager.isRTL;
@@ -492,6 +394,9 @@ export default function ChatScreen({
   const recStartPosRef = useRef({ x: 0, y: 0 });
   /** واجهة النقرة: إيقاف مؤقت / استئناف */
   const [recPaused, setRecPaused] = useState(false);
+  /** المدة المعروضة في مؤقت التسجيل — وقت الضغطة أثناء التجهيز،
+   *  ومدة المسجل بعد ما يبدأ (بتتزامن في effect تحت) */
+  const [recDisplayMs, setRecDisplayMs] = useState(0);
   /** الإصبع ضاغط على المايك دلوقتي — الزرار بيكبر طول الضغطة */
   const [micPressed, setMicPressed] = useState(false);
   /** ضغطة سريعة (<200ms) والتسجيل لسه بيجهز — لما record() يبدأ يفتح واجهة النقرة */
@@ -509,25 +414,7 @@ export default function ChatScreen({
    *  فالضغطة مش بتستناه كل مرة (كان جزء من تأخير بدء التسجيل) */
   const recPermRef = useRef<boolean | null>(null);
 
-  /** (item 56) فشل إرسال صريح: "يوجد حظر" بتتقال بس لو فيه حظر
-   *  حقيقي (أنا حاظر الطرف — blockedByMe، وهي الحالة الوحيدة اللي
-   *  العميل يعرفها؛ الخادم نفسه مبيمنعش الإدخال المباشر بسبب حظر).
-   *  فشل التشفير بعد الإصلاح ليه رسالته الصريحة، وأي فشل تاني
-   *  رسالة عامة صريحة — والسبب الحقيقي بيتسجّل في السجل للتشخيص. */
-  const failSend = () => {
-    const err = getLastChatSendError();
-    if (isE2EEUnavailableError(err)) {
-      console.warn('[chat] send failed: encryption unavailable', err);
-      appAlert(t('common.error'), t('chat.e2eeUnavailable'));
-      return;
-    }
-    if (blockedByMe) {
-      appAlert(t('common.error'), t('chat.blockedNotice'));
-      return;
-    }
-    console.warn('[chat] send failed', err);
-    appAlert(t('common.error'), t('chat.sendFailedGeneric'));
-  };
+  const failSend = () => appAlert(t('common.error'), t('chat.blockedNotice'));
 
   /** فشل إرسال مع رسالة حد السرعة لو هي السبب (20 رسالة/دقيقة أو 300/
    *  يوم — trigger على الخادم) بدل رسالة "خطأ" عامة لا بتقول حاجة. */
@@ -659,10 +546,6 @@ export default function ChatScreen({
         setMessages((prev) => [attachReply(m), ...prev]);
         setReplyTo(null);
       } else failSendRateAware();
-    } else {
-      // (item 56) الرفع نفسه فشل — قبل كده كان صمت تام؛ دلوقتي
-      // رسالة صريحة (تشفير / حد سرعة / فشل عام) بدل ما الفويس يختفي.
-      failSendRateAware();
     }
     setSending(false);
   };
@@ -698,12 +581,12 @@ export default function ChatScreen({
     void ensureRecPrepared().catch(() => {});
     // تسجيل أقل من ثانية بيتلغي بدل ما يتبعت (كان بيوصل 0:00/0:01) —
     // تلميح خفيف بدل حوار منبثق
-    if (recDurationRef.current < 1000) {
+    if (recState.durationMillis < 1000) {
       setShortRecHint(true);
       setTimeout(() => setShortRecHint(false), 2500);
       return;
     }
-    const dur = Math.max(1, Math.round(recDurationRef.current / 1000));
+    const dur = Math.max(1, Math.round(recState.durationMillis / 1000));
     // موجة حقيقية من عينات الـ metering (500ms): طبّع dB (-60..0)
     // لـ 0..1 واضغط لـ ≤40 عمود — لو مفيش عينات (مثلًا ويب) null
     // والفقاعة بترجع للموجة الاصطناعية
@@ -769,19 +652,33 @@ export default function ChatScreen({
     }
   };
 
-  /** نبضة المؤقت/الموجة من مكوّن التسجيل المعزول (item 12): المدة
-   *  بتتكتب في ref بس، والعينات بتتجمع في ref — مفيش setState هنا
-   *  فالشاشة مبتتعدش رسمها كل 500ms. */
-  const onRecTick = useCallback(
-    (durationMillis: number, metering?: number) => {
-      recDurationRef.current = durationMillis;
-      if (phase !== 'recording' && phase !== 'tap') return;
-      if (recPaused) return;
-      if (metering === undefined || metering === null) return;
-      recWaveRef.current.push(metering);
-    },
-    [phase, recPaused],
-  );
+  /** مدة التسجيل الحالية بصيغة m:ss */
+  const recSeconds = () => {
+    const s = Math.floor(recDisplayMs / 1000);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  /** مزامنة المؤقت المعروض: أثناء تجهيز أول ضغطة (مدة المسجل لسه صفر)
+   *  بيمشي من لحظة الضغطة، وبعدها بيمشي مع مدة المسجل */
+  useEffect(() => {
+    if (phase === 'recording' && recState.durationMillis === 0 && recPressAtRef.current) {
+      setRecDisplayMs(Date.now() - recPressAtRef.current);
+    } else {
+      setRecDisplayMs(recState.durationMillis);
+    }
+  }, [phase, recState.durationMillis]);
+
+  /** عينات الموجة الصوتية الحقيقية: metering بيتحدث كل 500ms أثناء
+   *  التسجيل (dB، عادة -60..0) — بنجمّعها في ref (مش state عشان
+   *  كل عينة ما تعيدش رسم الشاشة)، وبتتطبّع وتتضغط لـ ≤40 عند الإرسال */
+  const recWaveRef = useRef<number[]>([]);
+  useEffect(() => {
+    if (phase !== 'recording' && phase !== 'tap') return;
+    if (recPaused) return;
+    const m = recState.metering;
+    if (m === undefined || m === null) return;
+    recWaveRef.current.push(m);
+  }, [phase, recPaused, recState.metering]);
 
   /** أيقونة الإرسال (طيارة ورق) بتتعكس في العربي زي واتساب */
   const sendFlip: { transform: [{ scaleX: number }] } = {
@@ -876,18 +773,13 @@ export default function ChatScreen({
       void cancelRecording();
       return;
     }
-    if (recorder.isRecording && recDurationRef.current >= 1000) {
+    if (recorder.isRecording && recState.durationMillis >= 1000) {
       void stopAndSendRecording();
       return;
     }
     void cancelRecording();
   };
   const listRef = useRef<FlatList<Message | OutboxItem>>(null);
-  /** زر السهم العائم للنزول لآخر رسالة (إعادة تصميم 2026-12-11) */
-  const [scrolledUp, setScrolledUp] = useState(false);
-  const [newBelow, setNewBelow] = useState(0);
-  const scrolledUpRef = useRef(false);
-  const prevLatestIdRef = useRef<string | null>(null);
 
   /** معاينات الستوريهات الأصلية لردود الستوري:
    *  جلبة واحدة لكل story_id، وبتتخزّن في storyMap (مبتتجابش مع كل render). */
@@ -896,7 +788,7 @@ export default function ChatScreen({
     if (!ids.length) return;
     const map = await fetchStoryPreviews(ids);
     setStoryMap((prev) => ({ ...prev, ...Object.fromEntries(map) }));
-  }, [setStoryMap]);
+  }, []);
 
   /** جلب الرسايل المثبتة (حتى الأقدم من نافذة الـ 100) — فوق الـ load
    *  عشان الـ effect بتاع التحميل بيستدعيها */
@@ -916,15 +808,6 @@ export default function ChatScreen({
 
   const load = useCallback(async () => {
     if (!conversationId || !me) return;
-    // أوفلاين-أولًا (item 54): اعرض الرسايل المتخزّنة فورًا من SQLite
-    // قبل ما جلب الشبكة يخلص؛ الجلب اللي تحت بيحدّثها في الخلفية.
-    // الحارس بيمنع الكاش يغطّي على رسايل أحدث اتحملت أصلًا.
-    void loadCachedChatMessages(conversationId, activeIdentityId).then(
-      (cached) => {
-        if (!cached.length) return;
-        setMessages((prev) => (prev.length ? prev : cached));
-      },
-    );
     const { data: conv } = await supabase
       .from('conversations')
       .select('*')
@@ -935,22 +818,9 @@ export default function ChatScreen({
       setOtherId(oid);
       // E2EE: حالة تشفير المحادثة للافتة فوق الرسايل (في الخلفية —
       // الفشل هنا مش بيوقف تحميل الشات).
-      // (item 56) إصلاح عند الفتح: لو الحالة 'broken' (السر مش
-      // بيشتق أو العام المنشور مش مطابق)، حاول إصلاح المفاتيح
-      // مرة واحدة وحدّث اللافتة — الإرسال نفسه بيحاول الإصلاح
-      // برضه قبل ما يفشل بصوت عالٍ.
-      void getChatE2EEState(conversationId, activeIdentityId).then((s) => {
-        setE2eeMode(s.mode);
-        if (s.mode === 'broken') {
-          void repairE2EEKeys(conversationId, activeIdentityId).then((h) => {
-            if (h.ok) {
-              void getChatE2EEState(conversationId, activeIdentityId).then((s2) =>
-                setE2eeMode(s2.mode),
-              );
-            }
-          });
-        }
-      });
+      void getChatE2EEState(conversationId, activeIdentityId).then((s) =>
+        setE2eeMode(s.mode),
+      );
       const pub = await fetchPublicProfile(oid);
       if (pub) {
         setOther(pub);
@@ -973,22 +843,11 @@ export default function ChatScreen({
     loadStoryInfo(visible);
     void loadPinned();
     setReactions(await fetchReactions(visible.map((m) => m.id), activeIdentityId));
-    // علامات التسليم (item 55): الرسايل الواصلة اللي لسه متعلمتش
-    // "تم التسليم" بتتعلم أول ما توصل لجهازي — حتى قبل ما أفتح الشات
-    // (هنا: عند الجلب)، والقراءة بتتسجل بعدها زي قبل كده.
-    void markMessagesDelivered(
-      visible
-        .filter(
-          (m) =>
-            m.sender_id !== activeIdentityId && !m.read_at && !m.delivered_at,
-        )
-        .map((m) => m.id),
-    );
     await markConversationRead(conversationId);
     // الشات اتفتح واتقرا — اقفل إشعارات المحادثة دي من الستارة
     // (fire-and-forget: الفشل هنا مش لازم يوقف أي حاجة).
     void dismissNotificationsForConversation(conversationId);
-  }, [conversationId, me, activeIdentityId, identityIds, loadStoryInfo, loadPinned, setBlockedByMe, setReactions]);
+  }, [conversationId, me, activeIdentityId, identityIds, loadStoryInfo, loadPinned]);
 
   // v1.6.0 — استرجاع المسودة + الرسائل المعلقة + وضع توفير البيانات
   useEffect(() => {
@@ -1150,8 +1009,6 @@ export default function ChatScreen({
             if (payload.eventType === 'INSERT') {
               loadStoryInfo([r]);
               if (!isMyIdentityId(r.sender_id)) {
-                // وصلت لجهازي → علامة "تم التسليم" (item 55) + قراءة
-                void markMessageDelivered(r.id);
                 markConversationRead(conversationId);
                 // ردّ فعلًا: الطرف التاني بطل يكتب
                 setTyping(false);
@@ -1269,7 +1126,7 @@ export default function ChatScreen({
         setReactions((prev) => ({ ...prev, ...fresh }));
       }
     },
-    [me, activeIdentityId, reactions, setReactions],
+    [me, activeIdentityId, reactions],
   );
 
   const startReply = useCallback((m: Message) => {
@@ -1277,7 +1134,7 @@ export default function ChatScreen({
     setReplyTo(m);
     Haptics.selectionAsync().catch(() => {});
     setTimeout(() => inputRef.current?.focus(), 60);
-  }, [setReplyTo]);
+  }, []);
 
   /** تثبيت/إلغاء تثبيت رسالة — RPC هو المسار الوحيد لأن تريجر
    *  guard_message_update بيمنع التعديل المباشر على رسايل الغير */
@@ -1308,7 +1165,7 @@ export default function ChatScreen({
   const onLongPress = useCallback((m: Message) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setActionMsg(m);
-  }, [setActionMsg]);
+  }, []);
 
   /** فاصل التاريخ: "اليوم" أو التاريخ — يظهر فوق أول رسالة في اليوم */
   const dayKey = useCallback((iso: string) => {
@@ -1336,74 +1193,11 @@ export default function ChatScreen({
     [],
   );
 
-  /** فتح صورة عرض-مرة (item 20): الرابط بيتفك هنا (الفقاعة نفسها
-   *  مبتحمّلش الصورة أبدًا — مفيش معاينة)، والعارض بيتقفل سحب
-   *  التبويبات عشان السحب ميتسرقش. المرسل بيشوف صورته من غير استهلاك. */
-  const openViewOnce = useCallback(
-    async (m: ChatMessage) => {
-      if (m.viewOnceExpired) return;
-      // اتفتحت قبل كده → الفقاعة «تم فتحها» دائمًا والملف اتمسح،
-      // فمفيش حاجة تتفتح تاني — لا للمستلم ولا للمرسل.
-      if (m.viewed_at) return;
-      const url = await decryptedMediaUri(m, activeIdentityId);
-      if (!url) {
-        appAlert(t('common.error'), t('chat.viewOnceLoadFailed'));
-        return;
-      }
-      setPagerSwipeLocked(true);
-      setVoViewer({ m, url, isMine: isMyIdentityId(m.sender_id) });
-    },
-    [activeIdentityId, isMyIdentityId, t, setVoViewer],
-  );
-
-  /** استهلاك صورة عرض-مرة بعد المشاهدة (إغلاق أو انتهاء الـ 15 ثانية):
-   *  RPC → مسح الملف (media-sign) + النسخة المفكوكة؛ صف الرسالة
-   *  بيفضل موجود وعليه viewed_at فالفقاعة بتبقى «تم فتحها» دائمًا
-   *  (الريلتايم UPDATE هيأكّدها للطرفين — للمرسل كمان). */
-  const consumeViewOnce = useCallback(
-    async (m: ChatMessage) => {
-      setVoViewer(null);
-      setPagerSwipeLocked(false);
-      const ok = await markViewOnceViewed(m);
-      // في الحالتين الفقاعة بتبقى «تم فتحها» محليًا فورًا — الفرق بس
-      // إن الـ RPC الناجح بيثبّتها على الخادم (والريلتايم هيأكّدها).
-      setMessages((prev) =>
-        prev.map((x) =>
-          x.id === m.id
-            ? { ...x, viewed_at: x.viewed_at ?? new Date().toISOString() }
-            : x,
-        ),
-      );
-      if (!ok) {
-        // الـ RPC فشل (مش المستلم مثلًا) — العلامة محلية بس والملف
-        // متساب على الخادم؛ الصورة مش هتتفتح تاني من الجهاز ده.
-      }
-    },
-    [setVoViewer],
-  );
-
   /** القائمة: المعلّقة (الأحدث) أولًا ثم الرسائل — المعلقة باينة بعلامة ساعة */
   const listData = useMemo<(Message | OutboxItem)[]>(
     () => [...pending, ...messages],
     [pending, messages],
   );
-
-  /** عدّاد الرسايل الجديدة تحت وأنت طالع فوق (إعادة تصميم 2026-12-11):
-   *  من غير ما نلمس معالج الريلتايم — أحدث رسالة في messages بتتغيّر
-   *  فبنعدّها لو من الطرف التاني وأنت بعيد عن آخر رسالة. */
-  useEffect(() => {
-    const latest = messages[0];
-    if (!latest) return;
-    if (
-      prevLatestIdRef.current &&
-      latest.id !== prevLatestIdRef.current &&
-      !isMyIdentityId(latest.sender_id) &&
-      scrolledUpRef.current
-    ) {
-      setNewBelow((n) => n + 1);
-    }
-    prevLatestIdRef.current = latest.id;
-  }, [messages, isMyIdentityId]);
 
   /** ترتيب الرسايل الصوتية من الأقدم للأحدث — للتشغيل التلقائي
    *  المتتابع في المشغّل المشترك (messages مترتبة الأحدث أولًا) */
@@ -1497,62 +1291,6 @@ export default function ChatScreen({
     [searchMatches, jumpToMessage],
   );
 
-  /** اتجاهات الصفوف بعد القلب (item 32): رسايلي يمين، المستلمة شمال —
-   *  في RTL اليمين = flex-start والشمال = flex-end (والعكس في LTR).
-   *  التطبيق كان معكوس (رسايلي شمال) لأن flex-end في RTL = شمال. */
-  const alignMine = isRTL ? 'flex-start' : 'flex-end';
-  const alignOther = isRTL ? 'flex-end' : 'flex-start';
-
-  /** قياس ارتفاعات الصفوف الفعلية (item 12): getItemLayout بيقرا
-   *  الكاش ده، والتقدير تحت بديل بس للي لسه متقاسش. */
-  const itemHeightsRef = useRef(new Map<string, number>());
-  const onRowLayout = useCallback(
-    (key: string) => (e: LayoutChangeEvent) => {
-      const h = e.nativeEvent.layout.height;
-      if (h > 0) itemHeightsRef.current.set(key, h);
-    },
-    [],
-  );
-  /** تقدير ارتفاع صف لسه متقاسش — للنطّ لرسايل بعيدة قبل قياسها. */
-  const estimateRowHeight = useCallback(
-    (it: Message | OutboxItem, idx: number): number => {
-      const next = listData[idx + 1];
-      const itDay =
-        'localId' in it ? '' : dayKey(it.created_at);
-      const showDay =
-        !next ||
-        'localId' in next ||
-        dayKey(next.created_at) !== itDay;
-      let h = showDay ? 40 : 0;
-      if ('localId' in it) return h + 64;
-      if (it.is_deleted) return h + 44;
-      if (it.type === 'image' || it.type === 'video') return h + 230;
-      if (it.type === 'voice') return h + 76;
-      if (it.type === 'text' && isEmojiOnly(it.body ?? '')) return h + 84;
-      const len = (it.body ?? '').length;
-      return h + 56 + Math.ceil(len / 42) * 22;
-    },
-    [listData, dayKey],
-  );
-  const getItemLayout = useCallback(
-    (_data: Readonly<ArrayLike<Message | OutboxItem>> | undefined, index: number) => {
-      let offset = 0;
-      for (let i = 0; i < index; i++) {
-        const it = listData[i];
-        const k = it ? ('localId' in it ? it.localId : it.id) : '';
-        offset += itemHeightsRef.current.get(k) ?? estimateRowHeight(it, i);
-      }
-      const cur = listData[index];
-      const length = cur
-        ? (itemHeightsRef.current.get(
-            'localId' in cur ? cur.localId : cur.id,
-          ) ?? estimateRowHeight(cur, index))
-        : 72;
-      return { length, offset, index };
-    },
-    [listData, estimateRowHeight],
-  );
-
   /** صف القائمة — ثابت الهوية إلا لما تتغير بياناته (عشان memo الفقاعات
    *  يشتغل: الكتابة بتغيّر النص بس فالفقاعات ما بتترسمش من تاني) */
   const renderItem = useCallback(
@@ -1570,45 +1308,21 @@ export default function ChatScreen({
       const nextMine =
         !!next && !('localId' in next) && next.sender_id === item.sender_id;
       const gap = nextMine ? 2 : 10;
-      // آخر رسالة في مجموعة متتالية من نفس المرسل (الأقدم في المجموعة):
-      // الأفاتار والوقت والعلامات والذيل بيظهروا عليها بس (item 32).
-      const groupLast =
-        !next || 'localId' in next || next.sender_id !== item.sender_id;
-      const msgReactions = reactions[item.id] ?? EMPTY_REACTIONS;
-      // شارة التفاعل OUTSIDE الفقاعة — تحت الوقت، في نص عرض الفقاعة
-      // (item 41، تصحيح Alex 2026-12-10): بتترسم هنا في صف القائمة
-      // (برّه الـ Swipeable اللي بيقصّ اللي برّه)، مش جوّه الفقاعة.
-      const badge = msgReactions.length ? (
-        <TouchableOpacity
-          style={styles.reactionBadgeBelow}
-          activeOpacity={0.8}
-          onPress={() => onReact(item, msgReactions[0].emoji)}>
-          <Text style={styles.reactionBadgeBelowText}>
-            {msgReactions.map((r) => r.emoji).join('')}
-            {msgReactions.length === 1 && msgReactions[0].count > 1
-              ? ` ${msgReactions[0].count}`
-              : ''}
-          </Text>
-        </TouchableOpacity>
-      ) : null;
       const bubble = (
         <MessageBubble
           m={item}
           mine={mine}
           myId={activeIdentityId}
-          avatarUri={!mine && groupLast ? otherAvatar : undefined}
+          avatarUri={!mine ? otherAvatar : undefined}
           avatarName={!mine ? (otherScopedName || undefined) : undefined}
           story={item.story_id ? storyMap[item.story_id] : undefined}
           replyName={item.reply_preview ? nameFor(item.reply_preview.sender_id) : undefined}
           replySnippet={item.reply_preview ? snippetFor(item.reply_preview) : undefined}
+          reactions={reactions[item.id] ?? EMPTY_REACTIONS}
           onReactPress={onReact}
           onMediaPress={handleMediaPress}
           onLongPress={onLongPress}
           onQuotePress={jumpToMessage}
-          onViewOncePress={openViewOnce}
-          showAvatar={!mine && groupLast}
-          showMeta={groupLast}
-          groupLast={groupLast}
           highlighted={highlightId === item.id}
           dataSaver={dataSaver}
           forceLoad={!!loadedIds[item.id]}
@@ -1623,55 +1337,50 @@ export default function ChatScreen({
       ) : null;
       if (item.is_deleted) {
         return (
-          <View onLayout={onRowLayout(item.id)}>
+          <>
             {pill}
             <View
               style={{
-                alignSelf: mine ? alignMine : alignOther,
+                alignSelf: mine ? 'flex-end' : 'flex-start',
                 maxWidth: '75%',
                 marginBottom: gap,
               }}>
               {bubble}
             </View>
-          </View>
+          </>
         );
       }
       return (
-        <View onLayout={onRowLayout(item.id)}>
+        <>
           {pill}
-          <View
-            style={{
-              alignSelf: mine ? alignMine : alignOther,
+          <Swipeable
+            ref={(r) => {
+              if (r) swipeRefs.current.set(item.id, r);
+              else swipeRefs.current.delete(item.id);
+            }}
+            friction={2}
+            leftThreshold={36}
+            rightThreshold={36}
+            overshootLeft={false}
+            overshootRight={false}
+            containerStyle={{
+              alignSelf: mine ? 'flex-end' : 'flex-start',
               maxWidth: '75%',
-              alignItems: 'center',
               marginBottom: gap,
+            }}
+            renderLeftActions={(progress) => (
+              <SwipeReplyArrow progress={progress} glyph={isRTL ? '↪' : '↩'} style={styles.replyAction} />
+            )}
+            renderRightActions={(progress) => (
+              <SwipeReplyArrow progress={progress} glyph={isRTL ? '↩' : '↪'} style={styles.replyAction} />
+            )}
+            onSwipeableOpen={() => {
+              startReply(item);
+              swipeRefs.current.get(item.id)?.close();
             }}>
-            <Swipeable
-              ref={(r) => {
-                if (r) swipeRefs.current.set(item.id, r);
-                else swipeRefs.current.delete(item.id);
-              }}
-              friction={2}
-              leftThreshold={36}
-              rightThreshold={36}
-              overshootLeft={false}
-              overshootRight={false}
-              containerStyle={{ alignSelf: 'stretch' }}
-              renderLeftActions={(progress) => (
-                <SwipeReplyArrow progress={progress} glyph={isRTL ? '↪' : '↩'} style={styles.replyAction} />
-              )}
-              renderRightActions={(progress) => (
-                <SwipeReplyArrow progress={progress} glyph={isRTL ? '↩' : '↪'} style={styles.replyAction} />
-              )}
-              onSwipeableOpen={() => {
-                startReply(item);
-                swipeRefs.current.get(item.id)?.close();
-              }}>
-              {bubble}
-            </Swipeable>
-            {badge}
-          </View>
-        </View>
+            {bubble}
+          </Swipeable>
+        </>
       );
     },
     [
@@ -1691,7 +1400,6 @@ export default function ChatScreen({
       handleLoadMedia,
       startReply,
       jumpToMessage,
-      openViewOnce,
       highlightId,
       dayKey,
       dayLabel,
@@ -1699,9 +1407,6 @@ export default function ChatScreen({
       otherScopedName,
       styles,
       isRTL,
-      alignMine,
-      alignOther,
-      onRowLayout,
     ],
   );
 
@@ -1709,142 +1414,6 @@ export default function ChatScreen({
   const resolveSendTarget = useCallback(async (): Promise<string> => {
     return conversationId;
   }, [conversationId]);
-
-  /** أهداف إعادة التوجيه (item 47): محادثاتي مع اسم الطرف التاني
-   *  وصورته — بتتجاب لما المنتقي يتفتح (مش مع كل فتح شات). */
-  const loadForwardTargets = useCallback(async () => {
-    if (!me) return;
-    const convs = await fetchConversations(activeIdentityId);
-    const rows = await Promise.all(
-      convs.map(async (c) => {
-        const peerId = c.user_a === me.id ? c.user_b : c.user_a;
-        try {
-          const pub = await fetchPublicProfile(peerId);
-          const name = pub
-            ? shownNameOf({
-                share_info: pub.display_name != null,
-                display_name: pub.display_name ?? pub.shown_name,
-                anonymous_alias: pub.anonymous_alias ?? pub.shown_name,
-              })
-            : '';
-          return {
-            id: c.id,
-            name: name || pub?.shown_name || '…',
-            avatar: pub ? await avatarSignedUrl(pub.avatar_url) : null,
-          };
-        } catch {
-          return { id: c.id, name: '…', avatar: null };
-        }
-      }),
-    );
-    setForwardTargets(rows);
-  }, [me, activeIdentityId, setForwardTargets]);
-
-  /** تنفيذ إعادة التوجيه لهدف واحد (item 47): نص أو صورة/فيديو —
-   *  نسخة جديدة تمامًا (مش نفس الملف)، مع لافتة «مُعاد توجيهها». */
-  const doForward = useCallback(
-    async (targetId: string) => {
-      if (!forwardMsg || forwardSending) return;
-      setForwardSending(true);
-      const src = forwardMsg;
-      const sent =
-        src.type === 'text'
-          ? await forwardTextMessage(targetId, activeIdentityId, src)
-          : await forwardMediaMessage(
-              targetId,
-              activeIdentityId,
-              src,
-              activeIdentityId,
-            );
-      setForwardSending(false);
-      if (!sent) {
-        appAlert(t('common.error'), t('chat.forwardFailed'));
-        return;
-      }
-      setForwardMsg(null);
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      // لو الهدف هو الشات المفتوح نفسه، الرسالة بتوصل من الريلتايم؛
-      // غير كده تنبيه خفيف إنها اتبعتت.
-      if (targetId !== conversationId) {
-        appAlert('✓', t('chat.forwardSent'));
-      }
-    },
-    [forwardMsg, forwardSending, activeIdentityId, conversationId, t, setForwardSending, setForwardMsg],
-  );
-
-  // ---------- E2EE المرحلة 2 (item 53): نسخ احتياطي + رقم أمان + تدوير ----------
-  /** نسخة احتياطية مشفرة من المفتاح الخاص (عبارة سرية — لو اتنست
-   *  النسخة ملهاش لازمة). */
-  const onE2eeBackup = useCallback(() => {
-    if (e2eeBusy) return;
-    appPrompt(
-      t('chat.e2eeBackupKey'),
-      t('chat.e2eePassphraseHint'),
-      t('chat.e2eeBackupKey'),
-      async (pass) => {
-        if (!pass || pass.trim().length < 4) {
-          appAlert(t('common.error'), t('chat.e2eePassphraseShort'));
-          return;
-        }
-        setE2eeBusy(true);
-        const r = await createKeyBackup(activeIdentityId, pass.trim());
-        setE2eeBusy(false);
-        appAlert(
-          r.ok ? '✓' : t('common.error'),
-          r.ok ? t('chat.e2eeBackupDone') : t('chat.e2eeBackupFailed'),
-        );
-      },
-      { secure: true },
-    );
-  }, [e2eeBusy, activeIdentityId, t]);
-
-  /** استعادة المفتاح الخاص من النسخة الاحتياطية (المفتاح الحالي
-   *  بيتأرشف قبل الاستبدال). */
-  const onE2eeRestore = useCallback(() => {
-    if (e2eeBusy) return;
-    appPrompt(
-      t('chat.e2eeRestoreKey'),
-      t('chat.e2eePassphraseHint'),
-      t('chat.e2eeRestoreKey'),
-      async (pass) => {
-        if (!pass || !pass.trim()) return;
-        setE2eeBusy(true);
-        const ok = await restoreKeyBackup(activeIdentityId, pass.trim());
-        setE2eeBusy(false);
-        appAlert(
-          ok ? '✓' : t('common.error'),
-          ok ? t('chat.e2eeRestoreDone') : t('chat.e2eeRestoreFailed'),
-        );
-        if (ok) void loadSafetyNumber();
-      },
-      { secure: true },
-    );
-  }, [e2eeBusy, activeIdentityId, loadSafetyNumber, t]);
-
-  /** تدوير المفاتيح: زوج جديد، والقديم بيتأرشف فالرسايل القديمة لسه
-   *  بتتقرا؛ الرسايل الجديدة بتتشفر بالمفتاح الجديد. */
-  const onE2eeRotate = useCallback(() => {
-    if (e2eeBusy) return;
-    appAlert(t('chat.e2eeRotateKey'), t('chat.e2eeRotateConfirm'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('chat.e2eeRotateKey'),
-        style: 'destructive',
-        onPress: () => {
-          void (async () => {
-            setE2eeBusy(true);
-            const ok = await rotateKeypair(activeIdentityId);
-            setE2eeBusy(false);
-            appAlert(
-              ok ? '✓' : t('common.error'),
-              ok ? t('chat.e2eeRotateDone') : t('chat.e2eeRotateFailed'),
-            );
-            if (ok) void loadSafetyNumber();
-          })();
-        },
-      },
-    ]);
-  }, [e2eeBusy, activeIdentityId, loadSafetyNumber, t]);
 
   if (!me || !conversationId) return <View style={styles.root} />;
 
@@ -1913,18 +1482,6 @@ export default function ChatScreen({
     const m = await sendTextMessage(targetId, activeIdentityId, body, replyId);
     setSending(false);
     if (!m) {
-      // (item 56) فشل التشفير بعد الإصلاح — فشل صريح بصوت عالٍ،
-      // والنص بيرجع صندوق الكتابة عشان المستخدم يحاول تاني بعد ما
-      // يقفل التطبيق ويفتحه (مش بيتخزن في القائمة — القائمة هتفشل
-      // بنفس السبب، ومش بيتمسح من المسودة).
-      if (isE2EEUnavailableError(getLastChatSendError())) {
-        if (clearComposer) {
-          setText(body);
-          textRef.current = body;
-        }
-        failSend();
-        return;
-      }
       // حد سرعة؟ اعرض رسالته للمستخدم (بدل ما الرسالة تتحط في القائمة
       // من غير ما يعرف هي بتتأخر ليه) — وبتفضل في القائمة وهتتبعت
       // تلقائيًا لما يعدّي الحد.
@@ -2166,9 +1723,6 @@ export default function ChatScreen({
   const sendPickedMedia = async (asset: { uri: string }, isVideo: boolean) => {
     const replyId = replyTo?.id ?? null;
     const targetId = await resolveSendTarget();
-    // العرض-مرة للصور بس (item 20): زر «1» بيجهّز الصورة الجاية،
-    // والفيديو بيتبعت عادي حتى لو الزر شغال.
-    const asViewOnce = viewOnceArmed && !isVideo;
     if (!online) {
       const item = await enqueueOutbox({
         conversationId: targetId,
@@ -2182,9 +1736,6 @@ export default function ChatScreen({
       });
       setPending((prev) => [item, ...prev]);
       setReplyTo(null);
-      // أوفلاين: العرض-مرة مبيتخزنش في القائمة (مفيش عمود view_once
-      // في الـ outbox) — الزر بيتطفي والرسالة بتتبعت عادية لما النت يرجع.
-      setViewOnceArmed(false);
       return;
     }
     setSending(true);
@@ -2231,21 +1782,12 @@ export default function ChatScreen({
         path,
         replyId,
         thumbnailPath,
-        asViewOnce ? { viewOnce: true } : undefined,
       );
       if (m) {
         setMessages((prev) => [attachReply(m), ...prev]);
         setReplyTo(null);
-      } else if (asViewOnce && (getLastChatSendError() ?? '').includes('view_once')) {
-        // العمود لسه مش موجود على الخادم — الصورة متتبعتش عادية
-        // بالغلط؛ المستخدم يبعتها تاني بعد التحديث.
-        appAlert(t('common.error'), t('chat.viewOnceNotReady'));
       } else failSendRateAware();
-    } else {
-      // (item 56) الرفع نفسه فشل — رسالة صريحة بدل الصمت (زي الفويس).
-      failSendRateAware();
     }
-    setViewOnceArmed(false);
     setSending(false);
   };
 
@@ -2369,35 +1911,60 @@ export default function ChatScreen({
     );
   };
 
-  // خلفية الشات (item 32): أخت الشات من عائلة الموجات — موجات على
-  // الأطراف والوسط فاضي عشان الرسايل. 'default' = AppBackground
-  // (بيختار الغامق/الفاتح من الثيم)، و'light'/'dark' الصريحين بيفرضوا
-  // الأخت الفاتحة/الغامقة، و'none' = سادة من غير صورة. الأورورا القديمة
-  // اتشالت من هنا (الملفين بقوا dead files للتنظيف النهائي).
-  const chatBgSource =
-    wallpaper === 'light'
-      ? getBackgroundSource('light', 'chat')
-      : wallpaper === 'dark'
-        ? getBackgroundSource('dark', 'chat')
-        : undefined;
+  // خلفية الشات حسب اختيار المستخدم (الإعدادات > خلفية الشات):
+  // 'none' = لون الخلفية السادة من غير صورة؛ غير كده الأورورا
+  // (نفس صورة خلفية التطبيق — غامق/فاتح حسب الاختيار أو الثيم).
+  // المسار ../../../assets لأن الملف ده في src/app/chat/ (3 مستويات
+  // تحت جذر التطبيق)، مش ../../assets اللي كانت بتشاور على
+  // src/assets/ (مكان صور chat-bg القديمة).
+  const bgSource =
+    wallpaper === 'none'
+        ? null
+        : wallpaper === 'light'
+          ? require('../../../assets/bg-aurora-light.jpg')
+          : wallpaper === 'dark'
+            ? require('../../../assets/bg-aurora-dark.jpg')
+            : resolved === 'light'
+              ? require('../../../assets/bg-aurora-light.jpg')
+              : require('../../../assets/bg-aurora-dark.jpg');
 
   return (
     <View style={[styles.root, Platform.OS === 'web' && { height: winH }]}>
-      {/* خلفية الشات: أخت الشات من عائلة الموجات — أول طفل في الجذر،
-          بتغطي الشاشة كلها (cover + absoluteFill جوّه AppBackground)
-          فمفيش حتة فاضية حتى لو الصورة فشلت. */}
-      {wallpaper === 'none' ? null : wallpaper === 'default' ? (
-        <AppBackground variant="chat" />
-      ) : (
+      {/* خلفية الشات: الأورورا (غامق/فاتح حسب الوضع) — ثابتة ورا كل حاجة.
+          العرض/الطول 100% صريحين لأن React Native Web من غيرهم بياخد مقاس
+          الصورة الأصلي (941×1672) فبتتقص على الموبايل وبتقف عند نص الشاشة على الديسكتوب */}
+      {bgSource ? (
         <Image
-          source={chatBgSource}
+          source={bgSource}
           style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]}
           resizeMode="cover"
         />
-      )}
-      {/* الترويسة — شريط مسطّح بلون السطح مع حد سفلي خفيف؛
+      ) : null}
+      {/* تعتيم خفيف بلون الثيم فوق الخلفية — عشان نص الرسايل المستلمة
+          يفضل مقروء حتى لو الخلفية المختارة غامقة والثيم فاتح (أو العكس) */}
+      {bgSource ? (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor:
+                resolved === 'light'
+                  ? 'rgba(250, 247, 255, 0.45)'
+                  : 'rgba(3, 0, 20, 0.4)',
+            },
+          ]}
+        />
+      ) : null}
+      {/* الترويسة — شريط زجاجي عائم زي الصورة المرجعية؛
           مسافة الأمان الحقيقية بتاعة الجهاز (مش رقم ثابت) */}
       <View style={[styles.header, { marginTop: insets.top + spacing.sm }]}>
+        <BlurView
+          intensity={resolved === 'light' ? 20 : 32}
+          tint={resolved === 'light' ? 'light' : 'dark'}
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
+        />
         <TouchableOpacity
           onPress={() => {
             if (onClose) onClose();
@@ -2453,9 +2020,7 @@ export default function ChatScreen({
 
       {/* بحث داخل الشات + شريط الرسايل المثبتة */}
       {/* E2EE: لافتة حالة التشفير — مشفرة / فريق (مش مشفرة) /
-          الطرف التاني لسه معندوش مفتاح / التشفير مكسور (item 56:
-          'broken' يعني السر مش بيشتق أو العام المنشور مش مطابق —
-          اللافتة عمرها ما تدّعي «مشفرة» في الحالة دي) */}
+          الطرف التاني لسه معندوش مفتاح */}
       {e2eeMode ? (
         e2eeMode === 'encrypted' ? (
           <TouchableOpacity activeOpacity={0.7} onPress={openE2eeSheet}>
@@ -2463,11 +2028,7 @@ export default function ChatScreen({
           </TouchableOpacity>
         ) : (
           <Text style={styles.e2eeBanner}>
-            {e2eeMode === 'team'
-              ? t('chat.notEncryptedTeam')
-              : e2eeMode === 'broken'
-                ? t('chat.e2eeBroken')
-                : t('chat.notEncryptedNoKey')}
+            {e2eeMode === 'team' ? t('chat.notEncryptedTeam') : t('chat.notEncryptedNoKey')}
           </Text>
         )
       ) : null}
@@ -2536,33 +2097,12 @@ export default function ChatScreen({
         ref={listRef}
         data={listData}
         inverted
-        scrollEventThrottle={16}
-        onScroll={(e) => {
-          const y = e.nativeEvent.contentOffset.y;
-          const up = y > 150;
-          if (up !== scrolledUpRef.current) {
-            scrolledUpRef.current = up;
-            setScrolledUp(up);
-          }
-          if (y < 40 && newBelow !== 0) setNewBelow(0);
-        }}
-        ListHeaderComponent={typing ? <TypingBubble /> : undefined}
         // القايمة بتتجمد طول الضغطة على المايك — الرسايل ما تتسحبش
         // مع صبعك وأنت بتسجل (زي واتساب)؛ بترجع أول ما ترفع إصبعك
         scrollEnabled={phase !== 'recording'}
         keyExtractor={(m) => ('localId' in m ? m.localId : m.id)}
         contentContainerStyle={{ padding: spacing.md }}
         renderItem={renderItem}
-        // ضبط أداء (item 12): تخطيط من الارتفاعات المقاسة (مع تقدير
-        // للي لسه متقاسش) فالنطّ لرسايل بعيدة ميفشلش، والصفوف اللي برّه
-        // الشاشة بتتفك، ونافذة رسم صغيرة فإعادة الرسم أثناء التسجيل
-        // مبتلمسش إلا اللي باين.
-        getItemLayout={getItemLayout}
-        removeClippedSubviews
-        windowSize={11}
-        maxToRenderPerBatch={10}
-        initialNumToRender={20}
-        updateCellsBatchingPeriod={50}
         onScrollToIndexFailed={({ index }) => {
           // من غير getItemLayout النطّ ممكن يفشل للرسايل البعيدة —
           // نقدّر مكانها الأول وبعدين نعيد النطّ
@@ -2581,35 +2121,6 @@ export default function ChatScreen({
           );
         }}
       />
-
-      {/* زر النزول لآخر رسالة (إعادة تصميم 2026-12-11): بيظهر لما تطلع
-          فوق في القايمة، ومعاه عدّاد الرسايل الجديدة تحت */}
-      {scrolledUp ? (
-        <TouchableOpacity
-          style={[
-            styles.scrollLatestBtn,
-            {
-              bottom: 96 + insets.bottom,
-              left: isRTL ? 16 : undefined,
-              right: isRTL ? undefined : 16,
-            },
-          ]}
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-            listRef.current?.scrollToIndex({ index: 0, animated: true });
-            setNewBelow(0);
-          }}
-          accessibilityLabel={t('chat.scrollToLatest')}>
-          <Ionicons name="chevron-down" size={22} color={colors.text} />
-          {newBelow > 0 ? (
-            <View style={styles.scrollLatestBadge}>
-              <Text style={styles.scrollLatestBadgeText}>
-                {newBelow > 99 ? '99+' : String(newBelow)}
-              </Text>
-            </View>
-          ) : null}
-        </TouchableOpacity>
-      ) : null}
 
       {/* شريط الرد (اقتباس) */}
       {replyTo && phase === 'idle' && !blockedByMe ? (
@@ -2648,11 +2159,9 @@ export default function ChatScreen({
       ) : phase === 'tap' ? (
         <View style={styles.tapRecorder}>
           <View style={styles.tapWaveRow}>
-            <RecTimerRow
-              recorder={recorder}
-              paused={recPaused}
-              onTick={onRecTick}
-            />
+            {recPaused ? <View style={styles.recDotPaused} /> : <PulseDot />}
+            <Text style={styles.recTimer}>{recSeconds()}</Text>
+            <RecWaveform metering={recState.metering} paused={recPaused} />
           </View>
           <Text style={styles.tapHint}>{t('chat.tapSendOrCancel')}</Text>
           <View style={styles.tapControls}>
@@ -2714,6 +2223,12 @@ export default function ChatScreen({
               )}
             </View>
           ) : null}
+          {!online ? (
+            <View style={styles.offlineBar}>
+              <Ionicons name="cloud-offline-outline" size={15} color="#fdba74" />
+              <Text style={styles.offlineBarText}>{t('chat.offlineNotice')}</Text>
+            </View>
+          ) : null}
           {emojiOpen ? (
             <View
               ref={emojiRowRef}
@@ -2736,66 +2251,30 @@ export default function ChatScreen({
               ))}
             </View>
           ) : null}
-          {/* شيت الإرفاق السفلي (إعادة تصميم 2026-12-11): معرض / كاميرا /
-              عرض-مرة بس — ملف وموقع مش مدعومين في مسار الإرسال (شوف RUNLOG).
-              زرار + بيفتح/يقفل الشيت؛ المعرض والكاميرا بيقفلوه بعد الاختيار،
-              والعرض-مرة بيفضّل مفتوح عشان حالة التجهيز تبان. */}
-          <BottomSheet visible={attachOpen} onClose={() => setAttachOpen(false)}>
-            <View style={styles.attachSheetRow}>
-              <TouchableOpacity
-                style={styles.attachSheetItem}
-                onPress={() => {
-                  void onAttach();
-                  setAttachOpen(false);
-                }}>
-                <View style={styles.attachSheetCircle}>
-                  <Ionicons name="image-outline" size={26} color={colors.accent} />
-                </View>
-                <Text style={styles.attachSheetLabel}>{t('chat.attachGallery')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.attachSheetItem}
-                onPress={() => {
-                  void onCamera();
-                  setAttachOpen(false);
-                }}>
-                <View style={styles.attachSheetCircle}>
-                  <Ionicons name="camera-outline" size={26} color={colors.accent} />
-                </View>
-                <Text style={styles.attachSheetLabel}>{t('chat.attachCamera')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.attachSheetItem}
-                onPress={() => {
-                  setViewOnceArmed((v) => !v);
-                  Haptics.selectionAsync().catch(() => {});
-                }}>
-                <View
-                  style={[
-                    styles.attachSheetCircle,
-                    viewOnceArmed && {
-                      backgroundColor: colors.primaryCalm,
-                      borderColor: colors.primaryCalm,
-                    },
-                  ]}>
-                  <Text
-                    style={[
-                      styles.attachSheetOne,
-                      viewOnceArmed && { color: colors.onPrimary },
-                    ]}>
-                    1
-                  </Text>
-                </View>
-                <Text
-                  style={[
-                    styles.attachSheetLabel,
-                    viewOnceArmed && { color: colors.accent },
-                  ]}>
-                  {t('chat.attachViewOnce')}
-                </Text>
-              </TouchableOpacity>
+          {/* شريط الإرفاق الزجاجي (صورة/كاميرا/هدية) — زي الصورة المرجعية؛
+              بيتفتح من + وبيتقفل بعد الاختيار أو الإرسال */}
+          {attachOpen && phase === 'idle' && !editing ? (
+            <View style={styles.attachBar}>
+              <BlurView
+                intensity={resolved === 'light' ? 20 : 32}
+                tint={resolved === 'light' ? 'light' : 'dark'}
+                pointerEvents="none"
+                style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
+              />
+              <GlassIconButton
+                name="image-outline"
+                size={22}
+                circular
+                onPress={() => void onAttach()}
+              />
+              <GlassIconButton
+                name="camera-outline"
+                size={22}
+                circular
+                onPress={() => void onCamera()}
+              />
             </View>
-          </BottomSheet>
+          ) : null}
           {shortRecHint ? (
             <Text style={styles.tooShortHint}>{t('chat.recTooShort')}</Text>
           ) : null}
@@ -2829,7 +2308,7 @@ export default function ChatScreen({
               {phase === 'recording' ? (
                 <View style={styles.recIndicator}>
                   <PulseDot />
-                  <RecTimerText recorder={recorder} onTick={onRecTick} />
+                  <Text style={styles.recTimer}>{recSeconds()}</Text>
                   <Text
                     style={[
                       styles.recHint,
@@ -2932,9 +2411,7 @@ export default function ChatScreen({
       )}
       </KeyboardAvoidingView>
 
-      {/* ورقة إجراءات الرسالة: تفاعلات + رد + نسخ + إعادة توجيه + حذف/إبلاغ
-          (item 41: مسطّحة، من غير حدود ولا دواير — الإيموجي النشط بنقطة
-          لافندر هادية تحته) */}
+      {/* ورقة إجراءات الرسالة: تفاعلات + رد + حذف/إبلاغ */}
       <Modal
         transparent
         visible={!!actionMsg}
@@ -2942,7 +2419,6 @@ export default function ChatScreen({
         onRequestClose={() => setActionMsg(null)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setActionMsg(null)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
-            <View style={styles.sheetHandle} />
             {actionMsg && !actionMsg.is_deleted ? (
               <View style={styles.emojiRow}>
                 {REACTION_EMOJIS.map((e) => {
@@ -2951,18 +2427,12 @@ export default function ChatScreen({
                   return (
                     <TouchableOpacity
                       key={e}
-                      style={styles.emojiBtn}
+                      style={[styles.emojiBtn, active && styles.emojiBtnActive]}
                       onPress={() => {
                         onReact(actionMsg, e);
                         setActionMsg(null);
                       }}>
                       <Text style={{ fontSize: 26 }}>{e}</Text>
-                      <View
-                        style={[
-                          styles.emojiDot,
-                          active && { backgroundColor: colors.primaryCalm },
-                        ]}
-                      />
                     </TouchableOpacity>
                   );
                 })}
@@ -2977,40 +2447,6 @@ export default function ChatScreen({
                 }}>
                 <GlassIconChip name="return-up-back-outline" />
                 <Text style={styles.sheetRowText}>{t('chat.reply')}</Text>
-              </TouchableOpacity>
-            ) : null}
-            {actionMsg &&
-            actionMsg.type === 'text' &&
-            !actionMsg.is_deleted &&
-            !actionMsg.decryptFailed ? (
-              <TouchableOpacity
-                style={styles.sheetRow}
-                onPress={() => {
-                  void Clipboard.setStringAsync(actionMsg.body ?? '');
-                  setActionMsg(null);
-                  Haptics.selectionAsync().catch(() => {});
-                }}>
-                <GlassIconChip name="copy-outline" />
-                <Text style={styles.sheetRowText}>{t('common.copy')}</Text>
-              </TouchableOpacity>
-            ) : null}
-            {actionMsg &&
-            (actionMsg.type === 'text' ||
-              actionMsg.type === 'image' ||
-              actionMsg.type === 'video') &&
-            !actionMsg.is_deleted &&
-            !actionMsg.decryptFailed &&
-            !(actionMsg as ChatMessage).view_once ? (
-              <TouchableOpacity
-                style={styles.sheetRow}
-                onPress={() => {
-                  setForwardMsg(actionMsg as ChatMessage);
-                  setForwardQuery('');
-                  setActionMsg(null);
-                  void loadForwardTargets();
-                }}>
-                <GlassIconChip name="arrow-redo-outline" />
-                <Text style={styles.sheetRowText}>{t('chat.forward')}</Text>
               </TouchableOpacity>
             ) : null}
             {actionMsg && !actionMsg.is_deleted ? (
@@ -3081,7 +2517,6 @@ export default function ChatScreen({
         onRequestClose={() => setDeleteMsg(null)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setDeleteMsg(null)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
-            <View style={styles.sheetHandle} />
             <TouchableOpacity
               style={styles.sheetRow}
               onPress={() => deleteMsg && void deleteForMe(deleteMsg)}>
@@ -3109,59 +2544,6 @@ export default function ChatScreen({
         </Pressable>
       </Modal>
 
-      {/* منتقي هدف إعادة التوجيه (item 47): قايمة محادثات مسطّحة + بحث —
-          الضغطة بتبعت نسخة جديدة مع لافتة «مُعاد توجيهها». */}
-      <Modal
-        transparent
-        visible={!!forwardMsg}
-        animationType="fade"
-        onRequestClose={() => setForwardMsg(null)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setForwardMsg(null)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
-            <View style={styles.sheetHandle} />
-            <Text style={styles.forwardTitle}>{t('chat.forwardPickTarget')}</Text>
-            <TextInput
-              style={styles.forwardSearch}
-              value={forwardQuery}
-              onChangeText={setForwardQuery}
-              placeholder={t('chat.forwardSearch')}
-              placeholderTextColor={colors.faint}
-            />
-            <FlatList
-              data={forwardTargets.filter((c) =>
-                c.name.toLowerCase().includes(forwardQuery.trim().toLowerCase()),
-              )}
-              keyExtractor={(c) => c.id}
-              style={{ maxHeight: 320 }}
-              renderItem={({ item: c }) => (
-                <TouchableOpacity
-                  style={styles.forwardRow}
-                  disabled={forwardSending}
-                  onPress={() => void doForward(c.id)}>
-                  <Avatar uri={c.avatar} name={c.name} size={38} />
-                  <Text style={styles.forwardRowText} numberOfLines={1}>
-                    {c.name}
-                  </Text>
-                  {c.id === conversationId ? (
-                    <Text style={styles.forwardHere}>{t('chat.forwardHere')}</Text>
-                  ) : null}
-                </TouchableOpacity>
-              )}
-              ListEmptyComponent={
-                <Text style={styles.forwardEmpty}>{t('chat.forwardNoChats')}</Text>
-              }
-            />
-            <TouchableOpacity
-              style={styles.sheetRow}
-              onPress={() => setForwardMsg(null)}>
-              <Text style={[styles.sheetRowText, { color: colors.muted }]}>
-                {t('common.cancel')}
-              </Text>
-            </TouchableOpacity>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
       {/* قائمة الـ 3 نقط: الوسائط، الكتم، الهدية، الحظر، الإبلاغ */}
       <Modal
         transparent
@@ -3170,7 +2552,6 @@ export default function ChatScreen({
         onRequestClose={() => setMenuOpen(false)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setMenuOpen(false)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
-            <View style={styles.sheetHandle} />
             <TouchableOpacity
               style={styles.sheetRow}
               onPress={() => {
@@ -3233,7 +2614,7 @@ export default function ChatScreen({
                 <Ionicons name="close" size={22} color={colors.muted} />
               </TouchableOpacity>
               <View style={styles.e2eeVault}>
-                <Ionicons name="lock-closed" size={34} color={colors.onPrimary} />
+                <Ionicons name="lock-closed" size={34} color="#ffffff" />
               </View>
               <Text style={styles.e2eeSheetTitle}>{t('chat.e2eeSheetTitle')}</Text>
               <Text style={styles.e2eeSheetBody}>{t('chat.e2eeSheetBody')}</Text>
@@ -3257,64 +2638,6 @@ export default function ChatScreen({
                   <Text style={styles.e2eeSheetRowText}>{t('chat.e2eeSheetRowFiles')}</Text>
                 </View>
               </View>
-              {/* المرحلة 2 (item 53): رقم الأمان + QR + نسخ احتياطي + تدوير.
-                  رقم الأمان بيتقارن مع الطرف التاني (قراءة/نسخ/QR) عشان
-                  يتأكد مفيش وسيط؛ المسح بيقارن رمز الطرف الآخر بالرقم
-                  المحسوب هنا وبيقول مطابق ولا لأ. */}
-              <View style={styles.e2eeStage2}>
-                {safetyNumber ? (
-                  <>
-                    <Text style={styles.e2eeStage2Label}>{t('chat.e2eeSafetyNumber')}</Text>
-                    <Text style={styles.e2eeSafetyNumber} selectable>
-                      {safetyNumber}
-                    </Text>
-                    <TouchableOpacity
-                      style={styles.e2eeStage2Row}
-                      onPress={() => {
-                        void Clipboard.setStringAsync(safetyNumber);
-                        Haptics.selectionAsync().catch(() => {});
-                      }}>
-                      <GlassIconChip name="copy-outline" />
-                      <Text style={styles.sheetRowText}>{t('chat.e2eeCopySafetyNumber')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.e2eeStage2Row}
-                      onPress={() => setQrViewerOpen(true)}>
-                      <GlassIconChip name="qr-code-outline" />
-                      <Text style={styles.sheetRowText}>{t('chat.e2eeShowQr')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.e2eeStage2Row}
-                      onPress={() => setQrScannerOpen(true)}>
-                      <GlassIconChip name="scan-outline" />
-                      <Text style={styles.sheetRowText}>{t('chat.e2eeScanQr')}</Text>
-                    </TouchableOpacity>
-                  </>
-                ) : null}
-                <TouchableOpacity
-                  style={styles.e2eeStage2Row}
-                  disabled={e2eeBusy}
-                  onPress={onE2eeBackup}>
-                  <GlassIconChip name="cloud-upload-outline" />
-                  <Text style={styles.sheetRowText}>{t('chat.e2eeBackupKey')}</Text>
-                </TouchableOpacity>
-                {hasBackup ? (
-                  <TouchableOpacity
-                    style={styles.e2eeStage2Row}
-                    disabled={e2eeBusy}
-                    onPress={onE2eeRestore}>
-                    <GlassIconChip name="cloud-download-outline" />
-                    <Text style={styles.sheetRowText}>{t('chat.e2eeRestoreKey')}</Text>
-                  </TouchableOpacity>
-                ) : null}
-                <TouchableOpacity
-                  style={styles.e2eeStage2Row}
-                  disabled={e2eeBusy}
-                  onPress={onE2eeRotate}>
-                  <GlassIconChip name="refresh-outline" />
-                  <Text style={styles.sheetRowText}>{t('chat.e2eeRotateKey')}</Text>
-                </TouchableOpacity>
-              </View>
               <TouchableOpacity
                 style={styles.e2eeSheetButton}
                 onPress={() => {
@@ -3328,284 +2651,6 @@ export default function ChatScreen({
         </View>
       </Modal>
 
-      {/* رمز QR لرقم الأمان (item 53): بطاقة بيضاء فيها الرمز + الرقم
-          نفسه — الطرف التاني يمسحه من جهازه ويقارنه برقمه. */}
-      <Modal
-        transparent
-        visible={qrViewerOpen && !!safetyNumber}
-        animationType="fade"
-        onRequestClose={() => setQrViewerOpen(false)}>
-        {safetyNumber ? (
-          <SafetyQrModal
-            safetyNumber={safetyNumber}
-            onClose={() => setQrViewerOpen(false)}
-          />
-        ) : null}
-      </Modal>
-
-      {/* ماسح رمز QR للطرف الآخر (item 53): بيقارن الأرقام الممسوحة
-          برقم الأمان المحسوب هنا وبيقول مطابق ولا لأ. */}
-      <Modal
-        transparent={false}
-        visible={qrScannerOpen && !!safetyNumber}
-        animationType="slide"
-        onRequestClose={() => setQrScannerOpen(false)}>
-        {safetyNumber ? (
-          <QrScanModal
-            expectedDigits={safetyNumber.replace(/\s/g, '')}
-            onClose={() => setQrScannerOpen(false)}
-          />
-        ) : null}
-      </Modal>
-
-      {/* عارض صورة العرض-مرة (item 20): ملء الشاشة، 15 ثانية، الضغط
-          المطوّل بيوقف المؤقت؛ الإغلاق أو انتهاء الوقت = استهلاك
-          (RPC + مسح الملف + النسخة المفكوكة) والفقاعة بتبقى
-          «تم فتحها» دائمًا — الصف مبيتمسحش. حماية لقطة الشاشة:
-          FLAG_SECURE على أندرويد + كشف iOS عبر expo-screen-capture
-          (شوف ViewOnceViewer). */}
-      <Modal
-        transparent
-        visible={!!voViewer}
-        animationType="fade"
-        onRequestClose={() => {
-          if (!voViewer) return;
-          if (voViewer.isMine) {
-            setVoViewer(null);
-            setPagerSwipeLocked(false);
-          } else {
-            void consumeViewOnce(voViewer.m);
-          }
-        }}>
-        {voViewer ? (
-          <ViewOnceViewer
-            url={voViewer.url}
-            isMine={voViewer.isMine}
-            onClose={(consumed) => {
-              if (consumed) void consumeViewOnce(voViewer.m);
-              else {
-                setVoViewer(null);
-                setPagerSwipeLocked(false);
-              }
-            }}
-          />
-        ) : null}
-      </Modal>
-
-    </View>
-  );
-}
-
-/** عارض صورة العرض-مرة (item 20): ملء الشاشة على خلفية سوداء، مؤقت
- *  15 ثانية من الفتح، والضغط المطوّل على الصورة بيوقف المؤقت
- *  (الإفلات بيكمله). الإغلاق (X أو رجوع) أو انتهاء الوقت = استهلاك
- *  (onClose(true)) للطرف المستلم؛ المرسل بيشوف من غير مؤقت ولا
- *  استهلاك. من غير أزرار تنزيل/إعادة توجيه/حفظ — الصورة بتتعرض بس.
- *  حماية لقطة الشاشة: FLAG_SECURE على أندرويد + منع الالتقاط
- *  والتسجيل على iOS (expo-screen-capture) طول ما العارض مفتوح،
- *  وبيتفك لوحده لما يتقفل؛ والكشف احتياطي لو لقطة عدّت رغم المنع. */
-function ViewOnceViewer({
-  url,
-  isMine,
-  onClose,
-}: {
-  url: string;
-  isMine: boolean;
-  onClose: (consumed: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  const [remaining, setRemaining] = useState(VIEW_ONCE_SECONDS);
-  const pausedRef = useRef(false);
-  const [paused, setPaused] = useState(false);
-  /** حماية لقطة الشاشة (item 20): المنع شغّال طول ما العارض مركّب
-   *  وبيتفك لما يتفكّك — مفيش استدعاء يدوي عند الفتح/القفل. الكشف
-   *  احتياطي (iOS قديم مثلًا): لو لقطة عدّت رغم المنع بتظهر ملحوظة
-   *  للمستلم هنا؛ إبلاغ المرسل لسه ملوش قناة (شوف STATUS-K). */
-  ScreenCapture.usePreventScreenCapture('view-once');
-  const [shotDetected, setShotDetected] = useState(false);
-  const onShotDetected = useCallback(() => {
-    if (!isMine) setShotDetected(true);
-  }, [isMine]);
-  ScreenCapture.useScreenshotListener(onShotDetected);
-  const closedRef = useRef(false);
-  const close = useCallback(
-    (consumed: boolean) => {
-      if (closedRef.current) return;
-      closedRef.current = true;
-      onClose(consumed);
-    },
-    [onClose],
-  );
-  useEffect(() => {
-    if (isMine) return;
-    const id = setInterval(() => {
-      if (pausedRef.current) return;
-      setRemaining((r) => Math.max(0, +(r - 0.1).toFixed(1)));
-    }, 100);
-    return () => clearInterval(id);
-  }, [isMine]);
-  useEffect(() => {
-    if (!isMine && remaining <= 0) close(true);
-  }, [remaining, isMine, close]);
-  return (
-    <View style={styles.voViewer}>
-      <Pressable
-        style={styles.voPress}
-        onPressIn={() => {
-          pausedRef.current = true;
-          setPaused(true);
-        }}
-        onPressOut={() => {
-          pausedRef.current = false;
-          setPaused(false);
-        }}>
-        <Image source={{ uri: url }} style={styles.voImage} resizeMode="contain" />
-      </Pressable>
-      <View style={styles.voTopBar}>
-        <View style={styles.voProgressTrack}>
-          <View
-            style={[
-              styles.voProgressFill,
-              { width: `${(remaining / VIEW_ONCE_SECONDS) * 100}%` },
-            ]}
-          />
-        </View>
-        {!isMine ? (
-          <Text style={styles.voTimer}>
-            {paused ? t('chat.viewOncePaused') : `${Math.ceil(remaining)}`}
-          </Text>
-        ) : null}
-        <TouchableOpacity
-          style={styles.voClose}
-          hitSlop={10}
-          onPress={() => close(!isMine)}>
-          <Ionicons name="close" size={26} color={colors.onPrimary} />
-        </TouchableOpacity>
-      </View>
-      {!isMine && shotDetected ? (
-        <Text style={styles.voShotNotice}>{t('chat.viewOnceScreenshotDetected')}</Text>
-      ) : !isMine && !paused ? (
-        <Text style={styles.voHint}>{t('chat.viewOnceHoldToPause')}</Text>
-      ) : null}
-    </View>
-  );
-}
-
-/** بطاقة رمز QR لرقم الأمان (item 53): الرمز على خلفية بيضاء (لازم
- *  أبيض عشان يتقري) + الرقم نفسه تحته للقراءة اليدوية. */
-function SafetyQrModal({
-  safetyNumber,
-  onClose,
-}: {
-  safetyNumber: string;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  const digits = safetyNumber.replace(/\s/g, '');
-  return (
-    <View style={styles.e2eeQrBackdrop}>
-      <View style={styles.e2eeQrCard}>
-        <QRCode
-          value={`${SAFETY_QR_PREFIX}${digits}`}
-          size={200}
-          color="#111111"
-          backgroundColor="#ffffff"
-        />
-        <Text style={styles.e2eeQrNumber} selectable>
-          {safetyNumber}
-        </Text>
-        <TouchableOpacity style={styles.e2eeQrClose} onPress={onClose}>
-          <Text style={styles.e2eeQrCloseText}>{t('common.cancel')}</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
-  );
-}
-
-/** ماسح رمز QR للطرف الآخر (item 53): بيقرا الرمز بالكاميرا
- *  (expo-camera، باركود QR بس) وبيقارن أرقامه برقم الأمان المحسوب
- *  في الشاشة دي — مطابق/غير مطابق. أي QR مش رقم أمان (رابط مثلًا)
- *  بيطلع «غير مطابق». المسح بيقف بعد أول قراءة؛ «إعادة المسح»
- *  بترجّعه. */
-function QrScanModal({
-  expectedDigits,
-  onClose,
-}: {
-  expectedDigits: string;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  const [permission, requestPermission] = useCameraPermissions();
-  const [result, setResult] = useState<'match' | 'mismatch' | null>(null);
-  const scannedRef = useRef(false);
-  const handleScanned = useCallback(
-    (res: BarcodeScanningResult) => {
-      if (scannedRef.current) return;
-      scannedRef.current = true;
-      const digits = res.data.replace(SAFETY_QR_PREFIX, '').replace(/\D/g, '');
-      setResult(digits.length > 0 && digits === expectedDigits ? 'match' : 'mismatch');
-      Haptics.selectionAsync().catch(() => {});
-    },
-    [expectedDigits],
-  );
-  const rescan = useCallback(() => {
-    scannedRef.current = false;
-    setResult(null);
-  }, []);
-  if (!permission) return <View style={styles.qrScan} />;
-  if (!permission.granted) {
-    return (
-      <View style={styles.qrScanDenied}>
-        <Ionicons name="camera-outline" size={44} color={colors.muted} />
-        <Text style={styles.qrScanDeniedText}>{t('chat.e2eeQrCameraDenied')}</Text>
-        <TouchableOpacity style={styles.qrScanAllow} onPress={() => void requestPermission()}>
-          <Text style={styles.qrScanAllowText}>{t('chat.e2eeQrGrantCamera')}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.qrScanClose} onPress={onClose}>
-          <Text style={styles.qrScanCloseText}>{t('common.cancel')}</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
-  return (
-    <View style={styles.qrScan}>
-      <CameraView
-        style={StyleSheet.absoluteFill}
-        facing="back"
-        barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-        onBarcodeScanned={result ? undefined : handleScanned}
-      />
-      <View style={styles.qrScanFrame} pointerEvents="none" />
-      <TouchableOpacity style={styles.qrScanX} hitSlop={10} onPress={onClose}>
-        <Ionicons name="close" size={26} color={colors.onPrimary} />
-      </TouchableOpacity>
-      <Text style={styles.qrScanHint}>{t('chat.e2eeQrScanHint')}</Text>
-      {result ? (
-        <View style={styles.qrScanResult}>
-          <Ionicons
-            name={result === 'match' ? 'checkmark-circle' : 'close-circle'}
-            size={30}
-            color={result === 'match' ? colors.success : colors.danger}
-          />
-          <Text style={styles.qrScanResultText}>
-            {result === 'match' ? t('chat.e2eeQrMatch') : t('chat.e2eeQrMismatch')}
-          </Text>
-          <View style={styles.qrScanResultBtns}>
-            <TouchableOpacity style={styles.qrScanRescan} onPress={rescan}>
-              <Text style={styles.qrScanRescanText}>{t('chat.e2eeQrScanAgain')}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.qrScanDone} onPress={onClose}>
-              <Text style={styles.qrScanDoneText}>{t('chat.e2eeQrDone')}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -3630,53 +2675,6 @@ function SlideEmoji({ e, index, active }: { e: string; index: number; active: Sh
       style={[{ width: 44, height: 48, alignItems: 'center', justifyContent: 'center' }, style]}>
       <Text style={{ fontSize: 26 }}>{e}</Text>
     </Reanimated.View>
-  );
-}
-
-/** نقطة واحدة في فقاعة «بيكتب…» — بتنطّ لفوق وترجع (خيط الواجهة) */
-function TypingDot({ y, color }: { y: SharedValue<number>; color: string }) {
-  const style = useAnimatedStyle(() => ({
-    transform: [{ translateY: y.value }],
-  }));
-  return (
-    <Reanimated.View
-      style={[{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }, style]}
-    />
-  );
-}
-
-/** فقاعة «بيكتب…» (إعادة تصميم 2026-12-11 — طلب Alex): 3 نقط بتنطّ
- *  بالتسلسل على جهة الطرف التاني في آخر القايمة (ListHeaderComponent
- *  في القايمة المقلوبة). النص «يكتب…» في الهيدر بيفضل زي ما هو. */
-function TypingBubble() {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  const dot0 = useSharedValue(0);
-  const dot1 = useSharedValue(0);
-  const dot2 = useSharedValue(0);
-  useEffect(() => {
-    [dot0, dot1, dot2].forEach((d, i) => {
-      d.value = withDelay(
-        i * 150,
-        withRepeat(
-          withSequence(
-            withTiming(-4, { duration: 280 }),
-            withTiming(0, { duration: 280 }),
-          ),
-          -1,
-        ),
-      );
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- shared values are stable; start the bounce loop once on mount
-  }, []);
-  return (
-    <View style={styles.typingBubbleRow}>
-      <View style={styles.typingBubble}>
-        <TypingDot y={dot0} color={colors.muted} />
-        <TypingDot y={dot1} color={colors.muted} />
-        <TypingDot y={dot2} color={colors.muted} />
-      </View>
-    </View>
   );
 }
 
@@ -3711,60 +2709,6 @@ function PulseDot() {
         opacity,
       }}
     />
-  );
-}
-
-/** مؤقت التسجيل المعزول (item 12): useAudioRecorderState بيعيش هنا
- *  مش في شاشة الشات — الـ 500ms بتاعة المؤقت بتعيد رسم المكوّن ده
- *  بس، مش الـ FlatList كلها. onTick بيكتب المدة/العينات في refs
- *  الشاشة (من غير setState) عشان الإرسال يقراها وقت الإفلات. */
-function RecTimerText({
-  recorder,
-  onTick,
-}: {
-  recorder: ReturnType<typeof useAudioRecorder>;
-  onTick: (durationMillis: number, metering?: number) => void;
-}) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  const recState = useAudioRecorderState(recorder, 500);
-  useEffect(() => {
-    onTick(recState.durationMillis, recState.metering);
-  }, [recState.durationMillis, recState.metering, onTick]);
-  const s = Math.floor(recState.durationMillis / 1000);
-  return (
-    <Text style={styles.recTimer}>
-      {`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`}
-    </Text>
-  );
-}
-
-/** صف المؤقت الكامل لواجهة النقرة: نقطة نابضة + مؤقت + موجة حية —
- *  كله معزول عن شاشة الشات (نفس عزل RecTimerText). */
-function RecTimerRow({
-  recorder,
-  paused,
-  onTick,
-}: {
-  recorder: ReturnType<typeof useAudioRecorder>;
-  paused: boolean;
-  onTick: (durationMillis: number, metering?: number) => void;
-}) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  const recState = useAudioRecorderState(recorder, 500);
-  useEffect(() => {
-    onTick(recState.durationMillis, recState.metering);
-  }, [recState.durationMillis, recState.metering, onTick]);
-  const s = Math.floor(recState.durationMillis / 1000);
-  return (
-    <>
-      {paused ? <View style={styles.recDotPaused} /> : <PulseDot />}
-      <Text style={styles.recTimer}>
-        {`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`}
-      </Text>
-      <RecWaveform metering={recState.metering} paused={paused} />
-    </>
   );
 }
 
@@ -3840,20 +2784,6 @@ function SwipeReplyArrow({
   );
 }
 
-/** علامات قراءة الرسالة (item 55): 1 رمادية = تم الإرسال، 2 رمادية =
- *  تم التسليم (delivered_at)، 2 لافندر هادية = اتقرات (read_at) —
- *  أيقونات vector مش حروف، بنفس حجم نص الوقت. */
-function MessageTicks({ m }: { m: ChatMessage }) {
-  const { colors } = useTheme();
-  if (!m.read_at && !m.delivered_at) {
-    return <Ionicons name="checkmark" size={13} color={colors.faint} />;
-  }
-  if (!m.read_at) {
-    return <Ionicons name="checkmark-done" size={13} color={colors.faint} />;
-  }
-  return <Ionicons name="checkmark-done" size={13} color={colors.primaryCalm} />;
-}
-
 const MessageBubble = React.memo(function MessageBubble({
   m,
   mine,
@@ -3863,21 +2793,18 @@ const MessageBubble = React.memo(function MessageBubble({
   story,
   replyName,
   replySnippet,
+  reactions,
   onReactPress,
   onMediaPress,
   onLongPress,
   onQuotePress,
-  onViewOncePress,
-  showAvatar,
-  showMeta,
-  groupLast,
   highlighted,
   dataSaver,
   forceLoad,
   onLoadMedia,
   voiceQueue,
 }: {
-  m: ChatMessage;
+  m: Message;
   mine: boolean;
   /** هويتي الفعّالة — لفك الوسائط المشفرة بالمفتاح المشترك */
   myId: string;
@@ -3888,19 +2815,12 @@ const MessageBubble = React.memo(function MessageBubble({
   story?: Story | null;
   replyName?: string;
   replySnippet?: string;
+  reactions: { emoji: string; count: number; mine: boolean }[];
   onReactPress: (m: Message, emoji: string) => void;
   onMediaPress: (url: string, kind: 'image' | 'video') => void;
   onLongPress: (m: Message) => void;
   /** الضغطة على اقتباس الرد — بتنطّ للرسالة الأصلية (زي واتساب) */
   onQuotePress?: (replyToId: string) => void;
-  /** الضغطة على فقاعة عرض-مرة — بيفتح العارض (item 20) */
-  onViewOncePress?: (m: ChatMessage) => void;
-  /** الأفاتار بيظهر على آخر رسالة في المجموعة بس (item 32) */
-  showAvatar?: boolean;
-  /** الوقت والعلامات بيظهروا على آخر رسالة في المجموعة بس (item 32) */
-  showMeta?: boolean;
-  /** آخر رسالة في مجموعة متتالية — الذيل بيظهر عليها بس (item 32) */
-  groupLast?: boolean;
   /** متظللة بعد النطّ ليها من اقتباس (وميض ذهبي مؤقت) */
   highlighted?: boolean;
   /** توفير البيانات: الصورة متنزلش تلقائيًا لحد ما المستخدم يدوس عليها */
@@ -3911,8 +2831,16 @@ const MessageBubble = React.memo(function MessageBubble({
   /** ترتيب الرسايل الصوتية في الشات — للتشغيل التلقائي المتتابع */
   voiceQueue?: string[];
 }) {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  /** توهج نيون خفيف حوالين الفقاعة (فاتح: ظل بنفسجي أهدى) */
+  const glowSoft = useMemo(
+    () =>
+      resolved === 'light'
+        ? lightShadowGlowSoft
+        : shadowGlowSoft,
+    [resolved],
+  );
   const { t } = useTranslation();
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   /** رابط صورة غلاف الفيديو — null للفيديوهات القديمة (من غير غلاف)
@@ -3982,83 +2910,6 @@ const MessageBubble = React.memo(function MessageBubble({
 
   const time = formatTimeAr(m.created_at);
 
-  /** "اقرأ المزيد" (item 42): حالة محلية لكل رسالة — توسيع رسالة
-   *  مبيوسّعش غيرها. */
-  const [expanded, setExpanded] = useState(false);
-  /** ضغطة مزدوجة = ❤️ (item 41): ضغطتين خلال 300ms بيبدّلوا القلب؛
-   *  الضغطة الواحدة مبتعملش حاجة (النص مالوش أكشن فردي) فمفيش تأخير
-   *  على فتح الوسائط — الوسائط أصلًا برّه المسار ده. */
-  const lastTapRef = useRef(0);
-  const onBubbleTap = () => {
-    const now = Date.now();
-    if (now - lastTapRef.current < 300) {
-      lastTapRef.current = 0;
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      onReactPress(m, '❤️');
-    } else {
-      lastTapRef.current = now;
-    }
-  };
-  /** ستايل الماركداون جوّه الفقاعة (item 46): نفس لون وحجم نص الفقاعة */
-  const mdStyle = useMemo(
-    () => ({
-      body: {
-        color: mine ? colors.onPrimary : colors.text,
-        fontFamily: fonts.family.arabic,
-        fontSize: fonts.sizes.md,
-        lineHeight: fonts.lineHeights.body,
-      },
-      strong: {
-        color: mine ? colors.onPrimary : colors.text,
-        fontWeight: '700' as const,
-      },
-      em: { color: mine ? colors.onPrimary : colors.text },
-      link: { color: mine ? colors.onPrimary : colors.primaryBright },
-      code_inline: {
-        color: mine ? colors.onPrimary : colors.primaryBright,
-        backgroundColor: mine ? colors.scrimLight : colors.glassStrong,
-        borderRadius: 6,
-        paddingHorizontal: 4,
-      },
-      fence: {
-        color: mine ? colors.onPrimary : colors.text,
-        backgroundColor: mine ? colors.scrimLight : colors.glassStrong,
-        borderRadius: radius.md,
-        padding: spacing.sm,
-      },
-      code_block: {
-        color: mine ? colors.onPrimary : colors.text,
-        backgroundColor: mine ? colors.scrimLight : colors.glassStrong,
-        borderRadius: radius.md,
-        padding: spacing.sm,
-      },
-      bullet_list: { color: mine ? colors.onPrimary : colors.text },
-      ordered_list: { color: mine ? colors.onPrimary : colors.text },
-      blockquote: {
-        backgroundColor: mine ? colors.scrimLight : colors.glass,
-        ...(I18nManager.isRTL
-          ? { borderRightColor: colors.primary, borderRightWidth: 3 }
-          : { borderLeftColor: colors.primary, borderLeftWidth: 3 }),
-      },
-      heading1: {
-        color: mine ? colors.onPrimary : colors.text,
-        fontSize: fonts.sizes.lg,
-        fontWeight: '700' as const,
-      },
-      heading2: {
-        color: mine ? colors.onPrimary : colors.text,
-        fontSize: fonts.sizes.md,
-        fontWeight: '700' as const,
-      },
-      heading3: {
-        color: mine ? colors.onPrimary : colors.text,
-        fontSize: fonts.sizes.md,
-        fontWeight: '700' as const,
-      },
-    }),
-    [colors, mine],
-  );
-
   /** إيموجي بس من غير كلام ولا رد — من غير فقاعة (زي واتساب) */
   const emojiOnly =
     m.type === 'text' && !m.is_deleted && !m.reply_to_id && isEmojiOnly(m.body ?? '');
@@ -4066,13 +2917,9 @@ const MessageBubble = React.memo(function MessageBubble({
     ? Array.from((m.body ?? '').trim().replace(/[\uFE0F\u200D]/g, '')).length
     : 0;
 
-  /** صورة عرض-مرة (item 20): فقاعة عادية خالص («1» + «صورة» + وقت) —
-   *  من غير أي معاينة للصورة، ومن غير ما تتحمّل. */
-  const isViewOnce = m.view_once === true && m.type === 'image' && !m.is_deleted;
-
   /** وسائط (صورة/فيديو) مش محذوفة — بتترسم من غير فقاعة خالص (زي واتساب):
    *  الوسيط نفسه هو الفقاعة، والوقت فوقه. المحذوفة بتفضل نص في فقاعة. */
-  const isMedia = (m.type === 'image' || m.type === 'video') && !m.is_deleted && !isViewOnce;
+  const isMedia = (m.type === 'image' || m.type === 'video') && !m.is_deleted;
 
   /** شريط اقتباس الرد — نفسه فوق الوسائط وفوق النص (من غير فقاعة للوسائط) */
   const quoteStrip =
@@ -4145,40 +2992,39 @@ const MessageBubble = React.memo(function MessageBubble({
         </TouchableOpacity>
       )
     ) : null;
-  /** نص الوقت + التعديل + علامات القراءة — فوق الوسائط كحبّة، وفي الفقاعة للنص
-   *  (item 55: العلامات أيقونات vector — 1 رمادية = أُرسلت، 2 رمادية =
-   *  وصلت، 2 لافندر = اتقرات). */
+  /** التفاعلات: شارة عائمة صغيرة فوق زاوية الرسالة السفلية —
+      مش صف تحت المحتوى (فالرسالة ما بتكبرش لما يتضاف تفاعل).
+      جوّه حدود الرسالة عشان Swipeable بيقصّ اللي برّه (overflow hidden).
+      كل الإيموجي في نفس الشارة، والعدد بيظهر لما يتكرر إيموجي واحد.
+      الضغطة بتبدّل التفاعل الأول المعروض (زي الضغطة على الشريحة قبل كده). */
+  const reactionBadgeEl = reactions.length ? (
+    <TouchableOpacity
+      style={styles.reactionBadge}
+      activeOpacity={0.8}
+      onPress={() => onReactPress(m, reactions[0].emoji)}>
+      <Text style={styles.reactionBadgeText}>
+        {reactions.map((r) => r.emoji).join('')}
+        {reactions.length === 1 && reactions[0].count > 1 ? ` ${reactions[0].count}` : ''}
+      </Text>
+    </TouchableOpacity>
+  ) : null;
+  /** نص الوقت + التعديل + علامات القراءة — فوق الوسائط كحبّة، وفي الفقاعة للنص */
   const metaText = (
     <>
       {time}
       {m.edited_at ? ` • ${t('chat.edited')}` : ''}
-      {mine && !m.is_deleted ? (
-        <>
-          {' '}
-          <MessageTicks m={m} />
-        </>
-      ) : null}
+      {mine && !m.is_deleted ? (m.read_at ? ' ✓✓' : ' ✓') : ''}
     </>
   );
 
-  /** الفقاعة مسطّحة (items 4/5/32): من غير glowSoft خالص (التوهج/
-   *  الظل اتشال — هو اللي كان عامل الخط تحت الفقاعات)، ومن غير ذيل
-   *  إلا على آخر رسالة في المجموعة. */
   const bubbleStyle: StyleProp<ViewStyle> = [
     styles.bubble,
     mine ? styles.bubbleMine : styles.bubbleOther,
-    !groupLast ? styles.bubbleNoTail : null,
+    glowSoft,
     highlighted ? styles.bubbleHighlight : null,
   ];
-  /** لافتة «مُعاد توجيهها» فوق محتوى الرسالة (item 47) */
-  const forwardedLabel = m.is_forwarded ? (
-    <Text style={[styles.forwardedLabel, mine && { color: colors.onPrimary, opacity: 0.75 }]}>
-      {t('chat.forwarded')}
-    </Text>
-  ) : null;
   const bubbleInner = (
     <>
-        {forwardedLabel}
         {quoteStrip}
         {storyStrip}
         {m.is_deleted ? (
@@ -4191,43 +3037,7 @@ const MessageBubble = React.memo(function MessageBubble({
               </Text>
             ) : (
               <>
-                {(() => {
-                  // "اقرأ المزيد" (item 42) بيقيس النص الخام قبل الرسم —
-                  // والماركداون (item 46) بيترسم بس لما العلامات تبقى
-                  // موجودة فعلًا (الأداء: النص العادي أخف بكتير).
-                  const rawBody = m.body ?? '';
-                  const isLong = rawBody.length > READ_MORE_CHARS;
-                  const shown =
-                    isLong && !expanded
-                      ? rawBody.slice(0, READ_MORE_CHARS)
-                      : rawBody;
-                  const hasMd = HAS_MARKDOWN_RE.test(shown);
-                  return (
-                    <>
-                      {hasMd ? (
-                        <Markdown
-                          style={mdStyle}
-                          onLinkPress={(url) => {
-                            Linking.openURL(url).catch(() => {});
-                            return false;
-                          }}>
-                          {shown}
-                        </Markdown>
-                      ) : (
-                        <Text style={[styles.msgText, mine && { color: colors.onPrimary }]}>
-                          {shown}
-                        </Text>
-                      )}
-                      {isLong ? (
-                        <Text
-                          style={styles.readMore}
-                          onPress={() => setExpanded((v) => !v)}>
-                          {expanded ? t('chat.readLess') : `... ${t('chat.readMore')}`}
-                        </Text>
-                      ) : null}
-                    </>
-                  );
-                })()}
+                <Text style={[styles.msgText, mine && { color: colors.onPrimary }]}>{m.body}</Text>
                 {(() => {
                   const url = extractUrl(m.body);
                   return url ? <LinkPreview url={url} mine={mine} /> : null;
@@ -4247,19 +3057,15 @@ const MessageBubble = React.memo(function MessageBubble({
             encrypted={(m.enc_version ?? 0) === 1}
           />
         ) : null}
-        {showMeta ? (
-          <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.7 }]}>
-            {metaText}
-          </Text>
-        ) : null}
+        <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.7 }]}>
+          {metaText}
+        </Text>
+        {reactionBadgeEl}
     </>
   );
   if (emojiOnly) {
     return (
-      <TouchableOpacity
-        onLongPress={() => onLongPress(m)}
-        onPress={onBubbleTap}
-        activeOpacity={0.85}>
+      <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
         <View style={[styles.emojiOnlyWrap, mine ? styles.emojiOnlyMine : styles.emojiOnlyOther]}>
           <Text
             style={{
@@ -4268,54 +3074,24 @@ const MessageBubble = React.memo(function MessageBubble({
             }}>
             {m.body}
           </Text>
-          {showMeta ? (
-            <View style={styles.emojiOnlyMeta}>
-              <Text style={styles.emojiOnlyTime}>
-                {time}
-                {m.edited_at ? ` • ${t('chat.edited')}` : ''}
-              </Text>
-              {mine && !m.is_deleted ? <MessageTicks m={m} /> : null}
-            </View>
-          ) : null}
-        </View>
-      </TouchableOpacity>
-    );
-  }
-  /** صورة عرض-مرة (item 20): فقاعة عادية خالص — «1» في دايرة منقّطة +
-   *  «صورة» + الوقت، من غير أي معاينة أو صورة مصغّرة. الضغطة بتفتح
-   *  العارض (المستلم: 15 ثانية وبعدين بتتمسح؛ المرسل: عرض بس). بعد
-   *  الفتح الصف بيفضل موجود وعليه viewed_at فالفقاعة بتبقى
-   *  «تم فتحها» دائمًا ومبتتفتحش تاني. */
-  if (isViewOnce) {
-    const opened = !!m.viewed_at;
-    const expired = !!m.viewOnceExpired;
-    return (
-      <TouchableOpacity
-        onLongPress={() => onLongPress(m)}
-        onPress={() => {
-          if (!opened && !expired) onViewOncePress?.(m);
-        }}
-        activeOpacity={0.85}>
-        <View style={!mine ? styles.receivedRow : undefined}>
-          {!mine && showAvatar ? <Avatar uri={avatarUri} name={avatarName} size={28} /> : null}
-          <View style={bubbleStyle}>
-            {forwardedLabel}
-            <View style={styles.viewOnceRow}>
-              <View style={styles.viewOnceOne}>
-                <Text style={styles.viewOnceOneText}>1</Text>
-              </View>
-              <Text style={[styles.msgText, mine && { color: colors.onPrimary }]}>
-                {opened
-                  ? t('chat.viewOnceOpened')
-                  : expired
-                    ? t('chat.viewOnceExpired')
-                    : t('chats.photo')}
-              </Text>
-            </View>
-            {showMeta ? (
-              <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.7 }]}>
-                {metaText}
-              </Text>
+          <View style={styles.emojiOnlyMeta}>
+            <Text style={styles.emojiOnlyTime}>
+              {time}
+              {m.edited_at ? ` • ${t('chat.edited')}` : ''}
+              {mine && !m.is_deleted ? (m.read_at ? ' ✓✓' : ' ✓') : ''}
+            </Text>
+            {reactions.length ? (
+              <TouchableOpacity
+                style={styles.emojiOnlyBadge}
+                activeOpacity={0.8}
+                onPress={() => onReactPress(m, reactions[0].emoji)}>
+                <Text style={styles.reactionBadgeText}>
+                  {reactions.map((r) => r.emoji).join('')}
+                  {reactions.length === 1 && reactions[0].count > 1
+                    ? ` ${reactions[0].count}`
+                    : ''}
+                </Text>
+              </TouchableOpacity>
             ) : null}
           </View>
         </View>
@@ -4329,21 +3105,20 @@ const MessageBubble = React.memo(function MessageBubble({
     return (
       <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
         <View style={!mine ? styles.receivedRow : undefined}>
-          {!mine && showAvatar ? <Avatar uri={avatarUri} name={avatarName} size={28} /> : null}
+          {!mine ? <Avatar uri={avatarUri} name={avatarName} size={28} /> : null}
           <View style={highlighted ? styles.mediaHighlight : undefined}>
-            {forwardedLabel}
             {quoteStrip}
             {m.type === 'image' ? (
               dataSaver && !forceLoad ? (
                 <TouchableOpacity onPress={() => onLoadMedia(m.id)} style={styles.tapToLoad}>
                   <Ionicons name="image-outline" size={30} color={colors.muted} />
                   <Text style={styles.tapToLoadText}>↓ {t('chat.tapToLoad')}</Text>
-                  {showMeta ? <Text style={styles.mediaTime}>{metaText}</Text> : null}
+                  <Text style={styles.mediaTime}>{metaText}</Text>
                 </TouchableOpacity>
               ) : mediaUrl ? (
                 <TouchableOpacity onPress={() => onMediaPress(mediaUrl, 'image')}>
                   <Image source={{ uri: mediaUrl }} style={styles.mediaImg} resizeMode="cover" />
-                  {showMeta ? <Text style={styles.mediaTime}>{metaText}</Text> : null}
+                  <Text style={styles.mediaTime}>{metaText}</Text>
                 </TouchableOpacity>
               ) : (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -4365,23 +3140,31 @@ const MessageBubble = React.memo(function MessageBubble({
                     <Ionicons name="play" size={26} color={colors.white} />
                   </View>
                   <Text style={styles.videoOverlay}>{t('chats.video')}</Text>
-                  {showMeta ? <Text style={styles.mediaTime}>{metaText}</Text> : null}
+                  <Text style={styles.mediaTime}>{metaText}</Text>
                 </View>
               </TouchableOpacity>
             )}
+            {reactionBadgeEl}
           </View>
         </View>
       </TouchableOpacity>
     );
   }
   return (
-    <TouchableOpacity
-      onLongPress={() => onLongPress(m)}
-      onPress={onBubbleTap}
-      activeOpacity={0.85}>
+    <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
       <View style={!mine ? styles.receivedRow : undefined}>
-        {!mine && showAvatar ? <Avatar uri={avatarUri} name={avatarName} size={28} /> : null}
-        <View style={bubbleStyle}>{bubbleInner}</View>
+        {!mine ? <Avatar uri={avatarUri} name={avatarName} size={28} /> : null}
+        {mine ? (
+          <LinearGradient
+            colors={SENT_GRADIENT}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={bubbleStyle}>
+            {bubbleInner}
+          </LinearGradient>
+        ) : (
+          <View style={bubbleStyle}>{bubbleInner}</View>
+        )}
       </View>
     </TouchableOpacity>
   );
@@ -4404,7 +3187,7 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
     return (
       <View
         style={{
-          alignSelf: I18nManager.isRTL ? 'flex-start' : 'flex-end',
+          alignSelf: 'flex-end',
           maxWidth: '75%',
           marginBottom: 10,
           opacity: 0.65,
@@ -4424,18 +3207,19 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
       </View>
     );
   }
-  // المعلّقة رسايلي — يمين بعد القلب (item 32)، وفقاعة مسطّحة
-  // (primaryCalm) زي باقي رسايلي.
-  const alignMine = I18nManager.isRTL ? 'flex-start' : 'flex-end';
   return (
     <View
       style={{
-        alignSelf: alignMine,
+        alignSelf: 'flex-end',
         maxWidth: '75%',
         marginBottom: 10,
         opacity: 0.65,
       }}>
-      <View style={[styles.bubble, styles.bubbleMine]}>
+      <LinearGradient
+        colors={SENT_GRADIENT}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[styles.bubble, styles.bubbleMine]}>
         {isMedia ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Ionicons name="image-outline" size={16} color={colors.onPrimary} />
@@ -4457,7 +3241,7 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
             {t('chat.sending')}
           </Text>
         </View>
-      </View>
+      </LinearGradient>
     </View>
   );
 });
@@ -4468,8 +3252,8 @@ const makeStyles = (colors: ThemeColors) => {
   const rtl = I18nManager.isRTL;
   return StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  /** الترويسة: شريط مسطّح بلون السطح مع حد سفلي خفيف (إعادة تصميم
-   *  2026-12-11) — من غير زجاج/بلور ولا شكل حبّة عائمة */
+  /** الترويسة: شريط زجاجي عائم (مش لازق في السقف) زي الصورة المرجعية —
+   *  الـ BlurView جوّاه، والخلفية الشفافة احتياطي لو الـ blur مش متاح */
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -4477,9 +3261,12 @@ const makeStyles = (colors: ThemeColors) => {
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
     minHeight: 60,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.stroke,
+    marginHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.glassBorderStrong,
+    borderRadius: radius.full,
+    backgroundColor: colors.glass,
+    overflow: 'hidden',
   },
   backBtn: { paddingHorizontal: 6, paddingVertical: 2 },
   /** بحث داخل الشات: صف تحت الترويسة فيه حقل + عدّاد + أسهم تنقّل */
@@ -4496,8 +3283,8 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.md,
     backgroundColor: colors.card,
   },
-  searchInput: { flex: 1, color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.md },
-  searchCount: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm },
+  searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md },
+  searchCount: { color: colors.muted, fontSize: fonts.sizes.sm },
   /** شريط الرسايل المثبتة: تحت الترويسة — شرايح قابلة للسكرول،
    *  الضغطة بتنطّ للرسالة الأصلية */
   pinnedBar: {
@@ -4516,7 +3303,6 @@ const makeStyles = (colors: ThemeColors) => {
   /** لافتة حالة التشفير فوق الرسايل — سطر صغير هادي في النص */
   e2eeBanner: {
     color: colors.muted,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     textAlign: 'center',
     paddingHorizontal: spacing.md,
@@ -4551,7 +3337,6 @@ const makeStyles = (colors: ThemeColors) => {
   },
   e2eeSheetTitle: {
     color: colors.text,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.xl,
     fontWeight: fonts.weights.bold,
     textAlign: 'center',
@@ -4559,7 +3344,6 @@ const makeStyles = (colors: ThemeColors) => {
   },
   e2eeSheetBody: {
     color: colors.muted,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     textAlign: 'center',
     lineHeight: 22,
@@ -4596,7 +3380,6 @@ const makeStyles = (colors: ThemeColors) => {
   e2eeSheetRowText: {
     flex: 1,
     color: colors.text,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
   },
   e2eeSheetButton: {
@@ -4608,13 +3391,11 @@ const makeStyles = (colors: ThemeColors) => {
   },
   e2eeSheetButtonText: {
     color: colors.onPrimary,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },
   pinnedBarTitle: {
     color: colors.text,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
   },
@@ -4627,35 +3408,37 @@ const makeStyles = (colors: ThemeColors) => {
     marginEnd: spacing.sm,
     maxWidth: 180,
   },
-  pinnedChipText: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm },
+  pinnedChipText: { color: colors.muted, fontSize: fonts.sizes.sm },
   headerAvatar: { width: 38, height: 38, borderRadius: 19 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerName: { color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  statusTyping: { color: colors.accent, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 1 },
+  headerName: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
+  statusTyping: { color: colors.accent, fontSize: fonts.sizes.xs, marginTop: 1 },
   /** «متصل الآن» في هيدر الشات — من الثيم مش لون ثابت: أخضر غامق
    *  في النهار (واضح على الزجاج الفاتح ومريح للعين) وأخضر ساطع
    *  في الوضع الليلي؛ اللون الفاتح الثابت #4ade80 كان بيبهت في النهار */
-  statusOnline: { color: colors.success, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 1 },
-  statusSeen: { color: colors.faint, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 1 },
-  /** شارة التفاعل (item 41): برّه الفقاعة، تحت الوقت، في نص عرض
-   *  الفقاعة — مسطّحة، من غير حدود ولا دايرة غامقة. بتترسم في صف
-   *  القائمة (renderItem) مش جوّه الفقاعة. */
-  reactionBadgeBelow: {
-    backgroundColor: colors.surface,
+  statusOnline: { color: colors.success, fontSize: fonts.sizes.xs, marginTop: 1 },
+  statusSeen: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 1 },
+  /** شارة التفاعل العائمة: دايرة غامقة صغيرة فوق زاوية الفقاعة السفلية
+   *  (جوّه حدود الفقاعة عشان Swipeable بيقصّ اللي برّه) */
+  reactionBadge: {
+    position: 'absolute',
+    bottom: 2,
+    start: 2,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderWidth: 1,
+    borderColor: colors.stroke,
     borderRadius: radius.full,
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 3,
-    marginTop: 3,
-    alignSelf: 'center',
   },
-  reactionBadgeBelowText: { fontSize: 13, color: colors.text, fontFamily: fonts.family.arabic },
+  reactionBadgeText: { fontSize: 13, color: colors.white },
   sheetBackdrop: {
     flex: 1,
-    backgroundColor: colors.backdrop,
+    backgroundColor: 'rgba(3,0,8,0.6)',
     justifyContent: 'flex-end',
     // على الويب: ثبّت الخلفية على الشاشة — من غيره حاوية الـ Modal
     // بتتمدد بطول الصفحة والورقة بتنزل تحت وبتتقص (قايمة الشات الـ 6 عناصر)
@@ -4666,6 +3449,8 @@ const makeStyles = (colors: ThemeColors) => {
   sheet: {
     backgroundColor: colors.surface,
     borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.stroke,
     padding: spacing.md,
     paddingBottom: spacing.xl,
     // على الشاشات العريضة الورقة بعرض محدود ومتمركزة بدل ما تملأ العرض كله
@@ -4676,15 +3461,6 @@ const makeStyles = (colors: ThemeColors) => {
     maxHeight: '88%',
     marginBottom: spacing.lg,
   },
-  /** مقبض السحب فوق الورق المسطّح (item 41) */
-  sheetHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.stroke,
-    alignSelf: 'center',
-    marginBottom: spacing.sm,
-  },
   emojiRow: {
     flexDirection: 'row',
     justifyContent: 'space-around',
@@ -4693,30 +3469,22 @@ const makeStyles = (colors: ThemeColors) => {
     borderBottomColor: colors.stroke,
     marginBottom: spacing.xs,
   },
-  /** زر إيموجي مسطّح (item 41): من غير دايرة ولا خلفية — الإيموجي
-   *  النشط بيبان بنقطة لافندر هادية تحته بس. */
   emojiBtn: {
     width: 48,
     height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: colors.card,
   },
-  emojiDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: 'transparent',
-    marginTop: 2,
-  },
+  emojiBtnActive: { borderWidth: 1.5, borderColor: colors.accent },
   sheetRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     paddingVertical: 13,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
   },
-  sheetRowText: { color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.md, textAlign: rtl ? 'right' : 'left' },
+  sheetRowText: { color: colors.text, fontSize: fonts.sizes.md, textAlign: rtl ? 'right' : 'left' },
   replyAction: {
     width: 52,
     alignItems: 'center',
@@ -4736,7 +3504,6 @@ const makeStyles = (colors: ThemeColors) => {
   },
   replyBarName: {
     color: colors.accent,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.xs,
     fontWeight: fonts.weights.bold,
   },
@@ -4749,9 +3516,9 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  replyBarText: { color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm, marginTop: 1 },
+  replyBarText: { color: colors.text, fontSize: fonts.sizes.sm, marginTop: 1 },
   quote: {
-    backgroundColor: colors.scrim,
+    backgroundColor: 'rgba(0,0,0,0.45)',
     borderStartWidth: 3,
     borderStartColor: colors.accent,
     borderRadius: radius.sm,
@@ -4761,17 +3528,16 @@ const makeStyles = (colors: ThemeColors) => {
   },
   quoteName: {
     color: colors.accent,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.xs,
     fontWeight: fonts.weights.bold,
   },
-  quoteText: { color: colors.white, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 1 },
+  quoteText: { color: colors.white, fontSize: fonts.sizes.xs, marginTop: 1 },
   /** معاينة رد الستوري المصغّرة فوق نص الرسالة */
   storyStrip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: colors.scrim,
+    backgroundColor: 'rgba(0,0,0,0.45)',
     borderStartWidth: 3,
     borderStartColor: colors.accent,
     borderRadius: radius.sm,
@@ -4787,77 +3553,74 @@ const makeStyles = (colors: ThemeColors) => {
   },
   storyStripLabel: {
     color: colors.accent,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.xs,
     fontWeight: fonts.weights.bold,
   },
-  storyStripText: { color: colors.white, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 1 },
-  storyStripExpired: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs },
+  storyStripText: { color: colors.white, fontSize: fonts.sizes.xs, marginTop: 1 },
+  storyStripExpired: { color: colors.muted, fontSize: fonts.sizes.xs },
   bubble: {
     borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
-  /** المرسلة (item 32): لافندر هادئ مصمت (primaryCalm) — من غير تدرج
-   *  ولا حدود ولا توهج؛ الذيل في الزاوية السفلية على جهة الرسالة
-   *  (يمين في RTL). */
+  /** المرسلة: تدرج بنفسجي → فوشيا (زي الصورة المرجعية) — بيتطبق بـ
+   *  LinearGradient، فمفيش backgroundColor هنا؛ حد نيون + توهج خفيف */
   bubbleMine: {
-    backgroundColor: colors.primaryCalm,
-    ...(rtl
-      ? { borderBottomStartRadius: 6 }
-      : { borderBottomEndRadius: 6 }),
+    borderWidth: 1,
+    borderColor: colors.glassBorderStrong,
+    borderBottomEndRadius: 6,
   },
-  /** صف الرسالة المستلمة: أفاتار صغير جنب الفقاعة — في RTL الصف
-   *  بيتعكس (row-reverse) عشان الأفاتار يفضل على الشمال. */
+  /** صف الرسالة المستلمة: أفاتار صغير جنب الفقاعة (زي الصورة المرجعية) */
   receivedRow: {
-    flexDirection: rtl ? 'row-reverse' : 'row',
+    flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 6,
   },
-  /** المستلمة (item 32): رمادي غامق مصمت (surface) — من غير زجاج
-   *  ولا حدود؛ الذيل في الزاوية السفلية على جهة الرسالة (شمال في RTL). */
+  /** المستلمة: زجاجية بحد نيون وذيل مدوّر ناعم — نفس لغة التطبيق */
   bubbleOther: {
-    backgroundColor: colors.surface,
-    ...(rtl
-      ? { borderBottomEndRadius: 6 }
-      : { borderBottomStartRadius: 6 }),
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorderStrong,
+    borderBottomStartRadius: 6,
     // الرسالة الطويلة كانت بتفضل سطر واحد أعرض من الشاشة وبتتقصّ
     // (الأفاتار جنبها في صف، والفقاعة مبتتقلصش) — flexShrink بيخليها
     // تاخد العرض المتاح والنص يلف على كذا سطر
     flexShrink: 1,
-  },
-  /** فقاعة من غير ذيل (رسالة في نص مجموعة — item 32): كل الزوايا مدوّرة */
-  bubbleNoTail: {
-    borderBottomStartRadius: radius.lg,
-    borderBottomEndRadius: radius.lg,
   },
   /** وميض النطّ للرسالة الأصلية: حد ذهبي سميك مؤقت (باين على الفقاعتين) */
   bubbleHighlight: {
     borderWidth: 2,
     borderColor: colors.gold,
   },
-  msgText: { color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.md, lineHeight: fonts.lineHeights.body },
+  msgText: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 22 },
   /** رسالة إيموجي بس: من غير فقاعة (زي واتساب) — إيموجي كبير والوقت صغير تحته */
   emojiOnlyWrap: { marginBottom: 2 },
-  emojiOnlyMine: { alignItems: rtl ? 'flex-start' : 'flex-end' },
-  emojiOnlyOther: { alignItems: rtl ? 'flex-end' : 'flex-start' },
+  emojiOnlyMine: { alignItems: 'flex-end' },
+  emojiOnlyOther: { alignItems: 'flex-start' },
   emojiOnlyMeta: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     marginTop: 2,
   },
-  emojiOnlyTime: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: 10 },
-  deleted: { color: colors.faint, fontFamily: fonts.family.arabic, fontStyle: 'italic', fontSize: fonts.sizes.sm },
-  time: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs, marginTop: 3, textAlign: rtl ? 'left' : 'right' },
+  emojiOnlyTime: { color: colors.muted, fontSize: 10 },
+  emojiOnlyBadge: {
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderWidth: 1,
+    borderColor: colors.stroke,
+    borderRadius: radius.full,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  deleted: { color: colors.faint, fontStyle: 'italic', fontSize: fonts.sizes.sm },
+  time: { color: colors.muted, fontSize: 10, marginTop: 3, textAlign: rtl ? 'left' : 'right' },
   mediaImg: { width: 210, height: 210, borderRadius: radius.md },
   videoOverlay: {
     color: colors.white,
-    fontFamily: fonts.family.arabic,
     position: 'absolute',
     bottom: 8,
     start: 8,
-    backgroundColor: colors.scrimStrong,
+    backgroundColor: 'rgba(0,0,0,0.55)',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.full,
@@ -4868,11 +3631,10 @@ const makeStyles = (colors: ThemeColors) => {
    *  لحبّة "فيديو" عشان ميغطّوش على بعض */
   mediaTime: {
     color: colors.white,
-    fontFamily: fonts.family.arabic,
     position: 'absolute',
     bottom: 8,
     end: 8,
-    backgroundColor: colors.scrimStrong,
+    backgroundColor: 'rgba(0,0,0,0.55)',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.full,
@@ -4886,7 +3648,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.md,
   },
   videoTile: {
-    backgroundColor: colors.surface,
+    backgroundColor: '#1c0733',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
@@ -4898,7 +3660,7 @@ const makeStyles = (colors: ThemeColors) => {
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: colors.scrim,
+    backgroundColor: 'rgba(0,0,0,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -4914,7 +3676,6 @@ const makeStyles = (colors: ThemeColors) => {
   input: {
     flex: 1,
     color: colors.text,
-    fontFamily: fonts.family.arabic,
     paddingVertical: 9,
     maxHeight: 110,
     fontSize: fonts.sizes.md,
@@ -4942,6 +3703,21 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
   },
+  /** شريط الإرفاق الزجاجي (صورة/كاميرا/هدية) — زي الصورة المرجعية */
+  attachBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+    marginHorizontal: spacing.md,
+    marginBottom: spacing.sm,
+    paddingVertical: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.glassBorderStrong,
+    borderRadius: radius.full,
+    backgroundColor: colors.glass,
+    overflow: 'hidden',
+  },
   /** فاصل التاريخ في نص الشات — نفس حد النيون لباقي الشاشة */
   datePill: {
     alignSelf: 'center',
@@ -4953,96 +3729,7 @@ const makeStyles = (colors: ThemeColors) => {
     paddingVertical: 4,
     marginVertical: 8,
   },
-  datePillText: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs },
-  /** زر النزول لآخر رسالة (إعادة تصميم 2026-12-11): دايرة عائمة فوق
-   *  الكمبوزر، بتظهر لما تطلع فوق في القايمة */
-  scrollLatestBtn: {
-    position: 'absolute',
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: colors.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  scrollLatestBadge: {
-    position: 'absolute',
-    top: -6,
-    end: -6,
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  scrollLatestBadgeText: {
-    color: colors.onPrimary,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
-  },
-  /** شيت الإرفاق: 3 عناصر في صف (معرض / كاميرا / عرض-مرة) */
-  attachSheetRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingVertical: spacing.sm,
-  },
-  attachSheetItem: {
-    alignItems: 'center',
-    gap: spacing.sm,
-    minWidth: 88,
-  },
-  /** دايرة منقّطة بلون التمييز (نفس لغة زر «1» القديم) — والمجهّزة
-   *  بتتملي بلون التمييز */
-  attachSheetCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: colors.surfaceLight,
-    borderWidth: 1.5,
-    borderStyle: 'dotted',
-    borderColor: colors.primaryCalm,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  attachSheetLabel: {
-    color: colors.text,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.sm,
-  },
-  attachSheetOne: {
-    color: colors.primaryCalm,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
-  },
-  /** فقاعة «بيكتب…» — صف الطرف التاني في آخر القايمة */
-  typingBubbleRow: {
-    alignSelf: rtl ? 'flex-end' : 'flex-start',
-    marginBottom: 10,
-  },
-  /** نفس شكل فقاعة الطرف التاني (surface + ذيل) */
-  typingBubble: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    ...(rtl
-      ? { borderBottomEndRadius: 6 }
-      : { borderBottomStartRadius: 6 }),
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-  },
+  datePillText: { color: colors.muted, fontSize: fonts.sizes.xs },
   /** شريط التحرير فوق حقل الكتابة */
   editBar: {
     flexDirection: 'row',
@@ -5054,7 +3741,17 @@ const makeStyles = (colors: ThemeColors) => {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.stroke,
   },
-  editBarText: { color: colors.accent, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm },
+  editBarText: { color: colors.accent, fontSize: fonts.sizes.sm },
+  /** شريط "أنت غير متصل" — الرسايل بتتخزن وهتتبعت تلقائيًا */
+  offlineBar: {
+    backgroundColor: '#451a03',
+    paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  offlineBarText: { color: '#fdba74', fontSize: fonts.sizes.xs },
   /** صف الإيموجي السريع فوق لوحة الكتابة */
   emojiRowBar: {
     flexDirection: 'row',
@@ -5076,11 +3773,11 @@ const makeStyles = (colors: ThemeColors) => {
     justifyContent: 'center',
     gap: 6,
   },
-  tapToLoadText: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm },
+  tapToLoadText: { color: colors.muted, fontSize: fonts.sizes.sm },
   sendBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -5110,16 +3807,14 @@ const makeStyles = (colors: ThemeColors) => {
   },
   recTimer: {
     color: colors.text,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
     fontVariant: ['tabular-nums'],
   },
-  recHint: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.sm, flex: 1 },
+  recHint: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
   /** تلميح التسجيل القصير أوي — فوق شريط الكتابة، بيختفي لوحده */
   tooShortHint: {
     color: colors.danger,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     textAlign: 'center',
     marginBottom: 6,
@@ -5179,7 +3874,6 @@ const makeStyles = (colors: ThemeColors) => {
   },
   tapHint: {
     color: colors.muted,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.xs,
     textAlign: 'center',
   },
@@ -5201,7 +3895,6 @@ const makeStyles = (colors: ThemeColors) => {
   },
   tapPauseText: {
     color: colors.text,
-    fontFamily: fonts.family.arabic,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
   },
@@ -5219,337 +3912,6 @@ const makeStyles = (colors: ThemeColors) => {
     backgroundColor: colors.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.stroke,
-  },
-  /** لافتة «مُعاد توجيهها» فوق محتوى الرسالة (item 47) */
-  forwardedLabel: {
-    color: colors.muted,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.xs,
-    fontStyle: 'italic',
-    marginBottom: 2,
-  },
-  /** رابط «قراءة المزيد» / «عرض أقل» (item 42) — لافندر هادئ */
-  readMore: {
-    color: colors.primaryCalm,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
-    marginTop: 2,
-  },
-  /** زر «1» في شريط الإرفاق (item 20): دايرة منقّطة */
-  viewOnceToggle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 1.5,
-    borderStyle: 'dotted',
-    borderColor: colors.primaryCalm,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  viewOnceToggleText: {
-    color: colors.primaryCalm,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-  },
-  /** فقاعة العرض-مرة العادية (item 20): «1» + «صورة» */
-  viewOnceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  viewOnceOne: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: 1.5,
-    borderStyle: 'dotted',
-    borderColor: colors.onPrimary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  viewOnceOneText: {
-    color: colors.onPrimary,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-  },
-  /** منتقي هدف إعادة التوجيه (item 47) */
-  forwardTitle: {
-    color: colors.text,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-    marginBottom: spacing.sm,
-  },
-  forwardSearch: {
-    color: colors.text,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    backgroundColor: colors.card,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    marginBottom: spacing.sm,
-  },
-  forwardRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
-  },
-  forwardRowText: { flex: 1, color: colors.text, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.md },
-  forwardHere: { color: colors.muted, fontFamily: fonts.family.arabic, fontSize: fonts.sizes.xs },
-  forwardEmpty: {
-    color: colors.muted,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.sm,
-    textAlign: 'center',
-    paddingVertical: spacing.md,
-  },
-  /** المرحلة 2 في ورقة التشفير (item 53) */
-  e2eeStage2: {
-    marginTop: spacing.md,
-    backgroundColor: colors.card,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  e2eeStage2Label: {
-    color: colors.muted,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
-    marginBottom: 4,
-  },
-  e2eeSafetyNumber: {
-    color: colors.text,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-    letterSpacing: 1,
-    lineHeight: 26,
-  },
-  e2eeStage2Row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.stroke,
-  },
-  /** عارض صورة العرض-مرة (item 20): ملء الشاشة على أسود */
-  voViewer: {
-    flex: 1,
-    backgroundColor: colors.black,
-  },
-  voPress: { flex: 1 },
-  voImage: { width: '100%', height: '100%' },
-  voTopBar: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingTop: 48,
-  },
-  voProgressTrack: {
-    flex: 1,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.3)',
-    overflow: 'hidden',
-  },
-  voProgressFill: { height: 3, backgroundColor: '#ffffff' },
-  voTimer: {
-    color: '#ffffff',
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-    fontVariant: ['tabular-nums'],
-  },
-  voClose: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.scrim,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  voHint: {
-    position: 'absolute',
-    bottom: 48,
-    alignSelf: 'center',
-    color: 'rgba(255,255,255,0.75)',
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.sm,
-  },
-  /** تنبيه لقطة شاشة عدّت رغم المنع (item 20) — نفس مكان التلميح */
-  voShotNotice: {
-    position: 'absolute',
-    bottom: 48,
-    alignSelf: 'center',
-    color: colors.gold,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.sm,
-    fontWeight: fonts.weights.bold,
-  },
-  /** بطاقة رمز QR لرقم الأمان (item 53) */
-  e2eeQrBackdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  e2eeQrCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginHorizontal: spacing.xl,
-  },
-  e2eeQrNumber: {
-    color: colors.black,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-    letterSpacing: 1,
-    textAlign: 'center',
-    lineHeight: 26,
-  },
-  e2eeQrClose: {
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.md,
-  },
-  e2eeQrCloseText: {
-    color: colors.primary,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-  },
-  /** ماسح رمز QR للطرف الآخر (item 53) */
-  qrScan: {
-    flex: 1,
-    backgroundColor: colors.black,
-  },
-  qrScanFrame: {
-    position: 'absolute',
-    top: '30%',
-    alignSelf: 'center',
-    width: 240,
-    height: 240,
-    borderWidth: 2,
-    borderColor: colors.onPrimary,
-    borderRadius: radius.lg,
-  },
-  qrScanX: {
-    position: 'absolute',
-    top: 48,
-    right: spacing.md,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.scrim,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  qrScanHint: {
-    position: 'absolute',
-    bottom: 120,
-    alignSelf: 'center',
-    color: colors.onPrimary,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    textAlign: 'center',
-    paddingHorizontal: spacing.lg,
-  },
-  qrScanResult: {
-    position: 'absolute',
-    bottom: 48,
-    left: spacing.lg,
-    right: spacing.lg,
-    backgroundColor: colors.backdrop,
-    borderRadius: radius.lg,
-    padding: spacing.md,
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  qrScanResultText: {
-    color: colors.onPrimary,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-    textAlign: 'center',
-  },
-  qrScanResultBtns: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  qrScanRescan: {
-    backgroundColor: colors.primary,
-    borderRadius: radius.md,
-    paddingVertical: 10,
-    paddingHorizontal: spacing.md,
-  },
-  qrScanRescanText: {
-    color: colors.onPrimary,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-  },
-  qrScanDone: {
-    backgroundColor: colors.onPrimaryFill,
-    borderRadius: radius.md,
-    paddingVertical: 10,
-    paddingHorizontal: spacing.md,
-  },
-  qrScanDoneText: {
-    color: colors.onPrimary,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-  },
-  qrScanDenied: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.xl,
-  },
-  qrScanDeniedText: {
-    color: colors.text,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    textAlign: 'center',
-    lineHeight: 22,
-  },
-  qrScanAllow: {
-    backgroundColor: colors.primary,
-    borderRadius: radius.md,
-    paddingVertical: 12,
-    paddingHorizontal: spacing.lg,
-  },
-  qrScanAllowText: {
-    color: colors.onPrimary,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
-    fontWeight: fonts.weights.bold,
-  },
-  qrScanClose: {
-    paddingVertical: spacing.xs,
-  },
-  qrScanCloseText: {
-    color: colors.muted,
-    fontFamily: fonts.family.arabic,
-    fontSize: fonts.sizes.md,
   },
   });
 };

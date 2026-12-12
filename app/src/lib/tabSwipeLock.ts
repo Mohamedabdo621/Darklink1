@@ -23,28 +23,14 @@ export function requestTabSwipe(tab: string, dir: 1 | -1) {
 
 // القفل الصلب: سحبة أفقية جوه المحتوى (كاروسيل الصور في PostCard)
 // لازم تمنع تبديل التبويب تمامًا وهي شغالة — الكاروسيل هو صاحب السحبة.
-// تفاعلي (إصلاح تعارض السحب 2026-12-11): مستمعين بدل الفحص الدوري —
-// القفل بيوصل للـ layout في نفس لحظة اللمسة، فالسحبة السريعة (<300ms)
-// مبتلحقش تسرق الإيماءة من الكاروسيل.
 let rowSwipeActive = false;
-const rowSwipeListeners = new Set<(locked: boolean) => void>();
 
 export function setTabSwipeLocked(locked: boolean) {
-  if (rowSwipeActive === locked) return;
   rowSwipeActive = locked;
-  rowSwipeListeners.forEach((fn) => fn(locked));
 }
 
 export function isTabSwipeLocked() {
   return rowSwipeActive;
-}
-
-/** اشتراك في تغييرات القفل — بيرجع دالة إلغاء الاشتراك. */
-export function subscribeTabSwipeLock(listener: (locked: boolean) => void): () => void {
-  rowSwipeListeners.add(listener);
-  return () => {
-    rowSwipeListeners.delete(listener);
-  };
 }
 
 // قافل الصفوف المفتوحة — شاشة الشات بتسجّله، وTabSwipe بيناديه قبل

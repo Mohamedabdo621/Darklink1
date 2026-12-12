@@ -215,7 +215,9 @@ export default function Notifications() {
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   enableBtn: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.stroke,
     borderRadius: 12,
     paddingVertical: 10,
     alignItems: 'center',

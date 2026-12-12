@@ -1,67 +1,37 @@
-import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Redirect, usePathname } from 'expo-router';
+import { Redirect } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
 import type { TabTriggerSlotProps } from 'expo-router/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
-import PagerView from 'react-native-pager-view';
 import { useAuth, getCachedProfile } from '../../contexts/AuthContext';
 import { NeonButton } from '../../components/ui';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
-import { fonts, radius, spacing } from '../../theme';
-import {
-  closeOpenRows,
-  isTabSwipeLocked,
-  registerTabSwipeGo,
-  subscribeTabSwipeLock,
-} from '../../lib/tabSwipeLock';
-import { emitTabReselect } from '../../lib/tabEvents';
+import { fonts, gradients, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { useUnreadChatsTotal } from '../../lib/useUnreadChatsTotal';
 import type { ThemeColors } from '../../theme';
-import HomeScreen from './home';
-import DiscoverScreen from './discover';
-import ChatsScreen from './chats';
-import ProfileScreen from './profile';
-
-// 4 تبويبات (المجتمع اتدمج في الرئيسية — item 25): الترتيب RTL
-// والرئيسية في أقصى اليمين. Nova AI مش في الشريط — زر عايم على
-// الرئيسية بس (قرار أليكس 2026-12-11).
+// شريط تبويبات سفلي زجاجي بأيقونات خطية متوهجة (ستايل Muse)
+// (مبني على Tabs المدمج في expo-router/ui — بديل material-top-tabs الذي كان
+// يفشل عند التسجيل: Couldn't register the navigator)
 const TABS = [
   { name: 'home', href: '/(tabs)/home', icon: 'home-outline', iconFocused: 'home', labelKey: 'tabs.home' },
+  { name: 'timeline', href: '/(tabs)/timeline', icon: 'newspaper-outline', iconFocused: 'newspaper', labelKey: 'tabs.timeline' },
   { name: 'discover', href: '/(tabs)/discover', icon: 'compass-outline', iconFocused: 'compass', labelKey: 'tabs.discover' },
   { name: 'chats', href: '/(tabs)/chats', icon: 'chatbubbles-outline', iconFocused: 'chatbubbles', labelKey: 'tabs.chats' },
   { name: 'profile', href: '/(tabs)/profile', icon: 'person-outline', iconFocused: 'person', labelKey: 'tabs.profile' },
 ] as const;
-const TAB_NAMES = TABS.map((t) => t.name);
-
-// قفل سحب الـ Pager — على مستوى الموديول عشان أي شاشة تقدر تقفله
-// (عارض الستوري، الشات، كاروسيل الصور) وهو مفتوح:
-//   setPagerSwipeLocked(true) عند الفتح، و(false) عند القفل.
-// شاشات الوكيلين G/D بتناديه؛ الـ _layout بيسمع التغيير وبيحدّث
-// scrollEnabled. كاروسيل PostCard بيستخدم القفل التفاعلي
-// (setTabSwipeLocked + subscribeTabSwipeLock) — التغيير بيوصل
-// للـ layout في نفس لحظة اللمسة، من غير فحص دوري.
-const pagerLockListeners = new Set<(locked: boolean) => void>();
-let pagerSwipeLocked = false;
-export function setPagerSwipeLocked(locked: boolean) {
-  if (pagerSwipeLocked === locked) return;
-  pagerSwipeLocked = locked;
-  pagerLockListeners.forEach((fn) => fn(locked));
-}
-export function isPagerSwipeLocked() {
-  return pagerSwipeLocked;
-}
 
 const TabButton = forwardRef<
   any,
-  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number; name: string }
->(function TabButton({ icon, iconFocused, label, badge, isFocused, name, ...props }, ref) {
+  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number }
+>(function TabButton({ icon, iconFocused, label, badge, isFocused, ...props }, ref) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -70,17 +40,23 @@ const TabButton = forwardRef<
       {...props}
       onPress={(e) => {
         Haptics.selectionAsync().catch(() => {});
-        // إعادة الضغط على التبويب النشط — رجوع لأول الصفحة
-        if (isFocused) emitTabReselect(name);
         props.onPress?.(e);
       }}
       style={styles.tab}>
       <View style={styles.iconWrap}>
-        <Ionicons
-          name={(isFocused ? iconFocused : icon) as never}
-          size={24}
-          color={isFocused ? colors.accent : colors.muted}
-        />
+        {isFocused ? (
+          <LinearGradient
+            colors={
+              [...gradients.primary]
+            }
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.activeIcon}>
+            <Ionicons name={iconFocused as never} size={22} color={colors.onPrimary} />
+          </LinearGradient>
+        ) : (
+          <Ionicons name={icon as never} size={24} color={colors.muted} />
+        )}
         {badge != null && badge > 0 ? (
           <View style={styles.badge}>
             <Text style={styles.badgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
@@ -90,7 +66,7 @@ const TabButton = forwardRef<
       <Text
         style={[
           styles.label,
-          { color: isFocused ? colors.accent : colors.muted },
+          { color: isFocused ? colors.primaryBright : colors.muted },
         ]}>
         {label}
       </Text>
@@ -133,94 +109,6 @@ export default function TabsLayout() {
       live = false;
     };
   }, []);
-
-  // --- Pager (موبايل — items 22 + 28) ---
-  const isWeb = Platform.OS === 'web';
-  const pathname = usePathname();
-  const routeIndex = useMemo(() => {
-    const seg = pathname.split('/').filter(Boolean).pop() ?? 'home';
-    const i = TAB_NAMES.indexOf(seg as (typeof TAB_NAMES)[number]);
-    return i >= 0 ? i : 0;
-  }, [pathname]);
-  const pagerRef = useRef<PagerView>(null);
-  const [activeIndex, setActiveIndex] = useState(routeIndex);
-  const pagerIndexRef = useRef(routeIndex);
-  const activeIndexRef = useRef(routeIndex);
-  /** تنقّل بالدوسة لسه بيتحرك — مزامنة المسار متتدخلش لحد ما يخلص */
-  const pendingIndexRef = useRef<number | null>(null);
-  /** قفل السحب: من setPagerSwipeLocked + مزامنة القفل القديم */
-  const [pagerLocked, setPagerLocked] = useState(false);
-  const [carouselLocked, setCarouselLocked] = useState(false);
-
-  useEffect(() => {
-    activeIndexRef.current = activeIndex;
-  }, [activeIndex]);
-
-  useEffect(() => {
-    const fn = (locked: boolean) => setPagerLocked(locked);
-    pagerLockListeners.add(fn);
-    return () => {
-      pagerLockListeners.delete(fn);
-    };
-  }, []);
-
-  // قفل الكاروسيل (PostCard) — اشتراك تفاعلي: التغيير بيوصل في نفس
-  // لحظة اللمسة، فالسحبة السريعة مبتسرقش الإيماءة من الكاروسيل.
-  useEffect(() => {
-    if (isWeb) return;
-    return subscribeTabSwipeLock((locked) => setCarouselLocked(locked));
-  }, [isWeb]);
-
-  const goToTab = useCallback((i: number) => {
-    const next = Math.max(0, Math.min(TABS.length - 1, i));
-    if (isTabSwipeLocked()) return;
-    // صف شات مفتوح مستقر: السحبة دي تقفله بس، متقلبش التبويب
-    if (closeOpenRows()) return;
-    pendingIndexRef.current = next;
-    pagerRef.current?.setPage(next);
-    setTimeout(() => {
-      if (pendingIndexRef.current === next) pendingIndexRef.current = null;
-    }, 800);
-  }, []);
-
-  // سحبة سريعة على صف شات بتنادي requestTabSwipe — سجّل go() بتاع
-  // الـ Pager لكل تبويب (بدل TabSwipe اللي اتشال من الشاشات).
-  useEffect(() => {
-    if (isWeb) return;
-    TAB_NAMES.forEach((name) => {
-      registerTabSwipeGo(name, (dir: 1 | -1) => {
-        goToTab(activeIndexRef.current + dir);
-      });
-    });
-  }, [isWeb, goToTab]);
-
-  // مزامنة المسار → الـ Pager (ديب لينك / شريط جانبي / router.push):
-  // بس لما المسار يختلف عن الصفحة المستقرة ومفيش تنقّل بالدوسة شغال.
-  useEffect(() => {
-    if (isWeb) return;
-    if (routeIndex === pagerIndexRef.current) return;
-    if (pendingIndexRef.current != null) return;
-    pagerRef.current?.setPageWithoutAnimation(routeIndex);
-    pagerIndexRef.current = routeIndex;
-    setActiveIndex(routeIndex);
-  }, [routeIndex, isWeb]);
-
-  // الحالة النشطة للشريط بتتحدد من onPageSelected بس (لما الصفحة
-  // تستقر): onPageScroll كان بيقلّب الأيقونة عند نص السحبة من
-  // position/offset، وده مش آمن في RTL — ممكن يثبّت تبويب غلط
-  // في نص السحبة.
-  const onPageSelected = useCallback((e: { nativeEvent: { position: number } }) => {
-    const pos = e.nativeEvent.position;
-    pagerIndexRef.current = pos;
-    pendingIndexRef.current = null;
-    setActiveIndex(pos);
-    // الـ Pager نفسه هو الملاح — السحبة/الدوسة مبتغيّرش المسار.
-    // router.replace(href) هنا كان بيعمل Stack replace بأنيميشن
-    // slide_from_right، فكل سحبة كانت بتعيد تركيب كل شاشات
-    // التبويبات (الصفحة المزاحة/المقطوعة + الإطار الأسود الفاضي
-    // + الشريط اللي باين بيلف في تسجيل vc10).
-  }, []);
-
   // الجلب فشل (شبكة/قاعدة) — شاشة إعادة محاولة بدل التحويل لصفحة
   // إكمال البيانات (بتغطي كمان الدخول من لينك تأكيد الإيميل).
   if (!loading && session && profileError) {
@@ -258,130 +146,69 @@ export default function TabsLayout() {
   if (!loading && cacheReady && session && !profile?.birthdate && !cachedBirthdate) {
     return <Redirect href="/complete-profile" />;
   }
-
-  // الويب: PagerView ملهوش تنفيذ ويب — المسار القديم (Tabs + Slot)
-  // زي ما هو، بس من غير تبويب المجتمع (اتدمج في الرئيسية).
-  if (isWeb) {
-    return (
-      <View style={{ flex: 1, backgroundColor: 'transparent' }}>
-        <Tabs>
-          <TabSlot />
-          {isDesktopWeb ? null : (
-            <TabList style={styles.bar}>
-              <BlurView
-                intensity={resolved === 'light' ? 40 : 50}
-                tint={resolved === 'light' ? 'light' : 'dark'}
-                pointerEvents="none"
-                style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
-              />
-              {TABS.map((tab) => (
-                <TabTrigger
-                  key={tab.name}
-                  name={tab.name}
-                  href={tab.href}
-                  asChild>
-                  <TabButton
-                    name={tab.name}
-                    icon={tab.icon}
-                    iconFocused={tab.iconFocused}
-                    label={t(tab.labelKey)}
-                    badge={tab.name === 'chats' ? unreadChats : 0}
-                  />
-                </TabTrigger>
-              ))}
-            </TabList>
-          )}
-        </Tabs>
-      </View>
-    );
-  }
-
-  // الموبايل: PagerView فيه الـ 4 شاشات + شريط سفلي مسطّح (items 22+28).
-  // الشاشات بتتركّب مباشرة (مش Slot) — الـ Pager نفسه هو الملاح،
-  // والمسار مبيتغيّرش مع السحبة/الدوسة (شوف onPageSelected)؛
-  // المزامنة اتجاه واحد بس: ديب لينك / router.push لتبويب → الـ Pager
-  // (مزامنة routeIndex أعلاه).
-  const renderTab = (tab: (typeof TABS)[number], i: number) => {
-    const focused = activeIndex === i;
-    return (
-      <Pressable
-        key={tab.name}
-        onPress={() => {
-          Haptics.selectionAsync().catch(() => {});
-          // إعادة الضغط على التبويب النشط — رجوع لأول الصفحة
-          if (focused) emitTabReselect(tab.name);
-          else goToTab(i);
-        }}
-        style={styles.flatTab}>
-        <View style={styles.iconWrap}>
-          <Ionicons
-            name={(focused ? tab.iconFocused : tab.icon) as never}
-            size={24}
-            color={focused ? colors.accent : colors.muted}
-          />
-          {tab.name === 'chats' && unreadChats > 0 ? (
-            <View style={styles.flatBadge}>
-              <Text style={styles.badgeText}>
-                {unreadChats > 99 ? '99+' : String(unreadChats)}
-              </Text>
-            </View>
-          ) : null}
-        </View>
-        {focused ? (
-          <Text style={[styles.label, { color: colors.accent }]}>
-            {t(tab.labelKey)}
-          </Text>
-        ) : null}
-      </Pressable>
-    );
-  };
-
   return (
     <View style={{ flex: 1, backgroundColor: 'transparent' }}>
-      <PagerView
-        ref={pagerRef}
-        style={{ flex: 1 }}
-        initialPage={routeIndex}
-        offscreenPageLimit={3}
-        overdrag={false}
-        scrollEnabled={!pagerLocked && !carouselLocked}
-        onPageSelected={onPageSelected}>
-        <View key="home" style={{ flex: 1 }} collapsable={false}>
-          <HomeScreen />
-        </View>
-        <View key="discover" style={{ flex: 1 }} collapsable={false}>
-          <DiscoverScreen />
-        </View>
-        <View key="chats" style={{ flex: 1 }} collapsable={false}>
-          <ChatsScreen />
-        </View>
-        <View key="profile" style={{ flex: 1 }} collapsable={false}>
-          <ProfileScreen />
-        </View>
-      </PagerView>
-      {isDesktopWeb ? null : (
-        <View style={styles.flatBar}>
-          {TABS.map((tab, i) => renderTab(tab, i))}
-        </View>
-      )}
+      {/* خلفية الأورورا بتيجي من الـ root layout ورا كل حاجة — مفيش
+          لون معتم هنا عشان متغطيش عليها. */}
+      <Tabs>
+        <TabSlot />
+        {isDesktopWeb ? null : (
+          <TabList style={styles.bar}>
+            {/* بلور حقيقي ورا الأيقونات: BlurView فوق لون الشريط
+                الشفاف — الأورورا بتبان من ورا الشريط وهي متبلّرة.
+                (على أندرويد من غير blurTarget البلور بيبقى طبقة لون
+                شفافة فوق الخلفية؛ لون الشريط الشفاف بيكمّل التأثير.) */}
+            <BlurView
+              intensity={resolved === 'light' ? 40 : 50}
+              tint={resolved === 'light' ? 'light' : 'dark'}
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
+            />
+            {TABS.map((tab) => (
+              <TabTrigger
+                key={tab.name}
+                name={tab.name}
+                href={tab.href}
+                asChild>
+                <TabButton
+                  icon={tab.icon}
+                  iconFocused={tab.iconFocused}
+                  label={t(tab.labelKey)}
+                  badge={tab.name === 'chats' ? unreadChats : 0}
+                />
+              </TabTrigger>
+            ))}
+          </TabList>
+        )}
+      </Tabs>
     </View>
   );
 }
 
 const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
-  /** شريط زجاجي مستدير عايم — الويب بس (الموبايل بقى مسطّح) */
+  /** شريط زجاجي مستدير عايم — زي الصورة المرجعية */
   bar: {
     flexDirection: 'row',
+    // اتجاه ثابت LTR للشريط نفسه — الرئيسية في أقصى الشمال دايمًا
+    // (TABS أصلًا مرتبة كده: home, timeline, discover, chats, profile)
+    direction: 'ltr',
     backgroundColor: colors.tabBar,
     borderWidth: 1,
-    borderColor: colors.glassBorder,
+    borderColor: colors.glassBorderStrong,
     borderRadius: radius.full,
+    // قصّ البلور على شكل الحبة — من غيره الـ BlurView بيطلع مربع من الأطراف
     overflow: 'hidden',
     marginHorizontal: spacing.md,
+    // على الموبايل: الشريط بيعوم فوق شريط إيماءات أندرويد بمسافة
+    // الأمان السفلية؛ على الويب الـ inset صفر وبيفضل زي ما هو.
     marginBottom: spacing.sm + bottomInset,
     height: 62,
     paddingBottom: 8,
     paddingTop: 6,
+    // على الويب: الشريط لازم يبقى مثبّت في أسفل الشاشة — من غيره
+    // بيتقص تحت في المحفظة وبيختفي مع السكرول في المتجر (الصفحة
+    // نفسها هي اللي بتسكرول، مش الـ TabSlot). على الموبايل بيفضل
+    // في التدفق الطبيعي زي ما هو.
     ...(Platform.OS === 'web'
       ? ({
           position: 'fixed',
@@ -394,18 +221,6 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
         } as unknown as ViewStyle)
       : {}),
   },
-  /** شريط سفلي مسطّح بعرض الشاشة — سطح التطبيق + خط شعري فوقه،
-   *  والأيقونة النشطة مملية لافندر واسمها تحتها. */
-  flatBar: {
-    flexDirection: 'row',
-    backgroundColor: colors.tabBar,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.stroke,
-    paddingTop: 8,
-    paddingBottom: 8 + bottomInset,
-    minHeight: 56 + bottomInset,
-  },
-  flatTab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
   iconWrap: { position: 'relative' },
   // شارة عدد الرسايل غير المقروءة على أيقونة المحادثات — نص أبيض على
@@ -426,24 +241,16 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
     justifyContent: 'center',
     zIndex: 2,
   },
-  /** شارة الشريط المسطّح — مسطّحة من غير حد */
-  flatBadge: {
-    position: 'absolute',
-    top: -6,
-    right: -10,
-    minWidth: 17,
-    height: 17,
-    borderRadius: 9,
-    paddingHorizontal: 4,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 2,
-  },
   badgeText: { color: colors.onPrimary, fontSize: 10, fontWeight: fonts.weights.bold },
-  label: {
-    fontSize: fonts.sizes.xs,
-    fontWeight: fonts.weights.medium,
-    fontFamily: fonts.family.arabic,
+  label: { fontSize: fonts.sizes.xs, fontWeight: fonts.weights.medium },
+  // الأيقونة النشطة: كبسولة بتدرج السلسلة البنفسجي + توهج — هوية التطبيق
+  activeIcon: {
+    borderRadius: 999,
+    padding: 7,
+    shadowColor: colors.accent,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.6,
+    shadowRadius: 10,
+    elevation: 5,
   },
 });

@@ -15,14 +15,9 @@ import React, {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import {
-  applyAccent,
   darkColors,
   fonts,
   lightColors,
-  loadAccent,
-  setAccent as setAccentStored,
-  useAccent,
-  type AccentName,
   type ResolvedMode,
   type ThemeColors,
   type ThemeMode,
@@ -90,10 +85,6 @@ interface ThemeState {
   fontSize: FontSize;
   fontScale: number;
   setFontSize: (s: FontSize) => Promise<void>;
-  /** لون التمييز (item 18): 'purple' الافتراضي أو 'calm-blue' — توكنات
-   *  التمييز في colors بتتحل منه (theme.ts: applyAccent). */
-  accent: AccentName;
-  setAccent: (a: AccentName) => Promise<void>;
 }
 
 const Ctx = createContext<ThemeState>({
@@ -105,8 +96,6 @@ const Ctx = createContext<ThemeState>({
   fontSize: 'medium',
   fontScale: 1,
   setFontSize: async () => {},
-  accent: 'purple',
-  setAccent: async () => {},
 });
 
 export const useTheme = () => useContext(Ctx);
@@ -122,14 +111,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>('dark');
   const [fontSize, setFontSizeState] = useState<FontSize>('medium');
   const [ready, setReady] = useState(false);
-  // لون التمييز (item 18): من مخزن theme.ts — بيتحدّث فورًا لما
-  // setAccent() تتنادى من أي مكان (صف الإعدادات).
-  const accent = useAccent();
-
-  // تحميل لون التمييز المحفوظ مرة واحدة عند البدء
-  useEffect(() => {
-    loadAccent().catch(() => {});
-  }, []);
   const localChoiceRef = useRef<boolean | null>(null);
   const profileId = profile?.id;
 
@@ -219,32 +200,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // useMemo(makeStyles(colors)) يعيد الحساب بالمقاسات الجديدة.
   // fontScale هنا عمدًا: تغييره لازم يعيد بناء الألوان حتى لو قيم
   // الألوان نفسها متغيرتش.
-  // (item 18) لون التمييز بيتطبّق فوق اللوحة الأساسية — فكل توكنات
-  // التمييز (primary / primaryBright / primaryCalm / accent) بتتحل
-  // من اللون المختار، وبتتحدّث فورًا لما accent يتغيّر.
   const colors: ThemeColors = useMemo(() => {
     void fontScale;
-    return applyAccent(
-      resolved === 'light' ? lightColors : darkColors,
-      accent,
-      resolved,
-    );
-  }, [resolved, fontScale, accent]);
+    return {
+      ...(resolved === 'light' ? lightColors : darkColors),
+    };
+  }, [resolved, fontScale]);
 
   const value = useMemo<ThemeState>(
-    () => ({
-      mode,
-      resolved,
-      colors,
-      ready,
-      setMode,
-      fontSize,
-      fontScale,
-      setFontSize,
-      accent,
-      setAccent: setAccentStored,
-    }),
-    [mode, resolved, colors, ready, setMode, fontSize, fontScale, setFontSize, accent],
+    () => ({ mode, resolved, colors, ready, setMode, fontSize, fontScale, setFontSize }),
+    [mode, resolved, colors, ready, setMode, fontSize, fontScale, setFontSize],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -1,28 +1,16 @@
-// DARKLINK — شاشة التحديث (بند 17): مسطّحة وهادئة، من غير GlowCard/NeonButton.
-// الحالات: (1) تحديث متاح → النسخة + الجديد + «تحديث» + «بعدين» (أثناء المهلة)؛
-// (2) جارٍ التنزيل → شريط تقدّم + % داخل التطبيق؛ (3) اتنزّل → «تثبيت»
-// بيفتح مثبّت النظام. المهلة (3 أيام) والشاشة الإجبارية بيتحددوا من
-// _layout (record_update_seen عند الوكيل A + بديل محلي) — هنا الـ status
-// بس: 'optional' (فيه «بعدين») أو 'forced' (مفيش «بعدين»، والجملة الوحيدة
-// هي «لازم تحدّث عشان تستخدم التطبيق» — جملة «انتهت مهلة ٣ أيام» ممنوعة
-// تمامًا في أي مكان في التطبيق).
-import React, { useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Linking,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { createDownloadResumable, cacheDirectory } from 'expo-file-system/legacy';
-import { useTranslation } from 'react-i18next';
+// DARKLINK — شاشة التحديث (قناة-واعية)
+// - إجباري (المثبتة < min): شاشة كاملة مانعة، مفيش تخطّي.
+// - اختياري (min ≤ المثبتة < latest): بطاقة قابلة للتجاهل.
+// - Play: الزرار بيفتح صفحة المتجر. APK: الزرار بينزّل ملف الـ APK من
+//   الرابط اللي في app_config. (صفحة المتجر لسه مش موجودة لحد ما
+//   يتقدَّم التطبيق للنشر — الزرار هيفتح صفحة غير موجودة لحد ساعتها.)
+import React, { useMemo } from 'react';
+import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { GlowCard, NeonButton, Screen } from './ui';
 import { useTheme } from '../contexts/ThemeContext';
-import { fonts, radius, spacing, type ThemeColors } from '../theme';
+import { fonts, spacing, type ThemeColors } from '../theme';
 import { PLAY_STORE_URL, type UpdateInfo } from '../services/updateCheck';
-
-type Phase = 'idle' | 'downloading' | 'downloaded' | 'failed';
 
 export default function UpdateScreen({
   info,
@@ -33,131 +21,66 @@ export default function UpdateScreen({
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t } = useTranslation();
   const forced = info.status === 'forced';
-  const [phase, setPhase] = useState<Phase>('idle');
-  const [pct, setPct] = useState(0);
-  const [apkUri, setApkUri] = useState<string | null>(null);
 
-  const onUpdate = async () => {
-    if (info.channel === 'play') {
-      Linking.openURL(PLAY_STORE_URL).catch(() => {});
-      return;
-    }
-    if (!info.downloadUrl) return;
-    setPhase('downloading');
-    setPct(0);
-    try {
-      const target = `${cacheDirectory ?? ''}darklink-update-${info.latest}.apk`;
-      const task = createDownloadResumable(info.downloadUrl, target, {}, (p) => {
-        if (p.totalBytesExpectedToWrite > 0) {
-          setPct(Math.round((p.totalBytesWritten / p.totalBytesExpectedToWrite) * 100));
-        }
-      });
-      const res = await task.downloadAsync();
-      if (res && res.status >= 200 && res.status < 300) {
-        setApkUri(res.uri);
-        setPhase('downloaded');
-      } else {
-        setPhase('failed');
-      }
-    } catch {
-      setPhase('failed');
-    }
-  };
-
-  const onInstall = () => {
-    if (!apkUri) return;
-    // مثبّت النظام (أندرويد) — محتاج REQUEST_INSTALL_PACKAGES
-    // (app.json عند الوكيل B)؛ أول تثبيت ممكن يطلب إذن «التثبيت من
-    // مصادر غير معروفة». مفيش تثبيت صامت على أندرويد.
-    Linking.openURL(apkUri).catch(() => {});
+  const onAction = () => {
+    const url = info.channel === 'play' ? PLAY_STORE_URL : info.downloadUrl;
+    if (!url) return;
+    Linking.openURL(url).catch(() => {});
   };
 
   const actionLabel =
-    info.channel === 'play' ? t('update.update') : t('update.update');
-  const title = forced ? t('update.forcedTitle') : t('update.title');
+    info.channel === 'play' ? 'حدّث من Google Play' : 'نزّل التحديث (APK)';
+  const title = forced ? 'تحديث إجباري' : 'تحديث جديد متاح';
 
   const body = (
-    <View style={styles.card}>
+    <GlowCard>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
         <Ionicons name="cloud-download-outline" size={28} color={colors.primaryBright} />
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.version}>
-            {t('update.newVersion')}: {info.latest}
-            {info.installed ? ` • ${t('update.installedVersion')}: ${info.installed}` : ''}
+            النسخة الجديدة: {info.latest}
+            {info.installed ? ` • المثبتة: ${info.installed}` : ''}
           </Text>
         </View>
       </View>
       {info.changelog ? (
-        <View style={{ marginTop: spacing.md }}>
-          <Text style={styles.whatsNew}>{t('update.whatsNew')}</Text>
-          <Text style={styles.changelog}>{info.changelog}</Text>
-        </View>
+        <Text style={styles.changelog}>{info.changelog}</Text>
       ) : null}
       {forced ? (
-        <Text style={styles.forcedNote}>{t('update.mustUpdate')}</Text>
+        <Text style={styles.forcedNote}>
+          لازم تحدّث عشان تكمّل استخدام التطبيق — النسخة دي مبقتش مدعومة.
+        </Text>
       ) : null}
       <View style={{ height: spacing.md }} />
-      {phase === 'downloading' ? (
-        <View>
-          <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${pct}%` }]} />
-          </View>
-          <Text style={styles.progressText}>
-            {t('update.downloading', { pct })}
-          </Text>
-        </View>
-      ) : phase === 'downloaded' ? (
-        <TouchableOpacity style={styles.primaryBtn} onPress={onInstall}>
-          <Text style={styles.primaryBtnText}>{t('update.install')}</Text>
-        </TouchableOpacity>
-      ) : (
-        <TouchableOpacity style={styles.primaryBtn} onPress={() => void onUpdate()}>
-          <Text style={styles.primaryBtnText}>{actionLabel}</Text>
-        </TouchableOpacity>
-      )}
-      {phase === 'failed' ? (
-        <Text style={styles.failedText}>{t('update.downloadFailed')}</Text>
+      <NeonButton title={actionLabel} onPress={onAction} />
+      {!forced ? (
+        <View style={{ height: spacing.sm }} />
       ) : null}
-      {!forced && phase !== 'downloading' ? (
+      {!forced ? (
         <TouchableOpacity onPress={onDismiss} style={styles.dismissBtn}>
-          <Text style={styles.dismissText}>{t('update.later')}</Text>
+          <Text style={styles.dismissText}>مش دلوقتي</Text>
         </TouchableOpacity>
       ) : null}
-      {phase === 'downloading' ? (
-        <View style={{ alignItems: 'center', paddingVertical: spacing.sm }}>
-          <ActivityIndicator color={colors.primary} />
-        </View>
-      ) : null}
-    </View>
+    </GlowCard>
   );
 
   if (forced) {
+    // مانعة تمامًا: مفيش وصول لأي شاشة تانية قبل التحديث
     return (
-      <View style={styles.forcedWrap}>
-        <View style={styles.forcedInner}>{body}</View>
-      </View>
+      <Screen>
+        <View style={styles.forcedWrap}>{body}</View>
+      </Screen>
     );
   }
+  // اختيارية: بطاقة عايمة فوق التطبيق
   return <View style={styles.optionalWrap}>{body}</View>;
 }
 
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
-    forcedWrap: {
-      position: 'absolute',
-      top: 0,
-      bottom: 0,
-      start: 0,
-      end: 0,
-      zIndex: 60,
-      backgroundColor: colors.bg,
-      justifyContent: 'center',
-      paddingHorizontal: spacing.lg,
-    },
-    forcedInner: { width: '100%', maxWidth: 480, alignSelf: 'center' },
+    forcedWrap: { flex: 1, justifyContent: 'center' },
     optionalWrap: {
       position: 'absolute',
       start: spacing.lg,
@@ -165,63 +88,22 @@ const makeStyles = (colors: ThemeColors) =>
       top: spacing.lg,
       zIndex: 50,
     },
-    card: {
-      backgroundColor: colors.surface,
-      borderRadius: radius.lg,
-      padding: spacing.lg,
-    },
     title: {
       color: colors.text,
       fontSize: fonts.sizes.lg,
       fontWeight: fonts.weights.bold,
     },
     version: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
-    whatsNew: {
-      color: colors.muted,
-      fontSize: fonts.sizes.sm,
-      fontWeight: fonts.weights.bold,
-      marginBottom: 4,
-    },
     changelog: {
       color: colors.text,
       fontSize: fonts.sizes.md,
       lineHeight: 22,
+      marginTop: spacing.md,
     },
     forcedNote: {
       color: colors.danger,
       fontSize: fonts.sizes.sm,
       lineHeight: 20,
-      marginTop: spacing.sm,
-    },
-    primaryBtn: {
-      backgroundColor: colors.primaryCalm,
-      borderRadius: radius.md,
-      paddingVertical: 14,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    primaryBtnText: {
-      color: colors.onPrimary,
-      fontSize: fonts.sizes.md,
-      fontWeight: fonts.weights.bold,
-    },
-    progressTrack: {
-      height: 8,
-      borderRadius: 4,
-      backgroundColor: colors.glassStrong,
-      overflow: 'hidden',
-    },
-    progressFill: { height: '100%', backgroundColor: colors.primary },
-    progressText: {
-      color: colors.muted,
-      fontSize: fonts.sizes.sm,
-      textAlign: 'center',
-      marginTop: spacing.sm,
-    },
-    failedText: {
-      color: colors.danger,
-      fontSize: fonts.sizes.sm,
-      textAlign: 'center',
       marginTop: spacing.sm,
     },
     dismissBtn: { alignItems: 'center', paddingVertical: spacing.sm },

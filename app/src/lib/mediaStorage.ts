@@ -1,4 +1,3 @@
-import { createUploadTask, FileSystemUploadType } from 'expo-file-system/legacy';
 import { supabase } from './supabase';
 
 /**
@@ -65,53 +64,6 @@ export async function uploadMedia(
       body: bytes as unknown as BodyInit,
     });
     if (!res.ok) return null;
-    return `${B2_PREFIX}${path}`;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * رفع ملف محلي (file:// URI) إلى B2 مع تقدّم — بند 10.
- * ملحوظة SDK 58: دوال expo-file-system من المسار الرئيسي بترمي
- * خطأ في التشغيل (deprecated/thrown)؛ الرفع هنا من
- * `expo-file-system/legacy` (createUploadTask مع كولباك تقدّم).
- * بيرجع المسار المخزّن (`b2/...`) أو null لو فشل.
- */
-export async function uploadMediaFile(
-  bucket: MediaBucket,
-  path: string,
-  localUri: string,
-  contentType: string,
-  onProgress?: (fraction: number) => void,
-): Promise<string | null> {
-  const url = await signMedia('put', bucket, path, contentType);
-  if (!url) return null;
-  try {
-    const task = createUploadTask(
-      url,
-      localUri,
-      {
-        httpMethod: 'PUT',
-        uploadType: FileSystemUploadType.BINARY_CONTENT, // الملف نفسه هو جسم الطلب
-        headers: {
-          'Content-Type': contentType,
-          'x-amz-content-sha256': 'UNSIGNED-PAYLOAD',
-        },
-      },
-      (progress) => {
-        if (onProgress && progress.totalBytesExpectedToSend > 0) {
-          onProgress(
-            Math.min(
-              1,
-              progress.totalBytesSent / progress.totalBytesExpectedToSend,
-            ),
-          );
-        }
-      },
-    );
-    const res = await task.uploadAsync();
-    if (!res || res.status < 200 || res.status >= 300) return null;
     return `${B2_PREFIX}${path}`;
   } catch {
     return null;

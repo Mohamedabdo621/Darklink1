@@ -59,11 +59,11 @@ export default function VoiceBubble({
    *  تحميل بدل ما تشغّل بايتات مشفرة */
   encrypted?: boolean;
 }) {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  /** الموجة اللي لسه متسمعتش في الرسايل المستلمة بلون التمييز الهادي
-   *  (primaryCalm — بيتحل من لون التمييز المختار)؛ واللي اتسمعت
-   *  بلون الـ accent. */
+  /** الموجة اللي لسه متسمعتش في الرسايل المستلمة كانت باهتة في الفاتح
+   *  (بنفسجي 30% على خلفية فاتحة) — في الفاتح أغمق وأقوى، وفي الغامق
+   *  زي ما هي. الموجة اللي اتسمعت بتفضل بلون الـ accent. */
   const [uri, setUri] = useState<string | null>(null);
   /** true لحد ما يتجهز مصدر الصوت (ملف كاش أو رابط موقّع) — زرار
    *  التشغيل بيعرض ActivityIndicator في الفترة دي */
@@ -211,7 +211,9 @@ export default function VoiceBubble({
                     : colors.accent
                   : mine
                     ? 'rgba(255,255,255,0.35)'
-                    : colors.primaryCalm,
+                    : resolved === 'light'
+                      ? 'rgba(124,58,237,0.55)'
+                      : 'rgba(168,85,247,0.3)',
             }}
           />
         ))}
@@ -254,7 +256,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   time: { color: colors.muted, fontSize: fonts.sizes.xs, minWidth: 28 },
   speedBtn: {
-    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.stroke,
     borderRadius: radius.full,
     paddingHorizontal: 7,
     paddingVertical: 2,

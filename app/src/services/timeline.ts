@@ -1,7 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 import { registerSignedUrlClearer } from '../lib/signedUrlCache';
 import { supabase } from '../lib/supabase';
-import { cachePosts, loadCachedPosts } from '../lib/offline';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
@@ -20,17 +19,8 @@ export async function fetchTimeline(
     p_filter: filter,
     p_tag: tag ?? null,
   });
-  // الكاش بيتخزّن للفيد الافتراضي بس (الصفحة الأولى، من غير فلتر
-  // أو تاج): هو اللي بيتعرض أوفلاين (item 54 — آخر 50 بوست).
-  const isDefaultFeed = !before && filter === 'all' && !tag;
-  if (error || !data) {
-    // أوفلاين: ارجع البوستات المتخزّنة بدل فيد فاضي
-    if (isDefaultFeed) return loadCachedPosts();
-    return [];
-  }
-  const posts = data as Post[];
-  if (isDefaultFeed) void cachePosts(posts);
-  return posts;
+  if (error || !data) return [];
+  return data as Post[];
 }
 
 /** بوست واحد برقمه بنفس شكل صف get_timeline — لصفحة التفاصيل لما

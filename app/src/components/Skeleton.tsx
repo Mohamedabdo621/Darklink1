@@ -16,7 +16,7 @@ export function Skeleton({
   borderRadius?: number;
   style?: ViewStyle;
 }) {
-  const { resolved } = useTheme();
+  const { colors, resolved } = useTheme();
   const [opacity] = useState(() => new Animated.Value(0.55));
   useEffect(() => {
     const anim = Animated.loop(
@@ -35,12 +35,12 @@ export function Skeleton({
           width: width ?? '100%',
           height: height ?? 16,
           borderRadius,
-          // شكل رمادي مسطّح باهت (من غير حدود ومن غير صبغة بنفسجي) —
-          // لازم يفضل باين كشكل رمادي على الخلفية
           backgroundColor:
             resolved === 'light'
-              ? 'rgba(0, 0, 0, 0.08)'
-              : 'rgba(255, 255, 255, 0.10)',
+              ? 'rgba(124,58,237,0.14)'
+              : 'rgba(168,85,247,0.18)',
+          borderWidth: 1,
+          borderColor: colors.stroke,
           opacity,
         },
         style,
@@ -105,5 +105,8 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     marginBottom: 12,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(168,85,247,0.25)',
   },
 });

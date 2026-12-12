@@ -7,7 +7,7 @@ import { AndroidImportance } from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
-import { sendTextMessage, toggleConversationFlag } from './chat';
+import { sendTextMessage } from './chat';
 
 // فئة إشعارات الرسائل النصية: زر "رد" بحقل نص — الرد من ستارة
 // الإشعارات دون فتح التطبيق (opensAppToForeground: false).
@@ -17,8 +17,6 @@ import { sendTextMessage, toggleConversationFlag } from './chat';
 // قد يمنع ظهور أزرارها على أندرويد.
 const MESSAGE_CATEGORY_ID = 'darklinkmessage';
 const REPLY_ACTION_ID = 'reply';
-const MARK_READ_ACTION_ID = 'mark_read';
-const MUTE_ACTION_ID = 'mute';
 
 /** قناة إشعارات أندرويد الأساسية — معرّف جديد عشان الإعدادات تطبق
  *  على الأجهزة المثبّت عليها التطبيق أصلًا (أندرويد بيحفظ إعدادات
@@ -42,25 +40,22 @@ export const NOTIFICATION_SOUNDS: NotificationSound[] = [
   { id: 1, file: 'sound_1_calm.wav', asset: require('../../assets/sounds/sound_1_calm.wav') },
   { id: 2, file: 'sound_2_pop.wav', asset: require('../../assets/sounds/sound_2_pop.wav') },
   { id: 3, file: 'sound_3_rising.wav', asset: require('../../assets/sounds/sound_3_rising.wav') },
+  { id: 4, file: 'sound_4_wa_classic.wav', asset: require('../../assets/sounds/sound_4_wa_classic.wav') },
+  { id: 5, file: 'sound_5_wa_pop.wav', asset: require('../../assets/sounds/sound_5_wa_pop.wav') },
+  { id: 6, file: 'sound_6_wa_trio.wav', asset: require('../../assets/sounds/sound_6_wa_trio.wav') },
   { id: 7, file: 'sound_7_bird.wav', asset: require('../../assets/sounds/sound_7_bird.wav') },
   { id: 8, file: 'sound_8_bell.wav', asset: require('../../assets/sounds/sound_8_bell.wav') },
   { id: 9, file: 'sound_9_knock.wav', asset: require('../../assets/sounds/sound_9_knock.wav') },
   { id: 10, file: 'sound_10_sparkle.wav', asset: require('../../assets/sounds/sound_10_sparkle.wav') },
 ];
-/** الافتراضي #7 «بلبل» — أي قيمة قديمة (منها أصوات واتساب 4/5/6
- *  المحذوفة) بتقع عليه. */
-export const DEFAULT_NOTIFICATION_SOUND = 'sound_7_bird.wav';
+export const DEFAULT_NOTIFICATION_SOUND = 'sound_4_wa_classic.wav';
 
-/** الصوت من اسم الملف — أي قيمة برّه القايمة (منها أصوات واتساب
- *  4/5/6 المحذوفة) بترجع للافتراضي #7 «بلبل» — بالاسم مش بالفهرس،
- *  عشان الفهرس اتغيّر بعد حذف الأصوات. */
+/** الصوت من اسم الملف — أي قيمة برّه القايمة بترجع للافتراضي #4. */
 export function notificationSoundByFile(
   file: string | null | undefined,
 ): NotificationSound {
   return (
-    NOTIFICATION_SOUNDS.find((s) => s.file === file) ??
-    NOTIFICATION_SOUNDS.find((s) => s.file === DEFAULT_NOTIFICATION_SOUND) ??
-    NOTIFICATION_SOUNDS[0]
+    NOTIFICATION_SOUNDS.find((s) => s.file === file) ?? NOTIFICATION_SOUNDS[3]
   );
 }
 
@@ -178,16 +173,6 @@ async function registerMessageReplyCategory(): Promise<void> {
         textInput: { submitButtonTitle: 'إرسال', placeholder: 'اكتب ردك...' },
         options: { opensAppToForeground: false },
       },
-      {
-        identifier: MARK_READ_ACTION_ID,
-        buttonTitle: 'تمييز كمقروءة',
-        options: { opensAppToForeground: false },
-      },
-      {
-        identifier: MUTE_ACTION_ID,
-        buttonTitle: 'كتم',
-        options: { opensAppToForeground: false },
-      },
     ]);
   } catch {
     // الفئات غير مدعومة على هذه المنصة (مثلًا الويب) — الرد من
@@ -240,90 +225,6 @@ async function handleNotificationReply(
  *  بيمسح إشعارات المحادثة دي بس (data.conversation_id) — إشعارات
  *  الشاتات التانية بتفضل زي ما هي. الفشل هنا مش لازم يكسر أي حاجة:
  *  الشات بيفتح عادي حتى لو الإشعار فضل في الستارة. */
-/** تمييز كمقروءة من الإشعار: RPC موجود + قفل الإشعار من الستارة. */
-async function handleNotificationMarkRead(
-  response: Notifications.NotificationResponse,
-): Promise<boolean> {
-  if (response.actionIdentifier !== MARK_READ_ACTION_ID) return false;
-  const data = response.notification.request.content.data as {
-    conversation_id?: string | null;
-  };
-  if (data?.conversation_id) {
-    try {
-      await supabase.rpc('mark_conversation_read', {
-        p_conversation: data.conversation_id,
-      });
-    } catch {
-      // تجاهل — القفل بيتم حتى لو الـ RPC فشل
-    }
-  }
-  try {
-    await Notifications.dismissNotificationAsync(
-      response.notification.request.identifier,
-    );
-  } catch {
-    // تجاهل
-  }
-  return true;
-}
-
-/** كتم من الإشعار: نفس toggleConversationFlag المستخدم في الشات. */
-async function handleNotificationMute(
-  response: Notifications.NotificationResponse,
-): Promise<boolean> {
-  if (response.actionIdentifier !== MUTE_ACTION_ID) return false;
-  const data = response.notification.request.content.data as {
-    conversation_id?: string | null;
-  };
-  if (data?.conversation_id) {
-    try {
-      await toggleConversationFlag(data.conversation_id, 'muted_for');
-    } catch {
-      // تجاهل
-    }
-  }
-  try {
-    await Notifications.dismissNotificationAsync(
-      response.notification.request.identifier,
-    );
-  } catch {
-    // تجاهل
-  }
-  return true;
-}
-
-/** بند 44 — ضغطة الإشعار والتطبيق مقفول تمامًا: المستمع العادي
- *  مبيشتغلش لأن العملية مكنتش موجودة أصلًا، فلازم نقرا الإشعار
- *  اللي فتح التطبيق بنفسنا. بتتنده مرة واحدة بعد استعادة الجلسة
- *  (من _layout)؛ لو مفيش جلسة لسه بنستنى لحد 5 ثواني وبعدين نسيبها
- *  (التنقل من غير جلسة هيضيع في إعادة توجيه الدخول). */
-export async function handleLaunchNotification(): Promise<void> {
-  try {
-    const response = await Notifications.getLastNotificationResponseAsync();
-    if (!response) return;
-    const data = response.notification.request.content.data as {
-      conversation_id?: string | null;
-    };
-    if (!data?.conversation_id) return;
-    // استنى الجلسة (AuthProvider بيستعيدها بشكل غير متزامن)
-    for (let i = 0; i < 10; i++) {
-      try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        if (session) break;
-      } catch {
-        // تجاهل وحاول تاني
-      }
-      await new Promise((r) => setTimeout(r, 500));
-    }
-    if (navReady) goToNotification(data);
-    else pendingNav = data;
-  } catch {
-    // تجاهل — التطبيق بيفتح على الرئيسية عادي
-  }
-}
-
 export async function dismissNotificationsForConversation(
   conversationId: string,
 ): Promise<void> {
@@ -434,8 +335,6 @@ export function setupNotificationHandler() {
       void (async () => {
         const replied = await handleNotificationReply(response);
         if (replied) return;
-        if (await handleNotificationMarkRead(response)) return;
-        if (await handleNotificationMute(response)) return;
         const data = response.notification.request.content.data as {
           conversation_id?: string | null;
         };
@@ -521,17 +420,6 @@ export async function registerPushToken(userId: string): Promise<void> {
       },
       { onConflict: 'user_id,token' },
     );
-    // إصلاح دائم للتكرار (بند 45): أي توكن قديم لنفس المستخدم
-    // بيتمسح لما توكن جديد يتسجّل — فميفضلش غير توكن الجهاز الحالي.
-    try {
-      await supabase
-        .from('push_tokens')
-        .delete()
-        .eq('user_id', userId)
-        .neq('token', token);
-    } catch {
-      // تجاهل — التسجيل نفسه نجح
-    }
   } catch {
     // الإشعارات اختيارية — لا نعطّل التطبيق لو فشلت
   }

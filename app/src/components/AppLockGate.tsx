@@ -23,7 +23,6 @@ import {
   verifyPin,
 } from '../lib/applock';
 import { fonts, radius, spacing, type ThemeColors } from '../theme';
-import { AppBackground } from './AppBackground';
 import { Logo } from './ui';
 
 export function AppLockGate() {
@@ -113,8 +112,6 @@ export function AppLockGate() {
 
   return (
     <View style={styles.overlay}>
-      {/* خلفية أهدى أخت من عائلة الموجات (calm) — ورا كل حاجة */}
-      <AppBackground variant="calm" />
       <Logo size={30} />
       <Text style={styles.title}>{t('chat.unlockTitle')}</Text>
       {canBio ? (
@@ -139,8 +136,6 @@ export function AppLockGate() {
         autoFocus={!canBio}
         placeholder="••••"
         placeholderTextColor={colors.faint}
-        selectionColor={colors.primaryBright}
-        cursorColor={colors.primaryBright}
         style={styles.pinInput}
       />
       {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -160,9 +155,7 @@ export function AppLockGate() {
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFill,
-    // شفاف عشان خلفية الـ calm sibling تبان؛ التدرج اللي تحت الصورة
-    // هو الضمان لو الصورة فشلت
-    backgroundColor: 'transparent',
+    backgroundColor: colors.bg,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xl,
@@ -176,18 +169,20 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.sm,
   },
   bioBtn: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.stroke,
     borderRadius: radius.lg,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
   },
   bioBtnText: { color: colors.text, fontSize: fonts.sizes.md },
   hint: { color: colors.muted, fontSize: fonts.sizes.sm },
-  /** حقل الـ PIN: سطح مسطّح من غير حدود — المؤشر بس. الخطأ نص
-   *  أحمر بس (تحت الحقل)، من غير حدود حمرا. */
   pinInput: {
     width: 180,
     backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.stroke,
     borderRadius: radius.md,
     color: colors.text,
     fontSize: 22,
@@ -197,7 +192,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   error: { color: colors.danger, fontSize: fonts.sizes.sm },
   unlockBtn: {
-    backgroundColor: colors.primaryCalm,
+    backgroundColor: colors.primary,
     borderRadius: radius.md,
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.md,

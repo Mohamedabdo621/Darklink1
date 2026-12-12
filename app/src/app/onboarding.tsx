@@ -18,7 +18,7 @@ import { Logo, NeonButton, Screen } from '../components/ui';
 import { setLanguage } from '../i18n';
 import type { Language } from '../lib/types';
 import { useIsDesktopWeb } from '../lib/useWebLayout';
-import { fonts, radius, spacing } from '../theme';
+import { fonts, radius, shadowGlow, spacing } from '../theme';
 import { ONBOARDING_KEY } from './index';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -208,16 +208,7 @@ export default function Onboarding() {
         data={slides}
         horizontal
         pagingEnabled
-        decelerationRate="fast"
         showsHorizontalScrollIndicator={false}
-        // بعرض الشاشة الكامل: Screen بتحط paddingHorizontal (16)
-        // على الحاوية، فمن غير الهامش السالب ده كان عرض القايمة
-        // windowWidth - 32 بينما الشرائح بعرض windowWidth —
-        // pagingEnabled بيثبّت على عرض القايمة، فكل صفحة كانت
-        // بتنزلق 32px والشرائح المجاورة بتظهر/تتداخل في نص السحبة.
-        // الهامش السالب بيلغي الـ padding فعرض القايمة = عرض
-        // الشريحة = عرض النافذة بالظبط.
-        style={{ marginHorizontal: -spacing.lg }}
         keyExtractor={(_, i) => String(i)}
         // الشرائح بعرض الشاشة الكامل (مش width-32): pagingEnabled
         // بيثبّت على عرض الحاوية، فشرائح أضيق كانت بتنزلق 32px مع
@@ -273,7 +264,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.xl,
   },
   langChip: {
-    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.stroke,
     borderRadius: radius.full,
     paddingHorizontal: 14,
     paddingVertical: 6,
@@ -284,7 +276,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     width: 124,
     height: 124,
     borderRadius: 62,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -371,9 +365,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.lg,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
     borderRadius: radius.xl,
     padding: spacing.xxl,
+    ...shadowGlow,
   },
   webHeroVisualTag: {
     color: colors.muted,
@@ -391,7 +388,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.stroke,
     borderRadius: radius.full,
     paddingHorizontal: 12,
     paddingVertical: 7,
@@ -414,7 +413,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     maxWidth: 260,
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     padding: spacing.lg,
   },

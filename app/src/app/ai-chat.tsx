@@ -1,7 +1,7 @@
 // ============================================================
-// Nova AI — شاشة المساعد الذكي (محادثة + سجل)
+// DARKLINK AI — شاشة المساعد الذكي (محادثة + سجل)
 // قاعدة صارمة: لا يظهر اسم أي مزود للمستخدم أبدًا —
-// الواجهة والرسائل والأخطاء تقول "Nova AI" فقط.
+// الواجهة والرسائل والأخطاء تقول "Darklink AI" فقط.
 // فقاعات المستخدم: تدرج بنفسجي غامق→فوشيا + نص أبيض (لا فقاعات
 // فاتحة/شفافة — اترفضت مرتين). رسائل المساعد: زجاجية.
 // لا BlurView هنا أصلًا (بيحجب اللمس والنص) — زجاج عادي فقط.
@@ -44,6 +44,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import Markdown from 'react-native-markdown-display';
 import { useTranslation } from 'react-i18next';
+import { Screen } from '../components/ui';
 import { Skeleton, SkeletonChatRow } from '../components/Skeleton';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -179,56 +180,6 @@ export default function AiChat() {
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const flatRef = useRef<FlatList<AiMessage>>(null);
-  // بند 7 — كتابة تدريجية (typewriter) لردود المساعد: كلمة كلمة
-  // كل ~25ms مع مؤشر وامض؛ ضغطة على الرسالة تعرضها كاملة؛
-  // الإلغاء عند الإرسال أو إغلاق الشاشة؛ مبتتعادش أبدًا عند
-  // إعادة الريندر (typedIdsRef) ولا عند فتح محادثة قديمة من السجل.
-  const [revealed, setRevealed] = useState<Record<string, string>>({});
-  const [typingId, setTypingId] = useState<string | null>(null);
-  const typingTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const typedIdsRef = useRef<Set<string>>(new Set());
-  const stopTyping = useCallback(() => {
-    if (typingTimer.current) {
-      clearInterval(typingTimer.current);
-      typingTimer.current = null;
-    }
-    setTypingId(null);
-  }, []);
-  useEffect(() => stopTyping, [stopTyping]);
-  const startTypewriter = useCallback(
-    (msg: AiMessage) => {
-      if (typedIdsRef.current.has(msg.id)) return;
-      typedIdsRef.current.add(msg.id);
-      stopTyping();
-      const words = msg.content.split(/(\s+)/);
-      let i = 0;
-      let shown = '';
-      setRevealed((prev) => ({ ...prev, [msg.id]: '' }));
-      setTypingId(msg.id);
-      flatRef.current?.scrollToOffset({ offset: 0, animated: true });
-      typingTimer.current = setInterval(() => {
-        i += 1;
-        shown = words.slice(0, i).join('');
-        setRevealed((prev) => ({ ...prev, [msg.id]: shown }));
-        if (i >= words.length) {
-          if (typingTimer.current) clearInterval(typingTimer.current);
-          typingTimer.current = null;
-          setTypingId(null);
-          flatRef.current?.scrollToOffset({ offset: 0, animated: true });
-        }
-      }, 25);
-    },
-    [stopTyping],
-  );
-  const showFullMessage = useCallback(
-    (msg: AiMessage) => {
-      if (typingId !== msg.id) return;
-      stopTyping();
-      typedIdsRef.current.add(msg.id);
-      setRevealed((prev) => ({ ...prev, [msg.id]: msg.content }));
-    },
-    [typingId, stopTyping],
-  );
 
   const mdStyle = useMemo(
     () => ({
@@ -377,7 +328,6 @@ export default function AiChat() {
     async (rawText?: string) => {
       const text = (rawText ?? input).trim();
       if (!text || sending) return;
-      stopTyping();
       if (text.length > MAX_INPUT) return;
       setInput('');
       setInlineError(null);
@@ -424,21 +374,6 @@ export default function AiChat() {
         if (reply.conversation_id) {
           setConversationId(reply.conversation_id);
           await loadMessages(reply.conversation_id);
-          // الرد الجديد يتكتب تدريجيًا — نجيبه من السيرفر بعد التحميل
-          try {
-            const { data: fresh } = await supabase
-              .from('ai_messages')
-              .select('id, role, content, created_at')
-              .eq('conversation_id', reply.conversation_id)
-              .eq('role', 'assistant')
-              .order('created_at', { ascending: false })
-              .limit(1)
-              .maybeSingle();
-            const last = fresh as AiMessage | null;
-            if (last && last.content) startTypewriter(last);
-          } catch {
-            // الكتابة التدريجية اختيارية — الرد الكامل ظاهر أصلًا
-          }
         }
       } catch {
         setInlineError(t('ai.offline'));
@@ -448,7 +383,7 @@ export default function AiChat() {
         setThinking(false);
       }
     },
-    [input, sending, conversationId, loadMessages, t, startTypewriter, stopTyping],
+    [input, sending, conversationId, loadMessages, t],
   );
 
   const copyMessage = useCallback(
@@ -477,19 +412,11 @@ export default function AiChat() {
           </View>
         );
       }
-      const displayContent =
-        typingId === item.id
-          ? (revealed[item.id] ?? '')
-          : (revealed[item.id] ?? item.content);
-      const isTyping = typingId === item.id;
       return (
-        <TouchableOpacity
-          activeOpacity={1}
-          onPress={() => showFullMessage(item)}
-          style={[styles.msgRow, styles.msgRowAi]}>
+        <View style={[styles.msgRow, styles.msgRowAi]}>
           <Image source={NOVA_GIFS.idle} style={styles.aiMiniAvatar} />
           <View style={[styles.aiBubble, { flexShrink: 1 }]}>
-            <Text style={styles.aiLabel}>Nova AI</Text>
+            <Text style={styles.aiLabel}>Darklink AI</Text>
             <Markdown
               style={mdStyle}
               onLinkPress={(url) => {
@@ -497,7 +424,7 @@ export default function AiChat() {
                 return false;
               }}
             >
-              {isolateLtrRuns(displayContent) + (isTyping ? ' ▍' : '')}
+              {isolateLtrRuns(item.content)}
             </Markdown>
             <View style={styles.aiMeta}>
               <Text style={styles.aiTime}>{fmtTime(item.created_at)}</Text>
@@ -508,23 +435,16 @@ export default function AiChat() {
               </TouchableOpacity>
             </View>
           </View>
-        </TouchableOpacity>
+        </View>
       );
     },
-    [styles, mdStyle, copyMessage, copiedId, t, typingId, revealed, showFullMessage],
+    [styles, mdStyle, copyMessage, copiedId, t],
   );
 
-  if (!profile) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
+  if (!profile) return <Screen>{null}</Screen>;
 
   return (
-    <View
-      style={{
-        flex: 1,
-        backgroundColor: colors.bg,
-        paddingTop: insets.top,
-        paddingBottom: insets.bottom,
-        ...(Platform.OS === 'web' ? { height: winH } : null),
-      }}>
+    <Screen style={Platform.OS === 'web' ? { height: winH } : undefined}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior="padding">
@@ -543,7 +463,7 @@ export default function AiChat() {
           <View style={styles.headerCenter}>
             <Image source={NOVA_GIFS.idle} style={styles.headerAvatar} />
             <View>
-              <Text style={styles.headerTitle}>Nova AI</Text>
+              <Text style={styles.headerTitle}>Darklink AI</Text>
               <Text style={styles.headerStatus}>● {t('ai.online')}</Text>
             </View>
           </View>
@@ -582,7 +502,7 @@ export default function AiChat() {
                   <TouchableOpacity style={styles.convCard} onPress={() => openConversation(item)}>
                     <View style={{ flex: 1, flexShrink: 1 }}>
                       <Text style={styles.convTitle} numberOfLines={1}>
-                        {item.title || 'Nova AI'}
+                        {item.title || 'Darklink AI'}
                       </Text>
                       <Text style={styles.convDate}>{fmtDate(item.updated_at)}</Text>
                     </View>
@@ -666,17 +586,16 @@ export default function AiChat() {
               <TouchableOpacity
                 onPress={() => send()}
                 disabled={!input.trim() || sending}
-                style={[
-                  styles.sendBtn,
-                  { opacity: !input.trim() || sending ? 0.45 : 1 },
-                ]}>
-                <Ionicons name="send" size={20} color={colors.onPrimary} />
+                style={{ opacity: !input.trim() || sending ? 0.45 : 1 }}>
+                <LinearGradient colors={gradients.primary} style={styles.sendBtn}>
+                  <Ionicons name="send" size={20} color={colors.onPrimary} />
+                </LinearGradient>
               </TouchableOpacity>
             </View>
           </Reanimated.View>
         )}
       </KeyboardAvoidingView>
-    </View>
+    </Screen>
   );
 }
 
@@ -699,9 +618,12 @@ const makeStyles = (colors: ThemeColors) =>
       marginHorizontal: spacing.md,
       marginTop: spacing.sm,
       marginBottom: spacing.sm,
-      paddingHorizontal: spacing.sm,
+      paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
-      backgroundColor: 'transparent',
+      backgroundColor: colors.glass,
+      borderWidth: 1,
+      borderColor: colors.glassBorder,
+      borderRadius: radius.xl,
     },
     headerBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
     // مخفي تمامًا (1×1 + شفاف) لكنه بيجبر تحميل وفك ترميز الـ GIF —
@@ -724,7 +646,9 @@ const makeStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
-      backgroundColor: colors.surface,
+      backgroundColor: colors.glass,
+      borderWidth: 1,
+      borderColor: colors.glassBorder,
       borderRadius: radius.lg,
       padding: spacing.md,
       marginBottom: spacing.sm,
@@ -738,7 +662,7 @@ const makeStyles = (colors: ThemeColors) =>
       paddingHorizontal: spacing.lg,
       paddingBottom: 40,
     },
-    welcomeAvatar: { width: 64, height: 64, marginBottom: spacing.md },
+    welcomeAvatar: { width: 140, height: 140, marginBottom: spacing.lg },
     welcomeTitle: {
       color: colors.text,
       fontSize: fonts.sizes.xl,
@@ -754,7 +678,9 @@ const makeStyles = (colors: ThemeColors) =>
     },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, justifyContent: 'center', marginTop: spacing.lg },
     chip: {
-      backgroundColor: colors.surface,
+      backgroundColor: colors.glass,
+      borderWidth: 1,
+      borderColor: colors.glassBorderStrong,
       borderRadius: radius.full,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
@@ -776,9 +702,13 @@ const makeStyles = (colors: ThemeColors) =>
     thinkingGif: { width: 56, height: 56 },
     aiBubble: {
       maxWidth: '80%',
-      backgroundColor: 'transparent',
-      paddingHorizontal: spacing.xs,
-      paddingVertical: spacing.xs,
+      backgroundColor: colors.glass,
+      borderWidth: 1,
+      borderColor: colors.glassBorder,
+      borderRadius: radius.lg,
+      borderBottomStartRadius: radius.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
     },
     aiLabel: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold, marginBottom: 2 },
     aiMeta: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, gap: spacing.md },
@@ -801,6 +731,11 @@ const makeStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'flex-end',
       gap: spacing.sm,
+      backgroundColor: colors.glass,
+      borderWidth: 1,
+      borderColor: colors.glassBorder,
+      borderRadius: radius.xl,
+      padding: spacing.sm,
     },
     input: {
       flex: 1,
@@ -808,21 +743,17 @@ const makeStyles = (colors: ThemeColors) =>
       color: colors.text,
       fontSize: fonts.sizes.md,
       maxHeight: 110,
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.sm,
-      backgroundColor: colors.surface,
-      borderRadius: radius.full,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.xs,
       // إزالة مستطيل التركيز على الويب: outlineWidth لوحده لا يكفي
       outlineWidth: 0,
       outlineStyle: 'none' as 'solid',
     },
     sendBtn: {
-      width: 42,
-      height: 42,
-      borderRadius: 21,
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: colors.primaryCalm,
-      alignSelf: 'flex-end',
     },
   });

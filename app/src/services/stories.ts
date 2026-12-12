@@ -1,7 +1,7 @@
 import { registerSignedUrlClearer } from '../lib/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
-import { deleteMedia, resolveMediaUrl, uploadMedia, uploadMediaFile } from '../lib/mediaStorage';
+import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
 import type { PublicProfile, Story } from '../lib/types';
 
 // ---------------- الستوري ----------------
@@ -42,20 +42,13 @@ export async function createImageStory(
   myId: string,
   localUri: string,
   caption?: string | null,
-  onProgress?: (fraction: number) => void,
 ): Promise<boolean> {
   const path = `${myId}/${Date.now()}.jpg`;
-  // مع onProgress: رفع الملف نفسه (createUploadTask) عشان التقدّم
-  // الحقيقي؛ من غيره: المسار القديم بالبايتات.
-  const stored = onProgress
-    ? await uploadMediaFile('stories', path, localUri, 'image/jpeg', onProgress)
-    : await (async () => {
-        // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
-        // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
-        const bytes = await readLocalFileBytes(localUri);
-        // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
-        return await uploadMedia('stories', path, bytes, 'image/jpeg');
-      })();
+  // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
+  // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
+  const bytes = await readLocalFileBytes(localUri);
+  // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
+  const stored = await uploadMedia('stories', path, bytes, 'image/jpeg');
   if (!stored) return false;
   const { error } = await supabase
     .from('stories')
@@ -68,96 +61,6 @@ export async function createImageStory(
       author_avatar_url: null,
     });
   return !error;
-}
-
-/** قصة فيديو (بند 50): حد أقصى 60 ثانية — المحرر بيقصّها،
- *  والخادم بيرفض الأطول كخط دفاع أخير. */
-export async function createVideoStory(
-  myId: string,
-  localUri: string,
-  caption?: string | null,
-  onProgress?: (fraction: number) => void,
-): Promise<boolean> {
-  const path = `${myId}/${Date.now()}.mp4`;
-  const stored = await uploadMediaFile(
-    'stories',
-    path,
-    localUri,
-    'video/mp4',
-    onProgress,
-  );
-  if (!stored) return false;
-  const { error } = await supabase.from('stories').insert({
-    user_id: myId,
-    type: 'video',
-    media_path: stored,
-    caption: caption?.trim() ? caption.trim() : null,
-    shown_name: null,
-    author_avatar_url: null,
-  });
-  return !error;
-}
-
-// ---------------- خصوصية الستوري (بند 8) ----------------
-
-export type StoryAudience = 'all' | 'friends' | 'except' | 'only';
-
-export interface StoryAudienceSettings {
-  audience: StoryAudience;
-  except: string[];
-  only: string[];
-}
-
-/** قراءة إعدادات جمهور الستوري من الملف — الافتراضي 'all'
- *  (= سلوك النهاردة). الأعمدة بتيجي من هجرة الوكيل A؛ لو لسه
- *  مش موجودة بنرجع الافتراضي بصمت. */
-export async function getStoryAudience(
-  myId: string,
-): Promise<StoryAudienceSettings> {
-  const fallback: StoryAudienceSettings = { audience: 'all', except: [], only: [] };
-  try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('story_audience, story_audience_except, story_audience_only')
-      .eq('id', myId)
-      .maybeSingle();
-    if (error || !data) return fallback;
-    const row = data as {
-      story_audience?: string | null;
-      story_audience_except?: string[] | null;
-      story_audience_only?: string[] | null;
-    };
-    const a = row.story_audience;
-    return {
-      audience:
-        a === 'friends' || a === 'except' || a === 'only' ? a : 'all',
-      except: row.story_audience_except ?? [],
-      only: row.story_audience_only ?? [],
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-/** حفظ إعدادات جمهور الستوري. القراءة نفسها بتمرّ من RLS
- *  (can_view_story عند الوكيل A) — مفيش فلترة من العميل. */
-export async function setStoryAudience(
-  myId: string,
-  settings: StoryAudienceSettings,
-): Promise<boolean> {
-  try {
-    const { error } = await supabase
-      .from('profiles')
-      .update({
-        story_audience: settings.audience,
-        story_audience_except: settings.except,
-        story_audience_only: settings.only,
-      })
-      .eq('id', myId);
-    return !error;
-  } catch {
-    return false;
-  }
 }
 
 export async function deleteStory(story: Story): Promise<boolean> {

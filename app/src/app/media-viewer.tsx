@@ -153,16 +153,12 @@ function ZoomStage({
 /** عارض وسائط بملء الشاشة: سحب للتنقل بين صور البوست + قرصة للزوم */
 export default function MediaViewer() {
   const { t } = useTranslation();
-  // بند 19: source='profile' (صورة بروفايل) → مفيش زر تنزيل خالص؛
-  // أي قيمة تانية (صور الشات) → التنزيل زي ما هو.
-  const { url, type, photos, index, source } = useLocalSearchParams<{
+  const { url, type, photos, index } = useLocalSearchParams<{
     url: string;
     type: string;
     photos: string;
     index: string;
-    source: string;
   }>();
-  const isProfilePhoto = source === 'profile';
   const items = useMemo(() => parseItems({ url, type, photos }), [url, type, photos]);
   const startIndex = useMemo(() => {
     const parsed = parseInt(index ?? '', 10);
@@ -201,16 +197,14 @@ export default function MediaViewer() {
           </Text>
         </View>
       ) : null}
-      {!isProfilePhoto ? (
-        <GlassIconButton
-          name="download-outline"
-          size={22}
-          inverse
-          circular
-          onPress={onDownload}
-          style={styles.download}
-        />
-      ) : null}
+      <GlassIconButton
+        name="download-outline"
+        size={22}
+        inverse
+        circular
+        onPress={onDownload}
+        style={styles.download}
+      />
       {item ? (
         <ZoomStage key={item.url} item={item} onSwipeLeft={goNext} onSwipeRight={goPrev} />
       ) : null}

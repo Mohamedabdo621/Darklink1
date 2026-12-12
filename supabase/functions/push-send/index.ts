@@ -64,14 +64,16 @@ Deno.serve(async (req) => {
   const lang = recipient?.language === "en" ? "en" : "ar";
 
   // صوت الإشعار المختار — قايمة مسموحة (ملفات .wav المحزومة في
-  // التطبيق)؛ أي قيمة برّه القايمة بترجع للافتراضي #7 «بلبل».
+  // التطبيق)؛ أي قيمة برّه القايمة بترجع للافتراضي #4 «الكلاسيك».
   // القناة لازم تطابق قنوات التطبيق (src/services/push.ts):
   // darklink-notifications-<رقم الصوت>.
-  // (item 2: أصوات واتساب 4/5/6 اتحذفت — الافتراضي بقى #7 بلبل.)
   const SOUND_FILES = [
     "sound_1_calm.wav",
     "sound_2_pop.wav",
     "sound_3_rising.wav",
+    "sound_4_wa_classic.wav",
+    "sound_5_wa_pop.wav",
+    "sound_6_wa_trio.wav",
     "sound_7_bird.wav",
     "sound_8_bell.wav",
     "sound_9_knock.wav",
@@ -81,8 +83,8 @@ Deno.serve(async (req) => {
     (recipient as { notif_sound?: string } | null)?.notif_sound ?? "",
   )
     ? ((recipient as { notif_sound?: string }).notif_sound as string)
-    : "sound_7_bird.wav";
-  const soundNum = soundFile.match(/^sound_(\d+)_/)?.[1] ?? "7";
+    : "sound_4_wa_classic.wav";
+  const soundNum = soundFile.match(/^sound_(\d+)_/)?.[1] ?? "4";
   const channelId = `darklink-notifications-${soundNum}`;
 
   // تفضيلات الإشعارات: لو المستلم عطّل نوع الإشعار ده من الإعدادات،
@@ -103,6 +105,7 @@ Deno.serve(async (req) => {
   // اسم عرض المرسل (إن وجد) — من ملفه العام.
   const payload = (notif.payload ?? {}) as Record<string, unknown>;
   let senderName = "";
+  let avatarImage: string | undefined;
   const senderId = (payload.sender_id ?? payload.from_user_id) as
     | string
     | undefined;
@@ -114,9 +117,25 @@ Deno.serve(async (req) => {
       .single();
     if (sender) {
       senderName = shownName(sender as ProfileRow);
-      // (item 21: صورة المرسل الكبيرة اتشالت من الإشعار عمدًا —
-      // richContent.image اتحذف، فالإشعار بقى نص مضغوط + أيقونة التطبيق
-      // زي واتساب. مفيش جلب لرابط الصورة هنا خالص.)
+      // صورة المرسل كأيقونة كبيرة في الإشعار: رابط موقّع 1 ساعة من
+      // حاوية avatars الخاصة (service_role يتجاوز RLS). عند الفشل أو
+      // غياب الصورة لا نرسل صورة فينطبق الأيقونة الاحتياطية.
+      // لا تُرفق الصورة أبدًا لو المرسل مخفي صورته (share_photo=false)
+      // — وإلا الإشعار نفسه يكشف هويته.
+      const avatarPath =
+        (sender as ProfileRow).share_photo === false
+          ? null
+          : (sender as ProfileRow).avatar_url;
+      if (avatarPath) {
+        if (avatarPath.startsWith("http")) {
+          avatarImage = avatarPath;
+        } else {
+          const { data: signed } = await admin.storage
+            .from("avatars")
+            .createSignedUrl(avatarPath, 3600);
+          if (signed?.signedUrl) avatarImage = signed.signedUrl;
+        }
+      }
     }
   }
 
@@ -194,6 +213,13 @@ Deno.serve(async (req) => {
     // ظهور الأزرار على أندرويد — والتطبيق يسجّل نفس الاسم.
     ...(notif.type === "new_message"
       ? { categoryId: "darklinkmessage" }
+      : {}),
+    // صورة المرسل في الإشعار (richContent) — لأنواع الإشعارات التي لها
+    // مرسل فقط. أندرويد يعرضها
+    // كأيقونة كبيرة بدل largeIcon الافتراضي.
+    ...((notif.type === "new_message" ||
+      notif.type === "voice_note") && avatarImage
+      ? { richContent: { image: avatarImage } }
       : {}),
     data: {
       type: notif.type,

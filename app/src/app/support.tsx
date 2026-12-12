@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { NeonButton, Screen } from '../components/ui';
+import { GlowCard, NeonButton, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { appAlert } from '../lib/dialog';
@@ -120,7 +120,7 @@ export default function Support() {
     <Screen title={t('support.title')}>
       <ScrollView showsVerticalScrollIndicator={false}>
         <Text style={styles.section}>{t('support.category')}</Text>
-        <View style={styles.flatCard}>
+        <GlowCard>
           <View style={styles.chips}>
             {CATEGORIES.map((c) => (
               <TouchableOpacity
@@ -137,9 +137,9 @@ export default function Support() {
               </TouchableOpacity>
             ))}
           </View>
-        </View>
+        </GlowCard>
         <Text style={styles.section}>{t('support.bodyLabel')}</Text>
-        <View style={styles.flatCard}>
+        <GlowCard>
           <TextInput
             style={styles.input}
             value={body}
@@ -156,13 +156,13 @@ export default function Support() {
               onPress={() => void send()}
             />
           </View>
-        </View>
+        </GlowCard>
         <Text style={styles.section}>{t('support.myTickets')}</Text>
         {tickets.length === 0 ? (
           <Text style={styles.empty}>{t('support.empty')}</Text>
         ) : (
           tickets.map((tk) => (
-            <View key={tk.id} style={styles.flatCard}>
+            <GlowCard key={tk.id}>
               <Text style={{ color: colors.text, fontWeight: '700' }}>
                 {catLabel(tk.category)} — {statusLabel(tk.status)}
               </Text>
@@ -177,7 +177,7 @@ export default function Support() {
                   {t('support.adminReply')}: {tk.admin_reply}
                 </Text>
               ) : null}
-            </View>
+            </GlowCard>
           ))
         )}
         <View style={{ height: spacing.xxl }} />
@@ -188,7 +188,6 @@ export default function Support() {
 
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
-  flatCard: { backgroundColor: colors.surface, borderRadius: 16, padding: spacing.md, marginBottom: spacing.sm },
     section: {
       color: colors.muted,
       fontSize: fonts.sizes.sm,
@@ -198,7 +197,8 @@ const makeStyles = (colors: ThemeColors) =>
     },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     chip: {
-      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.stroke,
       borderRadius: 999,
       paddingHorizontal: 12,
       paddingVertical: 7,

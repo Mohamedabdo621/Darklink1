@@ -17,10 +17,8 @@ type CommonProps = {
   style?: ViewStyle;
 };
 
-/** زر أيقونة مسطّح موحّد — نفس لغة أيقونات اختصارات الرئيسية:
- *  أيقونة outline بلون التمييز الهادي جوه سطح مسطّح من غير حدود
- *  ولا زجاج. الـ inverse للاستخدام فوق صور (عارض الستوري والوسائط):
- *  أبيض شفاف وأيقونة بيضاء. */
+/** زر أيقونة زجاجي موحّد — نفس لغة أيقونات اختصارات الرئيسية:
+ *  أيقونة outline بنفسجي/وردي جوه خلفية زجاجية شفافة بحدود ناعمة وزوايا مدوّرة */
 export function GlassIconButton({
   name,
   size = 20,
@@ -50,7 +48,8 @@ export function GlassIconButton({
           width: box,
           height: box,
           borderRadius: circular ? box / 2 : radius.md,
-          backgroundColor: inverse ? 'rgba(255,255,255,0.15)' : colors.surface,
+          backgroundColor: inverse ? 'rgba(255,255,255,0.15)' : colors.glass,
+          borderColor: inverse ? 'rgba(255,255,255,0.25)' : colors.glassBorder,
         },
         style,
       ]}>
@@ -59,7 +58,7 @@ export function GlassIconButton({
   );
 }
 
-/** شريحة أيقونة مسطّحة صغيرة (مش للضغط) — جنب عناوين الأقسام وصفوف القوائم */
+/** شريحة أيقونة زجاجية صغيرة (مش للضغط) — جنب عناوين الأقسام وصفوف القوائم */
 export function GlassIconChip({ name, size = 15, color, danger, inverse, style }: CommonProps) {
   const { colors } = useTheme();
   const iconColor =
@@ -73,7 +72,8 @@ export function GlassIconChip({ name, size = 15, color, danger, inverse, style }
           width: box,
           height: box,
           borderRadius: radius.sm,
-          backgroundColor: inverse ? 'rgba(255,255,255,0.15)' : colors.surface,
+          backgroundColor: inverse ? 'rgba(255,255,255,0.15)' : colors.glass,
+          borderColor: inverse ? 'rgba(255,255,255,0.25)' : colors.glassBorder,
         },
         style,
       ]}>
@@ -83,5 +83,5 @@ export function GlassIconChip({ name, size = 15, color, danger, inverse, style }
 }
 
 const styles = StyleSheet.create({
-  box: { alignItems: 'center', justifyContent: 'center' },
+  box: { alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
 });

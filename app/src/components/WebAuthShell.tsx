@@ -8,6 +8,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -32,9 +33,12 @@ export function WebBrandPanel() {
   const features: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; body: string }[] = [
     { icon: 'chatbubbles-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
   ];
-  // بند 36: اللوحة مسطّحة هادئة (من غير التدرج البنفسجي الغامق)
   return (
-    <View style={[styles.brandPanel, { backgroundColor: colors.bgDeep }]}>
+    <LinearGradient
+      colors={['#1b0533', '#0d0221', '#030014']}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={styles.brandPanel}>
       <Logo size={34} />
       <Text style={styles.heroTitle}>{t('web.heroTitle')}</Text>
       <Text style={styles.heroSubtitle}>{t('web.heroSubtitle')}</Text>
@@ -51,7 +55,7 @@ export function WebBrandPanel() {
           </View>
         ))}
       </View>
-    </View>
+    </LinearGradient>
   );
 }
 
@@ -134,7 +138,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },

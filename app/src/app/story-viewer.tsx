@@ -15,7 +15,6 @@ import {
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { useVideoPlayer, VideoView } from 'expo-video';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
@@ -51,53 +50,13 @@ import {
 import { avatarSignedUrl } from '../services/profile';
 import { fetchPublicProfile } from '../services/social';
 import { getOrCreateConversation, sendTextMessage } from '../services/chat';
-import { fonts, radius, spacing } from '../theme';
+import { fonts, gradients, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 
 /** مدة القصة الواحدة — شريط التقدم بيمتلئ خلالها */
 const STORY_MS = 5000;
-
-/** فيديو الستوري (بند 50): صوت شغال، والضغطة في النص بتكتم/تفك
- *  الكتم. المدة الحقيقية (لحد 60 ثانية) بتتبلّغ للأب عشان شريط
- *  التقدم يمشي على مدة الفيديو مش 5 ثواني. */
-function StoryVideo({
-  url,
-  active,
-  muted,
-  onDuration,
-}: {
-  url: string;
-  active: boolean;
-  muted: boolean;
-  onDuration: (ms: number) => void;
-}) {
-  const player = useVideoPlayer(url, (p) => {
-    p.loop = false;
-  });
-  React.useEffect(() => {
-    // expo-video بتوثّق الكتم بالكتابة المباشرة على player.muted؛
-    // مفيش setter بديل، والـ player نفسه بيتعمل من useVideoPlayer.
-    // eslint-disable-next-line react-hooks/immutability -- documented expo-video API: muting is a writable player property, no setter exists
-    player.muted = muted;
-  }, [muted, player]);
-  React.useEffect(() => {
-    if (active) player.play();
-    else player.pause();
-    return () => player.pause();
-  }, [active, player]);
-  React.useEffect(() => {
-    const sub = player.addListener('statusChange', (e) => {
-      if (e.status === 'readyToPlay' && player.duration > 0) {
-        onDuration(Math.min(60000, Math.round(player.duration * 1000)));
-      }
-    });
-    return () => sub.remove();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [player]);
-  return <VideoView player={player} style={{ flex: 1, width: '100%' }} contentFit="cover" />;
-}
 
 /** عارض قصص مستخدم واحد: تقدم تلقائي + تنقل باللمس */
 export default function StoryViewer() {
@@ -122,9 +81,6 @@ export default function StoryViewer() {
   const [commentText, setCommentText] = useState('');
   const [commentFocused, setCommentFocused] = useState(false);
   const [stats, setStats] = useState<StoryStats | null>(null);
-  // بند 50: مدة الفيديو الحالي (مللي ثانية) + حالة الكتم
-  const [videoMs, setVideoMs] = useState<number | null>(null);
-  const [videoMuted, setVideoMuted] = useState(false);
   const [sheet, setSheet] = useState<'none' | 'views' | 'comments'>('none');
   const viewedRef = useRef(new Set<string>());
   // شريط التقدم المتحرك: القيمة الحالية (0→1) + آخر قيمة وصلها عند الإيقاف
@@ -211,7 +167,7 @@ export default function StoryViewer() {
 
   useEffect(() => {
     let live = true;
-    if (current && (current.type === 'image' || (current.type as string) === 'video')) {
+    if (current?.type === 'image') {
       storySignedUrl(current.media_path).then((u) => {
         if (!live) return;
         setMediaUrl(u);
@@ -292,10 +248,6 @@ export default function StoryViewer() {
       return;
     }
     if (pressMs < HOLD_TAP_MS) {
-      if (holdZoneRef.current === 'center' && (current?.type as string) === 'video') {
-        setVideoMuted((m) => !m);
-        return;
-      }
       if (holdZoneRef.current === 'start') {
         if (idx > 0) setIdx(idx - 1);
       } else if (holdZoneRef.current === 'end') {
@@ -308,14 +260,6 @@ export default function StoryViewer() {
     // النظام قتل اللمسة من برّه — عاملها زي الإفلات
     holdRelease();
   };
-  // قصة جديدة = مدة الفيديو والكتم بيتصفّروا أثناء العرض (مش في effect)
-  // عشان القصة الجديدة متورثش مدة/كتم القصة اللي قبلها.
-  const [prevStoryIdx, setPrevStoryIdx] = useState(idx);
-  if (idx !== prevStoryIdx) {
-    setPrevStoryIdx(idx);
-    setVideoMs(null);
-    setVideoMuted(false);
-  }
   useEffect(() => {
     // قصة جديدة = شريط من الصفر
     barValueRef.current = 0;
@@ -329,9 +273,7 @@ export default function StoryViewer() {
       });
       return;
     }
-    const totalMs =
-      (current.type as string) === 'video' ? (videoMs ?? 60000) : STORY_MS;
-    const remaining = Math.max(200, (1 - barValueRef.current) * totalMs);
+    const remaining = Math.max(200, (1 - barValueRef.current) * STORY_MS);
     const anim = Animated.timing(barAnim, {
       toValue: 1,
       duration: remaining,
@@ -343,7 +285,7 @@ export default function StoryViewer() {
       else router.back();
     });
     return () => anim.stop();
-  }, [idx, paused, stories.length, current, barAnim, videoMs]);
+  }, [idx, paused, stories.length, current, barAnim]);
 
   if (!current) {
     return (
@@ -479,14 +421,6 @@ export default function StoryViewer() {
           {formatTimeAr(current.created_at)}
         </Text>
         <View style={{ flex: 1 }} />
-        {(current.type as string) === 'video' ? (
-          <GlassIconButton
-            name={videoMuted ? 'volume-mute' : 'volume-high'}
-            size={18}
-            inverse
-            onPress={() => setVideoMuted((m) => !m)}
-          />
-        ) : null}
         {mine ? (
           <GlassIconButton name="trash-outline" size={18} inverse danger onPress={onDelete} />
         ) : null}
@@ -494,27 +428,16 @@ export default function StoryViewer() {
       </View>
       </View>
 
-      {(current.type as string) === 'video' ? (
-        mediaUrl ? (
-          <StoryVideo
-            url={mediaUrl}
-            active
-            muted={videoMuted}
-            onDuration={(ms) => setVideoMs(ms)}
-          />
-        ) : (
-          <Text style={styles.loading}>…</Text>
-        )
-      ) : current.type === 'image' ? (
+      {current.type === 'image' ? (
         mediaUrl ? (
           <Image source={{ uri: mediaUrl }} style={styles.image} resizeMode={exactFit ? 'cover' : 'contain'} />
         ) : (
           <Text style={styles.loading}>…</Text>
         )
       ) : (
-        <View style={[styles.textBox, { backgroundColor: colors.primaryCalm }]}>
+        <LinearGradient colors={[...gradients.button]} style={styles.textBox}>
           <Text style={styles.storyText}>{current.body}</Text>
-        </View>
+        </LinearGradient>
       )}
 
       {/* تعليق قصة الصورة — فوق الصورة وتحت شريط التفاعل، واللمس بيعدّي

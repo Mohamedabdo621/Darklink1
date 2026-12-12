@@ -11,7 +11,7 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import { useTranslation } from 'react-i18next';
-import { NeonButton, Screen } from '../components/ui';
+import { GlowCard, NeonButton, Screen } from '../components/ui';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
@@ -270,7 +270,7 @@ export default function ComposePost() {
           <Text style={styles.backText}>{t('common.back')}</Text>
         </TouchableOpacity>
         <Text style={styles.title}>{repostId ? t('timeline.quoteRepost') : t('timeline.compose')}</Text>
-        <View style={styles.flatCard}>
+        <GlowCard>
           {repostId ? (
             originalLoaded && original ? (
               <View style={styles.quoteCard}>
@@ -419,7 +419,7 @@ export default function ComposePost() {
               ) : null}
             </View>
           ) : null}
-        </View>
+        </GlowCard>
         <View style={{ marginTop: spacing.lg }}>
           <NeonButton title={t('timeline.post')} onPress={submit} loading={busy} />
         </View>
@@ -429,7 +429,6 @@ export default function ComposePost() {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  flatCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, marginBottom: spacing.sm },
   backBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -464,7 +463,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   counter: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: I18nManager.isRTL ? 'left' : 'right', marginTop: 4 },
   /** بطاقة البوست الأصلي المضمّنة في إعادة النشر بتعليق — للعرض فقط. */
   quoteCard: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     padding: spacing.md,
     marginBottom: spacing.md,
@@ -521,6 +522,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     padding: spacing.sm,
     borderRadius: radius.lg,
     backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
   },
   voiceText: { color: colors.text, fontWeight: '700', flex: 1 },
   attachRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg, marginTop: spacing.md },
@@ -539,6 +542,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   pollInput: {
     color: colors.text,
     fontSize: fonts.sizes.md,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
