@@ -1,4 +1,4 @@
-name: Build test APK (debug-signed trial)
+name: Build test APK (debug)
 
 on:
   workflow_dispatch:
@@ -8,16 +8,6 @@ on:
 
 permissions:
   contents: write
-
-# Trial-only build: the APK is signed with the default Android debug key, NOT
-# the EAS keystore (the EAS signing secrets in GitHub are currently wrong —
-# run #29 failed at :app:packageRelease with "Keystore was tampered with, or
-# password was incorrect", and the fast-fail check confirmed the stored
-# keystore/password does not match). So this build does NOT update the
-# installed trial in place — uninstall the previous trial build first.
-# Required repo secret: GOOGLE_SERVICES_JSON only.
-# The "Verify APK version" step fails the run if versionCode/versionName
-# do not match.
 
 jobs:
   build:
@@ -60,22 +50,14 @@ jobs:
         working-directory: app/android
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
-      - name: Verify APK version
-        run: |
-          APK="app/android/app/build/outputs/apk/release/app-release.apk"
-          "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" | grep -q "versionCode='14'" || { echo "VERSIONCODE MISMATCH — expected 14"; exit 1; }
-          "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" | grep -q "versionName='1.1.4'" || { echo "VERSIONNAME MISMATCH — expected 1.1.4"; exit 1; }
-          echo "APK verified: versionCode 14 + versionName 1.1.4 (debug-signed trial build)"
-
       - name: Publish test release with the APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test-apk-1.1.4-vc14
-          name: Test APK — 1.1.4 (vc14)
+          tag_name: test-apk-20261128-release
+          name: Test APK — 28 Nov 2026 (release)
           body: |
-            Test build of DARKLINK 1.1.4 (versionCode 14) for trying on a phone.
+            Test (release) build of DARKLINK for trying on a phone.
             Self-contained: the JS bundle is inside the APK, no dev server needed.
-            Debug-signed trial build (EAS keystore not used) — uninstall the previous trial build first, it will not update in place (different signature).
-            Crash fix: VirtualizedList lists are now Animated.FlatList (Home, Chats, Discover).
+            Uninstall this build before installing the 1 Dec release APK (different signature).
           files: app/android/app/build/outputs/apk/release/app-release.apk
           fail_on_unmatched_files: true
