@@ -416,7 +416,6 @@ export default function AiChat() {
         <View style={[styles.msgRow, styles.msgRowAi]}>
           <Image source={NOVA_GIFS.idle} style={styles.aiMiniAvatar} />
           <View style={[styles.aiBubble, { flexShrink: 1 }]}>
-            <Text style={styles.aiLabel}>Darklink AI</Text>
             <Markdown
               style={mdStyle}
               onLinkPress={(url) => {
@@ -615,19 +614,15 @@ const makeStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginHorizontal: spacing.md,
       marginTop: spacing.sm,
       marginBottom: spacing.sm,
-      paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
-      backgroundColor: colors.glass,
-      borderRadius: radius.xl,
     },
     headerBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
     // مخفي تمامًا (1×1 + شفاف) لكنه بيجبر تحميل وفك ترميز الـ GIF —
     // شوف التعليق فوق الهيدر.
     preloader: { position: 'absolute', width: 1, height: 1, opacity: 0 },
-    headerCenter: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1, justifyContent: 'center' },
+    headerCenter: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 },
     headerAvatar: { width: 40, height: 40 },
     headerTitle: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
     headerStatus: { color: colors.success, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
@@ -694,13 +689,10 @@ const makeStyles = (colors: ThemeColors) =>
     userTime: { color: colors.onPrimary, opacity: 0.75, fontSize: fonts.sizes.xs, marginTop: 4, textAlign: I18nManager.isRTL ? 'left' : 'right' },
     aiMiniAvatar: { width: 30, height: 30, marginEnd: spacing.sm },
     thinkingGif: { width: 56, height: 56 },
+    /** رد الذكاء: نص عادي بلا فقاعة */
     aiBubble: {
-      maxWidth: '80%',
-      backgroundColor: colors.glass,
-      borderRadius: radius.lg,
-      borderBottomStartRadius: radius.sm,
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.sm,
+      maxWidth: '88%',
+      paddingVertical: spacing.xs,
     },
     aiLabel: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold, marginBottom: 2 },
     aiMeta: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, gap: spacing.md },
@@ -708,7 +700,7 @@ const makeStyles = (colors: ThemeColors) =>
     copyBtn: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
     // المسافة السفلية مش هنا — الـ marginBottom المتحرك من
     // useComposerBottomMargin هو اللي بيحددها حسب الكيبورد.
-    composerWrap: { paddingHorizontal: spacing.md },
+    composerWrap: { paddingBottom: spacing.sm },
     errorBubble: {
       backgroundColor: colors.dangerSoft,
       borderRadius: radius.md,
@@ -719,13 +711,15 @@ const makeStyles = (colors: ThemeColors) =>
     errorGif: { width: 56, height: 56, marginBottom: spacing.xs },
     errorText: { color: colors.white, fontSize: fonts.sizes.sm, textAlign: 'center' },
     remaining: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: 'center', marginBottom: spacing.xs },
+    /** حقل حبة تحت */
     composer: {
       flexDirection: 'row',
       alignItems: 'flex-end',
       gap: spacing.sm,
       backgroundColor: colors.glass,
-      borderRadius: radius.xl,
-      padding: spacing.sm,
+      borderRadius: radius.full,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 6,
     },
     input: {
       flex: 1,

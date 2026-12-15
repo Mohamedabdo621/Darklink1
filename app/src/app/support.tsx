@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, NeonButton, Screen } from '../components/ui';
+import { NeonButton, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { appAlert } from '../lib/dialog';
@@ -120,7 +120,7 @@ export default function Support() {
     <Screen title={t('support.title')}>
       <ScrollView showsVerticalScrollIndicator={false}>
         <Text style={styles.section}>{t('support.category')}</Text>
-        <GlowCard>
+        <View>
           <View style={styles.chips}>
             {CATEGORIES.map((c) => (
               <TouchableOpacity
@@ -137,9 +137,9 @@ export default function Support() {
               </TouchableOpacity>
             ))}
           </View>
-        </GlowCard>
+        </View>
         <Text style={styles.section}>{t('support.bodyLabel')}</Text>
-        <GlowCard>
+        <View>
           <TextInput
             style={styles.input}
             value={body}
@@ -149,20 +149,20 @@ export default function Support() {
             multiline
             maxLength={2000}
           />
-          <View style={{ marginTop: spacing.sm }}>
-            <NeonButton
-              title={sending ? '...' : t('support.send')}
-              disabled={sending}
-              onPress={() => void send()}
-            />
-          </View>
-        </GlowCard>
+        </View>
+        <View style={{ marginTop: spacing.lg }}>
+          <NeonButton
+            title={sending ? '...' : t('support.send')}
+            disabled={sending}
+            onPress={() => void send()}
+          />
+        </View>
         <Text style={styles.section}>{t('support.myTickets')}</Text>
         {tickets.length === 0 ? (
           <Text style={styles.empty}>{t('support.empty')}</Text>
         ) : (
           tickets.map((tk) => (
-            <GlowCard key={tk.id}>
+            <View key={tk.id} style={styles.ticketRow}>
               <Text style={{ color: colors.text, fontWeight: '700' }}>
                 {catLabel(tk.category)} — {statusLabel(tk.status)}
               </Text>
@@ -177,7 +177,7 @@ export default function Support() {
                   {t('support.adminReply')}: {tk.admin_reply}
                 </Text>
               ) : null}
-            </GlowCard>
+            </View>
           ))
         )}
         <View style={{ height: spacing.xxl }} />
@@ -200,14 +200,21 @@ const makeStyles = (colors: ThemeColors) =>
       borderRadius: 999,
       paddingHorizontal: 12,
       paddingVertical: 7,
+      backgroundColor: colors.glass,
     },
+    ticketRow: { paddingVertical: spacing.md },
     chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+    /** حقل الرسالة بلا إطار */
     input: {
       minHeight: 120,
       color: colors.text,
       fontSize: fonts.sizes.md,
       lineHeight: 24,
       textAlignVertical: 'top',
+      backgroundColor: 'transparent',
+      outlineWidth: 0,
+      outlineStyle: 'none' as 'solid',
+      ...({ caretColor: colors.text } as unknown as object),
     },
     empty: { color: colors.muted, paddingVertical: spacing.sm },
     meta: { color: colors.muted, fontSize: fonts.sizes.sm, marginVertical: 2 },

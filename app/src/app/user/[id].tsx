@@ -5,7 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 import { appAlert, appPrompt } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Chip, GlowCard, NeonButton, Screen, Skeleton } from '../../components/ui';
+import { Chip, NeonButton, Screen, Skeleton } from '../../components/ui';
 import { GlassIconChip } from '../../components/GlassIconButton';
 import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
@@ -133,9 +133,10 @@ export default function UserProfile() {
   };
 
   return (
-    <Screen title={user.shown_name}>
+    <Screen title={user.username ? `@${user.username}` : user.shown_name}>
       <ScrollView showsVerticalScrollIndicator={false}>
-        <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
+        {/* صورة + أرقام المتابعة في صف واحد (لا يوجد عدد منشورات في البيانات) */}
+        <View style={styles.headRow}>
           <TouchableOpacity
             activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
@@ -146,23 +147,8 @@ export default function UserProfile() {
                 });
               }
             }}>
-            <Avatar uri={avatar} name={user.shown_name} size={104} />
+            <Avatar uri={avatar} name={user.shown_name} size={84} />
           </TouchableOpacity>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md }}>
-            <Text style={[styles.name, { marginTop: 0 }]}>{user.shown_name}</Text>
-            {user.follows_me ? (
-              <View style={styles.followsYouBadge}>
-                <Text style={styles.followsYouText}>يتابعك</Text>
-              </View>
-            ) : null}
-          </View>
-          {user.username ? (
-            <Text style={{ color: colors.faint }}>@{user.username}</Text>
-          ) : null}
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
-            {level ? <Chip label={`${t('level.level')} ${level}`} /> : null}
-          </View>
-          {/* عدّادات المتابعة — دوسة بتفتح قائمة الأسماء */}
           <View style={styles.followRow}>
             <TouchableOpacity
               style={styles.followStat}
@@ -191,26 +177,45 @@ export default function UserProfile() {
               <Text style={styles.followLabel}>يتابع</Text>
             </TouchableOpacity>
           </View>
-          {seenText ? (
-            <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: spacing.sm }}>
-              {seenText}
-            </Text>
-          ) : null}
-          {user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
-          {user.interests?.length ? (
-            <View
-              style={{
-                flexDirection: 'row',
-                flexWrap: 'wrap',
-                gap: 6,
-                justifyContent: 'center',
-                marginTop: spacing.sm,
-              }}>
-              {user.interests.map((k) => (
-                <Chip key={k} label={t(`interests.${k}`)} />
-              ))}
+        </View>
+
+        {/* الاسم / البايو */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md }}>
+          <Text style={[styles.name, { marginTop: 0 }]}>{user.shown_name}</Text>
+          {user.follows_me ? (
+            <View style={styles.followsYouBadge}>
+              <Text style={styles.followsYouText}>يتابعك</Text>
             </View>
           ) : null}
+          {level ? <Chip label={`${t('level.level')} ${level}`} /> : null}
+        </View>
+        {user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
+        {seenText ? (
+          <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: spacing.sm }}>
+            {seenText}
+          </Text>
+        ) : null}
+        {user.interests?.length ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              gap: 6,
+              marginTop: spacing.sm,
+            }}>
+            {user.interests.map((k) => (
+              <Chip key={k} label={t(`interests.${k}`)} />
+            ))}
+          </View>
+        ) : null}
+
+        {/* رسالة بعرض الشاشة (حالة المتابعة غير موجودة في بيانات الملف) */}
+        <View style={{ marginTop: spacing.lg }}>
+          <NeonButton
+            title={t('profile.sendMessage')}
+            icon="chatbubble-outline"
+            onPress={startChat}
+          />
         </View>
 
         {/* الكود العام للحساب (A-1…) — دوسة بتنسخه */}
@@ -243,15 +248,7 @@ export default function UserProfile() {
           </TouchableOpacity>
         ) : null}
 
-        <View style={{ gap: spacing.md, marginTop: spacing.xl }}>
-          <NeonButton
-            title={t('profile.sendMessage')}
-            icon="chatbubble-outline"
-            onPress={startChat}
-          />
-        </View>
-
-        <GlowCard style={{ marginTop: spacing.lg, marginBottom: spacing.xl }}>
+        <View style={{ marginTop: spacing.md, marginBottom: spacing.xl }}>
           <TouchableOpacity style={styles.row} onPress={toggleBlock}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="ban-outline" size={14} danger />
@@ -268,7 +265,7 @@ export default function UserProfile() {
               </Text>
             </View>
           </TouchableOpacity>
-        </GlowCard>
+        </View>
       </ScrollView>
     </Screen>
   );
@@ -289,8 +286,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   name: {
     color: colors.text,
-    fontSize: fonts.sizes.xxl,
-    fontWeight: fonts.weights.black,
+    fontSize: fonts.sizes.lg,
+    fontWeight: fonts.weights.bold,
     marginTop: spacing.md,
   },
   /** شارة «يتابعك» — بتظهر جنب الاسم لما صاحب الملف بيتابعني */
@@ -303,10 +300,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 3,
   },
   followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
-  followRow: {
+  headRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.xl,
-    marginTop: spacing.md,
+    marginTop: spacing.sm,
+  },
+  followRow: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-around',
   },
   followStat: { alignItems: 'center' },
   followNum: {
@@ -318,8 +321,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   bio: {
     color: colors.muted,
     fontSize: fonts.sizes.md,
-    textAlign: 'center',
-    marginTop: spacing.md,
+    marginTop: spacing.xs,
     lineHeight: 22,
   },
   row: { paddingVertical: spacing.md },
@@ -330,7 +332,5 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
   },
 });

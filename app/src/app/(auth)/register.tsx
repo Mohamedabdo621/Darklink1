@@ -55,7 +55,7 @@ ${res.raw}` : t(res.errorKey));
   };
 
   const form = (
-    <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
+    <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ flexGrow: 1, paddingTop: spacing.xxl, paddingBottom: spacing.lg }}>
         <View style={{ alignItems: 'center', marginBottom: spacing.xl }}>
           <Logo size={32} />
           <Text style={styles.subtitle}>{t('auth.createAccount')}</Text>
@@ -91,7 +91,7 @@ ${res.raw}` : t(res.errorKey));
           <Switch
             value={agree}
             onValueChange={setAgree}
-            trackColor={{ false: '#3b2358', true: colors.primary }}
+            trackColor={{ false: colors.surfaceLight, true: colors.primary }}
             thumbColor={agree ? colors.primaryBright : colors.muted}
           />
           <TouchableOpacity onPress={() => router.push('/legal')} style={{ flex: 1 }}>
@@ -103,6 +103,7 @@ ${res.raw}` : t(res.errorKey));
 
         <NeonButton title={t('auth.createAccount')} onPress={submit} loading={busy} />
 
+        <View style={{ flex: 1 }} />
         <View style={styles.footer}>
           <Text style={{ color: colors.muted }}>{t('auth.haveAccount')} </Text>
           <TouchableOpacity onPress={() => router.replace('/(auth)/login')}>
@@ -131,5 +132,5 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.md,
     marginBottom: spacing.lg,
   },
-  footer: { flexDirection: 'row', justifyContent: 'center', marginTop: spacing.xl },
+  footer: { flexDirection: 'row', justifyContent: 'center', paddingTop: spacing.xl },
 });

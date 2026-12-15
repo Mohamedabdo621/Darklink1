@@ -6,12 +6,14 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { NeonInput, Screen } from '../../components/ui';
+import { Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { TabSwipe } from '../../components/TabSwipe';
 import { Skeleton } from '../../components/Skeleton';
@@ -148,13 +150,26 @@ export default function Discover() {
   return (
     <TabSwipe current="discover">
       <Screen>
-      <Text style={styles.title}>{t('discover.title')}</Text>
-      <NeonInput
-        value={search}
-        onChangeText={onSearch}
-        placeholder={t('discover.searchPlaceholder')}
-        autoCapitalize="none"
-      />
+      {/* حقل البحث أول عنصر وبلا إطار — أيقونة + مؤشر بس (ترتيب معتمد) */}
+      <View style={styles.searchBar}>
+        <Ionicons name="search-outline" size={21} color={colors.muted} />
+        <TextInput
+          value={search}
+          onChangeText={onSearch}
+          placeholder={t('discover.searchPlaceholder')}
+          placeholderTextColor={colors.muted}
+          cursorColor={colors.primaryBright}
+          selectionColor={colors.primaryBright}
+          autoCapitalize="none"
+          returnKeyType="search"
+          style={styles.searchInput}
+        />
+        {search ? (
+          <TouchableOpacity onPress={() => onSearch('')} hitSlop={8}>
+            <Ionicons name="close-circle" size={18} color={colors.muted} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
       {/* صف التصنيفات: سكرول أفقي بحشوة نهاية عشان آخر شريحة (أفلام)
           متتقصّش، ومؤشر سكرول ظاهر عشان يبان إن الصف بيتحرك. */}
       <ScrollView
@@ -302,11 +317,21 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   filterChip: { paddingHorizontal: 4, paddingVertical: 6 },
   filterChipActive: {},
   filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
-  title: {
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm + 3,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.md,
+  },
+  searchInput: {
+    flex: 1,
     color: colors.text,
-    fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
-    marginVertical: spacing.md,
+    fontSize: fonts.sizes.md + 1,
+    paddingVertical: 0,
+    // ويب: بلا إطار تركيز من المتصفح — المؤشر بس زي واتساب
+    outlineWidth: 0,
+    outlineStyle: 'none' as 'solid',
   },
   empty: {
     color: colors.muted,

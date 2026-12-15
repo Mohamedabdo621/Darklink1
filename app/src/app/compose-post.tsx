@@ -11,7 +11,8 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, NeonButton, Screen } from '../components/ui';
+import { Screen } from '../components/ui';
+import { Avatar } from '../components/Avatar';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
@@ -64,7 +65,7 @@ export default function ComposePost() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { activeIdentityId } = useAuth();
+  const { activeIdentityId, profile } = useAuth();
   // إعادة نشر بتعليق: رقم البوست الأصلي من الـ route (بييجي من زرار
   // إعادة النشر في PostCard). من غيره دي شاشة كتابة بوست عادية.
   const { repostOf } = useLocalSearchParams<{ repostOf?: string }>();
@@ -262,15 +263,22 @@ export default function ComposePost() {
   return (
     <Screen>
       <KeyboardAwareScrollView showsVerticalScrollIndicator={false}>
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={styles.backBtn}
-          hitSlop={8}>
-          <Ionicons name="arrow-back" size={24} color={colors.text} />
-          <Text style={styles.backText}>{t('common.back')}</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>{repostId ? t('timeline.quoteRepost') : t('timeline.compose')}</Text>
-        <GlowCard>
+        {/* إلغاء في طرف ونشر حبة في الطرف التاني */}
+        <View style={styles.topBar}>
+          <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
+            <Text style={styles.cancelText}>{t('common.cancel')}</Text>
+          </TouchableOpacity>
+          <Text style={styles.topTitle}>
+            {repostId ? t('timeline.quoteRepost') : t('timeline.compose')}
+          </Text>
+          <TouchableOpacity
+            onPress={submit}
+            disabled={busy}
+            style={[styles.publishPill, busy && { opacity: 0.5 }]}>
+            <Text style={styles.publishText}>{t('timeline.post')}</Text>
+          </TouchableOpacity>
+        </View>
+        <View>
           {repostId ? (
             originalLoaded && original ? (
               <View style={styles.quoteCard}>
@@ -297,6 +305,16 @@ export default function ComposePost() {
               </View>
             ) : null
           ) : null}
+          <View style={styles.authorRow}>
+            <Avatar
+              uri={null}
+              name={profile?.display_name ?? profile?.anonymous_alias ?? ''}
+              size={42}
+            />
+            <Text style={styles.authorName} numberOfLines={1}>
+              {profile?.display_name ?? profile?.anonymous_alias ?? ''}
+            </Text>
+          </View>
           <TextInput
             style={styles.input}
             value={body}
@@ -367,18 +385,17 @@ export default function ComposePost() {
                 {recording ? `${t('timeline.recording')} ${fmt(recState.durationMillis / 1000)}` : t('timeline.voice')}
               </Text>
             </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.attachBtn}
+              onPress={() => setPollOn((v) => !v)}>
+              <Ionicons
+                name={pollOn ? 'stats-chart' : 'stats-chart-outline'}
+                size={22}
+                color={colors.primaryBright}
+              />
+              <Text style={styles.attachText}>{t('timeline.addPoll')}</Text>
+            </TouchableOpacity>
           </View>
-
-          <TouchableOpacity
-            style={styles.pollToggle}
-            onPress={() => setPollOn((v) => !v)}>
-            <Ionicons
-              name={pollOn ? 'stats-chart' : 'stats-chart-outline'}
-              size={22}
-              color={colors.primaryBright}
-            />
-            <Text style={styles.attachText}>{t('timeline.addPoll')}</Text>
-          </TouchableOpacity>
           {pollOn ? (
             <View style={styles.pollBox}>
               <TextInput
@@ -419,31 +436,37 @@ export default function ComposePost() {
               ) : null}
             </View>
           ) : null}
-        </GlowCard>
-        <View style={{ marginTop: spacing.lg }}>
-          <NeonButton title={t('timeline.post')} onPress={submit} loading={busy} />
         </View>
+        <View style={{ height: spacing.xxl }} />
       </KeyboardAwareScrollView>
     </Screen>
   );
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  backBtn: {
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 4,
+    justifyContent: 'space-between',
     paddingVertical: spacing.sm,
-    marginTop: spacing.sm,
   },
-  backText: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
-  title: {
-    color: colors.text,
-    fontSize: fonts.sizes.xl,
-    fontWeight: fonts.weights.bold,
-    marginVertical: spacing.md,
+  cancelText: { color: colors.muted, fontWeight: '600', fontSize: fonts.sizes.md },
+  topTitle: { color: colors.text, fontWeight: fonts.weights.bold, fontSize: fonts.sizes.md },
+  publishPill: {
+    backgroundColor: colors.primary,
+    borderRadius: radius.full,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
   },
+  publishText: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.md },
+  authorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  authorName: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md, flex: 1 },
   /** حقل الكتابة الرئيسي: من غير أي صندوق أو إطار — النص على الكارت
    *  الزجاجي مباشرة وبس خط المؤشر | زي واتساب. نفس نمط كومبوزر الشات:
    *  outlineWidth: 0 لوحده ما شالوش، فلازم outlineStyle: 'none'
@@ -479,10 +502,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   quoteMeta: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: spacing.sm },
   quoteDeleted: { color: colors.danger, fontSize: fonts.sizes.md, fontWeight: '700' },
+  /** معاينة الصورة كاملة العرض بزوايا حادة */
   preview: {
-    width: '100%',
-    height: 220,
-    borderRadius: radius.lg,
+    marginHorizontal: -spacing.lg,
+    height: 300,
     marginTop: spacing.md,
     backgroundColor: colors.surfaceLight,
   },
@@ -522,7 +545,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surfaceLight,
   },
   voiceText: { color: colors.text, fontWeight: '700', flex: 1 },
-  attachRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg, marginTop: spacing.md },
+  attachRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xl, marginTop: spacing.lg, paddingTop: spacing.md },
   attachBtn: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   attachText: { color: colors.primaryBright, fontWeight: '700' },
   pollToggle: {
@@ -538,10 +561,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   pollInput: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    borderRadius: radius.lg,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: 2,
     paddingVertical: spacing.sm,
-    backgroundColor: colors.surfaceLight,
+    backgroundColor: 'transparent',
+    borderBottomWidth: 1.5,
+    borderBottomColor: colors.surfaceLight,
     outlineWidth: 0,
     outlineStyle: 'none' as 'solid',
     ...( { caretColor: colors.text } as unknown as object ),

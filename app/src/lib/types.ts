@@ -224,24 +224,6 @@ export interface Post {
   repost_author_name: string | null;
 }
 
-/** بوست في شريط «الأكثر تفاعلًا اليوم» — نسخة مختصرة */
-export interface TrendingPost {
-  id: string;
-  author_id: string;
-  body: string;
-  media_path: string | null;
-  media_type: 'image' | 'video' | 'voice' | null;
-  voice_duration: number | null;
-  created_at: string;
-  shown_name: string;
-  avatar_url: string | null;
-  /** لقطة مجمّدة جديدة لصورة الكاتب — بديل avatar_url لو وصل */
-  author_avatar_url?: string | null;
-  likes_count: number;
-  comments_count: number;
-  liked_by_me: boolean;
-}
-
 export interface PostComment {
   id: string;
   post_id: string;

@@ -23,8 +23,8 @@ import {
 } from '../../components/WebPageScroll';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { useAuth } from '../../contexts/AuthContext';
-import { fetchTimeline, fetchTrending, type TimelineFilter } from '../../services/timeline';
-import type { Post, TrendingPost } from '../../lib/types';
+import { fetchTimeline, type TimelineFilter } from '../../services/timeline';
+import type { Post } from '../../lib/types';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
@@ -40,11 +40,10 @@ const TABS: { key: TimelineFilter; label: string }[] = [
   { key: 'all', label: 'timeline.filterAll' },
   { key: 'foryou', label: 'timeline.filterForYou' },
   { key: 'friends', label: 'timeline.filterFriends' },
-  { key: 'trending', label: 'timeline.filterTrending' },
   { key: 'saved', label: 'timeline.filterSaved' },
 ];
 
-// صفحة المجتمع — تبويبات (الكل/لك/أصدقائي/الرائج/محفوظ) + شريط الرائج اليوم
+// صفحة المجتمع — تبويبات (الكل/لك/أصدقائي/محفوظ)
 // + تحديث بالسحب لتحت، وزرار منشور جديد عايم، وفلترة بالهاشتاج
 export default function Timeline() {
   const { colors, resolved } = useTheme();
@@ -58,7 +57,6 @@ export default function Timeline() {
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<TimelineFilter>('all');
   const [activeTag, setActiveTag] = useState<string | null>(null);
-  const [trending, setTrending] = useState<TrendingPost[]>([]);
   const [firstLoaded, setFirstLoaded] = useState(false);
   /** كاش أولي (العرض الافتراضي بس: الكل من غير تاج) + خنق 60 ثانية —
    *  نفس نمط home. */
@@ -67,14 +65,13 @@ export default function Timeline() {
   const networkLoadedRef = useRef(false);
   const cacheKey = profile ? `tabcache:timeline:${profile.id}` : null;
 
-  type TimelineCache = { posts: Post[]; trending: TrendingPost[] };
+  type TimelineCache = { posts: Post[] };
   const saveTimelineCache = useCallback(
     async (patch: Partial<TimelineCache>) => {
       if (!cacheKey) return;
       const prev = await readTabCache<TimelineCache>(cacheKey);
       await writeTabCache(cacheKey, {
         posts: prev?.data.posts ?? [],
-        trending: prev?.data.trending ?? [],
         ...patch,
       });
     },
@@ -88,7 +85,6 @@ export default function Timeline() {
     readTabCache<TimelineCache>(cacheKey).then((c) => {
       if (!live || !c || networkLoadedRef.current) return;
       setPosts(c.data.posts);
-      setTrending(c.data.trending);
       lastLoadRef.current = c.savedAt;
       setFirstLoaded(true);
     });
@@ -132,13 +128,6 @@ export default function Timeline() {
     [filter, activeTag, saveTimelineCache],
   );
 
-  const loadTrending = useCallback(async (force = false) => {
-    if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
-    const rows = await fetchTrending();
-    setTrending(rows);
-    await saveTimelineCache({ trending: rows });
-  }, [saveTimelineCache]);
-
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -146,7 +135,6 @@ export default function Timeline() {
       await withTimeout(
         (async () => {
           await loadTimeline(undefined, filter, activeTag, true);
-          if (filter === 'all' && !activeTag) await loadTrending(true);
         })(),
         REFRESH_TIMEOUT_MS,
         'refresh',
@@ -156,7 +144,7 @@ export default function Timeline() {
     } finally {
       setRefreshing(false);
     }
-  }, [loadTimeline, loadTrending, filter, activeTag]);
+  }, [loadTimeline, filter, activeTag]);
 
   const switchFilter = useCallback(
     (f: TimelineFilter) => {
@@ -184,8 +172,7 @@ export default function Timeline() {
   useFocusEffect(
     useCallback(() => {
       loadTimeline();
-      if (filter === 'all' && !activeTag) loadTrending();
-    }, [loadTimeline, loadTrending, filter, activeTag]),
+    }, [loadTimeline]),
   );
 
   // تحميل لا نهائي على سكرول الصفحة — ويب بس (زرار «تحميل المزيد» اللي
@@ -251,30 +238,6 @@ export default function Timeline() {
               ))}
             </ScrollView>
           )}
-
-          {filter === 'all' && !activeTag && trending.length > 0 ? (
-            <View style={styles.trendBox}>
-              <Text style={styles.trendTitle}>{t('timeline.trendingToday')}</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                {trending.map((p) => (
-                  <TouchableOpacity
-                    key={p.id}
-                    style={styles.trendCard}
-                    onPress={() =>
-                      router.push({ pathname: '/post/[id]', params: { id: p.id } })
-                    }>
-                    <Text style={styles.trendName} numberOfLines={1}>
-                      {p.shown_name}
-                    </Text>
-                    <Text style={styles.trendBody} numberOfLines={2}>
-                      {p.body}
-                    </Text>
-                    <Text style={styles.trendLikes}>{p.likes_count} إعجاب</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-          ) : null}
 
           {/* حالات الفراغ: هياكل أثناء التحميل (مش صفحة فاضية تبان فاضية)،
               ونص "مفيش بوستات" بس بعد ما الجلب يرجع فاضي فعلًا. */}
@@ -371,23 +334,6 @@ const makeStyles = (colors: ThemeColors) =>
       marginBottom: spacing.md,
     },
     tagChipText: { color: colors.onPrimary, fontWeight: '700' },
-    trendBox: { marginBottom: spacing.md },
-    trendTitle: {
-      color: colors.text,
-      fontSize: fonts.sizes.md,
-      fontWeight: fonts.weights.bold,
-      marginBottom: spacing.sm,
-    },
-    trendCard: {
-      width: 220,
-      marginEnd: spacing.sm,
-      padding: spacing.md,
-      borderRadius: radius.lg,
-      backgroundColor: colors.surfaceLight,
-    },
-    trendName: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
-    trendBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 19, marginTop: 4 },
-    trendLikes: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 6, fontWeight: '700' },
     /** زر منشور جديد عايم — فوق الشريط السفلي على الطرف */
     fab: {
       position: 'absolute',

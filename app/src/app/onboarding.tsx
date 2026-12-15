@@ -90,7 +90,7 @@ export default function Onboarding() {
       listRef.current?.scrollToIndex({ index: nextPage, animated: true });
     } catch {
       // احتياطي لو التخطيط لسه متقاسش — نفس الهدف بالإزاحة المباشرة
-      listRef.current?.scrollToOffset({ offset: nextPage * width, animated: true });
+      listRef.current?.scrollToOffset({ offset: nextPage * (width - spacing.lg * 2), animated: true });
     }
   };
 
@@ -210,18 +210,18 @@ export default function Onboarding() {
         pagingEnabled
         showsHorizontalScrollIndicator={false}
         keyExtractor={(_, i) => String(i)}
-        // الشرائح بعرض الشاشة الكامل (مش width-32): pagingEnabled
-        // بيثبّت على عرض الحاوية، فشرائح أضيق كانت بتنزلق 32px مع
-        // كل صفحة وتتداخل — وده سبب عدم المحاذاة/التداخل.
+        // عرض الشريحة = عرض الحاوية بالظبط (الشاشة ناقص حشوة Screen
+        // الأفقية من الناحيتين): pagingEnabled بيثبّت على عرض
+        // الحاوية، فشريحة أعرض منها بتنزلق وتتداخل مع كل صفحة.
         getItemLayout={(_, index) => ({
-          length: width,
-          offset: width * index,
+          length: width - spacing.lg * 2,
+          offset: (width - spacing.lg * 2) * index,
           index,
         })}
         onViewableItemsChanged={onViewableItemsChanged}
         viewabilityConfig={VIEWABILITY_CONFIG}
         renderItem={({ item }) => (
-          <View style={[styles.slide, { width }]}>
+          <View style={[styles.slide, { width: width - spacing.lg * 2 }]}>
             <View style={styles.slideIconWrap}>
               <Ionicons name={item.icon} size={64} color={colors.primaryBright} />
             </View>
@@ -245,6 +245,13 @@ export default function Onboarding() {
           title={page === slides.length - 1 ? t('onboarding.getStarted') : t('common.continue')}
           onPress={next}
         />
+        {page < slides.length - 1 ? (
+          <TouchableOpacity onPress={finish} style={{ alignItems: 'center', paddingVertical: spacing.md }}>
+            <Text style={{ color: colors.muted, fontWeight: '600' }}>
+              {t('completeProfile.skip')}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
     </Screen>
   );
@@ -291,7 +298,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     lineHeight: 24,
   },
   dots: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginBottom: spacing.lg },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.stroke },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.surfaceLight },
   /** نسخة الويب: هيرو بعرض كامل (بدل الكاروسيل وبدل العمود المتمركز) */
   webHero: { flex: 1, backgroundColor: colors.bg },
   webHeroContent: {

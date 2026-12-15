@@ -14,7 +14,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
-import { fonts, radius, spacing } from '../theme';
+import { fonts, spacing } from '../theme';
+import { Skeleton } from '../components/ui';
 import { decryptedMediaUri, fetchConversationMedia } from '../services/chat';
 import { useAuth } from '../contexts/AuthContext';
 import type { Message } from '../lib/types';
@@ -63,8 +64,18 @@ export default function ChatMedia() {
 
   if (loading) {
     return (
-      <View style={[styles.root, styles.center]}>
-        <Text style={{ color: colors.muted }}>{t('common.loading')}</Text>
+      <View style={styles.root}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+            <Ionicons name="chevron-back" size={24} color={colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.title}>{t('chat.menuMedia')}</Text>
+        </View>
+        <View style={styles.skeletonGrid}>
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <Skeleton key={i} height={110} style={styles.skeletonTile} />
+          ))}
+        </View>
       </View>
     );
   }
@@ -73,13 +84,14 @@ export default function ChatMedia() {
     <View style={styles.root}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Text style={{ color: colors.text, fontSize: 22 }}>‹</Text>
+          <Ionicons name="chevron-back" size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>{t('chat.menuMedia')}</Text>
       </View>
       {items.length === 0 ? (
         <View style={styles.center}>
-          <Text style={{ color: colors.muted, fontSize: fonts.sizes.md }}>
+          <Ionicons name="images-outline" size={40} color={colors.faint} />
+          <Text style={{ color: colors.muted, fontSize: fonts.sizes.md, marginTop: spacing.sm }}>
             {t('chat.noMedia')}
           </Text>
         </View>
@@ -130,14 +142,16 @@ const makeStyles = (colors: ThemeColors) =>
       fontSize: fonts.sizes.lg,
       fontWeight: fonts.weights.bold,
     },
-    grid: { padding: spacing.xs },
-    tile: { flex: 1 / 3, aspectRatio: 1, padding: 2 },
+    grid: { padding: 1 },
+    tile: { flex: 1 / 3, aspectRatio: 1, padding: 1 },
+    /** شبكة بزوايا حادة بلا إطارات */
     thumb: {
       width: '100%',
       height: '100%',
-      borderRadius: radius.sm,
       backgroundColor: colors.surfaceLight,
     },
+    skeletonGrid: { flexDirection: 'row', flexWrap: 'wrap', padding: 1 },
+    skeletonTile: { width: '33.333%', borderRadius: 0 },
     tileLoading: { backgroundColor: colors.surfaceLight },
     playBadge: {
       position: 'absolute',

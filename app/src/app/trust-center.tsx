@@ -10,7 +10,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, Screen } from '../components/ui';
+import { Screen } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { TRUST_DOCS, type TrustDocId } from '../lib/trustCenterDocs';
 import { useTheme } from '../contexts/ThemeContext';
@@ -104,7 +104,7 @@ export default function TrustCenter() {
           <TouchableOpacity
             key={d.id}
             onPress={() => router.push({ pathname: '/trust-center', params: { doc: d.id } })}>
-            <GlowCard>
+            <View style={styles.rowWrap}>
               <View style={styles.cardRow}>
                 <GlassIconChip name={d.icon} size={16} />
                 <View style={{ flex: 1 }}>
@@ -117,7 +117,7 @@ export default function TrustCenter() {
                   color={colors.muted}
                 />
               </View>
-            </GlowCard>
+            </View>
           </TouchableOpacity>
         ))}
         <View style={{ height: spacing.xxl }} />
@@ -134,6 +134,7 @@ const makeStyles = (colors: ThemeColors) =>
       lineHeight: 22,
       marginBottom: spacing.md,
     },
+    rowWrap: { paddingVertical: spacing.md },
     cardRow: {
       flexDirection: 'row',
       alignItems: 'center',

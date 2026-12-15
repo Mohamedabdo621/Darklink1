@@ -2,10 +2,9 @@ import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react'
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, Logo, Screen } from '../../components/ui';
+import { Logo, Screen } from '../../components/ui';
 import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import { StoryRing } from '../../components/StoryRing';
@@ -18,8 +17,6 @@ import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fetchTimeline } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
 import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
-import { fetchMyLevel, type MyLevel } from '../../services/levels';
-import { GlassIconChip } from '../../components/GlassIconButton';
 import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
@@ -31,7 +28,7 @@ import {
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
-import { fonts, radius, spacing } from '../../theme';
+import { fonts, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -60,7 +57,6 @@ export default function Home() {
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
-  const [myLevel, setMyLevel] = useState<MyLevel | null>(null);
   /** أول تحميل اكتمل؟ — قبلها مفيش أي رقم/حالة بتتعرض: هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
    *  ظاهرة لحد ما الجديد ييجي (مفيش وميض هياكل مع كل رجوع للصفحة). */
   const [firstLoaded, setFirstLoaded] = useState(false);
@@ -116,7 +112,6 @@ export default function Home() {
     setAvatar(avatarUrl);
     const unread = await fetchUnreadNotifications(profile.id);
     setUnreadNotifs(unread);
-    setMyLevel(await fetchMyLevel());
     // الستوري: تجميع حسب المستخدم + حالة المشاهدة (لافندر / رصاصي)
     const stories = await fetchStories();
     const viewed = await fetchMyViewedStoryIds(profile.id);
@@ -200,10 +195,8 @@ export default function Home() {
     }, [load, refreshStorySeen]),
   );
 
-  // فيد المجتمع على الرئيسية — ويب بس: الرئيسية بقت صفحة طويلة واحدة
-  // (تحية → مكافأة يومية → اختصارات → الذكاء الاصطناعي → منشورات
-  // المجتمع) بتحميل لا نهائي على سكرول الصفحة. على الموبايل مفيش أي
-  // تغيير: المنشورات بتفضل في شاشة «المجتمع» بس.
+  // فيد المجتمع على الرئيسية: هيدر خفيف ← ستوري ← منشورات فورًا
+  // (ترتيب معتمد 2026-12-15) بتحميل لا نهائي على سكرول الصفحة.
   const [feedPosts, setFeedPosts] = useState<Post[]>([]);
   const [feedBusy, setFeedBusy] = useState(false);
   const [feedDone, setFeedDone] = useState(false);
@@ -265,29 +258,38 @@ export default function Home() {
                 } as unknown as ViewStyle)
               : null,
           ]}>
-          <TouchableOpacity
-            onPress={() => router.push('/compose-post')}
-            style={styles.bell}
-            accessibilityLabel="compose">
-            <Ionicons name="add-outline" size={28} color={colors.text} />
-          </TouchableOpacity>
           <Logo size={24} />
-          <TouchableOpacity
-            onPress={() => router.push('/notifications')}
-            style={styles.bell}>
-            <Ionicons name="notifications-outline" size={24} color={colors.text} />
-            {/* الشارة بتظهر بس بعد ما عدد غير المقروء يتحمل فعلًا:
-                قبلها 0 مش معناها "مفيش إشعارات" — معناها "لسه متحملش".
-                والعدد بيتصفّر بجد لما تفتح صفحة الإشعارات (هي اللي بتعلّم
-                الكل كمقروء)، فمقارنة لقطتين قبل/بعد فتحها مش اختلاف ثيم. */}
-            {firstLoaded && unreadNotifs > 0 ? (
-              <View style={styles.bellBadge}>
-                <Text style={{ color: colors.white, fontSize: 9, fontWeight: '700' }}>
-                  {unreadNotifs}
-                </Text>
-              </View>
-            ) : null}
-          </TouchableOpacity>
+          <View style={styles.headerIcons}>
+            {/* المجتمع: أيقونة هادية في الهيدر (بدل شبكة الاختصارات) */}
+            <TouchableOpacity
+              onPress={() => router.push('/(tabs)/timeline')}
+              style={styles.bell}
+              accessibilityLabel={t('tabs.timeline')}>
+              <Ionicons name="people-outline" size={24} color={colors.text} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => router.push('/compose-post')}
+              style={styles.bell}
+              accessibilityLabel="compose">
+              <Ionicons name="add-outline" size={28} color={colors.text} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => router.push('/notifications')}
+              style={styles.bell}>
+              <Ionicons name="notifications-outline" size={24} color={colors.text} />
+              {/* الشارة بتظهر بس بعد ما عدد غير المقروء يتحمل فعلًا:
+                  قبلها 0 مش معناها "مفيش إشعارات" — معناها "لسه متحملش".
+                  والعدد بيتصفّر بجد لما تفتح صفحة الإشعارات (هي اللي بتعلّم
+                  الكل كمقروء)، فمقارنة لقطتين قبل/بعد فتحها مش اختلاف ثيم. */}
+              {firstLoaded && unreadNotifs > 0 ? (
+                <View style={styles.bellBadge}>
+                  <Text style={{ color: colors.white, fontSize: 9, fontWeight: '700' }}>
+                    {unreadNotifs}
+                  </Text>
+                </View>
+              ) : null}
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* شريط الستوري */}
@@ -357,89 +359,7 @@ export default function Home() {
         </ScrollView>
         )}
 
-        <GlowCard style={styles.identityCard}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-            <Avatar uri={avatar} name={name} size={68} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-                {t('home.welcome')}
-              </Text>
-              <Text style={styles.name}>{name}</Text>
-              <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
-                @{profile.anonymous_alias}
-              </Text>
-            </View>
-          </View>
-        </GlowCard>
-
-        {/* شريط المستوى — الضغط عليه يودي للبروفايل */}
-        {myLevel ? (
-          <TouchableOpacity
-            onPress={() => router.push('/(tabs)/profile')}
-            style={styles.levelBar}
-            activeOpacity={0.8}>
-            <View style={styles.levelBarRow}>
-              <GlassIconChip name="star-outline" size={14} color={colors.gold} />
-              <Text style={{ color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md }}>
-                {t('level.level')} {myLevel.level}
-              </Text>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-                {myLevel.xp} {t('level.xp')}
-                {myLevel.next_at
-                  ? ` • ${t('level.nextAt', { at: myLevel.next_at })}`
-                  : ` • ${t('level.max')}`}
-              </Text>
-            </View>
-            {myLevel.next_at ? (
-              <View style={styles.levelBarBg}>
-                <View
-                  style={[
-                    styles.levelBarFill,
-                    {
-                      width: `${Math.min(100, Math.round((myLevel.xp / myLevel.next_at) * 100))}%`,
-                    },
-                  ]}
-                />
-              </View>
-            ) : null}
-          </TouchableOpacity>
-        ) : null}
-
-        <Text style={styles.sectionTitle}>{t('home.shortcuts')}</Text>
-        <View style={styles.grid}>
-          <Shortcut
-            icon="people-outline"
-            label={t('tabs.timeline')}
-            onPress={() => router.push('/(tabs)/timeline')}
-          />
-          <Shortcut
-            icon="paper-plane-outline"
-            label={t('tabs.chats')}
-            onPress={() => router.push('/(tabs)/chats')}
-          />
-          <Shortcut
-            icon="pencil-outline"
-            label={t('home.editProfile')}
-            onPress={() => router.push('/edit-profile')}
-          />
-          <Shortcut
-            icon="settings-outline"
-            label={t('home.settings')}
-            onPress={() => router.push('/settings')}
-          />
-          <Shortcut
-            icon="person-outline"
-            label={t('tabs.profile')}
-            onPress={() => router.push('/(tabs)/profile')}
-          />
-          <Shortcut
-            icon="search-outline"
-            label={t('tabs.discover')}
-            onPress={() => router.push('/(tabs)/discover')}
-          />
-        </View>
-        <View style={{ marginTop: spacing.xl }}>
-            <Text style={styles.sectionTitle}>{t('timeline.title')}</Text>
+        <View>
             {!feedLoaded ? (
               <>
                 <SkeletonPost />
@@ -482,39 +402,10 @@ export default function Home() {
         onPress={() => router.push('/ai-chat')}
         style={styles.novaFab}
         accessibilityLabel="Nova">
-        <Ionicons name="sparkles-outline" size={26} color={colors.onPrimary} />
+        <Ionicons name="sparkles-outline" size={21} color={colors.onPrimary} />
       </TouchableOpacity>
     </Screen>
     </TabSwipe>
-  );
-}
-
-function Shortcut({
-  icon,
-  label,
-  onPress,
-}: {
-  icon: string;
-  label: string;
-  onPress: () => void;
-}) {
-  const { colors, resolved } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  // بلاطة زجاجية واحدة (نفس نظام GlowCard): BlurView فوق خلفية شفافة،
-  // من غير أي ظل/elevation — الـ elevation مع خلفية شفافة على أندرويد
-  // كان بيرسم مستطيل صلب (مربعات بيضاء في الفاتح / غامقة في الداكن).
-  return (
-    <TouchableOpacity onPress={onPress} style={styles.shortcut}>
-      <BlurView
-        intensity={resolved === 'light' ? 20 : 32}
-        tint={resolved === 'light' ? 'light' : 'dark'}
-        style={StyleSheet.absoluteFill}
-      />
-      <View style={styles.shortcutContent}>
-        <Ionicons name={icon as never} size={28} color={colors.primaryBright} />
-        <Text style={styles.shortcutLabel}>{label}</Text>
-      </View>
-    </TouchableOpacity>
   );
 }
 
@@ -525,6 +416,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     marginVertical: spacing.md,
   },
+  headerIcons: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   bell: { width: 40, alignItems: 'center' },
   bellBadge: {
     position: 'absolute',
@@ -559,55 +451,19 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: 5,
     textAlign: 'center',
   },
-  identityCard: { marginBottom: spacing.md },
-  levelBar: { marginBottom: spacing.md },
-  levelBarRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  levelBarBg: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.surfaceLight,
-    overflow: 'hidden',
-    marginTop: spacing.xs,
-  },
-  levelBarFill: { height: '100%', backgroundColor: colors.gold, borderRadius: 3 },
   avatar: { width: 56, height: 56, borderRadius: 28 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
-  sectionTitle: {
-    color: colors.text,
-    fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
-    marginBottom: spacing.md,
-  },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  shortcut: {
-    width: '30%',
-    backgroundColor: colors.glass,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.lg,
-    overflow: 'hidden',
-  },
-  shortcutContent: {
-    position: 'relative',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  shortcutLabel: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
   novaFab: {
     position: 'absolute',
     bottom: 92,
     start: spacing.lg,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',

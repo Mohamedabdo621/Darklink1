@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -61,6 +61,13 @@ export default function AuthCallback() {
           <>
             <ActivityIndicator color={colors.primary} size="large" style={{ marginTop: spacing.xl }} />
             <Text style={styles.text}>{t('auth.linkProcessing')}</Text>
+            <TouchableOpacity
+              onPress={() => router.replace('/(auth)/login')}
+              style={{ marginTop: spacing.xl, paddingVertical: spacing.sm }}>
+              <Text style={{ color: colors.primaryBright, fontWeight: '700' }}>
+                {t('auth.backToLogin')}
+              </Text>
+            </TouchableOpacity>
           </>
         ) : (
           <>

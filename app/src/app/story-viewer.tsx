@@ -518,6 +518,21 @@ export default function StoryViewer() {
             </>
           ) : (
             <>
+              <View style={styles.commentBox}>
+                <TextInput
+                  value={commentText}
+                  onChangeText={setCommentText}
+                  placeholder={t('stories.addComment')}
+                  placeholderTextColor="rgba(255,255,255,0.6)"
+                  style={styles.commentInput}
+                  onFocus={() => setCommentFocused(true)}
+                  onBlur={() => setCommentFocused(false)}
+                  maxLength={500}
+                />
+                <TouchableOpacity onPress={() => void onSendComment()} hitSlop={6}>
+                  <Ionicons name="send" size={20} color={colors.white} />
+                </TouchableOpacity>
+              </View>
               <View style={styles.barBtn}>
                 <TouchableOpacity onPress={() => void onToggleLike()} hitSlop={6}>
                   <Ionicons
@@ -534,21 +549,6 @@ export default function StoryViewer() {
                 <Ionicons name="chatbubble-outline" size={22} color={colors.white} />
                 <Text style={styles.barBtnText}>{comments.length}</Text>
               </TouchableOpacity>
-              <View style={styles.commentBox}>
-                <TextInput
-                  value={commentText}
-                  onChangeText={setCommentText}
-                  placeholder={t('stories.addComment')}
-                  placeholderTextColor="rgba(255,255,255,0.6)"
-                  style={styles.commentInput}
-                  onFocus={() => setCommentFocused(true)}
-                  onBlur={() => setCommentFocused(false)}
-                  maxLength={500}
-                />
-                <TouchableOpacity onPress={() => void onSendComment()} hitSlop={6}>
-                  <Ionicons name="send" size={20} color={colors.white} />
-                </TouchableOpacity>
-              </View>
               {/* رد خاص لصاحب القصة (رسالة خاصة مش تعليق عام) */}
               <TouchableOpacity
                 style={styles.barBtn}
@@ -742,8 +742,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     backgroundColor: 'rgba(255,255,255,0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.25)',
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 8,
@@ -760,7 +758,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.bg,
     borderTopStartRadius: 22,
     borderTopEndRadius: 22,
     padding: spacing.md,

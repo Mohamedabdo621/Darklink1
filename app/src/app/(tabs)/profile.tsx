@@ -17,6 +17,7 @@ import type { AppDialogButton } from '../../lib/dialog';
 import { shownNameOf } from '../../lib/types';
 import { fetchTimeline } from '../../services/timeline';
 import { fetchPublicProfile } from '../../services/social';
+import { fetchMyLevel, type MyLevel } from '../../services/levels';
 import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
@@ -36,6 +37,10 @@ export default function ProfileTab() {
   const [followingCount, setFollowingCount] = useState<number | null>(null);
   /** أول تحميل اكتمل؟ — الأرقام بتبدأ 0، فقبل التحميل لازم هياكل مش 0/0 */
   const [firstLoaded, setFirstLoaded] = useState(false);
+  /** المستوى والنقاط — اتنقل عرضه من الرئيسية للبروفايل (نفس الدالة) */
+  const [myLevel, setMyLevel] = useState<MyLevel | null>(null);
+  /** عدد منشوراتي من نفس جلب «mine» الحالي (سقفه 20 من الخدمة) */
+  const [myPostsCount, setMyPostsCount] = useState<number | null>(null);
 
   // كود الدعوة هو الكود العام للحساب (A-1…) — من غير مكافآت:
   // رابط الدعوة بيفتح التسجيل بس، ومفيش ربط أكواد ولا جواهر.
@@ -87,7 +92,10 @@ export default function ProfileTab() {
   const load = useCallback(async () => {
     if (!profile) return;
     setAvatar(await avatarSignedUrl(profile.avatar_url));
-    setMyPosts((await fetchTimeline(undefined, 'mine')).slice(0, 3));
+    const mine = await fetchTimeline(undefined, 'mine');
+    setMyPosts(mine.slice(0, 3));
+    setMyPostsCount(mine.length);
+    setMyLevel(await fetchMyLevel());
     const pub = await fetchPublicProfile(profile.id);
     if (pub) {
       setFollowersCount(pub.followers_count ?? null);
@@ -124,21 +132,25 @@ export default function ProfileTab() {
     <TabSwipe current="profile">
       <Screen>
       <WebPageScroll showsVerticalScrollIndicator={false}>
-        {/* الشريط العلوي: «مين زار بروفايلي» شمال + قائمة ⋮ يمين.
-            في RTL أول عنصر بيروح يمين، فترتيب العناصر [⋮، الزوار]
-            بيحط ⋮ يمين والزوار شمال في العربي والإنجليزي. */}
+        {/* الشريط العلوي: اسم المستخدم + «مين زار بروفايلي» + قائمة ⋮ */}
         <View style={styles.topBar}>
-          <TouchableOpacity onPress={onTopMenu} hitSlop={8} style={styles.menuButton}>
-            <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.visitorsChip}
-            onPress={() => router.push('/profile-visitors')}>
-            <Ionicons name="eye-outline" size={18} color={colors.accent} />
-            <Text style={styles.visitorsChipText}>{t('visitors.title')}</Text>
-          </TouchableOpacity>
+          <Text style={styles.topUsername} numberOfLines={1}>
+            @{profile.username ?? profile.anonymous_alias}
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <TouchableOpacity
+              style={styles.visitorsChip}
+              onPress={() => router.push('/profile-visitors')}>
+              <Ionicons name="eye-outline" size={18} color={colors.accent} />
+              <Text style={styles.visitorsChipText}>{t('visitors.title')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={onTopMenu} hitSlop={8} style={styles.menuButton}>
+              <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
+            </TouchableOpacity>
+          </View>
         </View>
-        <View style={{ alignItems: 'center', marginTop: spacing.md }}>
+        {/* الهوية: صورة + ٣ أرقام ← اسم وبايو ← تعديل/مشاركة */}
+        <View style={styles.identityRow}>
           <TouchableOpacity
             activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
@@ -149,14 +161,15 @@ export default function ProfileTab() {
                 });
               }
             }}>
-            <Avatar uri={avatar} name={shownNameOf(profile)} size={110} />
+            <Avatar uri={avatar} name={shownNameOf(profile)} size={92} />
           </TouchableOpacity>
-          <Text style={styles.name}>
-            {shownNameOf(profile)}
-          </Text>
-          <Text style={{ color: colors.faint }}>@{profile.anonymous_alias}</Text>
-          {/* عدّادات المتابعة — دوسة بتفتح قائمة الأسماء */}
-          <View style={styles.followRow}>
+          <View style={styles.statsRow}>
+            <View style={styles.followStat}>
+              <Text style={styles.followNum}>
+                {myPostsCount === null ? '—' : myPostsCount >= 20 ? '20+' : myPostsCount}
+              </Text>
+              <Text style={styles.followLabel}>منشور</Text>
+            </View>
             <TouchableOpacity
               style={styles.followStat}
               onPress={() =>
@@ -185,6 +198,83 @@ export default function ProfileTab() {
             </TouchableOpacity>
           </View>
         </View>
+        <View style={{ marginTop: spacing.md }}>
+          <Text style={styles.name}>{shownNameOf(profile)}</Text>
+          {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
+          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
+            @{profile.anonymous_alias}
+            {profile.public_code ? ` · ${profile.public_code}` : ''}
+          </Text>
+        </View>
+        <View style={styles.identityBtns}>
+          <TouchableOpacity
+            style={[styles.identityBtn, styles.identityBtnMain]}
+            onPress={() => router.push('/edit-profile')}>
+            <Text style={[styles.identityBtnText, { color: colors.onPrimary }]}>
+              {t('home.editProfile')}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.identityBtn} onPress={shareInvite}>
+            <Text style={[styles.identityBtnText, { color: colors.text }]}>
+              مشاركة البروفايل
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* شريط المستوى والنقاط — هنا بدل الرئيسية (نفس البيانات) */}
+        {myLevel ? (
+          <View style={styles.levelBox}>
+            <View style={styles.levelRow}>
+              <GlassIconChip name="star-outline" size={14} color={colors.gold} />
+              <Text style={{ color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md }}>
+                {t('level.level')} {myLevel.level}
+              </Text>
+              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
+                {myLevel.xp} {t('level.xp')}
+                {myLevel.next_at
+                  ? ` • ${t('level.nextAt', { at: myLevel.next_at })}`
+                  : ` • ${t('level.max')}`}
+              </Text>
+            </View>
+            {myLevel.next_at ? (
+              <View style={styles.levelBarBg}>
+                <LinearGradient
+                  colors={['#7C3AED', '#A855F7']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={[
+                    styles.levelBarFill,
+                    {
+                      width: `${Math.min(100, Math.round((myLevel.xp / myLevel.next_at) * 100))}%`,
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* منشوراتي — المثبّت أولاً */}
+        {myPosts.length > 0 ? (
+          <View style={{ marginTop: spacing.lg }}>
+            <Text style={styles.sectionTitle}>{t('profile.myPosts')}</Text>
+            {myPosts.map((p) => (
+              <PostCard
+                key={p.id}
+                post={p}
+                currentUserId={activeIdentityId}
+                isAdmin={profile.is_admin}
+                onChanged={(np) =>
+                  setMyPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)))
+                }
+                onDeleted={(id) => setMyPosts((prev) => prev.filter((x) => x.id !== id))}
+                onOpenComments={(pp) =>
+                  router.push({ pathname: '/post/[id]', params: { id: pp.id } })
+                }
+              />
+            ))}
+          </View>
+        ) : null}
 
         <GlowCard style={{ marginTop: spacing.lg }}>
           <InfoRow
@@ -210,28 +300,6 @@ export default function ProfileTab() {
             value={new Date(profile.created_at).toLocaleDateString()}
           />
         </GlowCard>
-
-        {/* منشوراتي — المثبّت أولاً */}
-        {myPosts.length > 0 ? (
-          <View style={{ marginTop: spacing.lg }}>
-            <Text style={styles.sectionTitle}>{t('profile.myPosts')}</Text>
-            {myPosts.map((p) => (
-              <PostCard
-                key={p.id}
-                post={p}
-                currentUserId={activeIdentityId}
-                isAdmin={profile.is_admin}
-                onChanged={(np) =>
-                  setMyPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)))
-                }
-                onDeleted={(id) => setMyPosts((prev) => prev.filter((x) => x.id !== id))}
-                onOpenComments={(pp) =>
-                  router.push({ pathname: '/post/[id]', params: { id: pp.id } })
-                }
-              />
-            ))}
-          </View>
-        ) : null}
 
         {/* الدعوات — رابط وكود بس، من غير مكافآت */}
         <GlowCard style={{ marginTop: spacing.md }}>
@@ -360,11 +428,63 @@ function InfoRow({
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   /** الشريط العلوي: الزوار شمال + ⋮ يمين في العربي والإنجليزي */
   topBar: {
-    flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+    flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginTop: spacing.lg,
   },
+  topUsername: {
+    color: colors.text,
+    fontSize: fonts.sizes.xl - 1,
+    fontWeight: fonts.weights.black,
+    flexShrink: 1,
+  },
+  identityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xl,
+    marginTop: spacing.lg,
+  },
+  statsRow: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+  },
+  bio: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    lineHeight: 22,
+    marginTop: 2,
+  },
+  identityBtns: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+  },
+  identityBtn: {
+    flex: 1,
+    borderRadius: 13,
+    paddingVertical: 12,
+    alignItems: 'center',
+    backgroundColor: colors.surfaceLight,
+  },
+  identityBtnMain: { backgroundColor: colors.primary },
+  identityBtnText: { fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
+  levelBox: { marginTop: spacing.lg },
+  levelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexWrap: 'wrap',
+  },
+  levelBarBg: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.surfaceLight,
+    overflow: 'hidden',
+    marginTop: spacing.md,
+  },
+  levelBarFill: { height: '100%', borderRadius: 3 },
   menuButton: { padding: 8, borderRadius: 20 },
   visitorsChip: {
     flexDirection: 'row',
@@ -388,14 +508,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   name: {
     color: colors.text,
-    fontSize: fonts.sizes.xxl,
+    fontSize: fonts.sizes.lg,
     fontWeight: fonts.weights.black,
-    marginTop: spacing.md,
-  },
-  followRow: {
-    flexDirection: 'row',
-    gap: spacing.xl,
-    marginTop: spacing.md,
   },
   followStat: { alignItems: 'center' },
   followNum: {

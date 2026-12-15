@@ -4,9 +4,9 @@ import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
-import type { FollowUser, Post, PostComment, TrendingPost } from '../lib/types';
+import type { FollowUser, Post, PostComment } from '../lib/types';
 
-export type TimelineFilter = 'all' | 'friends' | 'trending' | 'saved' | 'mine' | 'tag' | 'foryou';
+export type TimelineFilter = 'all' | 'friends' | 'saved' | 'mine' | 'tag' | 'foryou';
 
 export async function fetchTimeline(
   before?: string,
@@ -32,12 +32,6 @@ export async function fetchPost(postId: string): Promise<Post | null> {
   });
   if (error || !data) return null;
   return data as Post;
-}
-
-export async function fetchTrending(): Promise<TrendingPost[]> {
-  const { data, error } = await supabase.rpc('get_trending', { p_limit: 3 });
-  if (error || !data) return [];
-  return data as TrendingPost[];
 }
 
 export interface PollDraft {

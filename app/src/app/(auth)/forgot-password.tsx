@@ -38,7 +38,8 @@ ${res.raw}` : t(res.errorKey));
 
   return (
     <Screen>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, justifyContent: 'center' }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, paddingTop: spacing.xxl }}>
+        <View style={{ flex: 1 }} />
         <View style={{ alignItems: 'center', marginBottom: spacing.xl }}>
           <Logo size={30} />
           <Text style={styles.title}>{t('auth.resetTitle')}</Text>
@@ -54,6 +55,7 @@ ${res.raw}` : t(res.errorKey));
           placeholder="name@mail.com"
         />
         <NeonButton title={t('auth.send')} onPress={submit} loading={busy} />
+        <View style={{ flex: 1 }} />
       </KeyboardAvoidingView>
     </Screen>
   );

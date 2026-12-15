@@ -14,6 +14,8 @@ import { useTranslation } from 'react-i18next';
 import { WebPageScroll } from '../components/WebPageScroll';
 import { GlowCard, NeonButton, Screen, ToggleRow } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
+import { Avatar } from '../components/Avatar';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import {
@@ -435,6 +437,90 @@ export default function Settings() {
   return (
     <Screen title={t('settings.title')}>
       <WebPageScroll showsVerticalScrollIndicator={false}>
+        {/* صف الحساب فوق */}
+        {profile ? (
+          <TouchableOpacity
+            style={styles.accountRow}
+            onPress={() => router.push('/edit-profile')}>
+            <Avatar
+              uri={null}
+              name={profile.display_name ?? profile.anonymous_alias}
+              size={52}
+            />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.accountName} numberOfLines={1}>
+                {profile.display_name ?? profile.anonymous_alias}
+              </Text>
+              <Text style={styles.rowDesc} numberOfLines={1}>
+                {profile.username ? `@${profile.username}` : ''}
+                {profile.username && profile.public_code ? ' · ' : ''}
+                {profile.public_code ?? ''}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={colors.faint} />
+          </TouchableOpacity>
+        ) : null}
+        <Text style={styles.section}>{t('settings.account')}</Text>
+        <GlowCard>
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => router.push('/edit-profile')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
+              <GlassIconChip name="person-outline" size={14} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                  {t('editProfile.title')}
+                </Text>
+                <Text style={styles.rowDesc}>الاسم والصورة والبايو</Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => router.push('/(auth)/forgot-password')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <GlassIconChip name="key-outline" size={14} />
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                {t('settings.changePassword')}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => router.push('/trust-center')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <GlassIconChip name="shield-checkmark-outline" size={14} />
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                {t('settings.trustCenter')}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.row} onPress={() => router.push('/support')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <GlassIconChip name="chatbox-ellipses-outline" size={14} />
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                {t('settings.support')}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.row} onPress={() => router.push('/legal')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
+              <GlassIconChip name="document-text-outline" size={14} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                  {t('settings.legal')}
+                </Text>
+                <Text style={styles.rowDesc}>قواعد الاستخدام وسياسة الخصوصية</Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+          </TouchableOpacity>
+        </GlowCard>
+
         <Text style={styles.section}>{t('settings.language')}</Text>
         <GlowCard>
           {(['ar', 'en'] as Language[]).map((l) => (
@@ -657,54 +743,6 @@ export default function Settings() {
           ) : null}
         </GlowCard>
 
-        <Text style={styles.section}>{t('settings.account')}</Text>
-        <GlowCard>
-          <TouchableOpacity
-            style={styles.row}
-            onPress={() => router.push('/(auth)/forgot-password')}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <GlassIconChip name="key-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                {t('settings.changePassword')}
-              </Text>
-            </View>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.row}
-            onPress={() => router.push('/trust-center')}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <GlassIconChip name="shield-checkmark-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                {t('settings.trustCenter')}
-              </Text>
-            </View>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={() => router.push('/support')}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <GlassIconChip name="chatbox-ellipses-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                {t('settings.support')}
-              </Text>
-            </View>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={doLogout}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <GlassIconChip name="log-out-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                {t('auth.logout')}
-              </Text>
-            </View>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={deleteAccount}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <GlassIconChip name="trash-outline" size={14} danger />
-              <Text style={{ color: colors.danger, fontSize: fonts.sizes.md }}>
-                {t('settings.deleteAccount')}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        </GlowCard>
-
         <View style={styles.sectionRow}>
           <GlassIconChip name="ban-outline" size={14} danger />
           <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
@@ -731,6 +769,26 @@ export default function Settings() {
             ))
           )}
         </GlowCard>
+
+        {/* حذف الحساب ثم تسجيل الخروج أخيرًا */}
+        <View style={{ marginTop: spacing.lg }}>
+          <TouchableOpacity style={styles.row} onPress={doLogout}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <GlassIconChip name="log-out-outline" size={14} />
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                {t('auth.logout')}
+              </Text>
+            </View>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.row} onPress={deleteAccount}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <GlassIconChip name="trash-outline" size={14} danger />
+              <Text style={{ color: colors.danger, fontSize: fonts.sizes.md }}>
+                {t('settings.deleteAccount')}
+              </Text>
+            </View>
+          </TouchableOpacity>
+        </View>
         <View style={{ height: spacing.xxl }} />
       </WebPageScroll>
     </Screen>
@@ -769,4 +827,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
    *  من اللزوق في طرف الكارت والقصّ من اليمين في الثيمين. */
   toggleWrap: { paddingHorizontal: spacing.sm },
   wpThumb: { width: 34, height: 52, borderRadius: 6 },
+  accountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  accountName: {
+    color: colors.text,
+    fontSize: fonts.sizes.lg,
+    fontWeight: fonts.weights.bold,
+  },
+  rowDesc: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
 });

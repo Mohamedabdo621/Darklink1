@@ -160,11 +160,11 @@ export default function Admin() {
               <Ionicons
                 name={s.icon}
                 size={15}
-                color={section === s.key ? colors.onPrimary : colors.primaryBright}
+                color={section === s.key ? colors.accent : colors.muted}
               />
               <Text
                 style={{
-                  color: section === s.key ? colors.onPrimary : colors.text,
+                  color: section === s.key ? colors.text : colors.muted,
                   fontWeight: '700',
                   fontSize: fonts.sizes.sm,
                 }}>
@@ -766,11 +766,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
+  /** تابات نصية بلا حبة */
   chip: {
-    backgroundColor: colors.card,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.md,
     paddingVertical: 8,
+    paddingHorizontal: 2,
   },
   /** صف محتوى الشريحة: أيقونة + نص */
   chipContent: {
@@ -778,7 +777,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  chipActive: { borderBottomWidth: 2, borderBottomColor: colors.accent },
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
   stat: { width: '47%', alignItems: 'center' },
   statNum: {

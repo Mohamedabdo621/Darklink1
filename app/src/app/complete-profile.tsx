@@ -468,7 +468,8 @@ export default function CompleteProfile() {
           </>
         )}
 
-        <View style={{ marginTop: spacing.xl }}>
+        <View style={{ flex: 1 }} />
+        <View style={{ marginTop: spacing.xl, paddingBottom: spacing.md }}>
           {step < 1 ? (
             <NeonButton title={t('common.continue')} onPress={next} />
           ) : (
@@ -534,7 +535,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.xl,
   },
   dotWrap: { alignItems: 'center', gap: 6 },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.stroke },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.surfaceLight },
   dotActive: { backgroundColor: colors.accent, width: 22 },
   dotLabel: { color: colors.muted, fontSize: fonts.sizes.xs },
   sectionTitle: {

@@ -10,7 +10,7 @@ import { appAlert } from '../lib/dialog';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { compressImage } from '../lib/compressImage';
 import { createImageStory, createTextStory } from '../services/stories';
-import { fonts, radius, spacing } from '../theme';
+import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -143,32 +143,36 @@ export default function StoryNew() {
   return (
     <Screen>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Text style={{ color: colors.text, fontSize: 22 }}>‹</Text>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
+          <Text style={{ color: colors.text, fontSize: 22 }}>✕</Text>
         </TouchableOpacity>
         <Text style={styles.title}>{t('home.addStory')}</Text>
         <View style={{ width: 22 }} />
       </View>
 
-      <TextInput
-        value={text}
-        onChangeText={setText}
-        placeholder={t('stories.newText')}
-        placeholderTextColor={colors.faint}
-        style={styles.input}
-        multiline
-        maxLength={200}
-      />
-      <NeonButton title={t('stories.post')} onPress={postText} loading={busy} />
+      {/* نص القصة في الوسط بلا إطار */}
+      <View style={styles.textStage}>
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          placeholder={t('stories.newText')}
+          placeholderTextColor={colors.faint}
+          style={styles.input}
+          multiline
+          maxLength={200}
+        />
+      </View>
 
-      <View style={{ height: spacing.lg }} />
-      <NeonButton
-        title={t('stories.imageStory')}
-        icon="image-outline"
-        onPress={pickImage}
-        loading={busy}
-        variant="ghost"
-      />
+      <View style={{ gap: spacing.sm, paddingBottom: spacing.md }}>
+        <NeonButton title={t('stories.post')} onPress={postText} loading={busy} />
+        <NeonButton
+          title={t('stories.imageStory')}
+          icon="image-outline"
+          onPress={pickImage}
+          loading={busy}
+          variant="ghost"
+        />
+      </View>
     </Screen>
   );
 }
@@ -181,16 +185,19 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginVertical: spacing.md,
   },
   title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
+  textStage: { flex: 1, justifyContent: 'center', paddingHorizontal: spacing.md },
   input: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    backgroundColor: 'transparent',
     color: colors.text,
-    fontSize: fonts.sizes.md,
-    padding: spacing.md,
-    minHeight: 110,
-    textAlignVertical: 'top',
-    textAlign: I18nManager.isRTL ? 'right' : 'left',
-    marginBottom: spacing.md,
+    fontSize: fonts.sizes.xl,
+    fontWeight: fonts.weights.bold,
+    lineHeight: 34,
+    minHeight: 140,
+    textAlignVertical: 'center',
+    textAlign: 'center',
+    outlineWidth: 0,
+    outlineStyle: 'none' as 'solid',
+    ...({ caretColor: colors.text } as unknown as object),
   },
   /** محرر صورة الستوري — ملء الشاشة */
   editorRoot: { flex: 1, backgroundColor: '#000' },

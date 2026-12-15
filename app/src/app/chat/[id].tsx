@@ -92,8 +92,8 @@ const EMOJI_LONG_PRESS_MS = 500;
 const REC_TAP_MS = 200;
 /** مصفوفة تفاعلات فارغة ثابتة — عشان الـ prop ما يتغيرش مع كل ريندر */
 const EMPTY_REACTIONS: { emoji: string; count: number; mine: boolean }[] = [];
-/** تدرج الفقاعة المرسلة (زي الصورة المرجعية): بنفسجي → فوشيا */
-const SENT_GRADIENT = ['#7c3aed', '#a855f7', '#d946ef'] as const;
+/** تدرج الفقاعة المرسلة (المعاينة المعتمدة): بنفسجي هادي */
+const SENT_GRADIENT = ['#a855f7', '#7c3aed'] as const;
 
 /** معاينة روابط: أول رابط في نص الرسالة — العنوان بيتجلب بمهلة 3 ثواني
  *  وبيفشل بصمت (مفيش حظر CORS/شبكة يبطّأ الشات)؛ العناوين بتتخزّن
@@ -1308,13 +1308,21 @@ export default function ChatScreen({
       const nextMine =
         !!next && !('localId' in next) && next.sender_id === item.sender_id;
       const gap = nextMine ? 2 : 10;
+      // صورة الطرف التاني عند فقاعة واحدة بس من كل مجموعة متتالية:
+      // أحدث فقاعة في المجموعة (أسفلها بصريًا زي المعاينة المعتمدة) —
+      // القائمة مقلوبة فالأحدث هو اللي قبله في المصفوفة (index - 1).
+      const prev = listData[index - 1];
+      const showAvatar =
+        !mine &&
+        (!prev || 'localId' in prev || prev.sender_id !== item.sender_id);
       const bubble = (
         <MessageBubble
           m={item}
           mine={mine}
           myId={activeIdentityId}
-          avatarUri={!mine ? otherAvatar : undefined}
-          avatarName={!mine ? (otherScopedName || undefined) : undefined}
+          avatarUri={showAvatar ? otherAvatar : undefined}
+          avatarName={showAvatar ? otherScopedName || undefined : undefined}
+          showAvatar={showAvatar}
           story={item.story_id ? storyMap[item.story_id] : undefined}
           replyName={item.reply_preview ? nameFor(item.reply_preview.sender_id) : undefined}
           replySnippet={item.reply_preview ? snippetFor(item.reply_preview) : undefined}
@@ -1956,15 +1964,10 @@ export default function ChatScreen({
           ]}
         />
       ) : null}
-      {/* الترويسة — شريط زجاجي عائم زي الصورة المرجعية؛
+      {/* الترويسة — شريط هادي سادة: رجوع + صورة واسم وحالة + بحث وقائمة
+          (لا اتصال ولا فيديو — الميزة مش موجودة في DARKLINK);
           مسافة الأمان الحقيقية بتاعة الجهاز (مش رقم ثابت) */}
       <View style={[styles.header, { marginTop: insets.top + spacing.sm }]}>
-        <BlurView
-          intensity={resolved === 'light' ? 20 : 32}
-          tint={resolved === 'light' ? 'light' : 'dark'}
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
-        />
         <TouchableOpacity
           onPress={() => {
             if (onClose) onClose();
@@ -1982,7 +1985,7 @@ export default function ChatScreen({
               params: { id: other?.public_code ?? otherId },
             })
           }>
-          <Avatar uri={otherAvatar} name={otherScopedName || undefined} size={38} />
+          <Avatar uri={otherAvatar} name={otherScopedName || undefined} size={44} />
           <View>
             <Text style={styles.headerName} numberOfLines={1} ellipsizeMode="tail">
               {otherScopedName || '...'}
@@ -2001,21 +2004,17 @@ export default function ChatScreen({
             ) : null}
           </View>
         </TouchableOpacity>
-        <GlassIconButton
-          name="search-outline"
-          size={20}
-          circular
+        <TouchableOpacity
+          hitSlop={8}
           onPress={() => {
             setSearchOpen((v) => !v);
             if (searchOpen) setSearchQuery('');
-          }}
-        />
-        <GlassIconButton
-          name="ellipsis-vertical"
-          size={22}
-          circular
-          onPress={() => setMenuOpen(true)}
-        />
+          }}>
+          <Ionicons name="search-outline" size={22} color={colors.text} />
+        </TouchableOpacity>
+        <TouchableOpacity hitSlop={8} onPress={() => setMenuOpen(true)}>
+          <Ionicons name="ellipsis-vertical" size={22} color={colors.text} />
+        </TouchableOpacity>
       </View>
 
       {/* بحث داخل الشات + شريط الرسايل المثبتة */}
@@ -2102,6 +2101,11 @@ export default function ChatScreen({
         scrollEnabled={phase !== 'recording'}
         keyExtractor={(m) => ('localId' in m ? m.localId : m.id)}
         contentContainerStyle={{ padding: spacing.md }}
+        ListHeaderComponent={
+          typing ? (
+            <TypingBubble avatarUri={otherAvatar} avatarName={otherScopedName || undefined} />
+          ) : undefined
+        }
         renderItem={renderItem}
         onScrollToIndexFailed={({ index }) => {
           // من غير getItemLayout النطّ ممكن يفشل للرسايل البعيدة —
@@ -2684,6 +2688,64 @@ function SlideEmoji({ e, index, active }: { e: string; index: number; active: Sh
   );
 }
 
+/** فقاعة مؤشر الكتابة: ٣ نقط متحركة (Animated) — بتظهر بحالة typing
+ *  الموجودة أصلًا وبتختفي أول ما الرسالة توصل (المعاينة المعتمدة). */
+function TypingBubble({
+  avatarUri,
+  avatarName,
+}: {
+  avatarUri?: string | null;
+  avatarName?: string;
+}) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [dots] = useState(() => [
+    new Animated.Value(0),
+    new Animated.Value(0),
+    new Animated.Value(0),
+  ]);
+  useEffect(() => {
+    const loops = dots.map((v, i) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay(i * 200),
+          Animated.timing(v, { toValue: 1, duration: 300, useNativeDriver: true }),
+          Animated.timing(v, { toValue: 0, duration: 300, useNativeDriver: true }),
+          Animated.delay(600 - i * 200),
+        ]),
+      ),
+    );
+    loops.forEach((l) => l.start());
+    return () => loops.forEach((l) => l.stop());
+  }, [dots]);
+  return (
+    <View style={styles.typingRow}>
+      <Avatar uri={avatarUri} name={avatarName} size={30} />
+      <View style={styles.typingBubble}>
+        {dots.map((v, i) => (
+          <Animated.View
+            key={i}
+            style={[
+              styles.typingDot,
+              {
+                opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }),
+                transform: [
+                  {
+                    translateY: v.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0, -3],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          />
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function PulseDot() {
   const { colors } = useTheme();
   const [opacity] = useState(() => new Animated.Value(1));
@@ -2796,6 +2858,7 @@ const MessageBubble = React.memo(function MessageBubble({
   myId,
   avatarUri,
   avatarName,
+  showAvatar,
   story,
   replyName,
   replySnippet,
@@ -2817,6 +2880,8 @@ const MessageBubble = React.memo(function MessageBubble({
   /** أفاتار الطرف التاني — بيظهر جنب الفقاعات المستلمة زي الصورة المرجعية */
   avatarUri?: string | null;
   avatarName?: string;
+  /** الصورة بتظهر عند فقاعة واحدة من المجموعة بس — غيرها مسافة فاضية بنفس العرض عشان الفقاعات تصطف */
+  showAvatar?: boolean;
   /** الستوري الأصلية لرد الستوري — undefined لسه متجابتش، null اتمسحت */
   story?: Story | null;
   replyName?: string;
@@ -3111,7 +3176,13 @@ const MessageBubble = React.memo(function MessageBubble({
     return (
       <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
         <View style={!mine ? styles.receivedRow : undefined}>
-          {!mine ? <Avatar uri={avatarUri} name={avatarName} size={28} /> : null}
+          {!mine ? (
+            showAvatar ? (
+              <Avatar uri={avatarUri} name={avatarName} size={28} />
+            ) : (
+              <View style={{ width: 28 }} />
+            )
+          ) : null}
           <View style={highlighted ? styles.mediaHighlight : undefined}>
             {quoteStrip}
             {m.type === 'image' ? (
@@ -3159,7 +3230,13 @@ const MessageBubble = React.memo(function MessageBubble({
   return (
     <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
       <View style={!mine ? styles.receivedRow : undefined}>
-        {!mine ? <Avatar uri={avatarUri} name={avatarName} size={28} /> : null}
+        {!mine ? (
+          showAvatar ? (
+            <Avatar uri={avatarUri} name={avatarName} size={28} />
+          ) : (
+            <View style={{ width: 28 }} />
+          )
+        ) : null}
         {mine ? (
           <LinearGradient
             colors={SENT_GRADIENT}
@@ -3258,19 +3335,14 @@ const makeStyles = (colors: ThemeColors) => {
   const rtl = I18nManager.isRTL;
   return StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  /** الترويسة: شريط زجاجي عائم (مش لازق في السقف) زي الصورة المرجعية —
-   *  الـ BlurView جوّاه، والخلفية الشفافة احتياطي لو الـ blur مش متاح */
+  /** الترويسة: شريط هادي سادة بلا إطار ولا زجاج (ترتيب معتمد) */
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.sm,
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     minHeight: 60,
-    marginHorizontal: spacing.md,
-    borderRadius: radius.full,
-    backgroundColor: colors.glass,
-    overflow: 'hidden',
   },
   backBtn: { paddingHorizontal: 6, paddingVertical: 2 },
   /** بحث داخل الشات: صف تحت الترويسة فيه حقل + عدّاد + أسهم تنقّل */
@@ -3547,7 +3619,7 @@ const makeStyles = (colors: ThemeColors) => {
   storyStripText: { color: colors.white, fontSize: fonts.sizes.xs, marginTop: 1 },
   storyStripExpired: { color: colors.muted, fontSize: fonts.sizes.xs },
   bubble: {
-    borderRadius: 24,
+    borderRadius: 20,
     paddingHorizontal: spacing.md + 2,
     paddingVertical: spacing.sm + 2,
   },
@@ -3561,6 +3633,30 @@ const makeStyles = (colors: ThemeColors) => {
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 6,
+  },
+  /** فقاعة «بيكتب دلوقتي»: سطح هادي + ٣ نقط (زي المعاينة) */
+  typingRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+    marginBottom: spacing.xs,
+  },
+  typingBubble: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.surfaceLight,
+    borderRadius: 20,
+    borderBottomStartRadius: 7,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  typingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: colors.muted,
   },
   /** المستلمة: زجاجية بحد نيون وذيل مدوّر ناعم — نفس لغة التطبيق */
   bubbleOther: {

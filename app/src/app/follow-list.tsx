@@ -1,5 +1,5 @@
 import React, { useCallback, useState, useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Screen } from '../components/ui';
@@ -23,6 +23,7 @@ export default function FollowList() {
   const [rows, setRows] = useState<FollowUser[]>([]);
   const [avatars, setAvatars] = useState<Record<string, string | null>>({});
   const [loaded, setLoaded] = useState(false);
+  const [query, setQuery] = useState('');
 
   const load = useCallback(async () => {
     if (!userId) return;
@@ -44,23 +45,59 @@ export default function FollowList() {
     }, [load]),
   );
 
+  const visible = rows.filter((r) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      r.shown_name.toLowerCase().includes(q) ||
+      (r.username ?? '').toLowerCase().includes(q)
+    );
+  });
+
   return (
     <Screen>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
           <Ionicons name="chevron-back" size={24} color={colors.text} />
         </TouchableOpacity>
-        <Text style={styles.title}>{isFollowers ? 'المتابعون' : 'يتابع'}</Text>
-        <View style={{ width: 22 }} />
+        {/* تابات نصية: المتابعون / يتابع */}
+        <View style={styles.tabs}>
+          <TouchableOpacity
+            onPress={() => router.setParams({ type: 'followers' })}
+            hitSlop={6}>
+            <Text style={[styles.tabText, isFollowers && styles.tabTextActive]}>
+              المتابعون
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.setParams({ type: 'following' })}
+            hitSlop={6}>
+            <Text style={[styles.tabText, !isFollowers && styles.tabTextActive]}>
+              يتابع
+            </Text>
+          </TouchableOpacity>
+        </View>
+        <View style={{ width: 24 }} />
+      </View>
+      {/* بحث بلا إطار */}
+      <View style={styles.searchRow}>
+        <Ionicons name="search-outline" size={18} color={colors.faint} />
+        <TextInput
+          style={styles.searchInput}
+          value={query}
+          onChangeText={setQuery}
+          placeholder="بحث"
+          placeholderTextColor={colors.faint}
+        />
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false}>
-        {loaded && rows.length === 0 ? (
+        {loaded && visible.length === 0 ? (
           <Text style={styles.empty}>
             {isFollowers ? 'لسه مفيش متابعين' : 'لسه مبيتابعش حد'}
           </Text>
         ) : (
-          rows.map((r) => (
+          visible.map((r) => (
             <TouchableOpacity
               key={r.user_id}
               style={styles.row}
@@ -96,6 +133,25 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginVertical: spacing.md,
   },
   title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
+  tabs: { flexDirection: 'row', gap: spacing.xl },
+  tabText: { color: colors.muted, fontSize: fonts.sizes.md, fontWeight: '600' },
+  tabTextActive: { color: colors.text, fontWeight: fonts.weights.bold },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  searchInput: {
+    flex: 1,
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    paddingVertical: spacing.sm,
+    backgroundColor: 'transparent',
+    outlineWidth: 0,
+    outlineStyle: 'none' as 'solid',
+    ...({ caretColor: colors.text } as unknown as object),
+  },
   empty: {
     color: colors.muted,
     textAlign: 'center',

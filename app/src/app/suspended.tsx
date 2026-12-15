@@ -44,6 +44,7 @@ export default function Suspended() {
           <Text style={styles.value}>{expiryText}</Text>
         </View>
         <Text style={styles.hint}>{t('suspended.appealHint')}</Text>
+        <View style={{ flex: 1 }} />
         <NeonButton
           title={t('suspended.appeal')}
           onPress={() => router.push('/support')}
@@ -64,9 +65,9 @@ const makeStyles = (colors: ThemeColors) =>
     wrap: {
       flex: 1,
       alignItems: 'center',
-      justifyContent: 'center',
       gap: spacing.md,
-      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.xxl,
+      paddingBottom: spacing.lg,
     },
     title: {
       color: colors.text,
@@ -82,9 +83,7 @@ const makeStyles = (colors: ThemeColors) =>
     },
     card: {
       alignSelf: 'stretch',
-      backgroundColor: colors.card,
-      borderRadius: 16,
-      padding: spacing.lg,
+      paddingVertical: spacing.md,
       marginTop: spacing.sm,
     },
     label: {

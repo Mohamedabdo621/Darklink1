@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, NeonButton, Screen } from '../../components/ui';
+import { Screen, Skeleton } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
@@ -16,6 +16,7 @@ import {
   fetchPostComments,
   fetchTimeline,
   postMediaUrl,
+  toggleFollow,
 } from '../../services/timeline';
 import type { Post, PostComment } from '../../lib/types';
 import { fonts, radius, spacing } from '../../theme';
@@ -76,6 +77,8 @@ export default function PostDetail() {
   // الرد على تعليق / تعديل تعليق خاص بي
   const [replyTo, setReplyTo] = useState<CommentRow | null>(null);
   const [editingComment, setEditingComment] = useState<CommentRow | null>(null);
+  // حالة متابعة صاحب المنشور — من بيانات المنشور المحملة (following_author)
+  const [following, setFollowing] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -86,6 +89,7 @@ export default function PostDetail() {
     // (اتحذف) بيفضل null والواجهة بتعرض حالة الحذف.
     if (!found) found = await fetchPost(id);
     setPost(found);
+    setFollowing(found?.following_author ?? false);
     // صورة الكاتب لقطة مجمّدة (author_avatar_url الجديد، وavatar_url بديل)
     setPostAvatar(await avatarSignedUrl(found?.author_avatar_url ?? found?.avatar_url ?? null));
     if (found?.media_path) setImgUrl(await postMediaUrl(found.media_path));
@@ -166,7 +170,7 @@ export default function PostDetail() {
   };
 
   const renderComment = (c: CommentRow, nested: boolean) => (
-    <GlowCard key={c.id} style={nested ? styles.reply : styles.comment}>
+    <View key={c.id} style={nested ? styles.reply : styles.comment}>
       <View style={styles.header}>
         <TouchableOpacity
           onPress={() =>
@@ -175,16 +179,16 @@ export default function PostDetail() {
           <Avatar uri={avatars[c.user_id] ?? null} name={c.shown_name} size={36} />
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={styles.name}>
-            {c.shown_name}
-          </Text>
-          <Text style={styles.time}>
-            {new Date(c.created_at).toLocaleString()}
-            {c.edited_at ? ' • تم التعديل' : ''}
-          </Text>
+          <View style={styles.commentHead}>
+            <Text style={styles.name}>{c.shown_name}</Text>
+            <Text style={styles.time}>
+              {new Date(c.created_at).toLocaleString()}
+              {c.edited_at ? ' • تم التعديل' : ''}
+            </Text>
+          </View>
+          <Text style={styles.body}>{c.body}</Text>
         </View>
       </View>
-      <Text style={styles.body}>{c.body}</Text>
       <View style={styles.commentActions}>
         <TouchableOpacity onPress={() => startReply(c)} hitSlop={6}>
           <Text style={styles.actionText}>رد</Text>
@@ -195,35 +199,66 @@ export default function PostDetail() {
           </TouchableOpacity>
         ) : null}
       </View>
-    </GlowCard>
+    </View>
   );
+
+  const onToggleFollow = async () => {
+    if (!post) return;
+    const res = await toggleFollow(post.author_id);
+    if (res.ok && res.following !== undefined) setFollowing(res.following);
+  };
 
   if (!profile) return <Screen>{null}</Screen>;
 
   return (
     <Screen>
-      <ScrollView showsVerticalScrollIndicator={false}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.back}>
+      <View style={styles.topBar}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
           <Ionicons name="arrow-back" size={24} color={colors.text} />
         </TouchableOpacity>
+        <Text style={styles.topTitle}>منشور</Text>
+        <View style={{ width: 24 }} />
+      </View>
+      <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
+        {!loaded ? (
+          <View>
+            <Skeleton circle height={44} width={44} />
+            <Skeleton height={18} width="45%" style={{ marginTop: spacing.md }} />
+            <Skeleton height={260} style={{ marginTop: spacing.md, marginHorizontal: -spacing.lg }} />
+            <Skeleton height={16} width="70%" style={{ marginTop: spacing.md }} />
+          </View>
+        ) : null}
         {post ? (
-          <GlowCard>
-            <TouchableOpacity
-              style={styles.header}
-              onPress={() =>
-                router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
-              }>
-              <Avatar uri={postAvatar} name={post.shown_name} size={44} />
-              <View>
-                <Text style={styles.name}>
-                  {post.shown_name}
-                </Text>
-                <Text style={styles.time}>
-                  {new Date(post.created_at).toLocaleString()}
-                </Text>
-              </View>
-            </TouchableOpacity>
-            <Text style={styles.body}>{post.body}</Text>
+          <View>
+            {/* صاحب المنشور + متابعة في الطرف */}
+            <View style={styles.authorRow}>
+              <TouchableOpacity
+                style={styles.authorMain}
+                onPress={() =>
+                  router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
+                }>
+                <Avatar uri={postAvatar} name={post.shown_name} size={44} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {post.shown_name}
+                  </Text>
+                  <Text style={styles.time} numberOfLines={1}>
+                    {post.username ? `@${post.username} · ` : ''}
+                    {new Date(post.created_at).toLocaleString()}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+              {!isMyIdentityId(post.author_id) ? (
+                <TouchableOpacity
+                  onPress={() => void onToggleFollow()}
+                  style={[styles.followPill, following && styles.followPillOn]}>
+                  <Text style={[styles.followText, following && styles.followTextOn]}>
+                    {following ? t('timeline.following') : t('timeline.follow')}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            {post.body ? <Text style={styles.body}>{post.body}</Text> : null}
             {imgUrl ? (
               <Image
                 source={{ uri: imgUrl }}
@@ -233,131 +268,176 @@ export default function PostDetail() {
                 recyclingKey={imgUrl}
               />
             ) : null}
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: spacing.md,
-                marginTop: spacing.sm,
-              }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Ionicons name="heart" size={15} color={colors.accent} />
-                <Text style={{ color: colors.muted }}>{post.likes_count}</Text>
+            {/* وقت النشر (لا توجد بيانات مشاهدات في المنشور المحمل) */}
+            <Text style={styles.metaLine}>
+              {new Date(post.created_at).toLocaleString()}
+            </Text>
+            <View style={styles.interactRow}>
+              <View style={styles.interactItem}>
+                <Ionicons
+                  name={post.liked_by_me ? 'heart' : 'heart-outline'}
+                  size={22}
+                  color={post.liked_by_me ? colors.danger : colors.text}
+                />
+                <Text style={styles.interactCount}>{post.likes_count}</Text>
               </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Ionicons name="chatbubble-outline" size={15} color={colors.muted} />
-                <Text style={{ color: colors.muted }}>{post.comments_count}</Text>
+              <View style={styles.interactItem}>
+                <Ionicons name="chatbubble-outline" size={21} color={colors.text} />
+                <Text style={styles.interactCount}>{post.comments_count}</Text>
               </View>
             </View>
-          </GlowCard>
+          </View>
         ) : null}
 
         {loaded && !post ? (
-          <GlowCard>
-            <View style={{ alignItems: 'center', paddingVertical: spacing.lg }}>
-              <Ionicons name="trash-outline" size={32} color={colors.muted} />
-              <Text style={[styles.body, { marginTop: spacing.sm, color: colors.muted }]}>
-                {t('timeline.postDeleted')}
-              </Text>
-            </View>
-          </GlowCard>
+          <View style={{ alignItems: 'center', paddingVertical: spacing.xl }}>
+            <Ionicons name="trash-outline" size={32} color={colors.muted} />
+            <Text style={[styles.body, { marginTop: spacing.sm, color: colors.muted }]}>
+              {t('timeline.postDeleted')}
+            </Text>
+          </View>
         ) : null}
 
         {post ? (
           <>
             <Text style={styles.section}>{t('timeline.comments')}</Text>
-        {comments
-          .filter((c) => !c.parent_comment_id)
-          .map((c) => (
-            <View key={c.id}>
-              {renderComment(c, false)}
-              {comments
-                .filter((r) => r.parent_comment_id === c.id)
-                .map((r) => renderComment(r, true))}
-            </View>
-          ))}
-
-        {replyTo || editingComment ? (
-          <View style={styles.composerMode}>
-            <Text style={styles.composerModeText} numberOfLines={1}>
-              {editingComment
-                ? 'تعديل تعليق'
-                : `رد على ${replyTo?.shown_name ?? ''}`}
-            </Text>
-            <TouchableOpacity onPress={cancelComposerMode} hitSlop={8}>
-              <Ionicons name="close-circle" size={20} color={colors.muted} />
-            </TouchableOpacity>
-          </View>
-        ) : null}
-        <View style={styles.inputRow}>
-          <TextInput
-            style={styles.input}
-            value={body}
-            onChangeText={(v) => setBody(v.slice(0, 500))}
-            placeholder={t('timeline.addComment')}
-            placeholderTextColor={colors.faint}
-            multiline
-          />
-          <NeonButton title={t('timeline.send')} onPress={submit} loading={busy} />
-        </View>
+            {comments
+              .filter((c) => !c.parent_comment_id)
+              .map((c) => (
+                <View key={c.id}>
+                  {renderComment(c, false)}
+                  {comments
+                    .filter((r) => r.parent_comment_id === c.id)
+                    .map((r) => renderComment(r, true))}
+                </View>
+              ))}
           </>
         ) : null}
-        <View style={{ height: spacing.xxl }} />
+        <View style={{ height: spacing.xl }} />
       </ScrollView>
+
+      {/* حقل تعليق مثبت تحت — بلا إطار */}
+      {post ? (
+        <View style={styles.composerWrap}>
+          {replyTo || editingComment ? (
+            <View style={styles.composerMode}>
+              <Text style={styles.composerModeText} numberOfLines={1}>
+                {editingComment
+                  ? 'تعديل تعليق'
+                  : `رد على ${replyTo?.shown_name ?? ''}`}
+              </Text>
+              <TouchableOpacity onPress={cancelComposerMode} hitSlop={8}>
+                <Ionicons name="close-circle" size={20} color={colors.muted} />
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          <View style={styles.inputRow}>
+            <Avatar
+              uri={null}
+              name={profile.display_name ?? profile.anonymous_alias}
+              size={34}
+            />
+            <TextInput
+              style={styles.input}
+              value={body}
+              onChangeText={(v) => setBody(v.slice(0, 500))}
+              placeholder={t('timeline.addComment')}
+              placeholderTextColor={colors.faint}
+              multiline
+            />
+            <TouchableOpacity
+              onPress={submit}
+              disabled={busy || body.trim().length < 1}
+              hitSlop={8}
+              style={{ opacity: busy || body.trim().length < 1 ? 0.4 : 1 }}>
+              <Ionicons name="send" size={22} color={colors.primaryBright} />
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
     </Screen>
   );
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  back: { marginVertical: spacing.sm },
-  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
-  avatar: { width: 38, height: 38, borderRadius: 19 },
-  cAvatar: { width: 30, height: 30, borderRadius: 15 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
+  topBar: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: spacing.sm,
   },
+  topTitle: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
+  authorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginVertical: spacing.sm,
+  },
+  authorMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  followPill: {
+    backgroundColor: colors.primary,
+    borderRadius: radius.full,
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+  },
+  followPillOn: { backgroundColor: colors.surfaceLight },
+  followText: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.sm },
+  followTextOn: { color: colors.text },
+  header: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  commentHead: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' },
   name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
   time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
   body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23 },
+  /** ميديا كاملة العرض من الحافة للحافة، زوايا حادة بلا إطار */
   postImg: {
-    width: '100%',
-    height: 260,
-    borderRadius: radius.lg,
-    marginTop: spacing.sm,
+    marginHorizontal: -spacing.lg,
+    height: 340,
+    marginTop: spacing.md,
     backgroundColor: colors.surfaceLight,
   },
+  metaLine: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: spacing.md },
+  interactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xl,
+    marginTop: spacing.md,
+  },
+  interactItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  interactCount: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '600' },
   section: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
     fontWeight: fonts.weights.bold,
-    marginTop: spacing.lg,
+    marginTop: spacing.xl,
     marginBottom: spacing.md,
   },
-  comment: { marginBottom: spacing.sm },
+  comment: { marginBottom: spacing.lg },
   /** رد متداخل تحت تعليقه الأب */
-  reply: { marginStart: spacing.xl, marginBottom: spacing.sm },
-  commentActions: { flexDirection: 'row', gap: spacing.lg, marginTop: spacing.sm },
-  actionText: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
+  reply: { marginStart: spacing.xl, marginBottom: spacing.lg },
+  commentActions: { flexDirection: 'row', gap: spacing.lg, marginTop: spacing.xs, marginStart: 44 },
+  actionText: { color: colors.muted, fontWeight: '600', fontSize: fonts.sizes.sm },
+  composerWrap: { paddingTop: spacing.sm, paddingBottom: spacing.sm },
   composerMode: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
-    marginTop: spacing.md,
     paddingHorizontal: spacing.sm,
+    marginBottom: spacing.xs,
   },
   composerModeText: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
-  inputRow: { gap: spacing.sm, marginTop: spacing.md },
+  inputRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  /** حقل التعليق: بلا صندوق أو إطار — المؤشر بس زي واتساب */
   input: {
+    flex: 1,
     backgroundColor: 'transparent',
-    borderBottomWidth: 1.5,
-    borderBottomColor: colors.surfaceLight,
     paddingHorizontal: 2,
-    paddingVertical: 12,
+    paddingVertical: 10,
     color: colors.text,
     fontSize: fonts.sizes.md,
-    minHeight: 48,
+    maxHeight: 110,
+    outlineWidth: 0,
+    outlineStyle: 'none' as 'solid',
+    ...({ caretColor: colors.text } as unknown as object),
   },
 });

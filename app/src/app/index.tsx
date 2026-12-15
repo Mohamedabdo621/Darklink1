@@ -4,12 +4,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Redirect } from 'expo-router';
 import { useAuth, getCachedProfile } from '../contexts/AuthContext';
 import { Logo, NeonButton } from '../components/ui';
+import { useTranslation } from 'react-i18next';
 
 
 import { useTheme } from '../contexts/ThemeContext';
 const ONBOARDING_KEY = 'darklink.onboardingSeen';
 
 export default function Index() {
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const { session, profile, loading, profileError, suspended, refreshProfile, signOut } =
     useAuth();
@@ -47,6 +49,9 @@ export default function Index() {
           gap: 24,
         }}>
         <Logo size={38} />
+        <Text style={{ color: colors.muted, fontSize: 14, textAlign: 'center' }}>
+          {t('common.tagline')}
+        </Text>
         <ActivityIndicator color={colors.primary} />
       </View>
     );

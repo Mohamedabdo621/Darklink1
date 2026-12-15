@@ -13,9 +13,7 @@ import {
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { useTranslation } from 'react-i18next';
-import { LinearGradient } from 'expo-linear-gradient';
 import Swipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, {
   makeMutable,
@@ -56,7 +54,7 @@ import {
 } from '../../lib/tabCache';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { REFRESH_TIMEOUT_MS, ROW_FETCH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
-import { fonts, gradients, radius, spacing } from '../../theme';
+import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -240,7 +238,7 @@ function RowChevron({ progress, color }: { progress: SharedValue<number>; color:
 }
 
 export default function Chats() {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   /** اتجاه الواجهة — أزرار السحب بتتعكس معاه (شوف renderLeftActions) */
   const isRTL = I18nManager.isRTL;
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -260,6 +258,10 @@ export default function Chats() {
   const [rows, setRows] = useState<ChatRow[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
+  /** فلترة نصية محلية: الكل / غير المقروء — من الصفوف المحملة بس */
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  /** صورتي في هيدر المحادثات (ترتيب معتمد) */
+  const [myAvatar, setMyAvatar] = useState<string | null>(null);
   /** كاش أولي + خنق إعادة الجلب (60 ثانية) — نفس نمط home. */
   const lastLoadRef = useRef(0);
   const loadingRef = useRef(false);
@@ -271,6 +273,16 @@ export default function Chats() {
     rowsRef.current = rows;
   }, [rows]);
   const cacheKey = me ? `tabcache:chats:${me.id}` : null;
+
+  useEffect(() => {
+    let live = true;
+    avatarSignedUrl(me?.avatar_url ?? null).then((u) => {
+      if (live) setMyAvatar(u);
+    });
+    return () => {
+      live = false;
+    };
+  }, [me?.avatar_url]);
 
   // استرجاع الكاش: الصفوف المحفوظة بتظهر فورًا من غير هياكل.
   useEffect(() => {
@@ -717,14 +729,6 @@ export default function Chats() {
     }
   };
 
-  const onMenu = () => {
-    appAlert('', undefined, [
-      { text: t('home.settings'), onPress: () => router.push('/settings') },
-      { text: t('tabs.profile'), onPress: () => router.push('/(tabs)/profile') },
-      { text: t('common.cancel'), style: 'cancel' },
-    ]);
-  };
-
   const onRowLongPress = (item: ChatRow) => {
     appAlert(item.other?.shown_name ?? '', undefined, [
       {
@@ -744,38 +748,49 @@ export default function Chats() {
    *  الاسم؛ الكتم ده هو اللي بيوقف إشعارات الدفع كمان (الخادم بيقرأه). */
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return rows ?? [];
-    return (rows ?? []).filter((r) =>
-      (r.other?.shown_name ?? '').toLowerCase().includes(q),
+    return (rows ?? []).filter(
+      (r) =>
+        (!unreadOnly || r.unread > 0) &&
+        (!q || (r.other?.shown_name ?? '').toLowerCase().includes(q)),
     );
-  }, [rows, query]);
+  }, [rows, query, unreadOnly]);
 
   // جسم القايمة (هيدر + بحث + صفوف) — بيتشارك بين عرض الموبايل
   // (جوه Screen) وعرض الديسكتوب (عمود القايمة في الـ master-detail).
   const listBody = (
     <>
-      {/* هيدر زجاجي زي الصورة المرجعية: بيت + DARKLINK + بحث + ⋮ */}
-      <View style={styles.headerPill}>
-        <BlurView
-          intensity={resolved === 'light' ? 20 : 32}
-          tint={resolved === 'light' ? 'light' : 'dark'}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
-        <TouchableOpacity onPress={() => router.push('/(tabs)/home')} hitSlop={8}>
-          <Ionicons name="home-outline" size={22} color={colors.text} />
+      {/* هيدر الترتيب المعتمد: صورتي + العنوان في النص + محادثة جديدة */}
+      <View style={styles.chatsHeader}>
+        <TouchableOpacity
+          onPress={() => router.push('/(tabs)/profile')}
+          hitSlop={8}
+          accessibilityLabel={t('tabs.profile')}>
+          <Avatar uri={myAvatar} name={me?.display_name ?? me?.anonymous_alias} size={38} />
         </TouchableOpacity>
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <Logo size={18} />
-        </View>
-        <TouchableOpacity onPress={() => router.push('/(tabs)/discover')} hitSlop={8}>
-          <Ionicons name="search-outline" size={22} color={colors.text} />
-        </TouchableOpacity>
-        <TouchableOpacity onPress={onMenu} hitSlop={8}>
-          <Ionicons name="ellipsis-vertical" size={22} color={colors.text} />
+        <Text style={styles.chatsTitle} pointerEvents="none">
+          {t('chats.title')}
+        </Text>
+        <TouchableOpacity
+          onPress={() => router.push('/(tabs)/discover')}
+          hitSlop={8}
+          accessibilityLabel={t('ai.newChat')}>
+          <Ionicons name="create-outline" size={24} color={colors.text} />
         </TouchableOpacity>
       </View>
-      {/* بحث في المحادثات */}
+      {/* شرائح فلترة نصية بلا إطارات — النشطة بنفسجية بس */}
+      <View style={styles.filterChips}>
+        <TouchableOpacity onPress={() => setUnreadOnly(false)} hitSlop={6}>
+          <Text style={[styles.filterChipText, !unreadOnly && styles.filterChipOn]}>
+            {t('interests.all')}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => setUnreadOnly(true)} hitSlop={6}>
+          <Text style={[styles.filterChipText, unreadOnly && styles.filterChipOn]}>
+            غير المقروء
+          </Text>
+        </TouchableOpacity>
+      </View>
+      {/* بحث بالاسم — حقل بلا إطار تحت الشرائح (نفس وظيفته القديمة) */}
       <View style={styles.searchBox}>
         <Ionicons name="search-outline" size={18} color={colors.muted} />
         <TextInput
@@ -784,6 +799,8 @@ export default function Chats() {
           onChangeText={setQuery}
           placeholder={t('discover.searchPlaceholder')}
           placeholderTextColor={colors.faint}
+          cursorColor={colors.primaryBright}
+          selectionColor={colors.primaryBright}
           returnKeyType="search"
         />
         {query ? (
@@ -807,7 +824,7 @@ export default function Chats() {
             <SkeletonList rows={6} />
           ) : (
             <Text style={styles.empty}>
-              {query ? 'لا توجد نتائج مطابقة' : t('chats.empty')}
+              {query || unreadOnly ? 'لا توجد نتائج مطابقة' : t('chats.empty')}
             </Text>
           )
         }
@@ -906,27 +923,9 @@ export default function Chats() {
         }
         onLongPress={() => onRowLongPress(item)}
         onPress={() => void openRow(item)}>
-        {/* صف إزاز: البلور تحت والمحتوى فوقه — من غير elevation
-            (الـ elevation مع خلفية شفافة بيرسم مستطيل معتم على أندرويد).
-            زراير السحب اللي ورا الصف مخفية عند الراحة (opacity = progress)
-            فمبتظهرش من خلال الإزاز. */}
-        <BlurView
-          intensity={resolved === 'light' ? 20 : 32}
-          tint={resolved === 'light' ? 'light' : 'dark'}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
         <View style={{ alignItems: 'flex-end', gap: 5 }}>
           <Text style={styles.time}>{item.time}</Text>
-          {item.unread > 0 ? (
-            <LinearGradient
-              colors={[...gradients.primary]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.badge}>
-              <Text style={styles.badgeText}>{item.unread}</Text>
-            </LinearGradient>
-          ) : null}
+          {item.unread > 0 ? <View style={styles.unreadDot} /> : null}
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.name} numberOfLines={1}>
@@ -935,7 +934,11 @@ export default function Chats() {
             {item.muted ? ' · صامتة' : ''}
           </Text>
           <Text
-            style={[styles.preview, !item.preview && styles.previewEmpty]}
+            style={[
+              styles.preview,
+              !item.preview && styles.previewEmpty,
+              item.unread > 0 && styles.previewUnread,
+            ]}
             numberOfLines={1}>
             {item.mine && item.preview ? t('chats.you') : ''}
             {item.preview || t('chats.noMessages')}
@@ -992,18 +995,34 @@ export default function Chats() {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  /** هيدر زجاجي مستدير زي الصورة المرجعية */
-  headerPill: {
+  /** هيدر المحادثات: صورة + عنوان في النص + محادثة جديدة */
+  chatsHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    marginVertical: spacing.md,
-    borderRadius: radius.full,
-    backgroundColor: colors.tabBar,
-    overflow: 'hidden',
+    justifyContent: 'space-between',
+    paddingVertical: spacing.md,
+    position: 'relative',
   },
+  chatsTitle: {
+    position: 'absolute',
+    start: 0,
+    end: 0,
+    textAlign: 'center',
+    color: colors.text,
+    fontSize: fonts.sizes.xl - 1,
+    fontWeight: fonts.weights.black,
+  },
+  filterChips: {
+    flexDirection: 'row',
+    gap: spacing.xl + 2,
+    paddingVertical: spacing.sm,
+  },
+  filterChipText: {
+    color: colors.muted,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+  },
+  filterChipOn: { color: colors.primaryBright },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
@@ -1014,17 +1033,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: colors.card,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    marginBottom: spacing.sm,
+    paddingVertical: spacing.sm,
+    marginBottom: spacing.xs,
   },
   searchInput: {
     flex: 1,
     color: colors.text,
     fontSize: fonts.sizes.md,
     paddingVertical: 0,
+    outlineWidth: 0,
+    outlineStyle: 'none' as 'solid',
   },
   empty: {
     color: colors.muted,
@@ -1033,28 +1051,21 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.md,
     lineHeight: 24,
   },
+  /** صف سادة بلا إطار ولا زجاج (ترتيب معتمد) */
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
     paddingVertical: 12,
-    paddingHorizontal: spacing.md,
-    marginVertical: 6,
-    borderRadius: radius.lg,
-    // إزاز خفيف — البلور نفسه عنصر BlurView جوه الصف. آمن دلوقتي
-    // لأن زراير السحب مخفية عند الراحة (opacity = progress) فمش
-    // بتبان من خلال الصف؛ ومفيش elevation (بيرسم مستطيل معتم).
-    backgroundColor: colors.glass,
-    overflow: 'hidden',
+    paddingHorizontal: spacing.xs,
   },
   /** الصف المختار في الـ master-detail على الديسكتوب */
   rowSelected: {
-    backgroundColor: colors.card,
-    borderColor: colors.accent,
+    backgroundColor: colors.surface,
   },
   /** hover على الويب بس (بيتظبط من onHoverIn/Out) */
   rowHover: {
-    backgroundColor: colors.glassStrong,
+    backgroundColor: colors.surface,
   },
   /** ويب ديسكتوب: القايمة + الشات جنب بعض بملء الارتفاع */
   desktopWrap: {
@@ -1114,13 +1125,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   preview: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
   previewEmpty: { color: colors.faint },
   time: { color: colors.muted, fontSize: fonts.sizes.xs },
-  badge: {
-    borderRadius: radius.full,
-    minWidth: 20,
-    height: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 5,
+  unreadDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: colors.accent,
   },
-  badgeText: { color: colors.onPrimary, fontSize: fonts.sizes.xs, fontWeight: '700' },
+  previewUnread: { color: colors.text, fontWeight: fonts.weights.bold },
 });

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
-import { FlatList, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Platform, SectionList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Screen } from '../components/ui';
@@ -60,7 +60,7 @@ function NotificationRow({
 export default function Notifications() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { profile: me } = useAuth();
   const [items, setItems] = React.useState<AppNotification[]>([]);
   const load = useCallback(async () => {
@@ -169,6 +169,28 @@ export default function Notifications() {
     }
   };
 
+  // تجميع محلي من البيانات المحملة: جديد (غير مقروء) / اليوم / هذا الأسبوع / أقدم
+  const sections = React.useMemo(() => {
+    const ar = i18n.language === 'ar';
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const weekAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
+    const groups: { title: string; data: AppNotification[] }[] = [
+      { title: ar ? 'جديد' : 'New', data: [] },
+      { title: ar ? 'اليوم' : 'Today', data: [] },
+      { title: ar ? 'هذا الأسبوع' : 'This week', data: [] },
+      { title: ar ? 'أقدم' : 'Older', data: [] },
+    ];
+    for (const n of items) {
+      const ts = new Date(n.created_at).getTime();
+      if (!n.is_read) groups[0].data.push(n);
+      else if (ts >= startOfToday) groups[1].data.push(n);
+      else if (ts >= weekAgo) groups[2].data.push(n);
+      else groups[3].data.push(n);
+    }
+    return groups.filter((g) => g.data.length > 0);
+  }, [items, i18n.language]);
+
   return (
     <Screen>
       <Text style={styles.title}>{t('notifications.title')}</Text>
@@ -185,29 +207,38 @@ export default function Notifications() {
       </TouchableOpacity>
       {Platform.OS === 'web' ? (
         <View style={{ paddingBottom: 86 }}>
-          {items.map((item) => (
-            <NotificationRow
-              key={item.id}
-              item={item}
-              onOpen={open}
-              text={textFor(item)}
-            />
+          {sections.map((sec) => (
+            <View key={sec.title}>
+              <Text style={styles.sectionTitle}>{sec.title}</Text>
+              {sec.data.map((item) => (
+                <NotificationRow
+                  key={item.id}
+                  item={item}
+                  onOpen={open}
+                  text={textFor(item)}
+                />
+              ))}
+            </View>
           ))}
           {items.length === 0 ? (
             <Text style={styles.empty}>{t('notifications.empty')}</Text>
           ) : null}
         </View>
       ) : (
-      <FlatList
-        data={items}
-        keyExtractor={(n) => n.id}
-        ListEmptyComponent={() => (
-          <Text style={styles.empty}>{t('notifications.empty')}</Text>
-        )}
-        renderItem={({ item }) => (
-          <NotificationRow item={item} onOpen={open} text={textFor(item)} />
-        )}
-      />
+        <SectionList
+          sections={sections}
+          keyExtractor={(n) => n.id}
+          stickySectionHeadersEnabled={false}
+          ListEmptyComponent={() => (
+            <Text style={styles.empty}>{t('notifications.empty')}</Text>
+          )}
+          renderSectionHeader={({ section }) => (
+            <Text style={styles.sectionTitle}>{section.title}</Text>
+          )}
+          renderItem={({ item }) => (
+            <NotificationRow item={item} onOpen={open} text={textFor(item)} />
+          )}
+        />
       )}
     </Screen>
   );
@@ -215,11 +246,9 @@ export default function Notifications() {
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   enableBtn: {
-    backgroundColor: colors.card,
-    borderRadius: 12,
-    paddingVertical: 10,
-    alignItems: 'center',
-    marginBottom: spacing.md,
+    paddingVertical: spacing.sm,
+    alignItems: 'flex-start',
+    marginBottom: spacing.sm,
   },
   enableBtnContent: {
     flexDirection: 'row',
@@ -227,7 +256,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
-  enableBtnText: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.sm },
+  enableBtnText: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,
@@ -235,6 +264,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginVertical: spacing.md,
   },
   empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.xl },
+  sectionTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+    marginTop: spacing.lg,
+    marginBottom: spacing.xs,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

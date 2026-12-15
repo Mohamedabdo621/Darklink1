@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Screen } from '../components/ui';
+import { Screen, Skeleton } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
 import { useAuth } from '../contexts/AuthContext';
@@ -21,6 +21,7 @@ export default function ProfileVisitors() {
   const { profile: me } = useAuth();
   const [rows, setRows] = useState<VisitRow[]>([]);
   const [avatars, setAvatars] = useState<Record<string, string | null>>({});
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     if (!me) return;
@@ -31,6 +32,7 @@ export default function ProfileVisitors() {
       map[r.visitor.id] = await avatarSignedUrl(r.visitor.avatar_url);
     }
     setAvatars(map);
+    setLoaded(true);
   }, [me]);
 
   useFocusEffect(
@@ -53,7 +55,16 @@ export default function ProfileVisitors() {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false}>
-        {rows.length === 0 ? (
+        {!loaded ? (
+          <View>
+            {[0, 1, 2].map((i) => (
+              <View key={i} style={styles.row}>
+                <Skeleton circle height={46} width={46} />
+                <Skeleton height={16} width="50%" />
+              </View>
+            ))}
+          </View>
+        ) : rows.length === 0 ? (
           <Text style={styles.empty}>{t('visitors.empty')}</Text>
         ) : (
           rows.map((r) => (

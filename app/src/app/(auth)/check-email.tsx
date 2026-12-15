@@ -37,7 +37,8 @@ export default function CheckEmail() {
 
   return (
     <Screen>
-      <View style={{ flex: 1, justifyContent: 'center' }}>
+      <View style={{ flex: 1, paddingTop: spacing.xxl, paddingBottom: spacing.lg }}>
+        <View style={{ flex: 1 }} />
         <View style={{ alignItems: 'center', marginBottom: spacing.xl }}>
           <Logo size={30} />
           <View style={{ width: 96, height: 96, borderRadius: 48, backgroundColor: colors.glassStrong, alignItems: 'center', justifyContent: 'center', marginTop: spacing.lg }}>
@@ -51,6 +52,10 @@ export default function CheckEmail() {
           <Text style={styles.spam}>{t('auth.checkSpam')}</Text>
         </View>
 
+        <NeonButton
+          title={t('auth.backToLogin')}
+          onPress={() => router.replace('/(auth)/login')}
+        />
         <TouchableOpacity
           onPress={resend}
           disabled={seconds > 0}
@@ -59,12 +64,7 @@ export default function CheckEmail() {
             {seconds > 0 ? t('auth.resendIn', { seconds }) : t('auth.resend')}
           </Text>
         </TouchableOpacity>
-
-        <NeonButton
-          title={t('auth.backToLogin')}
-          variant="ghost"
-          onPress={() => router.replace('/(auth)/login')}
-        />
+        <View style={{ flex: 1 }} />
       </View>
     </Screen>
   );

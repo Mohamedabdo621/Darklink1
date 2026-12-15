@@ -1,6 +1,5 @@
 import React, { useCallback, useState, useMemo } from 'react';
 import {
-  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,7 +8,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { Screen } from '../components/ui';
+import { Screen, Skeleton } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { supabase } from '../lib/supabase';
 import type { PublicProfile } from '../lib/types';
@@ -77,11 +76,14 @@ export default function Likers() {
       </View>
 
       {!loaded ? (
-        <ActivityIndicator
-          size="large"
-          color={colors.primaryBright}
-          style={{ marginTop: spacing.xxl }}
-        />
+        <View>
+          {[0, 1, 2].map((i) => (
+            <View key={i} style={styles.row}>
+              <Skeleton circle height={46} width={46} />
+              <Skeleton height={16} width="50%" />
+            </View>
+          ))}
+        </View>
       ) : rows.length === 0 ? (
         <Text style={styles.empty}>لا يوجد إعجابات بعد</Text>
       ) : (

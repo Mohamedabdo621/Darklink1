@@ -6,7 +6,8 @@ import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, NeonButton, NeonInput, Screen, Skeleton, ToggleRow } from '../components/ui';
+import { NeonInput, Screen, Skeleton, ToggleRow } from '../components/ui';
+import { Ionicons } from '@expo/vector-icons';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
 import { useAuth } from '../contexts/AuthContext';
@@ -149,7 +150,19 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   };
 
   return (
-    <Screen title={t('editProfile.title')}>
+    <Screen>
+      {/* رجوع + عنوان + حفظ في الطرف */}
+      <View style={styles.topBar}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
+          <Ionicons name="chevron-back" size={24} color={colors.text} />
+        </TouchableOpacity>
+        <Text style={styles.topTitle}>{t('editProfile.title')}</Text>
+        <TouchableOpacity onPress={save} disabled={busy} hitSlop={8}>
+          <Text style={[styles.saveText, busy && { opacity: 0.5 }]}>
+            {t('common.save')}
+          </Text>
+        </TouchableOpacity>
+      </View>
       <KeyboardAwareScrollView bottomOffset={24} showsVerticalScrollIndicator={false}>
         <View style={{ alignItems: 'center', marginBottom: spacing.lg }}>
           <TouchableOpacity onPress={pickPhoto}>
@@ -208,10 +221,9 @@ function EditProfileForm({ profile }: { profile: Profile }) {
           placeholder="..."
         />
 
-        <NeonButton title={t('common.save')} onPress={save} loading={busy} />
 
         <Text style={[styles.title, { marginTop: spacing.xl }]}>{t('editProfile.privacy')}</Text>
-        <GlowCard>
+        <View>
           <ToggleRow
             title={t('editProfile.discoverable')}
             desc={t('editProfile.discoverableDesc')}
@@ -236,9 +248,9 @@ function EditProfileForm({ profile }: { profile: Profile }) {
             value={profile.show_last_seen}
             onChange={(v) => setPrivacy('show_last_seen', v)}
           />
-        </GlowCard>
+        </View>
 
-        <GlowCard style={{ marginTop: spacing.md }}>
+        <View style={{ marginTop: spacing.lg }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
             <GlassIconChip name="heart-outline" size={14} />
             <Text style={styles.sectionTitle}>
@@ -276,7 +288,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
               );
             })}
           </View>
-        </GlowCard>
+        </View>
         <View style={{ height: spacing.xxl }} />
       </KeyboardAwareScrollView>
     </Screen>
@@ -284,6 +296,15 @@ function EditProfileForm({ profile }: { profile: Profile }) {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: spacing.sm,
+    marginBottom: spacing.md,
+  },
+  topTitle: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
+  saveText: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.md },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,

@@ -48,7 +48,7 @@ ${res.raw}` : t(res.errorKey));
   };
 
   const form = (
-    <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
+    <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ flexGrow: 1, paddingTop: spacing.xxl, paddingBottom: spacing.lg }}>
         <View style={{ alignItems: 'center', marginBottom: spacing.xxl }}>
           <Logo size={36} />
           <Text style={styles.subtitle}>{t('auth.login')}</Text>
@@ -81,6 +81,7 @@ ${res.raw}` : t(res.errorKey));
 
         <NeonButton title={t('auth.login')} onPress={submit} loading={busy} />
 
+        <View style={{ flex: 1 }} />
         <View style={styles.footer}>
           <Text style={{ color: colors.muted }}>{t('auth.noAccount')} </Text>
           <TouchableOpacity onPress={() => router.push('/(auth)/register')}>
@@ -108,6 +109,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   footer: {
     flexDirection: 'row',
     justifyContent: 'center',
-    marginTop: spacing.xl,
+    paddingTop: spacing.xl,
   },
 });

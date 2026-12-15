@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { ScrollView, StyleSheet, Text } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { Screen } from '../components/ui';
 import { fonts, spacing } from '../theme';
 
@@ -31,15 +31,13 @@ Terms of Use
 1. Abuse, impersonation and harassment are prohibited; use block and report.`;
 
 export default function Legal() {
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const ar = true; // تُعرض النصوص حسب لغة الواجهة عند النشر — حاليًا العربية افتراضيًا
   return (
-    <Screen>
+    <Screen title={t('settings.legal')}>
       <ScrollView showsVerticalScrollIndicator={false}>
-        <View style={{ alignItems: 'center', marginVertical: spacing.md }}>
-          <Ionicons name="document-text-outline" size={48} color={colors.muted} />
-        </View>
         <Text style={styles.body}>{ar ? PRIVACY_AR : PRIVACY_EN}</Text>
       </ScrollView>
     </Screen>
