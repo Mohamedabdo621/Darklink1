@@ -169,17 +169,19 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.sm,
   },
   bioBtn: {
-    backgroundColor: colors.card,
-    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceLight,
+    borderRadius: radius.full,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
   },
   bioBtnText: { color: colors.text, fontSize: fonts.sizes.md },
   hint: { color: colors.muted, fontSize: fonts.sizes.sm },
+  // حقل PIN بلا صندوق/إطار — المؤشر وخط سفلي هادي بس
   pinInput: {
     width: 180,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    backgroundColor: 'transparent',
+    borderBottomWidth: 1.5,
+    borderBottomColor: colors.divider,
     color: colors.text,
     fontSize: 22,
     textAlign: 'center',

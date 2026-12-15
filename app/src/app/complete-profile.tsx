@@ -561,7 +561,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 8,
     backgroundColor: colors.glass,
   },
-  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  chipActive: { backgroundColor: colors.primary },
   changePhoto: {
     color: colors.accent,
     fontSize: fonts.sizes.sm,
@@ -580,8 +580,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   suggestLabel: { color: colors.muted, fontSize: fonts.sizes.sm },
   suggestChip: {
-    borderWidth: 1,
-    borderColor: colors.accent,
     borderRadius: radius.full,
     paddingHorizontal: 12,
     paddingVertical: 6,

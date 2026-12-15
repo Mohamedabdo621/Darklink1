@@ -7,9 +7,8 @@ import { router, useFocusEffect } from 'expo-router';
 import { TabSwipe } from '../../components/TabSwipe';
 import { WebPageScroll } from '../../components/WebPageScroll';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, NeonButton, Screen } from '../../components/ui';
+import { Screen } from '../../components/ui';
 import { Skeleton } from '../../components/Skeleton';
-import { GlassIconChip } from '../../components/GlassIconButton';
 import { Avatar } from '../../components/Avatar';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
@@ -21,7 +20,7 @@ import { fetchMyLevel, type MyLevel } from '../../services/levels';
 import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
-import { fonts, radius, spacing } from '../../theme';
+import { fonts, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -35,8 +34,6 @@ export default function ProfileTab() {
   /** عدّادات المتابعة — بتيجي من get_public_profile (null لحد ما الهجرة تتطبق) */
   const [followersCount, setFollowersCount] = useState<number | null>(null);
   const [followingCount, setFollowingCount] = useState<number | null>(null);
-  /** أول تحميل اكتمل؟ — الأرقام بتبدأ 0، فقبل التحميل لازم هياكل مش 0/0 */
-  const [firstLoaded, setFirstLoaded] = useState(false);
   /** المستوى والنقاط — اتنقل عرضه من الرئيسية للبروفايل (نفس الدالة) */
   const [myLevel, setMyLevel] = useState<MyLevel | null>(null);
   /** عدد منشوراتي من نفس جلب «mine» الحالي (سقفه 20 من الخدمة) */
@@ -101,7 +98,6 @@ export default function ProfileTab() {
       setFollowersCount(pub.followers_count ?? null);
       setFollowingCount(pub.following_count ?? null);
     }
-    setFirstLoaded(true);
   }, [profile]);
 
   useFocusEffect(
@@ -161,7 +157,15 @@ export default function ProfileTab() {
                 });
               }
             }}>
-            <Avatar uri={avatar} name={shownNameOf(profile)} size={92} />
+            <LinearGradient
+              colors={['#7C3AED', '#A855F7']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.avatarRing}>
+              <View style={styles.avatarRingInner}>
+                <Avatar uri={avatar} name={shownNameOf(profile)} size={88} />
+              </View>
+            </LinearGradient>
           </TouchableOpacity>
           <View style={styles.statsRow}>
             <View style={styles.followStat}>
@@ -181,7 +185,7 @@ export default function ProfileTab() {
               <Text style={styles.followNum}>
                 {followersCount !== null ? followersCount : '—'}
               </Text>
-              <Text style={styles.followLabel}>المتابعون</Text>
+              <Text style={styles.followLabel}>متابِع</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.followStat}
@@ -225,15 +229,16 @@ export default function ProfileTab() {
         {myLevel ? (
           <View style={styles.levelBox}>
             <View style={styles.levelRow}>
-              <GlassIconChip name="star-outline" size={14} color={colors.gold} />
-              <Text style={{ color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md }}>
-                {t('level.level')} {myLevel.level}
+              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm + 1 }}>
+                <Text style={{ color: colors.primaryBright, fontWeight: '800' }}>
+                  {t('level.level')} {myLevel.level}
+                </Text>
+                {` · ${myLevel.xp} ${t('level.xp')}`}
               </Text>
-              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-                {myLevel.xp} {t('level.xp')}
+              <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm + 1 }}>
                 {myLevel.next_at
-                  ? ` • ${t('level.nextAt', { at: myLevel.next_at })}`
-                  : ` • ${t('level.max')}`}
+                  ? t('level.nextAt', { at: myLevel.next_at })
+                  : t('level.max')}
               </Text>
             </View>
             {myLevel.next_at ? (
@@ -254,7 +259,67 @@ export default function ProfileTab() {
           </View>
         ) : null}
 
-        {/* منشوراتي — المثبّت أولاً */}
+        {/* صف دعوة صغير هادي بدل الكارت الضخم — النسخ والمشاركة
+            ومشاركة البوستر زي ما هم وظيفياً */}
+        <View style={styles.inviteRow}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.inviteTitle}>{t('referral.title')}</Text>
+            <Text style={styles.inviteDesc} numberOfLines={2}>
+              {t('referral.desc')}
+            </Text>
+          </View>
+          <Text selectable style={styles.inviteCode}>
+            {inviteCode}
+          </Text>
+          <TouchableOpacity
+            style={styles.inviteBtn}
+            onPress={copyInviteCode}
+            hitSlop={6}
+            accessibilityLabel={t('referral.copy')}>
+            <Ionicons name="copy-outline" size={18} color={colors.primaryBright} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.inviteBtn}
+            onPress={shareInvite}
+            hitSlop={6}
+            accessibilityLabel={t('referral.share')}>
+            <Ionicons name="share-social-outline" size={18} color={colors.primaryBright} />
+          </TouchableOpacity>
+        </View>
+        {inviteCode ? (
+          <TouchableOpacity onPress={sharePoster} hitSlop={6} style={styles.posterShare}>
+            <Text style={styles.posterShareText}>مشاركة البوستر</Text>
+          </TouchableOpacity>
+        ) : null}
+
+        {/* بيانات الحساب: صفوف هادية بلا كارت (مكانها الإعدادات في
+            المعاينة، بس الإعدادات الحالية مفيهاش مكان لها وملفها بره
+            النطاق — فبتفضل هنا هادية ونسخ المعرف شغال زي ما هو) */}
+        <View style={styles.accountBox}>
+          <InfoRow
+            label={t('profile.accountId')}
+            value={profile.public_code ?? '—'}
+            mono
+            onCopy={
+              profile.public_code
+                ? async () => {
+                    await Clipboard.setStringAsync(profile.public_code as string);
+                    appAlert('✓', t('profile.accountIdCopied'));
+                  }
+                : undefined
+            }
+          />
+          <InfoRow
+            label={t('profile.username')}
+            value={profile.username ? `@${profile.username}` : '—'}
+          />
+          <InfoRow
+            label={t('profile.memberSince')}
+            value={new Date(profile.created_at).toLocaleDateString()}
+          />
+        </View>
+
+        {/* منشوراتي — قائمة هادية تحت الهوية والمستوى والدعوة */}
         {myPosts.length > 0 ? (
           <View style={{ marginTop: spacing.lg }}>
             <Text style={styles.sectionTitle}>{t('profile.myPosts')}</Text>
@@ -275,106 +340,6 @@ export default function ProfileTab() {
             ))}
           </View>
         ) : null}
-
-        <GlowCard style={{ marginTop: spacing.lg }}>
-          <InfoRow
-            label={t('profile.accountId')}
-            value={profile.public_code ?? '—'}
-            mono
-            onCopy={
-              profile.public_code
-                ? async () => {
-                    await Clipboard.setStringAsync(profile.public_code as string);
-                    appAlert('✓', t('profile.accountIdCopied'));
-                  }
-                : undefined
-            }
-          />
-          <InfoRow
-            label={t('profile.username')}
-            value={profile.username ? `@${profile.username}` : '—'}
-          />
-          <InfoRow label={t('profile.bio')} value={profile.bio ?? t('profile.noBio')} />
-          <InfoRow
-            label={t('profile.memberSince')}
-            value={new Date(profile.created_at).toLocaleDateString()}
-          />
-        </GlowCard>
-
-        {/* الدعوات — رابط وكود بس، من غير مكافآت */}
-        <GlowCard style={{ marginTop: spacing.md }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-            <GlassIconChip name="share-social-outline" size={14} />
-            <Text style={{ color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md }}>
-              {t('referral.title')}
-            </Text>
-          </View>
-          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 4, lineHeight: 19 }}>
-            {t('referral.desc')}
-          </Text>
-          <View
-            style={{
-              flexDirection: 'row',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginTop: spacing.sm,
-            }}>
-            <Text
-              selectable
-              style={{
-                color: colors.gold,
-                fontSize: fonts.sizes.lg,
-                fontWeight: fonts.weights.black,
-                letterSpacing: 1,
-              }}>
-              {inviteCode}
-            </Text>
-          </View>
-          <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
-            <View style={{ flex: 1 }}>
-              <NeonButton
-                title={t('referral.share')}
-                icon="paper-plane-outline"
-                onPress={shareInvite}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <NeonButton
-                title={t('referral.copy')}
-                icon="copy-outline"
-                variant="ghost"
-                onPress={copyInviteCode}
-              />
-            </View>
-          </View>
-          {/* بوستر الدعوة — بطاقة جاهزة للمشاركة (كود + رابط).
-              تصديرها كصورة محتاج react-native-view-shot (مش مثبّتة)؛
-              زرار "مشاركة البوستر" بيشارك نفس المحتوى كنص دلوقتي. */}
-          {firstLoaded && inviteCode ? (
-            <View style={{ marginTop: spacing.md }}>
-              <LinearGradient
-                colors={['#7c3aed', '#a855f7', '#d946ef']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.poster}>
-                <Text style={styles.posterLogo}>DARKLINK</Text>
-                <Text style={styles.posterTag}>انضم لـ DARKLINK!</Text>
-                <Text style={styles.posterCode}>{inviteCode}</Text>
-                <Text style={styles.posterLink} numberOfLines={1}>
-                  {inviteLink}
-                </Text>
-                <Text style={styles.posterName}>{shownNameOf(profile)}</Text>
-              </LinearGradient>
-              <View style={{ height: spacing.sm }} />
-              <NeonButton
-                title="مشاركة البوستر"
-                icon="share-social-outline"
-                variant="ghost"
-                onPress={sharePoster}
-              />
-            </View>
-          ) : null}
-        </GlowCard>
 
         {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
             المحتوى، ومن غيرها آخر العناصر بتقعد تحته (الشريط 62px +
@@ -470,21 +435,63 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   identityBtnMain: { backgroundColor: colors.primary },
   identityBtnText: { fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  levelBox: { marginTop: spacing.lg },
+  avatarRing: { borderRadius: 999, padding: 2.5 },
+  avatarRingInner: {
+    borderRadius: 999,
+    padding: 3,
+    backgroundColor: colors.bg,
+  },
+  levelBox: {
+    marginTop: spacing.lg,
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    paddingVertical: 15,
+    paddingHorizontal: 17,
+  },
   levelRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing.sm,
     flexWrap: 'wrap',
   },
   levelBarBg: {
-    height: 6,
-    borderRadius: 3,
+    height: 7,
+    borderRadius: 99,
     backgroundColor: colors.surfaceLight,
     overflow: 'hidden',
-    marginTop: spacing.md,
+    marginTop: 11,
   },
-  levelBarFill: { height: '100%', borderRadius: 3 },
+  levelBarFill: { height: '100%', borderRadius: 99 },
+  inviteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    marginTop: 14,
+    backgroundColor: 'rgba(124, 58, 237, 0.10)',
+    borderRadius: 18,
+    paddingVertical: 14,
+    paddingHorizontal: 17,
+  },
+  inviteTitle: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
+  inviteDesc: { color: colors.muted, fontSize: fonts.sizes.xs + 1, marginTop: 2, lineHeight: 17 },
+  inviteCode: {
+    color: colors.primaryBright,
+    fontWeight: fonts.weights.black,
+    fontSize: fonts.sizes.md,
+    letterSpacing: 0.5,
+  },
+  inviteBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  posterShare: { alignSelf: 'flex-start', marginTop: spacing.sm, paddingHorizontal: spacing.xs },
+  posterShareText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  accountBox: { marginTop: spacing.lg },
   menuButton: { padding: 8, borderRadius: 20 },
   visitorsChip: {
     flexDirection: 'row',
@@ -493,7 +500,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 20,
-    backgroundColor: colors.surface,
   },
   visitorsChipText: {
     color: colors.text,
@@ -539,32 +545,5 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     marginTop: spacing.lg,
     marginBottom: spacing.md,
-  },
-  poster: {
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    alignItems: 'center',
-    gap: 6,
-  },
-  posterLogo: {
-    color: colors.onPrimary,
-    fontSize: fonts.sizes.xxl,
-    fontWeight: fonts.weights.black,
-    letterSpacing: 3,
-  },
-  posterTag: { color: colors.onPrimary, fontSize: fonts.sizes.md, fontWeight: '700' },
-  posterCode: {
-    color: colors.onPrimary,
-    fontSize: fonts.sizes.hero,
-    fontWeight: fonts.weights.black,
-    letterSpacing: 2,
-    marginTop: spacing.sm,
-  },
-  posterLink: { color: colors.onPrimary, opacity: 0.85, fontSize: fonts.sizes.xs },
-  posterName: {
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: fonts.sizes.sm,
-    fontWeight: '700',
-    marginTop: spacing.sm,
   },
 });

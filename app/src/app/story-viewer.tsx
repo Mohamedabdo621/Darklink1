@@ -50,7 +50,7 @@ import {
 import { avatarSignedUrl } from '../services/profile';
 import { fetchPublicProfile } from '../services/social';
 import { getOrCreateConversation, sendTextMessage } from '../services/chat';
-import { fonts, gradients, radius, spacing } from '../theme';
+import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -372,7 +372,7 @@ export default function StoryViewer() {
     const sent = await sendTextMessage(convId, activeIdentityId, `رد على قصتك: ${body}`, null, current.id);
     if (sent) {
       setCommentText('');
-      appAlert('✓', 'تم إرسال الرد برسالة خاصة');
+      appAlert(t('common.success'), 'تم إرسال الرد برسالة خاصة');
     } else {
       appAlert(t('common.error'), t('common.error'));
     }
@@ -435,9 +435,9 @@ export default function StoryViewer() {
           <Text style={styles.loading}>…</Text>
         )
       ) : (
-        <LinearGradient colors={[...gradients.button]} style={styles.textBox}>
+        <View style={[styles.textBox, { backgroundColor: colors.primary }]}>
           <Text style={styles.storyText}>{current.body}</Text>
-        </LinearGradient>
+        </View>
       )}
 
       {/* تعليق قصة الصورة — فوق الصورة وتحت شريط التفاعل، واللمس بيعدّي
@@ -530,7 +530,7 @@ export default function StoryViewer() {
                   maxLength={500}
                 />
                 <TouchableOpacity onPress={() => void onSendComment()} hitSlop={6}>
-                  <Ionicons name="send" size={20} color={colors.white} />
+                  <Ionicons name="send" size={20} color={colors.white} style={{ transform: [{ scaleX: I18nManager.isRTL ? -1 : 1 }] }} />
                 </TouchableOpacity>
               </View>
               <View style={styles.barBtn}>
@@ -570,6 +570,7 @@ export default function StoryViewer() {
         onRequestClose={() => setSheet('none')}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setSheet('none')}>
           <Pressable style={styles.sheet} onPress={() => {}}>
+            <View style={styles.sheetHandle} />
             <Text style={styles.sheetTitle}>
               {sheet === 'views' ? t('stories.viewers') : t('stories.comments')}
             </Text>
@@ -754,18 +755,26 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   sheetBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(3,0,8,0.6)',
+    backgroundColor: colors.backdrop,
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: colors.bg,
-    borderTopStartRadius: 22,
-    borderTopEndRadius: 22,
+    backgroundColor: colors.sheet,
+    borderTopStartRadius: 26,
+    borderTopEndRadius: 26,
     padding: spacing.md,
     paddingBottom: spacing.xl,
     width: '100%',
     maxWidth: 480,
     alignSelf: 'center',
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.sheetHandle,
+    alignSelf: 'center',
+    marginBottom: spacing.md,
   },
   sheetTitle: {
     color: colors.text,

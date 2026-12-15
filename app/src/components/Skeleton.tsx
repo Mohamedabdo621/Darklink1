@@ -16,7 +16,7 @@ export function Skeleton({
   borderRadius?: number;
   style?: ViewStyle;
 }) {
-  const { resolved } = useTheme();
+  const { colors } = useTheme();
   const [opacity] = useState(() => new Animated.Value(0.55));
   useEffect(() => {
     const anim = Animated.loop(
@@ -35,10 +35,7 @@ export function Skeleton({
           width: width ?? '100%',
           height: height ?? 16,
           borderRadius,
-          backgroundColor:
-            resolved === 'light'
-              ? 'rgba(124,58,237,0.14)'
-              : 'rgba(168,85,247,0.18)',
+          backgroundColor: colors.surfaceLight,
           opacity,
         },
         style,
@@ -67,15 +64,25 @@ export function SkeletonChatRow() {
 
 /** بطاقة بوست هيكلية */
 export function SkeletonPost() {
+  // نفس هيكل المنشور الحقيقي: بلا كارت، نص بهوامش وميديا كاملة
+  // العرض حوافها حادة (الهامش السالب بيكسر هوامش Screen زي PostCard)
   return (
     <View style={styles.post}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Skeleton width={40} height={40} borderRadius={20} />
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+          paddingHorizontal: 16,
+        }}>
+        <Skeleton width={44} height={44} borderRadius={22} />
         <Skeleton width="40%" height={14} borderRadius={7} />
       </View>
-      <Skeleton width="100%" height={14} borderRadius={7} />
-      <Skeleton width="70%" height={14} borderRadius={7} />
-      <Skeleton width="100%" height={150} borderRadius={12} />
+      <View style={{ paddingHorizontal: 16, gap: 10 }}>
+        <Skeleton width="100%" height={14} borderRadius={7} />
+        <Skeleton width="70%" height={14} borderRadius={7} />
+      </View>
+      <Skeleton height={260} borderRadius={0} style={styles.postMedia} />
     </View>
   );
 }
@@ -100,11 +107,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   post: {
-    gap: 10,
-    padding: 12,
-    marginBottom: 12,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: 'rgba(168,85,247,0.25)',
+    gap: 12,
+    marginBottom: 24,
   },
+  postMedia: { marginHorizontal: -16 },
 });

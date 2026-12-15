@@ -21,7 +21,7 @@ import {
   subscribeDialog,
   type AppDialogButton,
 } from '../lib/dialog';
-import { fonts, radius, shadowGlow, spacing } from '../theme';
+import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -58,6 +58,15 @@ export default function AppDialog() {
 
   const buttons = dialog.buttons;
   const isSheet = buttons.length > 2;
+  // ترتيب الشيت: الخيارات العادية الأول، الخطر التحذيري آخر خيار
+  // فعلي، والإلغاء بعده منفصل — مهما كان ترتيب الاستدعاء.
+  const sheetButtons = isSheet
+    ? [
+        ...buttons.filter((b) => b.style !== 'destructive' && b.style !== 'cancel'),
+        ...buttons.filter((b) => b.style === 'destructive'),
+        ...buttons.filter((b) => b.style === 'cancel'),
+      ]
+    : buttons;
   const hasCancel = buttons.some((b) => b.style === 'cancel');
   const dismiss = () => {
     if (hasCancel || !buttons.length) closeDialog();
@@ -68,11 +77,14 @@ export default function AppDialog() {
       <Pressable
         style={[styles.backdrop, isSheet && styles.backdropSheet]}
         onPress={dismiss}>
-        <Animated.View entering={FadeIn.duration(140)} style={styles.center}>
+        <Animated.View
+          entering={FadeIn.duration(140)}
+          style={[styles.center, isSheet && styles.centerSheet]}>
           <Pressable onPress={() => {}}>
             <Animated.View
               entering={isSheet ? SlideInDown.duration(220) : ZoomIn.duration(180)}
-              style={[styles.card, shadowGlow]}>
+              style={[styles.card, isSheet && styles.sheetCard]}>
+              {isSheet ? <View style={styles.grabHandle} /> : null}
               {dialog.title ? <Text style={styles.title}>{dialog.title}</Text> : null}
               {dialog.message ? (
                 <Text style={styles.message}>{dialog.message}</Text>
@@ -111,7 +123,7 @@ export default function AppDialog() {
                 </View>
               ) : isSheet ? (
                 <View style={{ width: '100%', marginTop: spacing.sm }}>
-                  {buttons.map((b, i) => (
+                  {sheetButtons.map((b, i) => (
                     <TouchableOpacity
                       key={i}
                       style={[
@@ -180,7 +192,7 @@ export default function AppDialog() {
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(3,0,8,0.72)',
+    backgroundColor: colors.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
     padding: spacing.lg,
@@ -201,13 +213,41 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
    *  فمستحيل تظهر برّه، وده النمط الطبيعي للقوايم على الموبايل */
   backdropSheet: {
     justifyContent: 'flex-end',
+    padding: 0,
   },
   center: { width: '100%', maxWidth: 420 },
+  centerSheet: { maxWidth: 560, alignSelf: 'center' },
+  // سطح صلب هادي من الثيم — معتم تمامًا، بلا شفافية ولا توهج بنفسجي
+  // ولا إطار متوهج؛ ظل محايد خفيف بس لفصل الحوار عن الخلفية المعتّمة.
   card: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.sheet,
     borderRadius: 22,
     padding: spacing.lg,
     alignItems: 'center',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.28,
+    shadowRadius: 28,
+    elevation: 12,
+  },
+  /** شيت سفلي ملتصق بحافة الشاشة: زوايا علوية بس + مقبض سحب */
+  sheetCard: {
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    paddingTop: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xl,
+    alignItems: 'stretch',
+  },
+  grabHandle: {
+    width: 44,
+    height: 5,
+    borderRadius: radius.full,
+    backgroundColor: colors.sheetHandle,
+    alignSelf: 'center',
+    marginBottom: spacing.md,
   },
   title: {
     color: colors.text,
@@ -222,12 +262,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textAlign: 'center',
     marginTop: spacing.sm,
   },
+  // حقل بلا صندوق/إطار — المؤشر وخط سفلي هادي بس (قاعدة ثابتة)
   promptInput: {
-    backgroundColor: colors.bg,
-    borderRadius: radius.md,
+    backgroundColor: 'transparent',
+    borderBottomWidth: 1.5,
+    borderBottomColor: colors.divider,
     color: colors.text,
     fontSize: fonts.sizes.md,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: 2,
     paddingVertical: 11,
     marginTop: spacing.md,
     textAlign: I18nManager.isRTL ? 'right' : 'left',
@@ -248,7 +290,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   btnPrimary: { backgroundColor: colors.primary },
   btnDanger: { backgroundColor: colors.danger },
   btnGhost: {
-    backgroundColor: colors.card,
+    backgroundColor: colors.surfaceLight,
   },
   btnPrimaryText: {
     color: colors.onPrimary,
@@ -267,10 +309,18 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     marginTop: spacing.lg,
   },
-  sheetBtn: { paddingVertical: 14, alignItems: 'center', width: '100%' },
-  sheetDivider: {
+  // صفوف خيارات واضحة بمحاذاة بداية السطر وفاصل خفيف بينها
+  sheetBtn: {
+    paddingVertical: 15,
+    paddingHorizontal: spacing.xs,
+    alignItems: 'flex-start',
+    width: '100%',
   },
-  sheetCancel: { marginTop: spacing.xs },
+  sheetDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.divider,
+  },
+  sheetCancel: { marginTop: spacing.sm },
   sheetBtnText: {
     color: colors.text,
     fontSize: fonts.sizes.md,

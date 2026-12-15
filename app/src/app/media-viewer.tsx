@@ -12,7 +12,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { GlassIconButton } from '../components/GlassIconButton';
-import { spacing } from '../theme';
+import { fonts, spacing } from '../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { downloadMedia, fileNameFromPath } from '../lib/mediaDownload';
 import { appAlert } from '../lib/dialog';
 
@@ -153,6 +154,7 @@ function ZoomStage({
 /** عارض وسائط بملء الشاشة: سحب للتنقل بين صور البوست + قرصة للزوم */
 export default function MediaViewer() {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const { url, type, photos, index } = useLocalSearchParams<{
     url: string;
     type: string;
@@ -176,7 +178,7 @@ export default function MediaViewer() {
     if (!item?.url) return;
     const clean = item.url.split('?')[0];
     const result = await downloadMedia(item.url, fileNameFromPath(clean));
-    if (result === 'ok') appAlert('✓', t('chat.downloaded'));
+    if (result === 'ok') appAlert(t('common.success'), t('chat.downloaded'));
     else appAlert(t('common.error'), t('chat.downloadFailed'));
   };
 
@@ -188,10 +190,10 @@ export default function MediaViewer() {
         inverse
         circular
         onPress={() => router.back()}
-        style={styles.close}
+        style={{ ...styles.close, top: insets.top + spacing.sm }}
       />
       {items.length > 1 ? (
-        <View style={styles.counter}>
+        <View style={[styles.counter, { top: insets.top + spacing.md }]}>
           <Text style={styles.counterText}>
             {activeIndex + 1} / {items.length}
           </Text>
@@ -203,7 +205,7 @@ export default function MediaViewer() {
         inverse
         circular
         onPress={onDownload}
-        style={styles.download}
+        style={{ ...styles.download, bottom: insets.bottom + spacing.lg }}
       />
       {item ? (
         <ZoomStage key={item.url} item={item} onSwipeLeft={goNext} onSwipeRight={goPrev} />
@@ -218,13 +220,11 @@ const styles = StyleSheet.create({
   media: { width: '100%', height: '100%' },
   close: {
     position: 'absolute',
-    top: 48,
     end: spacing.md,
     zIndex: 10,
   },
   counter: {
     position: 'absolute',
-    top: 56,
     alignSelf: 'center',
     zIndex: 10,
     backgroundColor: 'rgba(0,0,0,0.45)',
@@ -232,10 +232,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
-  counterText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  counterText: { color: '#fff', fontSize: fonts.sizes.sm, fontWeight: '700' },
   download: {
     position: 'absolute',
-    bottom: 40,
     alignSelf: 'center',
     zIndex: 10,
   },

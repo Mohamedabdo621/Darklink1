@@ -29,7 +29,7 @@ import {
   writeTabCache,
 } from '../../lib/tabCache';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
-import { fonts, radius, spacing } from '../../theme';
+import { fonts, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -170,16 +170,17 @@ export default function Discover() {
           </TouchableOpacity>
         ) : null}
       </View>
-      {/* صف التصنيفات: سكرول أفقي بحشوة نهاية عشان آخر شريحة (أفلام)
-          متتقصّش، ومؤشر سكرول ظاهر عشان يبان إن الصف بيتحرك. */}
+      {/* اهتمامات نصية هادية بلا إطار وبلا مؤشر تمرير ظاهر —
+          النشط بنفسجي عريض بس */}
       <ScrollView
         horizontal
-        showsHorizontalScrollIndicator
-        style={{ marginBottom: spacing.md, flexGrow: 0 }}
+        showsHorizontalScrollIndicator={false}
+        style={{ marginBottom: spacing.sm, flexGrow: 0 }}
         contentContainerStyle={{
-          gap: spacing.sm,
+          gap: 22,
           paddingStart: 2,
           paddingEnd: spacing.xl,
+          paddingVertical: spacing.xs,
         }}>
         <TouchableOpacity
           onPress={() => pickInterest(null)}
@@ -204,11 +205,9 @@ export default function Discover() {
         ))}
       </ScrollView>
       {Platform.OS === 'web' ? (
-        <View style={styles.webGrid}>
+        <View style={styles.webList}>
           {items.map((item) => (
-            <View key={item.id} style={styles.webGridCell}>
-              <DiscoverCard item={item} />
-            </View>
+            <DiscoverCard key={item.id} item={item} />
           ))}
           {loading && items.length === 0 ? <DiscoverSkeletons /> : null}
           {loading && items.length > 0 ? (
@@ -223,12 +222,10 @@ export default function Discover() {
         </View>
       ) : (
       <FlatList
+        showsVerticalScrollIndicator={false}
         data={items}
         keyExtractor={(item) => item.id}
-        numColumns={2}
-        columnWrapperStyle={{ gap: spacing.md }}
         contentContainerStyle={{
-          gap: spacing.md,
           paddingBottom: spacing.xl,
         }}
         refreshing={refreshing}
@@ -239,8 +236,7 @@ export default function Discover() {
         onEndReachedThreshold={0.4}
         ListEmptyComponent={() =>
           loading ? (
-            // هياكل بطاقات اكتشاف (عمودين زي البطاقات) بدل صفحة فاضية
-            // + سبينر تحت أثناء التحميل الأول
+            // هياكل صفوف أشخاص بدل صفحة فاضية أثناء التحميل الأول
             <DiscoverSkeletons />
           ) : (
             <Text style={styles.empty}>{t('discover.noResults')}</Text>
@@ -263,15 +259,21 @@ export default function Discover() {
 
 function DiscoverSkeletons() {
   return (
-    <View style={{ flexDirection: 'row', gap: spacing.md }}>
-      {[0, 1].map((col) => (
-        <View key={col} style={{ flex: 1, gap: spacing.md }}>
-          {[0, 1].map((i) => (
-            <View key={i} style={{ gap: spacing.sm }}>
-              <Skeleton height={150} borderRadius={12} />
-              <Skeleton width="70%" height={14} borderRadius={7} />
-            </View>
-          ))}
+    <View>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <View
+          key={i}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 13,
+            paddingVertical: 11,
+          }}>
+          <Skeleton width={56} height={56} borderRadius={28} />
+          <View style={{ flex: 1, gap: 7 }}>
+            <Skeleton width="42%" height={15} borderRadius={7} />
+            <Skeleton width="28%" height={12} borderRadius={6} />
+          </View>
         </View>
       ))}
     </View>
@@ -293,21 +295,28 @@ function DiscoverCard({ item }: { item: PublicProfile }) {
     };
   }, [item.avatar_url]);
 
+  const handle = item.username ?? item.anonymous_alias ?? null;
   return (
     <TouchableOpacity
-      style={styles.card}
+      style={styles.row}
       onPress={() =>
         router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } })
       }>
-      <Avatar uri={avatar} name={item.shown_name} size={72} />
-      <Text style={styles.cardName} numberOfLines={1}>
-        {item.shown_name}
-      </Text>
-      {item.bio ? (
-        <Text style={styles.cardBio} numberOfLines={2}>
-          {item.bio}
+      <Avatar uri={avatar} name={item.shown_name} size={56} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={styles.rowName} numberOfLines={1}>
+          {item.shown_name}
         </Text>
-      ) : null}
+        {handle ? (
+          <Text style={styles.rowHandle} numberOfLines={1}>
+            @{handle}
+          </Text>
+        ) : item.bio ? (
+          <Text style={styles.rowHandle} numberOfLines={1}>
+            {item.bio}
+          </Text>
+        ) : null}
+      </View>
     </TouchableOpacity>
   );
 }
@@ -316,7 +325,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   // شرائح نصية سادة من غير إطار — النشط بنفسجي بس
   filterChip: { paddingHorizontal: 4, paddingVertical: 6 },
   filterChipActive: {},
-  filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
+  filterText: { color: colors.muted, fontSize: fonts.sizes.md, fontWeight: fonts.weights.medium },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -339,36 +348,23 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.xl,
     fontSize: fonts.sizes.md,
   },
-  // شبكة الويب: نفس عمودين الـ FlatList بس كـ View عادية في تدفق
-  // المستند، فالصفحة نفسها بتسكرول (WebPageScroll). الخلية 47% زي
-  // بطاقات المتجر — عشان الـ gap ميفضلش عمود تاني على السطر.
-  webGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.md,
+  // قائمة الويب: صفوف أشخاص في تدفق المستند فالصفحة نفسها بتسكرول
+  webList: {
     paddingBottom: 96,
   },
-  webGridCell: {
-    width: '47%',
-  },
-  card: {
-    flex: 1,
-    borderRadius: radius.lg,
-    padding: spacing.md,
+  /** صف شخص هادي: صورة صغيرة يمين واسم و@ جنبها — بلا كارت ولا إطار.
+      زر متابعة مش هنا: حالة المتابعة مش موجودة في بيانات الاكتشاف،
+      وزر بحالة مجهولة ممكن يلغي متابعة موجودة بالغلط. */
+  row: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 13,
+    paddingVertical: 11,
   },
-  cardAvatar: { width: 72, height: 72, borderRadius: 36 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardName: {
+  rowName: {
     color: colors.text,
-    fontSize: fonts.sizes.md,
+    fontSize: fonts.sizes.md + 1,
     fontWeight: fonts.weights.bold,
-    textAlign: 'center',
   },
-  cardBio: { color: colors.muted, fontSize: fonts.sizes.xs, textAlign: 'center' },
+  rowHandle: { color: colors.muted, fontSize: fonts.sizes.sm + 1, marginTop: 3 },
 });

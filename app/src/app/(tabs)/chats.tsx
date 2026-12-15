@@ -225,18 +225,6 @@ function SwipeAction({
   );
 }
 
-/** سهم تلميح السحب — مخفي تمامًا عند الراحة (progress = 0)، وبيظهر
- *  بالتدريج مع السحب بس (نفس نمط أسهم الرد في الشات) — عشان مع
- *  الصفوف الإزاز لون السهم مايبوظش شكل الصف وهو ساكن. */
-function RowChevron({ progress, color }: { progress: SharedValue<number>; color: string }) {
-  const fade = useAnimatedStyle(() => ({ opacity: progress.value }));
-  return (
-    <Animated.View style={fade}>
-      <Ionicons name="chevron-back" size={20} color={color} />
-    </Animated.View>
-  );
-}
-
 export default function Chats() {
   const { colors } = useTheme();
   /** اتجاه الواجهة — أزرار السحب بتتعكس معاه (شوف renderLeftActions) */
@@ -810,6 +798,7 @@ export default function Chats() {
         ) : null}
       </View>
       <FlatList
+        showsVerticalScrollIndicator={false}
         data={filtered}
         keyExtractor={(r) => chatRowKey(r)}
         refreshing={refreshing}
@@ -923,12 +912,11 @@ export default function Chats() {
         }
         onLongPress={() => onRowLongPress(item)}
         onPress={() => void openRow(item)}>
-        <View style={{ alignItems: 'flex-end', gap: 5 }}>
-          <Text style={styles.time}>{item.time}</Text>
-          {item.unread > 0 ? <View style={styles.unreadDot} /> : null}
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.name} numberOfLines={1}>
+        <Avatar uri={item.avatar} name={item.other?.shown_name} size={56} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text
+            style={[styles.name, item.unread > 0 && styles.nameUnread]}
+            numberOfLines={1}>
             {item.other?.shown_name ?? '—'}
             {item.pinned ? ' · مثبتة' : ''}
             {item.muted ? ' · صامتة' : ''}
@@ -944,8 +932,12 @@ export default function Chats() {
             {item.preview || t('chats.noMessages')}
           </Text>
         </View>
-        <Avatar uri={item.avatar} name={item.other?.shown_name} size={56} />
-        <RowChevron progress={getDragProgress(chatRowKey(item))} color={colors.muted} />
+        <View style={styles.rowSide}>
+          <Text style={[styles.time, item.unread > 0 && styles.timeUnread]}>
+            {item.time}
+          </Text>
+          {item.unread > 0 ? <View style={styles.unreadDot} /> : null}
+        </View>
       </Pressable>
           </Swipeable>
         )}
@@ -1055,10 +1047,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
-    paddingVertical: 12,
-    paddingHorizontal: spacing.xs,
+    gap: 13,
+    paddingVertical: 11,
+    paddingHorizontal: 0,
   },
+  rowSide: { alignItems: 'center', gap: 7, flexShrink: 0 },
   /** الصف المختار في الـ master-detail على الديسكتوب */
   rowSelected: {
     backgroundColor: colors.surface,
@@ -1121,13 +1114,15 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  preview: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+  name: { color: colors.text, fontSize: fonts.sizes.md + 1, fontWeight: fonts.weights.bold },
+  nameUnread: { fontWeight: fonts.weights.black },
+  preview: { color: colors.muted, fontSize: fonts.sizes.sm + 1, marginTop: 3 },
   previewEmpty: { color: colors.faint },
-  time: { color: colors.muted, fontSize: fonts.sizes.xs },
+  time: { color: colors.muted, fontSize: fonts.sizes.xs + 1 },
+  timeUnread: { color: colors.primaryBright, fontWeight: fonts.weights.bold },
   unreadDot: {
-    width: 9,
-    height: 9,
+    width: 10,
+    height: 10,
     borderRadius: 5,
     backgroundColor: colors.accent,
   },

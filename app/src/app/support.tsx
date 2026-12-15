@@ -112,7 +112,7 @@ export default function Support() {
     }
     setSending(false);
     setBody('');
-    appAlert('✓', emailed ? t('support.sent') : t('support.sentEmailFailed'));
+    appAlert(t('common.success'), emailed ? t('support.sent') : t('support.sentEmailFailed'));
     void loadTickets();
   };
 
@@ -203,7 +203,7 @@ const makeStyles = (colors: ThemeColors) =>
       backgroundColor: colors.glass,
     },
     ticketRow: { paddingVertical: spacing.md },
-    chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+    chipActive: { backgroundColor: colors.primary },
     /** حقل الرسالة بلا إطار */
     input: {
       minHeight: 120,

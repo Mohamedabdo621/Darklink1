@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
+  I18nManager,
   Image,
   StyleSheet,
   Text,
@@ -16,12 +17,14 @@ import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
 import { Skeleton } from '../components/ui';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { decryptedMediaUri, fetchConversationMedia } from '../services/chat';
 import { useAuth } from '../contexts/AuthContext';
 import type { Message } from '../lib/types';
 
 export default function ChatMedia() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { activeIdentityId } = useAuth();
@@ -64,10 +67,10 @@ export default function ChatMedia() {
 
   if (loading) {
     return (
-      <View style={styles.root}>
+      <View style={[styles.root, { paddingTop: insets.top + spacing.sm }]}>
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="chevron-back" size={24} color={colors.text} />
+            <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
           </TouchableOpacity>
           <Text style={styles.title}>{t('chat.menuMedia')}</Text>
         </View>
@@ -81,10 +84,10 @@ export default function ChatMedia() {
   }
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { paddingTop: insets.top + spacing.sm }]}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
+          <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>{t('chat.menuMedia')}</Text>
       </View>
@@ -127,7 +130,7 @@ export default function ChatMedia() {
 
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
-    root: { flex: 1, backgroundColor: 'transparent', paddingTop: 44 },
+    root: { flex: 1, backgroundColor: colors.bg },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     header: {
       flexDirection: 'row',

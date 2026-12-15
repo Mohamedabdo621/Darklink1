@@ -81,12 +81,18 @@ export default function UpdateScreen({
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     forcedWrap: { flex: 1, justifyContent: 'center' },
+    // بطاقة عايمة بسطح صلب (GlowCard) وظل محايد خفيف — بلا توهج
     optionalWrap: {
       position: 'absolute',
       start: spacing.lg,
       end: spacing.lg,
       top: spacing.lg,
       zIndex: 50,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.22,
+      shadowRadius: 20,
+      elevation: 8,
     },
     title: {
       color: colors.text,

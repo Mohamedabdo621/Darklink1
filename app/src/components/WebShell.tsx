@@ -88,12 +88,12 @@ function titleForPath(pathname: string, t: (key: string) => string): string {
 const WEB_CSS = `
 html, body { overscroll-behavior-y: none; }
 body { overflow-x: hidden; }
-* { scrollbar-width: thin; scrollbar-color: rgba(168, 85, 247, 0.45) transparent; }
+* { scrollbar-width: thin; scrollbar-color: rgba(155, 151, 179, 0.45) transparent; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: rgba(168, 85, 247, 0.45); border-radius: 8px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(168, 85, 247, 0.7); }
+::-webkit-scrollbar-thumb { background: rgba(155, 151, 179, 0.45); border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(155, 151, 179, 0.7); }
 ::-webkit-scrollbar-track { background: transparent; }
-:focus-visible { outline: 2px solid #e879f9; outline-offset: 2px; border-radius: 6px; }
+:focus-visible { outline: 2px solid #7C3AED; outline-offset: 2px; border-radius: 6px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
@@ -271,9 +271,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     width: WEB_SIDEBAR_WIDTH,
     flexShrink: 0,
     height: '100%',
-    backgroundColor: colors.surface,
-    borderRightWidth: 1,
-    borderRightColor: colors.stroke,
+    backgroundColor: colors.sheet,
     paddingVertical: spacing.lg,
     paddingHorizontal: spacing.md,
     // اتجاه ثابت LTR للشريط نفسه — بيخليه على الشمال دايمًا
@@ -298,15 +296,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 11,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: 'transparent',
   },
   navItemActive: {
-    backgroundColor: colors.card,
-    borderColor: colors.stroke,
+    backgroundColor: colors.surfaceLight,
   },
   navItemHover: {
-    backgroundColor: colors.glassStrong,
+    backgroundColor: colors.surface,
   },
   navLabel: {
     fontSize: fonts.sizes.md,
@@ -329,7 +324,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: colors.glass,
+    backgroundColor: colors.surface,
   },
   miniName: {
     color: colors.text,

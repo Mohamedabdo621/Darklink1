@@ -5,6 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../components/ui';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
@@ -120,7 +121,7 @@ export default function StoryNew() {
         <Image source={{ uri: imageUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
         <View style={[styles.editorTop, { paddingTop: insets.top + spacing.sm }]}>
           <TouchableOpacity onPress={cancelImage} hitSlop={10} style={styles.editorClose}>
-            <Text style={styles.editorCloseText}>✕</Text>
+            <Ionicons name="close" size={20} color={colors.white} />
           </TouchableOpacity>
         </View>
         <View style={[styles.editorBottom, { paddingBottom: insets.bottom + spacing.md }]}>
@@ -144,7 +145,7 @@ export default function StoryNew() {
     <Screen>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
-          <Text style={{ color: colors.text, fontSize: 22 }}>✕</Text>
+          <Ionicons name="close" size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>{t('home.addStory')}</Text>
         <View style={{ width: 22 }} />
@@ -217,7 +218,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  editorCloseText: { color: colors.white, fontSize: 18, fontWeight: fonts.weights.bold },
   editorBottom: {
     position: 'absolute',
     start: 0,

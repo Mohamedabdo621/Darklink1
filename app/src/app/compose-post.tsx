@@ -11,6 +11,7 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import { useTranslation } from 'react-i18next';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { appAlert } from '../lib/dialog';
@@ -20,6 +21,7 @@ import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, uploadMedia } from '../lib/mediaStorage';
 import { useAuth } from '../contexts/AuthContext';
 import { createPost, fetchPost, postMediaUrl } from '../services/timeline';
+import { avatarSignedUrl } from '../services/profile';
 import type { Post } from '../lib/types';
 import { fonts, radius, spacing } from '../theme';
 
@@ -111,6 +113,21 @@ export default function ComposePost() {
   });
   const recState = useAudioRecorderState(recorder, 500);
   const [recording, setRecording] = useState(false);
+  // صورتي في بطاقة المعاينة الحية (رابط موقّع زي باقي الشاشات)
+  const [myAvatar, setMyAvatar] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    avatarSignedUrl(profile?.avatar_url ?? null).then((u) => {
+      if (live) setMyAvatar(u);
+    });
+    return () => {
+      live = false;
+    };
+  }, [profile?.avatar_url]);
+  // زر النشر بينوّر أول ما يبقى فيه نص أو مرفق أو استطلاع (عرض بس —
+  // منطق النشر والتحقق في submit زي ما هو بالظبط)
+  const publishActive =
+    body.trim().length > 0 || imageUris.length > 0 || !!mediaUri || pollOn;
 
   const clearMedia = () => {
     setImageUris([]);
@@ -263,22 +280,158 @@ export default function ComposePost() {
   return (
     <Screen>
       <KeyboardAwareScrollView showsVerticalScrollIndicator={false}>
-        {/* إلغاء في طرف ونشر حبة في الطرف التاني */}
+        {/* إلغاء يمين ونشر كبسولة يسار — بينوّر مع النص أو المرفق */}
         <View style={styles.topBar}>
           <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
             <Text style={styles.cancelText}>{t('common.cancel')}</Text>
           </TouchableOpacity>
-          <Text style={styles.topTitle}>
-            {repostId ? t('timeline.quoteRepost') : t('timeline.compose')}
-          </Text>
           <TouchableOpacity
             onPress={submit}
             disabled={busy}
-            style={[styles.publishPill, busy && { opacity: 0.5 }]}>
-            <Text style={styles.publishText}>{t('timeline.post')}</Text>
+            accessibilityLabel={repostId ? t('timeline.quoteRepost') : t('timeline.compose')}
+            style={busy ? { opacity: 0.5 } : undefined}>
+            {publishActive ? (
+              <LinearGradient
+                colors={['#7C3AED', '#A855F7']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={[styles.publishPill, styles.publishPillOn]}>
+                <Text style={styles.publishTextOn}>{t('timeline.post')}</Text>
+              </LinearGradient>
+            ) : (
+              <View style={styles.publishPill}>
+                <Text style={styles.publishText}>{t('timeline.post')}</Text>
+              </View>
+            )}
           </TouchableOpacity>
         </View>
-        <View>
+
+        {/* بطاقة معاينة حية واحدة: صورة + اسم + شريحة جمهور، والكتابة
+            والمرفق والاستطلاع جواها زي ما البوست هيظهر */}
+        <View style={styles.previewCard}>
+          <View style={styles.authorRow}>
+            <Avatar
+              uri={myAvatar}
+              name={profile?.display_name ?? profile?.anonymous_alias ?? ''}
+              size={46}
+            />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.authorName} numberOfLines={1}>
+                {profile?.display_name ?? profile?.anonymous_alias ?? ''}
+              </Text>
+              <View style={styles.audienceChip}>
+                <Ionicons name="globe-outline" size={12} color={colors.primaryBright} />
+                <Text style={styles.audienceText}>{t('interests.all')}</Text>
+              </View>
+            </View>
+          </View>
+          <TextInput
+            style={styles.input}
+            value={body}
+            onChangeText={(v) => setBody(v.slice(0, POST_BODY_LIMIT))}
+            placeholder={t('timeline.placeholder')}
+            placeholderTextColor={colors.faint}
+            cursorColor={colors.accent}
+            selectionColor={colors.accent}
+            multiline
+            autoFocus
+          />
+          {body.length > POST_BODY_LIMIT - 500 ? (
+            <Text style={styles.counter}>{body.length}/{POST_BODY_LIMIT}</Text>
+          ) : null}
+
+          {imageUris.length === 1 ? (
+            <View style={styles.attachWrap}>
+              <Image source={{ uri: imageUris[0] }} style={styles.preview} />
+              <TouchableOpacity
+                style={styles.attachDelete}
+                onPress={() => setImageUris([])}
+                hitSlop={6}
+                accessibilityLabel={t('timeline.removePhoto')}>
+                <Ionicons name="close" size={16} color={colors.white} />
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          {imageUris.length > 1 ? (
+            <View style={styles.thumbsRow}>
+              {imageUris.map((uri, i) => (
+                <View key={`${uri}-${i}`} style={styles.thumbWrap}>
+                  <Image source={{ uri }} style={styles.thumb} />
+                  <TouchableOpacity
+                    style={styles.thumbX}
+                    onPress={() =>
+                      setImageUris(imageUris.filter((_, j) => j !== i))
+                    }
+                    accessibilityLabel={t('timeline.removePhoto')}>
+                    <Ionicons name="close" size={13} color={colors.white} />
+                  </TouchableOpacity>
+                  <Text style={styles.thumbCount}>
+                    {i + 1}/{imageUris.length}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+          {mediaUri && mediaType === 'voice' ? (
+            <View style={styles.voiceRow}>
+              <Ionicons name="mic-outline" size={22} color={colors.primaryBright} />
+              <Text style={styles.voiceText}>{fmt(voiceDuration ?? 0)}</Text>
+              <TouchableOpacity
+                style={styles.voiceDelete}
+                onPress={clearMedia}
+                hitSlop={6}
+                accessibilityLabel={t('timeline.removeVoice')}>
+                <Ionicons name="close" size={15} color={colors.muted} />
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          {pollOn ? (
+            <View style={styles.pollBox}>
+              <TextInput
+                style={styles.pollInput}
+                value={pollQuestion}
+                onChangeText={(v) => setPollQuestion(v.slice(0, 100))}
+                placeholder={t('timeline.pollQuestion')}
+                placeholderTextColor={colors.faint}
+                cursorColor={colors.accent}
+                selectionColor={colors.accent}
+              />
+              {pollOptions.map((opt, i) => (
+                <View key={i} style={styles.pollOptRow}>
+                  <TextInput
+                    style={[styles.pollInput, { flex: 1 }]}
+                    value={opt}
+                    onChangeText={(v) => {
+                      const next = [...pollOptions];
+                      next[i] = v.slice(0, 50);
+                      setPollOptions(next);
+                    }}
+                    placeholder={`${t('timeline.pollOption')} ${i + 1}`}
+                    placeholderTextColor={colors.faint}
+                    cursorColor={colors.accent}
+                    selectionColor={colors.accent}
+                  />
+                  {pollOptions.length > 2 ? (
+                    <TouchableOpacity
+                      onPress={() => setPollOptions(pollOptions.filter((_, j) => j !== i))}
+                      hitSlop={6}>
+                      <Ionicons name="close-circle" size={22} color={colors.muted} />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              ))}
+              {pollOptions.length < 4 ? (
+                <TouchableOpacity
+                  onPress={() => setPollOptions([...pollOptions, ''])}
+                  style={styles.addOpt}>
+                  <Ionicons name="add-circle-outline" size={20} color={colors.primaryBright} />
+                  <Text style={styles.addOptText}>{t('timeline.addOption')}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+
           {repostId ? (
             originalLoaded && original ? (
               <View style={styles.quoteCard}>
@@ -305,137 +458,46 @@ export default function ComposePost() {
               </View>
             ) : null
           ) : null}
-          <View style={styles.authorRow}>
-            <Avatar
-              uri={null}
-              name={profile?.display_name ?? profile?.anonymous_alias ?? ''}
-              size={42}
-            />
-            <Text style={styles.authorName} numberOfLines={1}>
-              {profile?.display_name ?? profile?.anonymous_alias ?? ''}
-            </Text>
-          </View>
-          <TextInput
-            style={styles.input}
-            value={body}
-            onChangeText={(v) => setBody(v.slice(0, POST_BODY_LIMIT))}
-            placeholder={t('timeline.placeholder')}
-            placeholderTextColor={colors.faint}
-            multiline
-            autoFocus
-          />
-          <Text style={styles.counter}>{body.length}/{POST_BODY_LIMIT}</Text>
+        </View>
 
-          {imageUris.length === 1 ? (
-            <View>
-              <Image source={{ uri: imageUris[0] }} style={styles.preview} />
-              <TouchableOpacity onPress={() => setImageUris([])}>
-                <Text style={styles.remove}>{t('timeline.removePhoto')}</Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
-          {imageUris.length > 1 ? (
-            <View style={styles.thumbsRow}>
-              {imageUris.map((uri, i) => (
-                <View key={`${uri}-${i}`} style={styles.thumbWrap}>
-                  <Image source={{ uri }} style={styles.thumb} />
-                  <TouchableOpacity
-                    style={styles.thumbX}
-                    onPress={() =>
-                      setImageUris(imageUris.filter((_, j) => j !== i))
-                    }>
-                    <Ionicons name="close-circle" size={22} color={colors.danger} />
-                  </TouchableOpacity>
-                  <Text style={styles.thumbCount}>
-                    {i + 1}/{imageUris.length}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
-          {mediaUri && mediaType === 'voice' ? (
-            <View style={styles.voiceRow}>
-              <Ionicons name="mic-outline" size={22} color={colors.primaryBright} />
-              <Text style={styles.voiceText}>
-                {fmt(voiceDuration ?? 0)}
-              </Text>
-              <TouchableOpacity onPress={clearMedia}>
-                <Text style={styles.remove}>{t('timeline.removeVoice')}</Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
-
-          <View style={styles.attachRow}>
-            <TouchableOpacity style={styles.attachBtn} onPress={() => void pickPhotos()}>
+        {/* صف أدوات واحد مسمى — الوظائف الفعلية بس: صورة / فويس / استطلاع
+            (مفيش كاميرا ولا إيموجي في الشاشة دي فمش بنخترعهم) */}
+        <View style={styles.toolsRow}>
+          <TouchableOpacity style={styles.tool} onPress={() => void pickPhotos()}>
+            <View style={styles.toolCircle}>
               <Ionicons name="image-outline" size={22} color={colors.primaryBright} />
-              <Text style={styles.attachText}>
-                {t('timeline.photo')}
-                {imageUris.length > 0 ? ` (${imageUris.length}/${MAX_POST_PHOTOS})` : ''}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.attachBtn}
-              onPress={() => void (recording ? stopVoice() : startVoice())}>
+            </View>
+            <Text style={styles.toolLabel}>
+              {t('timeline.photo')}
+              {imageUris.length > 0 ? ` ${imageUris.length}/${MAX_POST_PHOTOS}` : ''}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.tool}
+            onPress={() => void (recording ? stopVoice() : startVoice())}>
+            <View style={styles.toolCircle}>
               <Ionicons
                 name={recording ? 'stop-circle' : 'mic-outline'}
                 size={22}
                 color={recording ? colors.danger : colors.primaryBright}
               />
-              <Text style={[styles.attachText, recording && { color: colors.danger }]}>
-                {recording ? `${t('timeline.recording')} ${fmt(recState.durationMillis / 1000)}` : t('timeline.voice')}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.attachBtn}
-              onPress={() => setPollOn((v) => !v)}>
+            </View>
+            <Text style={[styles.toolLabel, recording && { color: colors.danger }]}>
+              {recording
+                ? `${t('timeline.recording')} ${fmt(recState.durationMillis / 1000)}`
+                : t('timeline.voice')}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.tool} onPress={() => setPollOn((v) => !v)}>
+            <View style={[styles.toolCircle, pollOn && styles.toolCircleOn]}>
               <Ionicons
                 name={pollOn ? 'stats-chart' : 'stats-chart-outline'}
                 size={22}
-                color={colors.primaryBright}
+                color={pollOn ? colors.onPrimary : colors.primaryBright}
               />
-              <Text style={styles.attachText}>{t('timeline.addPoll')}</Text>
-            </TouchableOpacity>
-          </View>
-          {pollOn ? (
-            <View style={styles.pollBox}>
-              <TextInput
-                style={styles.pollInput}
-                value={pollQuestion}
-                onChangeText={(v) => setPollQuestion(v.slice(0, 100))}
-                placeholder={t('timeline.pollQuestion')}
-                placeholderTextColor={colors.faint}
-              />
-              {pollOptions.map((opt, i) => (
-                <View key={i} style={styles.pollOptRow}>
-                  <TextInput
-                    style={[styles.pollInput, { flex: 1 }]}
-                    value={opt}
-                    onChangeText={(v) => {
-                      const next = [...pollOptions];
-                      next[i] = v.slice(0, 50);
-                      setPollOptions(next);
-                    }}
-                    placeholder={`${t('timeline.pollOption')} ${i + 1}`}
-                    placeholderTextColor={colors.faint}
-                  />
-                  {pollOptions.length > 2 ? (
-                    <TouchableOpacity
-                      onPress={() => setPollOptions(pollOptions.filter((_, j) => j !== i))}>
-                      <Ionicons name="close-circle" size={22} color={colors.muted} />
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              ))}
-              {pollOptions.length < 4 ? (
-                <TouchableOpacity
-                  onPress={() => setPollOptions([...pollOptions, ''])}
-                  style={styles.addOpt}>
-                  <Ionicons name="add-circle-outline" size={20} color={colors.primaryBright} />
-                  <Text style={styles.attachText}>{t('timeline.addOption')}</Text>
-                </TouchableOpacity>
-              ) : null}
             </View>
-          ) : null}
+            <Text style={styles.toolLabel}>{t('timeline.addPoll')}</Text>
+          </TouchableOpacity>
         </View>
         <View style={{ height: spacing.xxl }} />
       </KeyboardAwareScrollView>
@@ -448,48 +510,69 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.sm + 2,
+    paddingHorizontal: spacing.xs,
   },
   cancelText: { color: colors.muted, fontWeight: '600', fontSize: fonts.sizes.md },
-  topTitle: { color: colors.text, fontWeight: fonts.weights.bold, fontSize: fonts.sizes.md },
   publishPill: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.surfaceLight,
     borderRadius: radius.full,
-    paddingHorizontal: 20,
-    paddingVertical: 8,
+    paddingHorizontal: 26,
+    paddingVertical: 9,
   },
-  publishText: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.md },
+  publishPillOn: {
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.35,
+    shadowRadius: 14,
+    elevation: 5,
+  },
+  publishText: { color: colors.muted, fontWeight: '700', fontSize: fonts.sizes.md },
+  publishTextOn: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.md },
+  /** بطاقة المعاينة الحية الواحدة — سطح هادي بحواف دائرية كبيرة، بلا إطار */
+  previewCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 24,
+    padding: 18,
+    marginTop: spacing.sm,
+  },
   authorRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.md,
-    marginBottom: spacing.sm,
+    gap: 11,
   },
-  authorName: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md, flex: 1 },
-  /** حقل الكتابة الرئيسي: من غير أي صندوق أو إطار — النص على الكارت
-   *  الزجاجي مباشرة وبس خط المؤشر | زي واتساب. نفس نمط كومبوزر الشات:
-   *  outlineWidth: 0 لوحده ما شالوش، فلازم outlineStyle: 'none'
-   *  (والـ cast عشان 'none' مش في اتحاد أنواع RN). */
+  authorName: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md + 1 },
+  audienceChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    backgroundColor: 'rgba(124, 58, 237, 0.16)',
+    borderRadius: radius.full,
+    paddingHorizontal: 11,
+    paddingVertical: 3,
+    marginTop: 3,
+  },
+  audienceText: { color: colors.primaryBright, fontSize: fonts.sizes.xs + 1, fontWeight: '600' },
+  /** مساحة كتابة كبيرة ودودة بلا إطار — المؤشر | البنفسجي بس زي واتساب */
   input: {
     color: colors.text,
-    fontSize: fonts.sizes.md,
-    lineHeight: 23,
+    fontSize: 19,
+    lineHeight: 31,
     minHeight: 120,
+    marginTop: spacing.md,
     textAlignVertical: 'top',
     outlineWidth: 0,
     outlineStyle: 'none' as 'solid',
-    // caretColor مش في أنواع RN — بس React Native Web بيمررها لـ CSS،
-    // والـ cast ده عشان tsc يعدّيها.
-    ...( { caretColor: colors.text } as unknown as object ),
+    ...( { caretColor: colors.accent } as unknown as object ),
   },
   counter: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: I18nManager.isRTL ? 'left' : 'right', marginTop: 4 },
-  /** بطاقة البوست الأصلي المضمّنة في إعادة النشر بتعليق — للعرض فقط. */
+  /** بطاقة البوست الأصلي المضمّنة في إعادة النشر بتعليق — للعرض فقط */
   quoteCard: {
     backgroundColor: colors.surfaceLight,
     borderRadius: radius.lg,
     padding: spacing.md,
-    marginBottom: spacing.md,
+    marginTop: spacing.md,
   },
   quoteName: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
   quoteBody: { color: colors.muted, fontSize: fonts.sizes.md, lineHeight: 22, marginTop: 4 },
@@ -502,12 +585,28 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   quoteMeta: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: spacing.sm },
   quoteDeleted: { color: colors.danger, fontSize: fonts.sizes.md, fontWeight: '700' },
-  /** معاينة الصورة كاملة العرض بزوايا حادة */
+  /** معاينة المرفق بحواف دائرية وزر حذف دائري على الزاوية */
+  attachWrap: {
+    position: 'relative',
+    borderRadius: 18,
+    overflow: 'hidden',
+    marginTop: spacing.sm,
+  },
   preview: {
-    marginHorizontal: -spacing.lg,
-    height: 300,
-    marginTop: spacing.md,
+    width: '100%',
+    height: 220,
     backgroundColor: colors.surfaceLight,
+  },
+  attachDelete: {
+    position: 'absolute',
+    top: 10,
+    end: 10,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(10, 8, 18, 0.65)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   thumbsRow: {
     flexDirection: 'row',
@@ -519,14 +618,24 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   thumb: {
     width: 104,
     height: 104,
-    borderRadius: radius.md,
+    borderRadius: 18,
     backgroundColor: colors.surfaceLight,
   },
-  thumbX: { position: 'absolute', top: -8, end: -8 },
+  thumbX: {
+    position: 'absolute',
+    top: 6,
+    end: 6,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(10, 8, 18, 0.65)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   thumbCount: {
     position: 'absolute',
-    bottom: 4,
-    start: 6,
+    bottom: 6,
+    start: 8,
     color: colors.white,
     fontSize: fonts.sizes.xs,
     fontWeight: '700',
@@ -534,42 +643,57 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
   },
-  remove: { color: colors.danger, fontSize: fonts.sizes.sm, marginTop: spacing.sm },
   voiceRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     marginTop: spacing.md,
-    padding: spacing.sm,
+    paddingVertical: spacing.sm + 2,
+    paddingHorizontal: spacing.md,
     borderRadius: radius.lg,
     backgroundColor: colors.surfaceLight,
   },
   voiceText: { color: colors.text, fontWeight: '700', flex: 1 },
-  attachRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xl, marginTop: spacing.lg, paddingTop: spacing.md },
-  attachBtn: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  attachText: { color: colors.primaryBright, fontWeight: '700' },
-  pollToggle: {
-    flexDirection: 'row',
+  voiceDelete: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
     alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.md,
-    paddingVertical: spacing.sm,
+    justifyContent: 'center',
   },
-  pollBox: { gap: spacing.sm, marginTop: spacing.sm },
-  /** حقول الاستطلاع الصغيرة: بتفضل بإطارها الزجاجي المستدير الخفيف،
-   *  بس من غير إطار التركيز المستطيل بتاع المتصفح — نفس نمط الكومبوزر. */
+  /** صف أدوات واحد مسمى تحت البطاقة — دايرة هادية + اسم صغير */
+  toolsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.md,
+  },
+  tool: { alignItems: 'center', gap: 6, minWidth: 72 },
+  toolCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toolCircleOn: { backgroundColor: colors.primary },
+  toolLabel: { color: colors.muted, fontSize: fonts.sizes.xs + 1, fontWeight: '600' },
+  /** الاستطلاع بشكل موحد جوه البطاقة: حقول سطح هادي بحواف دائرية، بلا خطوط */
+  pollBox: { gap: spacing.sm, marginTop: spacing.md },
   pollInput: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    paddingHorizontal: 2,
-    paddingVertical: spacing.sm,
-    backgroundColor: 'transparent',
-    borderBottomWidth: 1.5,
-    borderBottomColor: colors.surfaceLight,
+    paddingHorizontal: 14,
+    paddingVertical: spacing.sm + 3,
+    backgroundColor: colors.surfaceLight,
+    borderRadius: 14,
     outlineWidth: 0,
     outlineStyle: 'none' as 'solid',
-    ...( { caretColor: colors.text } as unknown as object ),
+    ...( { caretColor: colors.accent } as unknown as object ),
   },
   pollOptRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  addOpt: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  addOpt: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 2 },
+  addOptText: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
 });

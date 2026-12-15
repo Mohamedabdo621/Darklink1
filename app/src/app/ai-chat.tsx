@@ -40,7 +40,6 @@ import Reanimated from 'react-native-reanimated';
 import { useComposerBottomMargin } from '../lib/composerKeyboardMargin';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import Markdown from 'react-native-markdown-display';
 import { useTranslation } from 'react-i18next';
@@ -49,7 +48,7 @@ import { Skeleton, SkeletonChatRow } from '../components/Skeleton';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
-import { fonts, gradients, radius, spacing } from '../theme';
+import { fonts, radius, spacing } from '../theme';
 import { supabase } from '../lib/supabase';
 import { appAlert } from '../lib/dialog';
 
@@ -216,11 +215,11 @@ export default function AiChat() {
       },
       bullet_list: { color: colors.text },
       ordered_list: { color: colors.text },
-      table: { borderColor: colors.glassBorder, borderWidth: 1, borderRadius: radius.sm },
+      table: { borderRadius: radius.sm },
       thead: { backgroundColor: colors.glassStrong },
       th: { color: colors.text, fontWeight: '700' as const, padding: 6 },
       td: { color: colors.text, padding: 6 },
-      tr: { borderBottomColor: colors.glassBorder, borderBottomWidth: 1 },
+      tr: {},
     }),
     [colors],
   );
@@ -403,12 +402,12 @@ export default function AiChat() {
       if (item.role === 'user') {
         return (
           <View style={[styles.msgRow, styles.msgRowUser]}>
-            <LinearGradient colors={gradients.primary} style={styles.userBubble}>
+            <View style={[styles.userBubble, { backgroundColor: colors.primaryCalm }]}>
               <Text style={[styles.userText, rtl ? { textAlign: 'right', writingDirection: 'rtl' } : null]}>
                 {item.content}
               </Text>
               <Text style={styles.userTime}>{fmtTime(item.created_at)}</Text>
-            </LinearGradient>
+            </View>
           </View>
         );
       }
@@ -429,7 +428,7 @@ export default function AiChat() {
               <Text style={styles.aiTime}>{fmtTime(item.created_at)}</Text>
               <TouchableOpacity onPress={() => copyMessage(item)} hitSlop={8}>
                 <Text style={styles.copyBtn}>
-                  {copiedId === item.id ? `✓ ${t('ai.copied')}` : t('common.copy')}
+                  {copiedId === item.id ? t('ai.copied') : t('common.copy')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -437,7 +436,7 @@ export default function AiChat() {
         </View>
       );
     },
-    [styles, mdStyle, copyMessage, copiedId, t],
+    [styles, mdStyle, copyMessage, copiedId, t, colors.primaryCalm],
   );
 
   if (!profile) return <Screen>{null}</Screen>;
@@ -454,16 +453,19 @@ export default function AiChat() {
             (Image.prefetch مخصص للروابط البعيدة، مش للأصول المضمّنة.) */}
         <Image source={NOVA_GIFS.thinking} style={styles.preloader} />
         <Image source={NOVA_GIFS.error} style={styles.preloader} />
-        {/* الهيدر الزجاجي العائم — زر رجوع دايمًا موجود */}
+        {/* الهيدر — زر رجوع دايمًا موجود */}
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.back()} style={styles.headerBtn} hitSlop={8}>
-            <Ionicons name="arrow-back" size={24} color={colors.text} />
+            <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
             <Image source={NOVA_GIFS.idle} style={styles.headerAvatar} />
             <View>
               <Text style={styles.headerTitle}>Darklink AI</Text>
-              <Text style={styles.headerStatus}>● {t('ai.online')}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.success }} />
+                <Text style={styles.headerStatus}>{t('ai.online')}</Text>
+              </View>
             </View>
           </View>
           <View style={styles.headerActions}>
@@ -586,9 +588,9 @@ export default function AiChat() {
                 onPress={() => send()}
                 disabled={!input.trim() || sending}
                 style={{ opacity: !input.trim() || sending ? 0.45 : 1 }}>
-                <LinearGradient colors={gradients.primary} style={styles.sendBtn}>
-                  <Ionicons name="send" size={20} color={colors.onPrimary} />
-                </LinearGradient>
+                <View style={[styles.sendBtn, { backgroundColor: colors.primary }]}>
+                  <Ionicons name="send" size={20} color={colors.onPrimary} style={{ transform: [{ scaleX: I18nManager.isRTL ? -1 : 1 }] }} />
+                </View>
               </TouchableOpacity>
             </View>
           </Reanimated.View>

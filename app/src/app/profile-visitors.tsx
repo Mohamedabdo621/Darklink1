@@ -1,5 +1,5 @@
 import React, { useCallback, useState, useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { I18nManager, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -45,7 +45,7 @@ export default function ProfileVisitors() {
     <Screen>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
+          <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
           <GlassIconChip name="eye-outline" size={15} />
@@ -65,7 +65,10 @@ export default function ProfileVisitors() {
             ))}
           </View>
         ) : rows.length === 0 ? (
-          <Text style={styles.empty}>{t('visitors.empty')}</Text>
+          <View style={styles.emptyWrap}>
+            <Ionicons name="eye-outline" size={36} color={colors.faint} />
+            <Text style={styles.empty}>{t('visitors.empty')}</Text>
+          </View>
         ) : (
           rows.map((r) => (
             <TouchableOpacity
@@ -111,10 +114,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginVertical: spacing.md,
   },
   title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
+  emptyWrap: { alignItems: 'center', marginTop: spacing.xxl, gap: spacing.sm },
   empty: {
     color: colors.muted,
     textAlign: 'center',
-    marginTop: spacing.xxl,
     fontSize: fonts.sizes.md,
   },
   row: {

@@ -17,7 +17,7 @@ import { router } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { GlowCard, NeonButton } from './ui';
+import { NeonButton } from './ui';
 import { Avatar } from './Avatar';
 import VoiceBubble from './VoiceBubble';
 import { appAlert, appPrompt } from '../lib/dialog';
@@ -115,7 +115,7 @@ function CarouselVideo({ url }: { url: string }) {
       style={{
         width: '100%',
         height: 260,
-        borderRadius: radius.lg,
+        borderRadius: 0,
         backgroundColor: colors.surfaceLight,
       }}
       nativeControls
@@ -171,10 +171,10 @@ export default function PostCard({
   const [mediaList, setMediaList] = useState<{ path: string; type: string | null }[]>([]);
   const [mediaUrls, setMediaUrls] = useState<(string | null)[]>([]);
   const [carouselIndex, setCarouselIndex] = useState(0);
-  // عرض الكاروسيل: قيمة أولية = عرض الشاشة ناقص حواف Screen (16×2)
-  // والكارت (16×2)؛ onLayout بيصححها لأي سياق تاني (زي صفحة البوست).
+  // عرض الكاروسيل: الميديا كاملة العرض من الحافة للحافة، فقيمة
+  // أولية = عرض الشاشة كله؛ onLayout بيصححها لأي سياق تاني.
   const [carouselWidth, setCarouselWidth] = useState(
-    () => Dimensions.get('window').width - 64,
+    () => Dimensions.get('window').width,
   );
   // سحب التبويبات (TabSwipe) بيقرا سحبة الكاروسيل على إنها سحبة تبويب
   // وبينقلك لتبويب تاني — نفس تعارض صفوف المحادثات، ونفس الحل
@@ -474,11 +474,13 @@ export default function PostCard({
         },
         {
           text: t('timeline.delete'),
+          style: 'destructive',
           onPress: () => {
             appAlert(t('timeline.delete'), t('timeline.deleteConfirm'), [
               { text: t('common.cancel'), style: 'cancel' },
               {
                 text: t('timeline.delete'),
+                style: 'destructive',
                 onPress: async () => {
                   if (await deletePost(post.id)) onDeleted(post.id);
                 },
@@ -495,6 +497,7 @@ export default function PostCard({
         { text: t('common.cancel'), style: 'cancel' },
         {
           text: t('timeline.delete'),
+          style: 'destructive',
           onPress: async () => {
             if (await deletePost(post.id)) onDeleted(post.id);
           },
@@ -504,7 +507,7 @@ export default function PostCard({
     }
     appPrompt(t('timeline.report'), undefined, t('common.send'), async (reason) => {
       const res = await reportPost(post.id, reason ?? '');
-      if (res.ok) appAlert('✓', t('timeline.reported'));
+      if (res.ok) appAlert(t('timeline.report'), t('timeline.reported'));
     });
   }, [post, currentUserId, isAdmin, onDeleted, onChanged, t]);
 
@@ -538,8 +541,9 @@ export default function PostCard({
         opacity: enter,
         transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
       }}>
-      {/* بلور أقوى من المعتاد عشان الكارت يبان مميز عن الخلفية وباقي الإزاز */}
-      <GlowCard strong style={styles.card}>
+      {/* منشور بلا كارت ولا إطار ولا حواف دائرية — المحتوى النصي
+          بهوامش جانبية والميديا كاملة العرض من الحافة للحافة */}
+      <View style={styles.post}>
         <View style={styles.header}>
           <TouchableOpacity
             onPress={() =>
@@ -573,7 +577,7 @@ export default function PostCard({
           {post.author_id !== currentUserId ? (
             <TouchableOpacity onPress={() => void doFollow()} style={[styles.followChip, following && styles.followChipOn]}>
               <Text style={[styles.followText, following && styles.followTextOn]}>
-                {following ? `✓ ${t('timeline.following')}` : t('timeline.follow')}
+                {following ? t('timeline.following') : t('timeline.follow')}
               </Text>
             </TouchableOpacity>
           ) : null}
@@ -583,7 +587,7 @@ export default function PostCard({
         </View>
 
         {editing ? (
-          <View>
+          <View style={styles.textPad}>
             <TextInput
               style={styles.editInput}
               value={editBody}
@@ -607,7 +611,7 @@ export default function PostCard({
                 hitSlop={6}
                 style={styles.showMoreBtn}>
                 <Text style={styles.showMoreText}>
-                  {expanded ? `${showLessLabel} ▲` : `... ${showMoreLabel}`}
+                  {expanded ? showLessLabel : `... ${showMoreLabel}`}
                 </Text>
               </TouchableOpacity>
             ) : null}
@@ -642,7 +646,7 @@ export default function PostCard({
                       ) : (
                         <Image
                           source={{ uri: item.url }}
-                          style={[styles.postImg, { marginTop: 0 }]}
+                          style={styles.carouselImg}
                           contentFit="cover"
                           cachePolicy="memory-disk"
                           recyclingKey={item.url}
@@ -661,7 +665,12 @@ export default function PostCard({
                 </View>
               </View>
             ) : visibleMedia.length === 1 ? (
-              <TouchableOpacity activeOpacity={1} onPress={() => handlePhotoPress(0)}>
+              <TouchableOpacity
+                activeOpacity={1}
+                onPress={() => handlePhotoPress(0)}
+                style={
+                  visibleMedia[0].type === 'video' ? styles.mediaBleed : undefined
+                }>
                 {visibleMedia[0].type === 'video' ? (
                   <CarouselVideo url={visibleMedia[0].url} />
                 ) : (
@@ -799,7 +808,7 @@ export default function PostCard({
               size={30}
               color={colors.muted}
             />
-            <Text style={styles.tapToLoadText}>↓ {t('chat.tapToLoad')}</Text>
+            <Text style={styles.tapToLoadText}>{t('chat.tapToLoad')}</Text>
           </TouchableOpacity>
         ) : null}
 
@@ -841,14 +850,22 @@ export default function PostCard({
             <Ionicons name="share-social-outline" size={24} color={colors.text} />
           </TouchableOpacity>
         </View>
-      </GlowCard>
+      </View>
     </Animated.View>
   );
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  card: { marginBottom: spacing.md },
-  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  post: { marginBottom: spacing.xl, paddingTop: spacing.xs },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+    paddingHorizontal: spacing.lg,
+  },
+  /** هوامش المحتوى النصي (الميديا بس هي اللي من الحافة للحافة) */
+  textPad: { paddingHorizontal: spacing.lg },
   avatar: { width: 38, height: 38, borderRadius: 19 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
@@ -858,19 +875,30 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md, flexShrink: 1 },
   /** شارة «يتابعك» — بتظهر جنب اسم كاتب البوست لما يكون بيتابعني */
   followsYouBadge: {
-    backgroundColor: 'rgba(124,58,237,0.14)',
+    backgroundColor: colors.surfaceLight,
     borderRadius: radius.full,
     paddingHorizontal: 7,
     paddingVertical: 2,
   },
-  followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: '700' },
+  followsYouText: { color: colors.muted, fontSize: fonts.sizes.xs, fontWeight: '700' },
   time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
-  body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23 },
+  body: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    lineHeight: 23,
+    paddingHorizontal: spacing.lg,
+  },
   /** زرار "عرض المزيد / عرض أقل" للنص الطويل في التايم لاين */
-  showMoreBtn: { marginTop: spacing.xs, alignSelf: 'flex-start' },
+  showMoreBtn: {
+    marginTop: spacing.xs,
+    alignSelf: 'flex-start',
+    marginHorizontal: spacing.lg,
+  },
   showMoreText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
   /** كاروسيل الوسائط المتعددة + النقط */
-  carouselWrap: { marginTop: spacing.sm },
+  // الميديا بتكسر هوامش Screen (16) عشان توصل لحافة الشاشة فعلًا —
+  // كل سياقات PostCard (رئيسية/مجتمع/بروفايل) جوّه Screen بنفس الهامش.
+  carouselWrap: { marginTop: spacing.sm, marginHorizontal: -spacing.lg },
   carouselDots: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -878,57 +906,72 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: 6,
     marginTop: spacing.sm,
   },
-  carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.stroke },
+  carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sheetHandle },
   carouselDotActive: { backgroundColor: colors.primary, width: 16 },
   postImg: {
-    width: '100%',
     height: 260,
     borderRadius: 0,
     marginTop: spacing.sm,
+    marginHorizontal: -spacing.lg,
     backgroundColor: colors.surfaceLight,
   },
-  postVideo: {
+  carouselImg: {
     width: '100%',
     height: 260,
     borderRadius: 0,
+    backgroundColor: colors.surfaceLight,
+  },
+  /** فيديو مفرد: الحاوية تكسر الهوامش والفيديو يملاها */
+  mediaBleed: { marginTop: spacing.sm, marginHorizontal: -spacing.lg },
+  postVideo: {
+    height: 260,
+    borderRadius: 0,
     marginTop: spacing.sm,
+    marginHorizontal: -spacing.lg,
     backgroundColor: colors.surfaceLight,
   },
   voiceRow: {
     marginTop: spacing.sm,
+    marginHorizontal: spacing.lg,
     padding: spacing.sm,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surfaceLight,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
   },
   repostCard: {
     marginTop: spacing.sm,
+    marginHorizontal: spacing.lg,
     padding: spacing.sm,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surfaceLight,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
   },
   repostName: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
   repostBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 20, marginTop: 2 },
   repostImg: {
     width: '100%',
     height: 140,
-    borderRadius: radius.md,
+    borderRadius: radius.sm,
     marginTop: spacing.sm,
     backgroundColor: colors.surfaceLight,
   },
-  poll: { marginTop: spacing.md, gap: spacing.sm },
+  poll: {
+    marginTop: spacing.md,
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+  },
   pollQ: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
   pollOpt: {
     position: 'relative',
     overflow: 'hidden',
-    borderRadius: radius.lg,
+    borderRadius: radius.md,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: colors.surfaceLight,
+    backgroundColor: colors.surface,
   },
-  pollOptMine: { borderColor: colors.primary },
+  // خياري أنا: سطح أفتح سنة + شريط النسبة — من غير إطار
+  pollOptMine: { backgroundColor: colors.surfaceLight },
   pollBar: {
     position: 'absolute',
     top: 0,
@@ -955,25 +998,25 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   pollOptTextMine: { color: colors.text },
   pollPct: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700', zIndex: 1 },
   pollTotal: { color: colors.faint, fontSize: fonts.sizes.xs },
+  // متابعة هادية بلا إطار: نص بنفسجي على سطح خفيف، و«بتتابعه» رمادي
   followChip: {
-    borderWidth: 1,
-    borderColor: colors.primary,
+    backgroundColor: colors.surfaceLight,
     borderRadius: radius.full,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 5,
   },
-  followChipOn: { backgroundColor: 'rgba(168,85,247,0.15)' },
+  followChipOn: { backgroundColor: colors.surface },
   followText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
-  followTextOn: { color: colors.primaryBright },
+  followTextOn: { color: colors.muted },
+  // تعديل بلا صندوق/إطار — المؤشر بس (قاعدة الحقول الثابتة)
   editInput: {
     color: colors.text,
     fontSize: fonts.sizes.md,
     lineHeight: 23,
     minHeight: 80,
     textAlignVertical: 'top',
-    borderRadius: radius.lg,
-    padding: spacing.sm,
-    backgroundColor: colors.surfaceLight,
+    paddingVertical: spacing.xs,
+    backgroundColor: 'transparent',
   },
   editRow: {
     flexDirection: 'row',
@@ -984,11 +1027,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   editCancel: { color: colors.muted, fontSize: fonts.sizes.md },
   /** مكان صورة البوست في وضع توفير البيانات — دوس لتحميلها */
   tapToLoad: {
-    width: '100%',
     height: 160,
-    borderRadius: radius.lg,
+    borderRadius: 0,
     marginTop: spacing.sm,
-    backgroundColor: colors.surfaceLight,
+    marginHorizontal: -spacing.lg,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
@@ -1009,6 +1052,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.lg,
     marginTop: spacing.md,
     paddingTop: spacing.sm,
+    paddingHorizontal: spacing.lg,
   },
   actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   actionCount: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },

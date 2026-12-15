@@ -18,7 +18,7 @@ import { Logo, NeonButton, Screen } from '../components/ui';
 import { setLanguage } from '../i18n';
 import type { Language } from '../lib/types';
 import { useIsDesktopWeb } from '../lib/useWebLayout';
-import { fonts, radius, shadowGlow, spacing } from '../theme';
+import { fonts, radius, spacing } from '../theme';
 import { ONBOARDING_KEY } from './index';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -123,7 +123,7 @@ export default function Onboarding() {
                       onPress={() => pickLanguage(l)}
                       style={[
                         styles.langChip,
-                        i18n.language === l && { borderColor: colors.accent, backgroundColor: colors.card },
+                        i18n.language === l && { backgroundColor: colors.card },
                       ]}>
                       <Text style={{ color: colors.text, fontWeight: '700' }}>
                         {l === 'ar' ? 'العربية' : 'English'}
@@ -193,7 +193,7 @@ export default function Onboarding() {
               onPress={() => pickLanguage(l)}
               style={[
                 styles.langChip,
-                i18n.language === l && { borderColor: colors.accent, backgroundColor: colors.card },
+                i18n.language === l && { backgroundColor: colors.card },
               ]}>
               <Text style={{ color: colors.text, fontWeight: '700' }}>
                 {l === 'ar' ? 'العربية' : 'English'}
@@ -276,7 +276,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 6,
   },
   slide: { alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.lg },
-  /** دايرة زجاجية كبيرة لأيقونة الشريحة */
+  /** دايرة سطح هادي كبيرة لأيقونة الشريحة */
   slideIconWrap: {
     width: 124,
     height: 124,
@@ -371,7 +371,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.glass,
     borderRadius: radius.xl,
     padding: spacing.xxl,
-    ...shadowGlow,
   },
   webHeroVisualTag: {
     color: colors.muted,

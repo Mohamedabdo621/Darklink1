@@ -17,8 +17,8 @@ type CommonProps = {
   style?: ViewStyle;
 };
 
-/** زر أيقونة زجاجي موحّد — نفس لغة أيقونات اختصارات الرئيسية:
- *  أيقونة outline بنفسجي/وردي جوه خلفية زجاجية شفافة بحدود ناعمة وزوايا مدوّرة */
+/** زر أيقونة موحّد هادي: أيقونة خط رفيع بلون النص على سطح خفيف
+ *  من الثيم، بلا إطار ولا توهج (البنفسجي للنشط والمهم بس). */
 export function GlassIconButton({
   name,
   size = 20,
@@ -36,7 +36,7 @@ export function GlassIconButton({
 }) {
   const { colors } = useTheme();
   const iconColor =
-    color ?? (danger ? colors.danger : inverse ? colors.white : colors.primaryBright);
+    color ?? (danger ? colors.danger : inverse ? colors.white : colors.text);
   const box = Math.max(30, size + 14);
   return (
     <TouchableOpacity
@@ -48,7 +48,7 @@ export function GlassIconButton({
           width: box,
           height: box,
           borderRadius: circular ? box / 2 : radius.md,
-          backgroundColor: inverse ? 'rgba(255,255,255,0.15)' : colors.glass,
+          backgroundColor: inverse ? 'rgba(255,255,255,0.15)' : colors.surfaceLight,
         },
         style,
       ]}>
@@ -57,11 +57,11 @@ export function GlassIconButton({
   );
 }
 
-/** شريحة أيقونة زجاجية صغيرة (مش للضغط) — جنب عناوين الأقسام وصفوف القوائم */
+/** شريحة أيقونة صغيرة هادية (مش للضغط) — جنب عناوين الأقسام وصفوف القوائم */
 export function GlassIconChip({ name, size = 15, color, danger, inverse, style }: CommonProps) {
   const { colors } = useTheme();
   const iconColor =
-    color ?? (danger ? colors.danger : inverse ? colors.white : colors.primaryBright);
+    color ?? (danger ? colors.danger : inverse ? colors.white : colors.text);
   const box = size + 12;
   return (
     <View
@@ -71,7 +71,7 @@ export function GlassIconChip({ name, size = 15, color, danger, inverse, style }
           width: box,
           height: box,
           borderRadius: radius.sm,
-          backgroundColor: inverse ? 'rgba(255,255,255,0.15)' : colors.glass,
+          backgroundColor: inverse ? 'rgba(255,255,255,0.15)' : colors.surfaceLight,
         },
         style,
       ]}>

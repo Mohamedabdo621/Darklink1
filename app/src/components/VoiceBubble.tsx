@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
 import { mediaSignedUrl } from '../services/chat';
 import { registerVoiceUri, setVoiceRate, toggleVoice, useVoicePlayback } from '../lib/voicePlayback';
-import { fonts, radius, spacing } from '../theme';
+import { fonts, radius } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -159,14 +159,15 @@ export default function VoiceBubble({
   const progress = duration > 0 ? Math.min(1, playback.currentTime / duration) : 0;
 
   /** الموجة: حقيقية لو الرسالة شايلة عينات من وقت التسجيل (نفس
-   *  مقياس الارتفاع 4..18 بتاع الاصطناعية)، وإلا اصطناعية من المدة */
+   *  مقياس الارتفاع 6..26 بتاع الاصطناعية — زي المعاينة)، وإلا
+   *  اصطناعية من المدة */
   const bars = useMemo(() => {
     if (waveform && waveform.length > 0) {
-      return waveform.slice(0, 40).map((v) => 4 + Math.min(1, Math.max(0, v)) * 14);
+      return waveform.slice(0, 40).map((v) => 6 + Math.min(1, Math.max(0, v)) * 20);
     }
     const seed = (durationSec ?? 7) * 13;
     return Array.from({ length: 20 }, (_, i) => {
-      const v = Math.abs(Math.sin(seed + i * 1.7)) * 14 + 4;
+      const v = Math.abs(Math.sin(seed + i * 1.7)) * 20 + 6;
       return v;
     });
   }, [waveform, durationSec]);
@@ -193,7 +194,7 @@ export default function VoiceBubble({
         {preparing ? (
           <ActivityIndicator size="small" color={colors.onPrimary} />
         ) : (
-          <Ionicons name={playback.playing ? 'pause' : 'play'} size={16} color={colors.onPrimary} />
+          <Ionicons name={playback.playing ? 'pause' : 'play'} size={17} color={colors.onPrimary} />
         )}
       </TouchableOpacity>
       <View style={styles.bars}>
@@ -212,13 +213,13 @@ export default function VoiceBubble({
                   : mine
                     ? 'rgba(255,255,255,0.35)'
                     : resolved === 'light'
-                      ? 'rgba(124,58,237,0.55)'
-                      : 'rgba(168,85,247,0.3)',
+                      ? 'rgba(23,20,31,0.25)'
+                      : 'rgba(255,255,255,0.28)',
             }}
           />
         ))}
       </View>
-      <Text style={[styles.time, mine && { color: colors.onPrimary }]}>
+      <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.85 }]}>
         {fmt(playback.playing || playback.currentTime > 0 ? playback.currentTime : duration)}
       </Text>
       <TouchableOpacity onPress={cycleSpeed} style={styles.speedBtn}>
@@ -234,27 +235,33 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    minWidth: 170,
+    gap: 10,
+    minWidth: 205,
     paddingVertical: 2,
   },
+  /** زر تشغيل بنفسجي دائري (زي المعاينة) — على فقاعتي بيبقى أفتح سنة */
   playBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  playBtnMine: { backgroundColor: 'rgba(255,255,255,0.25)' },
+  playBtnMine: { backgroundColor: 'rgba(255,255,255,0.22)' },
   bars: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
-    height: 22,
+    gap: 2.5,
+    height: 30,
   },
-  time: { color: colors.muted, fontSize: fonts.sizes.xs, minWidth: 28 },
+  time: {
+    color: colors.muted,
+    fontSize: 12,
+    minWidth: 30,
+    fontVariant: ['tabular-nums'],
+  },
   speedBtn: {
     borderRadius: radius.full,
     paddingHorizontal: 7,

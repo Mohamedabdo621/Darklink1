@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import {
+  I18nManager,
   Platform,
   StyleSheet,
   Text,
@@ -457,7 +458,7 @@ export default function Settings() {
                 {profile.public_code ?? ''}
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={20} color={colors.faint} />
+            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} color={colors.faint} />
           </TouchableOpacity>
         ) : null}
         <Text style={styles.section}>{t('settings.account')}</Text>
@@ -474,7 +475,7 @@ export default function Settings() {
                 <Text style={styles.rowDesc}>الاسم والصورة والبايو</Text>
               </View>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.row}
@@ -485,7 +486,7 @@ export default function Settings() {
                 {t('settings.changePassword')}
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.row}
@@ -496,7 +497,7 @@ export default function Settings() {
                 {t('settings.trustCenter')}
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
           <TouchableOpacity style={styles.row} onPress={() => router.push('/support')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
@@ -505,7 +506,7 @@ export default function Settings() {
                 {t('settings.support')}
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
           <TouchableOpacity style={styles.row} onPress={() => router.push('/legal')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
@@ -517,7 +518,7 @@ export default function Settings() {
                 <Text style={styles.rowDesc}>قواعد الاستخدام وسياسة الخصوصية</Text>
               </View>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
         </GlowCard>
 
@@ -528,7 +529,7 @@ export default function Settings() {
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                 {l === 'ar' ? 'العربية' : 'English'}
               </Text>
-              {i18n.language === l ? <Text style={{ color: colors.accent }}>✓</Text> : null}
+              {i18n.language === l ? <Ionicons name="checkmark" size={20} color={colors.accent} /> : null}
             </TouchableOpacity>
           ))}
         </GlowCard>
@@ -548,7 +549,7 @@ export default function Settings() {
           ).map(([m, label]) => (
             <TouchableOpacity key={m} onPress={() => void setMode(m)} style={styles.row}>
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>{label}</Text>
-              {mode === m ? <Text style={{ color: colors.accent }}>✓</Text> : null}
+              {mode === m ? <Ionicons name="checkmark" size={20} color={colors.accent} /> : null}
             </TouchableOpacity>
           ))}
         </GlowCard>
@@ -568,7 +569,7 @@ export default function Settings() {
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                 {f.label}
               </Text>
-              {fontSize === f.key ? <Text style={{ color: colors.accent }}>✓</Text> : null}
+              {fontSize === f.key ? <Ionicons name="checkmark" size={20} color={colors.accent} /> : null}
             </TouchableOpacity>
           ))}
         </GlowCard>
@@ -579,8 +580,7 @@ export default function Settings() {
             خلفية الشات
           </Text>
         </View>
-        {/* خلفية الشات: الكارت إزاز (GlowCard = BlurView 20/32) —
-            البلور تحت، والصورة المصغرة والنص فوقه، من غير elevation. */}
+        {/* خلفية الشات: سطح هادي (GlowCard) والصورة المصغرة فوقه */}
         <GlowCard>
           {WALLPAPER_OPTIONS.map((w) => (
             <TouchableOpacity
@@ -594,7 +594,7 @@ export default function Settings() {
                 </Text>
               </View>
               {wallpaper === w.key ? (
-                <Text style={{ color: colors.accent }}>✓</Text>
+                <Ionicons name="checkmark" size={20} color={colors.accent} />
               ) : null}
             </TouchableOpacity>
           ))}

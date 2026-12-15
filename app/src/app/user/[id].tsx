@@ -36,6 +36,7 @@ export default function UserProfile() {
   const [avatar, setAvatar] = useState<string | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [seenText, setSeenText] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState(false);
   const [level, setLevel] = useState<number | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -57,12 +58,15 @@ export default function UserProfile() {
     recordProfileVisit(u.id);
     if (u.last_seen_at) {
       const seen = new Date(u.last_seen_at);
+      const online = Date.now() - seen.getTime() < 90000;
+      setIsOnline(online);
       setSeenText(
-        Date.now() - seen.getTime() < 90000
-          ? `● ${t('chat.online')}`
-          : `${t('chat.lastSeen')} ${formatTimeAr(seen)}`,
+        online ? t('chat.online') : `${t('chat.lastSeen')} ${formatTimeAr(seen)}`,
       );
-    } else setSeenText(null);
+    } else {
+      setIsOnline(false);
+      setSeenText(null);
+    }
     setLoaded(true);
   }, [id, me, t]);
 
@@ -127,7 +131,7 @@ export default function UserProfile() {
       async (reason) => {
         if (!reason?.trim()) return;
         const ok = await reportUser(me.id, user.id, reason.trim());
-        if (ok) appAlert('✓', t('userProfile.reportSent'));
+        if (ok) appAlert(t('common.success'), t('userProfile.reportSent'));
       },
     );
   };
@@ -191,9 +195,14 @@ export default function UserProfile() {
         </View>
         {user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
         {seenText ? (
-          <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: spacing.sm }}>
-            {seenText}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: spacing.sm }}>
+            {isOnline ? (
+              <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.success }} />
+            ) : null}
+            <Text style={{ color: isOnline ? colors.success : colors.faint, fontSize: fonts.sizes.xs }}>
+              {seenText}
+            </Text>
+          </View>
         ) : null}
         {user.interests?.length ? (
           <View
@@ -224,7 +233,7 @@ export default function UserProfile() {
             style={styles.accountIdRow}
             onPress={async () => {
               await Clipboard.setStringAsync(user.public_code as string);
-              appAlert('✓', t('profile.accountIdCopied'));
+              appAlert(t('common.success'), t('profile.accountIdCopied'));
             }}>
             <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
               {t('profile.accountId')}
@@ -249,19 +258,19 @@ export default function UserProfile() {
         ) : null}
 
         <View style={{ marginTop: spacing.md, marginBottom: spacing.xl }}>
-          <TouchableOpacity style={styles.row} onPress={toggleBlock}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <GlassIconChip name="ban-outline" size={14} danger />
-              <Text style={{ color: colors.danger, fontSize: fonts.sizes.md }}>
-                {blocked ? t('userProfile.unblock') : t('userProfile.block')}
-              </Text>
-            </View>
-          </TouchableOpacity>
           <TouchableOpacity style={styles.row} onPress={report}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="flag-outline" size={14} />
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                 {t('userProfile.report')}
+              </Text>
+            </View>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.row} onPress={toggleBlock}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <GlassIconChip name="ban-outline" size={14} danger />
+              <Text style={{ color: colors.danger, fontSize: fonts.sizes.md }}>
+                {blocked ? t('userProfile.unblock') : t('userProfile.block')}
               </Text>
             </View>
           </TouchableOpacity>
@@ -292,9 +301,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   /** شارة «يتابعك» — بتظهر جنب الاسم لما صاحب الملف بيتابعني */
   followsYouBadge: {
-    borderWidth: 1,
-    borderColor: colors.primary,
-    backgroundColor: 'rgba(168,85,247,0.15)',
+    backgroundColor: colors.surfaceLight,
     borderRadius: radius.full,
     paddingHorizontal: 8,
     paddingVertical: 3,

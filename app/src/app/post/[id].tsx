@@ -1,5 +1,5 @@
 import React, { useCallback, useState, useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { I18nManager, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -214,7 +214,7 @@ export default function PostDetail() {
     <Screen>
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
-          <Ionicons name="arrow-back" size={24} color={colors.text} />
+          <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.topTitle}>منشور</Text>
         <View style={{ width: 24 }} />
@@ -327,7 +327,7 @@ export default function PostDetail() {
                   : `رد على ${replyTo?.shown_name ?? ''}`}
               </Text>
               <TouchableOpacity onPress={cancelComposerMode} hitSlop={8}>
-                <Ionicons name="close-circle" size={20} color={colors.muted} />
+                <Ionicons name="close-circle-outline" size={20} color={colors.muted} />
               </TouchableOpacity>
             </View>
           ) : null}
@@ -350,7 +350,7 @@ export default function PostDetail() {
               disabled={busy || body.trim().length < 1}
               hitSlop={8}
               style={{ opacity: busy || body.trim().length < 1 ? 0.4 : 1 }}>
-              <Ionicons name="send" size={22} color={colors.primaryBright} />
+              <Ionicons name="send" size={22} color={colors.primaryBright} style={{ transform: [{ scaleX: I18nManager.isRTL ? -1 : 1 }] }} />
             </TouchableOpacity>
           </View>
         </View>

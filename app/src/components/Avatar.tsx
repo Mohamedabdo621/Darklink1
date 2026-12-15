@@ -9,7 +9,7 @@ function initialOf(name?: string | null): string {
   return ch || '؟';
 }
 
-/** دائرة زجاجية شفافة بالحرف الأول — بديل الصورة الرمزية الافتراضية */
+/** دائرة سطح هادي بالحرف الأول — بديل الصورة الرمزية الافتراضية */
 export function AvatarInitial({ name, size }: { name?: string | null; size: number }) {
   const { colors } = useTheme();
   return (
@@ -20,7 +20,7 @@ export function AvatarInitial({ name, size }: { name?: string | null; size: numb
         borderRadius: size / 2,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: colors.glass,
+        backgroundColor: colors.surfaceLight,
       }}>
       <Text
         style={{

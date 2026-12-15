@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { I18nManager, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { appAlert } from '../lib/dialog';
 import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
@@ -154,7 +154,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       {/* رجوع + عنوان + حفظ في الطرف */}
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
+          <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.topTitle}>{t('editProfile.title')}</Text>
         <TouchableOpacity onPress={save} disabled={busy} hitSlop={8}>
@@ -342,7 +342,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 7,
   },
-  interestChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  interestChipActive: { backgroundColor: colors.primary },
   suggestRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -353,8 +353,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   suggestLabel: { color: colors.muted, fontSize: fonts.sizes.sm },
   suggestChip: {
-    borderWidth: 1,
-    borderColor: colors.accent,
     borderRadius: radius.full,
     paddingHorizontal: 12,
     paddingVertical: 6,

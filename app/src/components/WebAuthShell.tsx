@@ -8,7 +8,6 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -34,11 +33,7 @@ export function WebBrandPanel() {
     { icon: 'chatbubbles-outline', title: t('onboarding.slide3Title'), body: t('onboarding.slide3Body') },
   ];
   return (
-    <LinearGradient
-      colors={['#1b0533', '#0d0221', '#030014']}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={styles.brandPanel}>
+    <View style={styles.brandPanel}>
       <Logo size={34} />
       <Text style={styles.heroTitle}>{t('web.heroTitle')}</Text>
       <Text style={styles.heroSubtitle}>{t('web.heroSubtitle')}</Text>
@@ -55,7 +50,7 @@ export function WebBrandPanel() {
           </View>
         ))}
       </View>
-    </LinearGradient>
+    </View>
   );
 }
 
@@ -69,7 +64,7 @@ export function WebAuthShell({ children }: { children: React.ReactNode }) {
   if (!isDesktop) {
     return (
       <ScrollView
-        style={{ flex: 1, backgroundColor: 'transparent' }}
+        style={{ flex: 1, backgroundColor: colors.bg }}
         contentContainerStyle={styles.mobileWrap}>
         <View style={styles.mobileBrand}>
           <Logo size={32} />
@@ -115,6 +110,7 @@ export function WebAuthShell({ children }: { children: React.ReactNode }) {
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   brandPanel: {
     flex: 1,
+    backgroundColor: colors.sheet,
     justifyContent: 'center',
     gap: spacing.lg,
     padding: spacing.xxl,
@@ -138,7 +134,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: colors.glass,
+    backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -64,8 +64,8 @@ ${res.raw}` : t(res.errorKey));
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: {
     color: colors.text,
-    fontSize: fonts.sizes.xxl,
-    fontWeight: fonts.weights.black,
+    fontSize: fonts.sizes.xl,
+    fontWeight: fonts.weights.bold,
     marginTop: spacing.lg,
   },
   body: { color: colors.muted, fontSize: fonts.sizes.md, marginTop: spacing.sm, textAlign: 'center' },

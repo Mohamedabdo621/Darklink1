@@ -44,6 +44,14 @@ export interface ThemePalette {
   onPrimary: string;
   /** خلفية شريط التبويبات السفلي — شفافة (فوقها BlurView) */
   tabBar: string;
+  /** سطح صلب هادي للشيتات والحوارات والقوائم — معتم تمامًا، بلا شفافية/توهج */
+  sheet: string;
+  /** مقبض سحب الشيت السفلي */
+  sheetHandle: string;
+  /** تعتيم الخلفية ورا الشيت/الحوار */
+  backdrop: string;
+  /** فاصل خفيف بين صفوف الشيت/القائمة */
+  divider: string;
   /** توهجات خلفية الشاشة — شبه معدومة في الثيم الجديد (التصميم مسطّح
    *  أسود/أبيض سادة)؛ الحقول باقية عشان الواجهة متوافقة. */
   glowTop: string;
@@ -86,6 +94,10 @@ export const darkColors: ThemePalette = {
   white: '#ffffff',
   onPrimary: '#ffffff',
   tabBar: 'rgba(28, 26, 42, 0.92)',
+  sheet: '#171423',
+  sheetHandle: 'rgba(255, 255, 255, 0.22)',
+  backdrop: 'rgba(3, 0, 8, 0.62)',
+  divider: 'rgba(255, 255, 255, 0.06)',
   glowTop: 'transparent',
   glowMid: 'transparent',
   glowBottom: 'transparent',
@@ -125,6 +137,10 @@ export const lightColors: ThemePalette = {
   white: '#ffffff',
   onPrimary: '#ffffff',
   tabBar: 'rgba(255, 255, 255, 0.94)',
+  sheet: '#FFFFFF',
+  sheetHandle: 'rgba(23, 20, 31, 0.18)',
+  backdrop: 'rgba(23, 20, 31, 0.45)',
+  divider: 'rgba(23, 20, 31, 0.07)',
   glowTop: 'transparent',
   glowMid: 'transparent',
   glowBottom: 'transparent',

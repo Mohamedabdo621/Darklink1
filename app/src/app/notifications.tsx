@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo } from 'react';
 import { Platform, SectionList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Screen } from '../components/ui';
+import { Screen, Skeleton } from '../components/ui';
+import { Ionicons } from '@expo/vector-icons';
 import { GlassIconChip, type GlassIconName } from '../components/GlassIconButton';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -63,9 +64,11 @@ export default function Notifications() {
   const { t, i18n } = useTranslation();
   const { profile: me } = useAuth();
   const [items, setItems] = React.useState<AppNotification[]>([]);
+  const [loaded, setLoaded] = React.useState(false);
   const load = useCallback(async () => {
     if (!me) return;
     setItems(await fetchNotifications(me.id));
+    setLoaded(true);
   }, [me]);
 
   useEffect(() => {
@@ -220,18 +223,17 @@ export default function Notifications() {
               ))}
             </View>
           ))}
-          {items.length === 0 ? (
-            <Text style={styles.empty}>{t('notifications.empty')}</Text>
-          ) : null}
+          {!loaded ? <SkeletonRows /> : null}
+          {loaded && items.length === 0 ? <EmptyState text={t('notifications.empty')} /> : null}
         </View>
       ) : (
         <SectionList
           sections={sections}
           keyExtractor={(n) => n.id}
           stickySectionHeadersEnabled={false}
-          ListEmptyComponent={() => (
-            <Text style={styles.empty}>{t('notifications.empty')}</Text>
-          )}
+          ListEmptyComponent={() =>
+            loaded ? <EmptyState text={t('notifications.empty')} /> : <SkeletonRows />
+          }
           renderSectionHeader={({ section }) => (
             <Text style={styles.sectionTitle}>{section.title}</Text>
           )}
@@ -241,6 +243,34 @@ export default function Notifications() {
         />
       )}
     </Screen>
+  );
+}
+
+/** حالة فارغة موحّدة: أيقونة خط رفيع + نص هادي */
+function EmptyState({ text }: { text: string }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  return (
+    <View style={styles.emptyWrap}>
+      <Ionicons name="notifications-outline" size={36} color={colors.faint} />
+      <Text style={styles.empty}>{text}</Text>
+    </View>
+  );
+}
+
+/** هياكل تحميل صفوف الإشعارات (نفس نمط قوائم المتابعة/الإعجابات) */
+function SkeletonRows() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  return (
+    <View>
+      {[0, 1, 2].map((i) => (
+        <View key={i} style={styles.row}>
+          <Skeleton circle height={40} width={40} />
+          <Skeleton height={16} width="60%" />
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -263,7 +293,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fonts.weights.bold,
     marginVertical: spacing.md,
   },
-  empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.xl },
+  emptyWrap: { alignItems: 'center', marginTop: spacing.xxl, gap: spacing.sm },
+  empty: { color: colors.muted, textAlign: 'center', fontSize: fonts.sizes.md },
   sectionTitle: {
     color: colors.text,
     fontSize: fonts.sizes.md,

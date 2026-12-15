@@ -1,5 +1,6 @@
 import React, { useCallback, useState, useMemo } from 'react';
 import {
+  I18nManager,
   ScrollView,
   StyleSheet,
   Text,
@@ -69,7 +70,7 @@ export default function Likers() {
     <Screen>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
+          <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>{isStory ? 'إعجابات القصة' : 'الإعجابات'}</Text>
         <View style={{ width: 22 }} />
@@ -85,7 +86,10 @@ export default function Likers() {
           ))}
         </View>
       ) : rows.length === 0 ? (
-        <Text style={styles.empty}>لا يوجد إعجابات بعد</Text>
+        <View style={styles.emptyWrap}>
+          <Ionicons name="heart-outline" size={36} color={colors.faint} />
+          <Text style={styles.empty}>لا يوجد إعجابات بعد</Text>
+        </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false}>
           {rows.map((r) => (
@@ -104,7 +108,7 @@ export default function Likers() {
                   <Text style={styles.sub}>@{r.profile.username}</Text>
                 ) : null}
               </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+              <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
             </TouchableOpacity>
           ))}
         </ScrollView>
@@ -121,10 +125,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginVertical: spacing.md,
   },
   title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
+  emptyWrap: { alignItems: 'center', marginTop: spacing.xxl, gap: spacing.sm },
   empty: {
     color: colors.muted,
     textAlign: 'center',
-    marginTop: spacing.xxl,
     fontSize: fonts.sizes.md,
   },
   row: {

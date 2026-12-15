@@ -11,7 +11,6 @@ import {
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../../components/ui';
@@ -32,7 +31,7 @@ import {
   writeTabCache,
 } from '../../lib/tabCache';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
-import { fonts, radius, shadowGlow, spacing } from '../../theme';
+import { fonts, radius, spacing } from '../../theme';
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
 
@@ -46,7 +45,7 @@ const TABS: { key: TimelineFilter; label: string }[] = [
 // صفحة المجتمع — تبويبات (الكل/لك/أصدقائي/محفوظ)
 // + تحديث بالسحب لتحت، وزرار منشور جديد عايم، وفلترة بالهاشتاج
 export default function Timeline() {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile, activeIdentityId } = useAuth();
@@ -221,16 +220,7 @@ export default function Timeline() {
                   key={tab.key}
                   onPress={() => switchFilter(tab.key)}
                   style={[styles.tab, filter === tab.key && styles.tabOn]}>
-                  {/* الفلتر العادي إزاز (20/32)؛ النشط بيفضل بنفسجي معتم
-                      عشان يبان — والكروت (بلور أقوى) تبان أوضح منها */}
-                  {filter !== tab.key ? (
-                    <BlurView
-                      intensity={resolved === 'light' ? 20 : 32}
-                      tint={resolved === 'light' ? 'light' : 'dark'}
-                      style={StyleSheet.absoluteFill}
-                      pointerEvents="none"
-                    />
-                  ) : null}
+                  {/* فلاتر نصية سادة بلا إطار/بلور — النشط بنفسجي بس */}
                   <Text style={[styles.tabText, filter === tab.key && styles.tabTextOn]}>
                     {t(tab.label)}
                   </Text>
@@ -249,13 +239,16 @@ export default function Timeline() {
             </View>
           ) : null}
           {posts.length === 0 && firstLoaded && !timelineBusy ? (
-            <Text style={{ color: colors.muted, marginBottom: spacing.lg }}>
+            <View style={{ alignItems: 'center', paddingVertical: spacing.xl }}>
+              <Ionicons name="chatbubbles-outline" size={36} color={colors.faint} />
+              <Text style={{ color: colors.muted, marginTop: spacing.sm, textAlign: 'center' }}>
               {filter === 'friends'
                 ? t('timeline.noFriendsPosts')
                 : filter === 'saved'
                   ? t('timeline.noSavedPosts')
                   : t('timeline.noPosts')}
-            </Text>
+              </Text>
+            </View>
           ) : null}
           {posts.map((p) => (
             <PostCard
@@ -345,6 +338,5 @@ const makeStyles = (colors: ThemeColors) =>
       backgroundColor: colors.primary,
       alignItems: 'center',
       justifyContent: 'center',
-      ...shadowGlow,
     },
   });

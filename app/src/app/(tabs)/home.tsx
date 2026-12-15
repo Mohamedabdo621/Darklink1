@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { Animated, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { TabSwipe } from '../../components/TabSwipe';
@@ -9,10 +9,8 @@ import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import { StoryRing } from '../../components/StoryRing';
 import PostCard from '../../components/PostCard';
-import {
-  WebPageScroll,
-  useWebWindowScrollEndReached,
-} from '../../components/WebPageScroll';
+import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fetchTimeline } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
@@ -229,6 +227,43 @@ export default function Home() {
     Platform.OS === 'web',
   );
 
+  // Nova: بتختفي مع التمرير لتحت وترجع مع الطلوع (عرض بس).
+  // الشيت/الحوار: خيارات البوست شيت داخلي في PostCard ومفيش إشارة
+  // بتوصل هنا، فإخفاؤها معاه محتاج منطق جديد بره النطاق — متعملش.
+  const [novaHidden, setNovaHidden] = useState(false);
+  const [novaAnim] = useState(() => new Animated.Value(1));
+  const lastScrollYRef = useRef(0);
+  const handleScrollY = useCallback((y: number) => {
+    const last = lastScrollYRef.current;
+    if (y > last + 6 && y > 60) {
+      setNovaHidden(true);
+      lastScrollYRef.current = y;
+    } else if (y < last - 6 || y <= 60) {
+      setNovaHidden(false);
+      lastScrollYRef.current = y;
+    }
+  }, []);
+  useEffect(() => {
+    Animated.timing(novaAnim, {
+      toValue: novaHidden ? 0 : 1,
+      duration: 220,
+      useNativeDriver: true,
+    }).start();
+  }, [novaHidden, novaAnim]);
+  // الويب: الصفحة نفسها بتسكرول، فبنرصد سكرول النافذة
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onScroll = () =>
+      handleScrollY(
+        window.scrollY ||
+          document.documentElement.scrollTop ||
+          document.body.scrollTop ||
+          0,
+      );
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [handleScrollY]);
+
   if (!profile) return <Screen>{null}</Screen>;
 
   const name = shownNameOf(profile);
@@ -238,7 +273,7 @@ export default function Home() {
   return (
     <TabSwipe current="home">
       <Screen>
-      <WebPageScroll showsVerticalScrollIndicator={false}>
+      <HomeScroll onScrollY={handleScrollY}>
         <View
           style={[
             styles.header,
@@ -396,16 +431,62 @@ export default function Home() {
         {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
             المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
         <View style={{ height: 96 }} />
-      </WebPageScroll>
-      {/* Nova عايمة في الرئيسية فقط (معتمد 2026-12-15) */}
-      <TouchableOpacity
-        onPress={() => router.push('/ai-chat')}
-        style={styles.novaFab}
-        accessibilityLabel="Nova">
-        <Ionicons name="sparkles-outline" size={21} color={colors.onPrimary} />
-      </TouchableOpacity>
+      </HomeScroll>
+      {/* Nova عايمة في الرئيسية فقط — أصغر وأنزل قرب التابات،
+          وبتختفي مع التمرير لتحت وترجع مع الطلوع */}
+      <Animated.View
+        pointerEvents={novaHidden ? 'none' : 'auto'}
+        style={[
+          styles.novaWrap,
+          {
+            opacity: novaAnim,
+            transform: [
+              {
+                translateY: novaAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [14, 0],
+                }),
+              },
+            ],
+          },
+        ]}>
+        <TouchableOpacity
+          onPress={() => router.push('/ai-chat')}
+          accessibilityLabel="Nova">
+          <LinearGradient
+            colors={['#A855F7', '#7C3AED']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.novaFab}>
+            <Ionicons name="sparkles-outline" size={20} color={colors.onPrimary} />
+          </LinearGradient>
+        </TouchableOpacity>
+      </Animated.View>
     </Screen>
     </TabSwipe>
+  );
+}
+
+/** سكرول الرئيسية: على الموبايل ScrollView برصد موضع التمرير (عشان
+ *  Nova)، وعلى الويب View في تدفق المستند زي WebPageScroll بالظبط
+ *  (الصفحة نفسها بتسكرول وبيترصد من النافذة). */
+function HomeScroll({
+  children,
+  onScrollY,
+}: {
+  children: React.ReactNode;
+  onScrollY: (y: number) => void;
+}) {
+  if (Platform.OS === 'web') {
+    return <View>{children}</View>;
+  }
+  return (
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      scrollEventThrottle={16}
+      onScroll={(e) => onScrollY(e.nativeEvent.contentOffset.y)}>
+      {children}
+    </ScrollView>
   );
 }
 
@@ -457,14 +538,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  novaFab: {
+  novaWrap: {
     position: 'absolute',
-    bottom: 92,
+    bottom: 90,
     start: spacing.lg,
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: colors.primary,
+    zIndex: 6,
+  },
+  novaFab: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: colors.primary,

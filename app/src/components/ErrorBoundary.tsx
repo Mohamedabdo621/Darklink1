@@ -88,10 +88,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   hint: { color: colors.muted, fontSize: fonts.sizes.md, lineHeight: 22 },
   err: {
-    color: '#f87171',
+    color: colors.danger,
     fontSize: fonts.sizes.sm,
     fontFamily: 'monospace',
-    backgroundColor: colors.card,
+    backgroundColor: colors.sheet,
     borderRadius: 12,
     padding: spacing.md,
   },

@@ -16,7 +16,7 @@ import { fonts, radius, spacing } from '../../theme';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useUnreadChatsTotal } from '../../lib/useUnreadChatsTotal';
 import type { ThemeColors } from '../../theme';
-// شريط تبويبات سفلي زجاجي بأيقونات خطية متوهجة (ستايل Muse)
+// شريط تبويبات سفلي عايم هادي بأيقونات خط رفيع (ليل هادي/فاتح هادي)
 // (مبني على Tabs المدمج في expo-router/ui — بديل material-top-tabs الذي كان
 // يفشل عند التسجيل: Couldn't register the navigator)
 // أربع خانات فقط (معتمد 2026-12-15): الرئيسية (التايم لاين) ·
@@ -116,15 +116,15 @@ export default function TabsLayout() {
           paddingHorizontal: 24,
         }}>
         <Text
-          style={{ color: colors.text, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
+          style={{ color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold, textAlign: 'center' }}>
           تعذّر تحميل ملفك
         </Text>
-        <Text style={{ color: colors.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 }}>
+        <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, textAlign: 'center', lineHeight: 20 }}>
           اتأكد من النت وحاول تاني
         </Text>
         <NeonButton title="حاول تاني" onPress={() => void refreshProfile()} />
         <Pressable onPress={() => void signOut()} style={{ paddingVertical: 12 }}>
-          <Text style={{ color: colors.faint, fontSize: 14 }}>تسجيل خروج</Text>
+          <Text style={{ color: colors.faint, fontSize: fonts.sizes.sm }}>تسجيل خروج</Text>
         </Pressable>
       </View>
     );
@@ -141,16 +141,13 @@ export default function TabsLayout() {
   }
   return (
     <View style={{ flex: 1, backgroundColor: 'transparent' }}>
-      {/* خلفية الأورورا بتيجي من الـ root layout ورا كل حاجة — مفيش
-          لون معتم هنا عشان متغطيش عليها. */}
+      {/* الخلفية الهادية بتيجي من الـ root layout ورا كل حاجة. */}
       <Tabs>
         <TabSlot />
         {isDesktopWeb ? null : (
           <TabList style={styles.bar}>
-            {/* بلور حقيقي ورا الأيقونات: BlurView فوق لون الشريط
-                الشفاف — الأورورا بتبان من ورا الشريط وهي متبلّرة.
-                (على أندرويد من غير blurTarget البلور بيبقى طبقة لون
-                شفافة فوق الخلفية؛ لون الشريط الشفاف بيكمّل التأثير.) */}
+            {/* بلور خفيف ورا الأيقونات فوق لون الشريط شبه المعتم
+                (حبة عايمة زي المعاينة المعتمدة). */}
             <BlurView
               intensity={resolved === 'light' ? 40 : 50}
               tint={resolved === 'light' ? 'light' : 'dark'}
@@ -179,7 +176,7 @@ export default function TabsLayout() {
 }
 
 const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
-  /** شريط زجاجي مستدير عايم — زي الصورة المرجعية */
+  /** شريط مستدير عايم هادي — زي المعاينة المعتمدة */
   bar: {
     flexDirection: 'row',
     // اتجاه ثابت LTR للشريط نفسه — الرئيسية في أقصى الشمال دايمًا
@@ -218,9 +215,8 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
   },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
   iconWrap: { position: 'relative' },
-  // شارة عدد الرسايل غير المقروءة على أيقونة المحادثات — نص أبيض على
-  // بنفسجي التطبيق (ذهبي + نص غامق في الثيم الكلاسيك)، بحد من لون
-  // الشريط عشان يبان على الزجاج في كل الثيمات.
+  // شارة عدد الرسايل غير المقروءة — نص أبيض على بنفسجي التطبيق،
+  // بحلقة من لون الشريط تفصلها عن الأيقونة.
   badge: {
     position: 'absolute',
     top: -6,

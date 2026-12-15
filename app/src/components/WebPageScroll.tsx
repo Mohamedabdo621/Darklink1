@@ -142,7 +142,7 @@ export function WebScrollToTop() {
         alignItems: 'center',
         justifyContent: 'center',
         shadowColor: '#000',
-        shadowOpacity: 0.35,
+        shadowOpacity: 0.22,
         shadowRadius: 10,
         shadowOffset: { width: 0, height: 4 },
         elevation: 6,

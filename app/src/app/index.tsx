@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 
 
 import { useTheme } from '../contexts/ThemeContext';
+import { fonts, spacing } from '../theme';
 const ONBOARDING_KEY = 'darklink.onboardingSeen';
 
 export default function Index() {
@@ -46,10 +47,10 @@ export default function Index() {
           backgroundColor: 'transparent',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: 24,
+          gap: spacing.xl,
         }}>
         <Logo size={38} />
-        <Text style={{ color: colors.muted, fontSize: 14, textAlign: 'center' }}>
+        <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, textAlign: 'center' }}>
           {t('common.tagline')}
         </Text>
         <ActivityIndicator color={colors.primary} />
@@ -70,22 +71,22 @@ export default function Index() {
           backgroundColor: 'transparent',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: 16,
-          paddingHorizontal: 24,
+          gap: spacing.lg,
+          paddingHorizontal: spacing.xl,
         }}>
         <Logo size={38} />
         <Text
-          style={{ color: colors.text, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
+          style={{ color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold, textAlign: 'center' }}>
           تعذّر تحميل ملفك
         </Text>
-        <Text style={{ color: colors.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 }}>
+        <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, textAlign: 'center', lineHeight: 20 }}>
           اتأكد من النت وحاول تاني
         </Text>
         <NeonButton title="حاول تاني" onPress={() => void refreshProfile()} />
         <TouchableOpacity
           onPress={() => void signOut()}
           style={{ paddingVertical: 12 }}>
-          <Text style={{ color: colors.faint, fontSize: 14 }}>تسجيل خروج</Text>
+          <Text style={{ color: colors.faint, fontSize: fonts.sizes.sm }}>تسجيل خروج</Text>
         </TouchableOpacity>
       </View>
     );

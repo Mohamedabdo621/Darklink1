@@ -92,7 +92,7 @@ ${res.raw}` : t(res.errorKey));
             value={agree}
             onValueChange={setAgree}
             trackColor={{ false: colors.surfaceLight, true: colors.primary }}
-            thumbColor={agree ? colors.primaryBright : colors.muted}
+            thumbColor={colors.white}
           />
           <TouchableOpacity onPress={() => router.push('/legal')} style={{ flex: 1 }}>
             <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>

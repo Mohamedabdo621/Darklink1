@@ -1,8 +1,8 @@
 import React, { useCallback, useState, useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { I18nManager, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { Screen } from '../components/ui';
+import { Screen, Skeleton } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { avatarSignedUrl } from '../services/profile';
 import { fetchFollowers, fetchFollowing } from '../services/timeline';
@@ -58,7 +58,7 @@ export default function FollowList() {
     <Screen>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
+          <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         {/* تابات نصية: المتابعون / يتابع */}
         <View style={styles.tabs}>
@@ -92,10 +92,22 @@ export default function FollowList() {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false}>
-        {loaded && visible.length === 0 ? (
-          <Text style={styles.empty}>
-            {isFollowers ? 'لسه مفيش متابعين' : 'لسه مبيتابعش حد'}
-          </Text>
+        {!loaded ? (
+          <View>
+            {[0, 1, 2].map((i) => (
+              <View key={i} style={styles.row}>
+                <Skeleton circle height={46} width={46} />
+                <Skeleton height={16} width="50%" />
+              </View>
+            ))}
+          </View>
+        ) : visible.length === 0 ? (
+          <View style={styles.emptyWrap}>
+            <Ionicons name="people-outline" size={36} color={colors.faint} />
+            <Text style={styles.empty}>
+              {isFollowers ? 'لسه مفيش متابعين' : 'لسه مبيتابعش حد'}
+            </Text>
+          </View>
         ) : (
           visible.map((r) => (
             <TouchableOpacity
@@ -116,7 +128,7 @@ export default function FollowList() {
                   <Text style={styles.sub}>@{r.username}</Text>
                 ) : null}
               </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+              <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
             </TouchableOpacity>
           ))
         )}
@@ -152,10 +164,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     outlineStyle: 'none' as 'solid',
     ...({ caretColor: colors.text } as unknown as object),
   },
+  emptyWrap: { alignItems: 'center', marginTop: spacing.xxl, gap: spacing.sm },
   empty: {
     color: colors.muted,
     textAlign: 'center',
-    marginTop: spacing.xxl,
     fontSize: fonts.sizes.md,
   },
   row: {

@@ -14,23 +14,10 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useTheme } from '../contexts/ThemeContext';
-import {
-  fonts,
-  gradients,
-  lightShadowGlow,
-  lightShadowGlowSoft,
-  lightTextGlow,
-  radius,
-  shadowGlow,
-  shadowGlowSoft,
-  spacing,
-  textGlow,
-  type ThemeColors,
-} from '../theme';
+import { fonts, radius, spacing, type ThemeColors } from '../theme';
 
 function FadeIn({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
   const [opacity] = useState(() => new Animated.Value(0));
@@ -52,8 +39,7 @@ function FadeIn({ children, style }: { children: React.ReactNode; style?: ViewSt
 /** الشاشة الموحّدة: خلفية + دخول متدرّج. `title` اختياري — لو اتمرّر
  *  بيظهر شريط علوي فيه زر رجوع + العنوان (للصفحات اللي برّه التبويبات
  *  زي الإعدادات والمتجر وبروفايل المستخدم — كانت بلا رجوع ولا شريط).
- *  الخلفية: صورة الأورورا (غامقة/فاتحة حسب الثيم) ورا كل حاجة،
- *  والحاوية نفسها شفافة عشان الصورة تبان. */
+ *  الخلفية سادة من الثيم (ليل هادي/فاتح هادي) — بلا صورة ولا تدرج. */
 export function Screen({
   children,
   style,
@@ -93,19 +79,14 @@ export function Screen({
 }
 
 export function Logo({ size = 40 }: { size?: number }) {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={{ alignItems: 'center' }}>
       <Text style={[styles.logo, { fontSize: size }]}>
-        DARK<Text style={[styles.logoAccent, resolved === 'light' ? lightTextGlow : textGlow]}>LINK</Text>
+        DARK<Text style={styles.logoAccent}>LINK</Text>
       </Text>
-      <LinearGradient
-        colors={[...gradients.neon]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}
-        style={styles.logoLine}
-      />
+      <View style={[styles.logoLine, { backgroundColor: colors.primary }]} />
     </View>
   );
 }
@@ -142,7 +123,7 @@ export function Skeleton({
           width: width ?? '100%',
           height,
           borderRadius: circle ? height / 2 : radius.md,
-          backgroundColor: colors.card,
+          backgroundColor: colors.surfaceLight,
           opacity,
         },
         style,
@@ -167,7 +148,7 @@ export function NeonButton({
   /** أيقونة vector قبل العنوان (بدل الإيموجي) */
   icon?: React.ComponentProps<typeof Ionicons>['name'];
 }) {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const off = disabled || loading;
   const [scale] = useState(() => new Animated.Value(1));
@@ -209,7 +190,6 @@ export function NeonButton({
           disabled={off}
           style={[
             styles.ghostBtn,
-            variant === 'danger' && { borderColor: colors.danger },
             hovered && Platform.OS === 'web' && { opacity: 0.88 },
           ]}>
           {loading ? <ActivityIndicator color={colors.text} /> : label}
@@ -227,33 +207,10 @@ export function NeonButton({
         onHoverOut={() => setHovered(false)}
         disabled={off}
         style={{ opacity: hovered && Platform.OS === 'web' ? 0.92 : 1 }}>
-        <LinearGradient
-          colors={
-            variant === 'gold'
-              ? [...gradients.gold]
-              : [...gradients.button]
-          }
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={[
-            styles.btn,
-            variant === 'gold'
-              ? resolved === 'light'
-                ? lightShadowGlowSoft
-                : shadowGlowSoft
-              : resolved === 'light'
-                ? lightShadowGlow
-                : shadowGlow,
-          ]}>
-          <LinearGradient
-            colors={[...gradients.glassSheen]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 0, y: 1 }}
-            style={styles.btnSheen}
-            pointerEvents="none"
-          />
+        {/* زر أساسي مصمت هادي — بلا تدرج ولا لمعة ولا توهج */}
+        <View style={[styles.btn, { backgroundColor: colors.primary }]}>
           {content}
-        </LinearGradient>
+        </View>
       </Pressable>
     </Animated.View>
   );
@@ -333,7 +290,7 @@ export function Chip({ label, gold }: { label: string; gold?: boolean }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <View style={[styles.chip, gold && { borderColor: colors.gold }]}>
+    <View style={styles.chip}>
       <Text style={[styles.chipText, gold && { color: colors.gold }]}>{label}</Text>
     </View>
   );
@@ -343,8 +300,8 @@ const makeStyles = (colors: ThemeColors) => {
   // اتجاه الواجهة وقت إنشاء الستايلات (بيتعاد مع كل ريندر)
   const rtl = I18nManager.isRTL;
   return StyleSheet.create({
-  // شفافة عشان خلفية الأورورا (AppBackground) تبان من ورا المحتوى
-  screen: { flex: 1, backgroundColor: 'transparent', paddingHorizontal: spacing.lg },
+  // خلفية سادة من الثيم في كل مكان
+  screen: { flex: 1, backgroundColor: colors.bg, paddingHorizontal: spacing.lg },
   /** شريط علوي (زر رجوع + عنوان) — بيظهر بس لما Screen يتستدعى بـ title */
   header: {
     flexDirection: 'row',
@@ -373,7 +330,6 @@ const makeStyles = (colors: ThemeColors) => {
   },
   logoAccent: {
     color: colors.accent,
-    ...textGlow,
   },
   logoLine: {
     marginTop: 6,
@@ -387,15 +343,6 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-  },
-  btnSheen: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '55%',
-    borderTopLeftRadius: radius.md,
-    borderTopRightRadius: radius.md,
   },
   btnText: {
     color: colors.onPrimary,
@@ -413,7 +360,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.md,
     paddingVertical: 13,
     alignItems: 'center',
-    backgroundColor: colors.glassStrong,
+    backgroundColor: colors.surfaceLight,
   },
   ghostBtnText: {
     color: colors.text,
@@ -441,18 +388,13 @@ const makeStyles = (colors: ThemeColors) => {
     borderBottomColor: colors.accent,
   },
   errorText: { color: colors.danger, fontSize: fonts.sizes.xs, marginTop: 4 },
+  // بطاقة هادية بسطح صلب من الثيم — بلا إطار ولا توهج
+  // (الاسم GlowCard باقي للتوافق مع الاستدعاءات)
   card: {
-    backgroundColor: colors.glass,
+    backgroundColor: colors.sheet,
     borderRadius: radius.lg,
     padding: spacing.lg,
     overflow: 'hidden',
-  },
-  cardSheen: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 48,
   },
   toggleRow: {
     flexDirection: 'row',
@@ -466,7 +408,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.full,
     paddingHorizontal: 10,
     paddingVertical: 3,
-    backgroundColor: colors.glass,
+    backgroundColor: colors.surfaceLight,
   },
   chipText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
   });

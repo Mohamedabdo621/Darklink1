@@ -264,6 +264,7 @@ export default function Admin() {
                             },
                             {
                               text: t('admin.durationPermanent'),
+                              style: 'destructive',
                               onPress: () => doSuspend(reason, null),
                             },
                             { text: t('common.cancel'), style: 'cancel' },
@@ -336,7 +337,7 @@ export default function Admin() {
                   <Text
                     style={{
                       color:
-                        ticketFilter === f ? colors.onPrimary : colors.text,
+                        ticketFilter === f ? colors.text : colors.muted,
                     }}>
                     {f === 'all'
                       ? t('admin.all')
@@ -539,6 +540,8 @@ export default function Admin() {
             <View style={[styles.card, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
               <Text style={{ color: colors.text, fontWeight: '700' }}>تفعيل Darklink AI</Text>
               <Switch
+                trackColor={{ false: colors.surfaceLight, true: colors.primary }}
+                thumbColor={colors.white}
                 value={config.ai_enabled === 'true'}
                 onValueChange={async (v) => {
                   const val = v ? 'true' : 'false';
@@ -570,7 +573,7 @@ export default function Admin() {
                     title={t('common.save')}
                     onPress={async () => {
                       const ok = await setAdminConfig(f.key, config[f.key] ?? '');
-                      appAlert(ok ? '✓' : t('common.error'), ok ? t('admin.saved') : t('common.error'));
+                      appAlert(ok ? t('common.success') : t('common.error'), ok ? t('admin.saved') : t('common.error'));
                     }}
                   />
                 </View>
@@ -590,7 +593,7 @@ export default function Admin() {
                   title={t('common.save')}
                   onPress={async () => {
                     const ok = await setAdminConfig('ai_system_prompt', config.ai_system_prompt ?? '');
-                    appAlert(ok ? '✓' : t('common.error'), ok ? t('admin.saved') : t('common.error'));
+                    appAlert(ok ? t('common.success') : t('common.error'), ok ? t('admin.saved') : t('common.error'));
                   }}
                 />
               </View>
@@ -632,16 +635,18 @@ export default function Admin() {
                 <TouchableOpacity
                   onPress={() => setAiKbForm((f) => ({ ...f, lang: 'ar' }))}
                   style={[styles.chip, aiKbForm.lang === 'ar' && styles.chipActive]}>
-                  <Text style={{ color: aiKbForm.lang === 'ar' ? colors.onPrimary : colors.text, fontWeight: '700' }}>عربي</Text>
+                  <Text style={{ color: aiKbForm.lang === 'ar' ? colors.text : colors.muted, fontWeight: '700' }}>عربي</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => setAiKbForm((f) => ({ ...f, lang: 'en' }))}
                   style={[styles.chip, aiKbForm.lang === 'en' && styles.chipActive]}>
-                  <Text style={{ color: aiKbForm.lang === 'en' ? colors.onPrimary : colors.text, fontWeight: '700' }}>English</Text>
+                  <Text style={{ color: aiKbForm.lang === 'en' ? colors.text : colors.muted, fontWeight: '700' }}>English</Text>
                 </TouchableOpacity>
                 <View style={{ flex: 1 }} />
                 <Text style={{ color: colors.text }}>مفعّل</Text>
                 <Switch
+                  trackColor={{ false: colors.surfaceLight, true: colors.primary }}
+                  thumbColor={colors.white}
                   value={aiKbForm.is_active}
                   onValueChange={(v) => setAiKbForm((f) => ({ ...f, is_active: v }))}
                 />
@@ -662,7 +667,7 @@ export default function Admin() {
                     lang: aiKbForm.lang,
                     is_active: aiKbForm.is_active,
                   });
-                  appAlert(ok ? '✓' : t('common.error'), ok ? t('admin.saved') : t('common.error'));
+                  appAlert(ok ? t('common.success') : t('common.error'), ok ? t('admin.saved') : t('common.error'));
                   if (ok) {
                     setAiKbForm({ id: '', topic: '', question: '', answer: '', keywords: '', lang: 'ar', is_active: true });
                     setAiKb(await fetchAdminAiKb());
