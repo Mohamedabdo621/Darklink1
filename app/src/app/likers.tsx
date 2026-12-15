@@ -130,8 +130,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     paddingVertical: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
   },
   name: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
   sub: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: 2 },

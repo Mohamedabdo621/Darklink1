@@ -56,7 +56,7 @@ export default function ProfileTab() {
     if (!inviteCode) return;
     await Share.share({
       message:
-        '🌙 DARKLINK — انضم عن طريقي!\n' +
+        'DARKLINK — انضم عن طريقي!\n' +
         `كود الدعوة: ${inviteCode}\n` +
         `الرابط: ${inviteLink}`,
     });
@@ -289,7 +289,7 @@ export default function ProfileTab() {
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.poster}>
-                <Text style={styles.posterLogo}>DARKLINK 🌙</Text>
+                <Text style={styles.posterLogo}>DARKLINK</Text>
                 <Text style={styles.posterTag}>انضم لـ DARKLINK!</Text>
                 <Text style={styles.posterCode}>{inviteCode}</Text>
                 <Text style={styles.posterLink} numberOfLines={1}>
@@ -374,8 +374,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 20,
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   visitorsChipText: {
     color: colors.text,
@@ -387,8 +385,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   name: {
     color: colors.text,

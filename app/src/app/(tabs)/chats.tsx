@@ -728,11 +728,11 @@ export default function Chats() {
   const onRowLongPress = (item: ChatRow) => {
     appAlert(item.other?.shown_name ?? '', undefined, [
       {
-        text: item.pinned ? `📌 ${t('chats.unpin')}` : `📌 ${t('chats.pin')}`,
+        text: item.pinned ? t('chats.unpin') : t('chats.pin'),
         onPress: () => onToggleFlag(item, 'pinned_for'),
       },
       {
-        text: item.muted ? `🔔 ${t('chats.unmute')}` : `🔇 ${t('chats.mute')}`,
+        text: item.muted ? t('chats.unmute') : t('chats.mute'),
         onPress: () => onToggleFlag(item, 'muted_for'),
       },
       { text: t('common.cancel'), style: 'cancel' },
@@ -931,8 +931,8 @@ export default function Chats() {
         <View style={{ flex: 1 }}>
           <Text style={styles.name} numberOfLines={1}>
             {item.other?.shown_name ?? '—'}
-            {item.pinned ? ' 📌' : ''}
-            {item.muted ? ' 🔇' : ''}
+            {item.pinned ? ' · مثبتة' : ''}
+            {item.muted ? ' · صامتة' : ''}
           </Text>
           <Text
             style={[styles.preview, !item.preview && styles.previewEmpty]}
@@ -1001,8 +1001,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: spacing.sm,
     marginVertical: spacing.md,
     borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
     backgroundColor: colors.tabBar,
     overflow: 'hidden',
   },
@@ -1017,8 +1015,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
@@ -1045,8 +1041,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     marginVertical: 6,
     borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
     // إزاز خفيف — البلور نفسه عنصر BlurView جوه الصف. آمن دلوقتي
     // لأن زراير السحب مخفية عند الراحة (opacity = progress) فمش
     // بتبان من خلال الصف؛ ومفيش elevation (بيرسم مستطيل معتم).

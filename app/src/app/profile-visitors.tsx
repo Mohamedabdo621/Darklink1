@@ -111,8 +111,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     paddingVertical: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
   },
   avatar: { width: 46, height: 46, borderRadius: 23 },
   avatarFallback: {

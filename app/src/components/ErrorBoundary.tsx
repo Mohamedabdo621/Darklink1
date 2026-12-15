@@ -57,7 +57,7 @@ class ErrorBoundaryInner extends React.Component<Props & { colors: ThemeColors }
       return (
         <View style={styles.wrap}>
           <ScrollView contentContainerStyle={styles.scroll}>
-            <Text style={styles.title}>⚠️ حصل خطأ في التطبيق</Text>
+            <Text style={styles.title}>حصل خطأ في التطبيق</Text>
             <Text style={styles.hint}>
               خد سكرين شوت للصفحة دي وابعتها — هتساعدنا نصلّح المشكلة بسرعة
             </Text>
@@ -92,8 +92,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.sm,
     fontFamily: 'monospace',
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: 12,
     padding: spacing.md,
   },

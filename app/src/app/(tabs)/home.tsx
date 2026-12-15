@@ -223,8 +223,9 @@ export default function Home() {
       feedLoadingRef.current = false;
     }
   }, []);
+  // الرئيسية هي التايم لاين (معتمد 2026-12-15): الفيد بيتحمّل ويتعرض
+  // على الموبايل والويب زي بعض — نفس الجلب الحالي، عرض بس.
   useEffect(() => {
-    if (Platform.OS !== 'web') return;
     void loadFeed();
   }, [loadFeed]);
   useWebWindowScrollEndReached(
@@ -264,7 +265,12 @@ export default function Home() {
                 } as unknown as ViewStyle)
               : null,
           ]}>
-          <View style={{ width: 40 }} />
+          <TouchableOpacity
+            onPress={() => router.push('/compose-post')}
+            style={styles.bell}
+            accessibilityLabel="compose">
+            <Ionicons name="add-outline" size={28} color={colors.text} />
+          </TouchableOpacity>
           <Logo size={24} />
           <TouchableOpacity
             onPress={() => router.push('/notifications')}
@@ -402,38 +408,37 @@ export default function Home() {
         <Text style={styles.sectionTitle}>{t('home.shortcuts')}</Text>
         <View style={styles.grid}>
           <Shortcut
-            icon="compass"
-            label={t('tabs.discover')}
-            onPress={() => router.push('/(tabs)/discover')}
+            icon="people-outline"
+            label={t('tabs.timeline')}
+            onPress={() => router.push('/(tabs)/timeline')}
           />
           <Shortcut
-            icon="chatbubbles"
+            icon="paper-plane-outline"
             label={t('tabs.chats')}
             onPress={() => router.push('/(tabs)/chats')}
           />
           <Shortcut
-            icon="pencil"
+            icon="pencil-outline"
             label={t('home.editProfile')}
             onPress={() => router.push('/edit-profile')}
           />
           <Shortcut
-            icon="settings"
+            icon="settings-outline"
             label={t('home.settings')}
             onPress={() => router.push('/settings')}
           />
           <Shortcut
-            icon="person"
+            icon="person-outline"
             label={t('tabs.profile')}
             onPress={() => router.push('/(tabs)/profile')}
           />
           <Shortcut
-            icon="sparkles"
-            label={t('ai.title')}
-            onPress={() => router.push('/ai-chat')}
+            icon="search-outline"
+            label={t('tabs.discover')}
+            onPress={() => router.push('/(tabs)/discover')}
           />
         </View>
-        {Platform.OS === 'web' ? (
-          <View style={{ marginTop: spacing.xl }}>
+        <View style={{ marginTop: spacing.xl }}>
             <Text style={styles.sectionTitle}>{t('timeline.title')}</Text>
             {!feedLoaded ? (
               <>
@@ -468,11 +473,17 @@ export default function Home() {
             )}
             {feedBusy && feedLoaded ? <SkeletonPost /> : null}
           </View>
-        ) : null}
         {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
             المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
-        <View style={{ height: Platform.OS === 'web' ? 86 : 0 }} />
+        <View style={{ height: 96 }} />
       </WebPageScroll>
+      {/* Nova عايمة في الرئيسية فقط (معتمد 2026-12-15) */}
+      <TouchableOpacity
+        onPress={() => router.push('/ai-chat')}
+        style={styles.novaFab}
+        accessibilityLabel="Nova">
+        <Ionicons name="sparkles-outline" size={26} color={colors.onPrimary} />
+      </TouchableOpacity>
     </Screen>
     </TabSwipe>
   );
@@ -568,8 +579,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   name: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
   sectionTitle: {
@@ -582,8 +591,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   shortcut: {
     width: '30%',
     backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     paddingVertical: spacing.lg,
     overflow: 'hidden',
@@ -594,4 +601,20 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
   },
   shortcutLabel: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
+  novaFab: {
+    position: 'absolute',
+    bottom: 92,
+    start: spacing.lg,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.35,
+    shadowRadius: 16,
+    elevation: 6,
+  },
 });

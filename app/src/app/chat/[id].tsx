@@ -1986,7 +1986,7 @@ export default function ChatScreen({
           <View>
             <Text style={styles.headerName} numberOfLines={1} ellipsizeMode="tail">
               {otherScopedName || '...'}
-              {muted ? ' 🔇' : ''}
+              
             </Text>
             {typing ? (
               <Text style={styles.statusTyping}>{t('chat.typing')}</Text>
@@ -2083,7 +2083,7 @@ export default function ChatScreen({
                     ? m.decryptFailed
                       ? t('chat.decryptFailed')
                       : m.body
-                    : `📎 ${m.type}`}
+                    : m.type}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -2340,6 +2340,12 @@ export default function ChatScreen({
                       <Text style={{ fontSize: 22 }}>{quickEmoji}</Text>
                     </View>
                   </View>
+                  <TouchableOpacity
+                    onPress={() => void onCamera()}
+                    style={styles.camBtn}
+                    accessibilityLabel="camera">
+                    <Ionicons name="camera-outline" size={21} color={colors.onPrimary} />
+                  </TouchableOpacity>
                   <TextInput
                     ref={inputRef}
                     value={editing ? editText : text}
@@ -2395,7 +2401,7 @@ export default function ChatScreen({
                     micPressed && { transform: [{ scale: 1.4 }] },
                   ]}>
                   <Ionicons
-                    name="mic"
+                    name="mic-outline"
                     size={26}
                     color={
                       phase === 'recording' || micPressed
@@ -2982,7 +2988,7 @@ const MessageBubble = React.memo(function MessageBubble({
             </View>
           )}
           <View style={{ flex: 1 }}>
-            <Text style={styles.storyStripLabel}>📩 رد على قصة</Text>
+            <Text style={styles.storyStripLabel}>رد على قصة</Text>
             {story.type === 'text' && story.body ? (
               <Text style={styles.storyStripText} numberOfLines={1}>
                 {story.body}
@@ -3028,7 +3034,7 @@ const MessageBubble = React.memo(function MessageBubble({
         {quoteStrip}
         {storyStrip}
         {m.is_deleted ? (
-          <Text style={styles.deleted}>🚫 {t('chats.deleted')}</Text>
+          <Text style={styles.deleted}>{t('chats.deleted')}</Text>
         ) : m.type === 'text' ? (
           <>
             {m.decryptFailed ? (
@@ -3262,8 +3268,6 @@ const makeStyles = (colors: ThemeColors) => {
     paddingVertical: spacing.sm,
     minHeight: 60,
     marginHorizontal: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
     borderRadius: radius.full,
     backgroundColor: colors.glass,
     overflow: 'hidden',
@@ -3278,8 +3282,6 @@ const makeStyles = (colors: ThemeColors) => {
     marginTop: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.md,
     backgroundColor: colors.card,
   },
@@ -3295,8 +3297,6 @@ const makeStyles = (colors: ThemeColors) => {
     marginTop: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.md,
     backgroundColor: colors.card,
   },
@@ -3354,8 +3354,6 @@ const makeStyles = (colors: ThemeColors) => {
     marginTop: spacing.md,
     backgroundColor: colors.card,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     paddingHorizontal: spacing.md,
   },
   e2eeSheetRow: {
@@ -3400,8 +3398,6 @@ const makeStyles = (colors: ThemeColors) => {
     fontWeight: fonts.weights.bold,
   },
   pinnedChip: {
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,
@@ -3429,8 +3425,6 @@ const makeStyles = (colors: ThemeColors) => {
     bottom: 2,
     start: 2,
     backgroundColor: 'rgba(0,0,0,0.55)',
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.full,
     paddingHorizontal: 7,
     paddingVertical: 3,
@@ -3449,8 +3443,6 @@ const makeStyles = (colors: ThemeColors) => {
   sheet: {
     backgroundColor: colors.surface,
     borderRadius: 22,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     padding: spacing.md,
     paddingBottom: spacing.xl,
     // على الشاشات العريضة الورقة بعرض محدود ومتمركزة بدل ما تملأ العرض كله
@@ -3465,8 +3457,6 @@ const makeStyles = (colors: ThemeColors) => {
     flexDirection: 'row',
     justifyContent: 'space-around',
     paddingVertical: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
     marginBottom: spacing.xs,
   },
   emojiBtn: {
@@ -3497,8 +3487,6 @@ const makeStyles = (colors: ThemeColors) => {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     backgroundColor: colors.glass,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.stroke,
     borderStartWidth: 3,
     borderStartColor: colors.accent,
   },
@@ -3559,16 +3547,14 @@ const makeStyles = (colors: ThemeColors) => {
   storyStripText: { color: colors.white, fontSize: fonts.sizes.xs, marginTop: 1 },
   storyStripExpired: { color: colors.muted, fontSize: fonts.sizes.xs },
   bubble: {
-    borderRadius: radius.lg,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    borderRadius: 24,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm + 2,
   },
   /** المرسلة: تدرج بنفسجي → فوشيا (زي الصورة المرجعية) — بيتطبق بـ
    *  LinearGradient، فمفيش backgroundColor هنا؛ حد نيون + توهج خفيف */
   bubbleMine: {
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
-    borderBottomEndRadius: 6,
+    borderBottomEndRadius: 7,
   },
   /** صف الرسالة المستلمة: أفاتار صغير جنب الفقاعة (زي الصورة المرجعية) */
   receivedRow: {
@@ -3578,10 +3564,8 @@ const makeStyles = (colors: ThemeColors) => {
   },
   /** المستلمة: زجاجية بحد نيون وذيل مدوّر ناعم — نفس لغة التطبيق */
   bubbleOther: {
-    backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
-    borderBottomStartRadius: 6,
+    backgroundColor: colors.surfaceLight,
+    borderBottomStartRadius: 7,
     // الرسالة الطويلة كانت بتفضل سطر واحد أعرض من الشاشة وبتتقصّ
     // (الأفاتار جنبها في صف، والفقاعة مبتتقلصش) — flexShrink بيخليها
     // تاخد العرض المتاح والنص يلف على كذا سطر
@@ -3606,8 +3590,6 @@ const makeStyles = (colors: ThemeColors) => {
   emojiOnlyTime: { color: colors.muted, fontSize: 10 },
   emojiOnlyBadge: {
     backgroundColor: 'rgba(0,0,0,0.55)',
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.full,
     paddingHorizontal: 7,
     paddingVertical: 3,
@@ -3697,11 +3679,10 @@ const makeStyles = (colors: ThemeColors) => {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
+    backgroundColor: colors.glassStrong,
     borderRadius: radius.full,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
   },
   /** شريط الإرفاق الزجاجي (صورة/كاميرا/هدية) — زي الصورة المرجعية */
   attachBar: {
@@ -3712,8 +3693,6 @@ const makeStyles = (colors: ThemeColors) => {
     marginHorizontal: spacing.md,
     marginBottom: spacing.sm,
     paddingVertical: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
     borderRadius: radius.full,
     backgroundColor: colors.glass,
     overflow: 'hidden',
@@ -3722,8 +3701,6 @@ const makeStyles = (colors: ThemeColors) => {
   datePill: {
     alignSelf: 'center',
     backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 4,
@@ -3738,20 +3715,18 @@ const makeStyles = (colors: ThemeColors) => {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     backgroundColor: colors.glass,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.stroke,
   },
   editBarText: { color: colors.accent, fontSize: fonts.sizes.sm },
   /** شريط "أنت غير متصل" — الرسايل بتتخزن وهتتبعت تلقائيًا */
   offlineBar: {
-    backgroundColor: '#451a03',
+    backgroundColor: colors.surfaceLight,
     paddingVertical: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
-  offlineBarText: { color: '#fdba74', fontSize: fonts.sizes.xs },
+  offlineBarText: { color: colors.muted, fontSize: fonts.sizes.xs },
   /** صف الإيموجي السريع فوق لوحة الكتابة */
   emojiRowBar: {
     flexDirection: 'row',
@@ -3767,13 +3742,19 @@ const makeStyles = (colors: ThemeColors) => {
     height: 160,
     borderRadius: radius.md,
     backgroundColor: colors.surfaceLight,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
   tapToLoadText: { color: colors.muted, fontSize: fonts.sizes.sm },
+  camBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   sendBtn: {
     width: 42,
     height: 42,
@@ -3843,8 +3824,6 @@ const makeStyles = (colors: ThemeColors) => {
   tapRecorder: {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.stroke,
     backgroundColor: colors.surface,
     gap: spacing.sm,
   },
@@ -3853,8 +3832,6 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'center',
     gap: spacing.sm,
     backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
@@ -3887,8 +3864,6 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'center',
     gap: 6,
     backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.full,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
@@ -3910,8 +3885,6 @@ const makeStyles = (colors: ThemeColors) => {
     padding: spacing.md,
     alignItems: 'center',
     backgroundColor: colors.surface,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.stroke,
   },
   });
 };

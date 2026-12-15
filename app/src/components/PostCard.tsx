@@ -567,7 +567,7 @@ export default function PostCard({
             <Text style={styles.time}>
               {timeAgo(t, post.created_at)}
               {post.edited ? ` • ${t('timeline.edited')}` : ''}
-              {post.is_pinned ? ' • 📌' : ''}
+              {post.is_pinned ? ' • مثبت' : ''}
             </Text>
           </View>
           {post.author_id !== currentUserId ? (
@@ -854,15 +854,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md, flexShrink: 1 },
   /** شارة «يتابعك» — بتظهر جنب اسم كاتب البوست لما يكون بيتابعني */
   followsYouBadge: {
-    borderWidth: 1,
-    borderColor: colors.primary,
-    backgroundColor: 'rgba(168,85,247,0.15)',
+    backgroundColor: 'rgba(124,58,237,0.14)',
     borderRadius: radius.full,
     paddingHorizontal: 7,
     paddingVertical: 2,
@@ -887,14 +883,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   postImg: {
     width: '100%',
     height: 260,
-    borderRadius: radius.lg,
+    borderRadius: 0,
     marginTop: spacing.sm,
     backgroundColor: colors.surfaceLight,
   },
   postVideo: {
     width: '100%',
     height: 260,
-    borderRadius: radius.lg,
+    borderRadius: 0,
     marginTop: spacing.sm,
     backgroundColor: colors.surfaceLight,
   },
@@ -903,16 +899,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     padding: spacing.sm,
     borderRadius: radius.lg,
     backgroundColor: colors.surfaceLight,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
   },
   repostCard: {
     marginTop: spacing.sm,
     padding: spacing.sm,
     borderRadius: radius.lg,
     backgroundColor: colors.surfaceLight,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
   },
   repostName: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
   repostBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 20, marginTop: 2 },
@@ -928,8 +920,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   pollOpt: {
     position: 'relative',
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
@@ -945,7 +935,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     bottom: 0,
     // شريط نسبة التصويت بيبدأ من بداية السطر (يمين في العربي)
     start: 0,
-    backgroundColor: 'rgba(168,85,247,0.22)',
+    backgroundColor: 'rgba(124,58,237,0.20)',
     // صريح تحت النص — من غيره الطبقة بتعتمد على ترتيب الإخوات بس
     zIndex: 0,
   },
@@ -981,8 +971,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     lineHeight: 23,
     minHeight: 80,
     textAlignVertical: 'top',
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     padding: spacing.sm,
     backgroundColor: colors.surfaceLight,
@@ -1001,8 +989,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderRadius: radius.lg,
     marginTop: spacing.sm,
     backgroundColor: colors.surfaceLight,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
@@ -1023,8 +1009,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.lg,
     marginTop: spacing.md,
     paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.glassBorder,
   },
   actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   actionCount: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },

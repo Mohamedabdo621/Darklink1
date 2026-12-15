@@ -119,7 +119,7 @@ export function AppLockGate() {
           style={styles.bioBtn}
           onPress={() => void tryBiometric()}
           disabled={busy}>
-          <Text style={styles.bioBtnText}>👆 {t('chat.unlockBiometrics')}</Text>
+          <Text style={styles.bioBtnText}>{t('chat.unlockBiometrics')}</Text>
         </TouchableOpacity>
       ) : null}
       <Text style={styles.hint}>{t('chat.unlockPin')}</Text>
@@ -170,8 +170,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   bioBtn: {
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.lg,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
@@ -181,8 +179,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   pinInput: {
     width: 180,
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.md,
     color: colors.text,
     fontSize: 22,

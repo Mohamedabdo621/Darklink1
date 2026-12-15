@@ -49,7 +49,6 @@ export function GlassIconButton({
           height: box,
           borderRadius: circular ? box / 2 : radius.md,
           backgroundColor: inverse ? 'rgba(255,255,255,0.15)' : colors.glass,
-          borderColor: inverse ? 'rgba(255,255,255,0.25)' : colors.glassBorder,
         },
         style,
       ]}>
@@ -73,7 +72,6 @@ export function GlassIconChip({ name, size = 15, color, danger, inverse, style }
           height: box,
           borderRadius: radius.sm,
           backgroundColor: inverse ? 'rgba(255,255,255,0.15)' : colors.glass,
-          borderColor: inverse ? 'rgba(255,255,255,0.25)' : colors.glassBorder,
         },
         style,
       ]}>
@@ -83,5 +81,5 @@ export function GlassIconChip({ name, size = 15, color, danger, inverse, style }
 }
 
 const styles = StyleSheet.create({
-  box: { alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  box: { alignItems: 'center', justifyContent: 'center' },
 });

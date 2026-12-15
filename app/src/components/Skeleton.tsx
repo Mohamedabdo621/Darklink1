@@ -16,7 +16,7 @@ export function Skeleton({
   borderRadius?: number;
   style?: ViewStyle;
 }) {
-  const { colors, resolved } = useTheme();
+  const { resolved } = useTheme();
   const [opacity] = useState(() => new Animated.Value(0.55));
   useEffect(() => {
     const anim = Animated.loop(
@@ -39,8 +39,6 @@ export function Skeleton({
             resolved === 'light'
               ? 'rgba(124,58,237,0.14)'
               : 'rgba(168,85,247,0.18)',
-          borderWidth: 1,
-          borderColor: colors.stroke,
           opacity,
         },
         style,

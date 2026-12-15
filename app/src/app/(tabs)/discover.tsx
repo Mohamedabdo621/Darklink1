@@ -169,7 +169,7 @@ export default function Discover() {
         <TouchableOpacity
           onPress={() => pickInterest(null)}
           style={[styles.filterChip, !interest && styles.filterChipActive]}>
-          <Text style={[styles.filterText, !interest && { color: colors.onPrimary }]}>
+          <Text style={[styles.filterText, !interest && { color: colors.primaryBright, fontWeight: '800' }]}>
             {t('interests.all')}
           </Text>
         </TouchableOpacity>
@@ -181,7 +181,7 @@ export default function Discover() {
             <Text
               style={[
                 styles.filterText,
-                interest === k && { color: colors.onPrimary },
+                interest === k && { color: colors.primaryBright, fontWeight: '800' },
               ]}>
               {t(`interests.${k}`)}
             </Text>
@@ -298,15 +298,9 @@ function DiscoverCard({ item }: { item: PublicProfile }) {
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  filterChip: {
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    backgroundColor: colors.card,
-    borderRadius: radius.full,
-    paddingHorizontal: 13,
-    paddingVertical: 6,
-  },
-  filterChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  // شرائح نصية سادة من غير إطار — النشط بنفسجي بس
+  filterChip: { paddingHorizontal: 4, paddingVertical: 6 },
+  filterChipActive: {},
   filterText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.medium },
   title: {
     color: colors.text,
@@ -334,9 +328,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   card: {
     flex: 1,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.lg,
     padding: spacing.md,
     alignItems: 'center',

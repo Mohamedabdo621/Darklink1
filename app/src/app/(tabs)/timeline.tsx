@@ -254,7 +254,7 @@ export default function Timeline() {
 
           {filter === 'all' && !activeTag && trending.length > 0 ? (
             <View style={styles.trendBox}>
-              <Text style={styles.trendTitle}>🔥 {t('timeline.trendingToday')}</Text>
+              <Text style={styles.trendTitle}>{t('timeline.trendingToday')}</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                 {trending.map((p) => (
                   <TouchableOpacity
@@ -269,7 +269,7 @@ export default function Timeline() {
                     <Text style={styles.trendBody} numberOfLines={2}>
                       {p.body}
                     </Text>
-                    <Text style={styles.trendLikes}>❤️ {p.likes_count}</Text>
+                    <Text style={styles.trendLikes}>{p.likes_count} إعجاب</Text>
                   </TouchableOpacity>
                 ))}
               </ScrollView>
@@ -355,18 +355,10 @@ const makeStyles = (colors: ThemeColors) =>
       marginBottom: spacing.md,
     },
     tabsRow: { gap: spacing.sm, paddingBottom: spacing.md },
-    tab: {
-      borderWidth: 1,
-      borderColor: colors.glassBorder,
-      borderRadius: radius.full,
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.sm,
-      backgroundColor: colors.glass,
-      overflow: 'hidden',
-    },
-    tabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-    tabText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
-    tabTextOn: { color: colors.onPrimary },
+    tab: { paddingHorizontal: spacing.sm, paddingVertical: spacing.sm },
+    tabOn: {},
+    tabText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
+    tabTextOn: { color: colors.primaryBright },
     tagChip: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -392,8 +384,6 @@ const makeStyles = (colors: ThemeColors) =>
       padding: spacing.md,
       borderRadius: radius.lg,
       backgroundColor: colors.surfaceLight,
-      borderWidth: 1,
-      borderColor: colors.glassBorder,
     },
     trendName: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
     trendBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 19, marginTop: 4 },

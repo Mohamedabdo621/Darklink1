@@ -160,7 +160,7 @@ export default function UserProfile() {
             <Text style={{ color: colors.faint }}>@{user.username}</Text>
           ) : null}
           <View style={{ flexDirection: 'row', gap: 8, marginTop: spacing.sm }}>
-            {level ? <Chip label={`⭐ ${t('level.level')} ${level}`} /> : null}
+            {level ? <Chip label={`${t('level.level')} ${level}`} /> : null}
           </View>
           {/* عدّادات المتابعة — دوسة بتفتح قائمة الأسماء */}
           <View style={styles.followRow}>
@@ -286,8 +286,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   name: {
     color: colors.text,
@@ -333,8 +331,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.md,
   },
 });

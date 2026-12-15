@@ -369,7 +369,7 @@ export default function StoryViewer() {
       appAlert(t('common.error'), t('common.error'));
       return;
     }
-    const sent = await sendTextMessage(convId, activeIdentityId, `📩 رد على قصتك: ${body}`, null, current.id);
+    const sent = await sendTextMessage(convId, activeIdentityId, `رد على قصتك: ${body}`, null, current.id);
     if (sent) {
       setCommentText('');
       appAlert('✓', 'تم إرسال الرد برسالة خاصة');
@@ -763,8 +763,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surface,
     borderTopStartRadius: 22,
     borderTopEndRadius: 22,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     padding: spacing.md,
     paddingBottom: spacing.xl,
     width: '100%',

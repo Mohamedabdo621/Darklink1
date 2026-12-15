@@ -158,7 +158,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
               name={displayName.trim() || profile.anonymous_alias}
               size={96}
             />
-            <Text style={styles.changePhoto}>📷 {t('editProfile.changePhoto')}</Text>
+            <Text style={styles.changePhoto}>{t('editProfile.changePhoto')}</Text>
           </TouchableOpacity>
         </View>
 
@@ -295,8 +295,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   changePhoto: { color: colors.primaryBright, textAlign: 'center', marginTop: spacing.sm },
   hint: {
@@ -318,8 +316,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.md,
   },
   interestChip: {
-    borderWidth: 1,
-    borderColor: colors.stroke,
     backgroundColor: colors.card,
     borderRadius: radius.full,
     paddingHorizontal: 13,

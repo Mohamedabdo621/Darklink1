@@ -430,7 +430,7 @@ export default function AiChat() {
               <Text style={styles.aiTime}>{fmtTime(item.created_at)}</Text>
               <TouchableOpacity onPress={() => copyMessage(item)} hitSlop={8}>
                 <Text style={styles.copyBtn}>
-                  {copiedId === item.id ? `✓ ${t('ai.copied')}` : `⧉ ${t('common.copy')}`}
+                  {copiedId === item.id ? `✓ ${t('ai.copied')}` : t('common.copy')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -621,8 +621,6 @@ const makeStyles = (colors: ThemeColors) =>
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
       backgroundColor: colors.glass,
-      borderWidth: 1,
-      borderColor: colors.glassBorder,
       borderRadius: radius.xl,
     },
     headerBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
@@ -647,8 +645,6 @@ const makeStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       gap: spacing.sm,
       backgroundColor: colors.glass,
-      borderWidth: 1,
-      borderColor: colors.glassBorder,
       borderRadius: radius.lg,
       padding: spacing.md,
       marginBottom: spacing.sm,
@@ -679,8 +675,6 @@ const makeStyles = (colors: ThemeColors) =>
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, justifyContent: 'center', marginTop: spacing.lg },
     chip: {
       backgroundColor: colors.glass,
-      borderWidth: 1,
-      borderColor: colors.glassBorderStrong,
       borderRadius: radius.full,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
@@ -703,8 +697,6 @@ const makeStyles = (colors: ThemeColors) =>
     aiBubble: {
       maxWidth: '80%',
       backgroundColor: colors.glass,
-      borderWidth: 1,
-      borderColor: colors.glassBorder,
       borderRadius: radius.lg,
       borderBottomStartRadius: radius.sm,
       paddingHorizontal: spacing.md,
@@ -732,8 +724,6 @@ const makeStyles = (colors: ThemeColors) =>
       alignItems: 'flex-end',
       gap: spacing.sm,
       backgroundColor: colors.glass,
-      borderWidth: 1,
-      borderColor: colors.glassBorder,
       borderRadius: radius.xl,
       padding: spacing.sm,
     },

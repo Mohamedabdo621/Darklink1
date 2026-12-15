@@ -205,8 +205,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   center: { width: '100%', maxWidth: 420 },
   card: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: 22,
     padding: spacing.lg,
     alignItems: 'center',
@@ -226,8 +224,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   promptInput: {
     backgroundColor: colors.bg,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.md,
     color: colors.text,
     fontSize: fonts.sizes.md,
@@ -253,8 +249,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   btnDanger: { backgroundColor: colors.danger },
   btnGhost: {
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   btnPrimaryText: {
     color: colors.onPrimary,
@@ -275,8 +269,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   sheetBtn: { paddingVertical: 14, alignItems: 'center', width: '100%' },
   sheetDivider: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.stroke,
   },
   sheetCancel: { marginTop: spacing.xs },
   sheetBtnText: {

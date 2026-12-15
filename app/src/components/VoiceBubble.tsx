@@ -256,8 +256,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   time: { color: colors.muted, fontSize: fonts.sizes.xs, minWidth: 28 },
   speedBtn: {
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.full,
     paddingHorizontal: 7,
     paddingVertical: 2,

@@ -288,8 +288,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   brand: {
     paddingHorizontal: spacing.sm,
     paddingBottom: spacing.lg,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.stroke,
     marginBottom: spacing.lg,
   },
   nav: { gap: 2 },
@@ -331,8 +329,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.sm,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     backgroundColor: colors.glass,
   },
   miniName: {

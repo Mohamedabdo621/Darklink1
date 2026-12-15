@@ -1,4 +1,6 @@
-// DARKLINK — نظام التصميم: أسود × أبيض + بنفسجي (#a855f7) كلون تمييز فقط
+// DARKLINK — نظام التصميم المعتمد 2026-12-15: «ليل هادي» / «فاتح هادي»
+// ستايل خاص سمبل وهادي: بنفسجي #7C3AED→#A855F7 للنشط والمهم فقط،
+// من غير خطوط/حدود/كروت مؤطرة، وأيقونات خط رفيع (ممنوع الإيموجي في الواجهة).
 // (حسب صورة التصميم المرجعية 1000122811_2_f0q4: نفس الشاشة الرئيسية
 // بالداكن والفاتح — خلفية سادة من غير توهج نيون، والبنفسجي بس لحلقات
 // الستوري وزر + والتبويب النشط واللوجو).
@@ -53,82 +55,79 @@ export interface ThemePalette {
  *  والبنفسجي #a855f7 كلون تمييز بس (حلقات الستوري، زر +، التبويب
  *  النشط، اللوجو). زي الشاشة الشمال في الصورة المرجعية. */
 export const darkColors: ThemePalette = {
-  bg: '#000000',
-  bgDeep: '#000000',
-  surface: '#141414',
-  surfaceLight: '#1e1e1e',
-  // زجاج: أبيض شفاف جدًا فوق الأسود — من غير أي صبغة بنفسجي
+  // «ليل هادي» (معتمد 2026-12-15): خلفية #0B0B12، نص #F4F2FF،
+  // ثانوي #9B97B3، بنفسجي #7C3AED→#A855F7 للنشط والمهم بس،
+  // أسطح بيضاء شفافة .05-.09، من غير حدود/خطوط.
+  bg: '#0B0B12',
+  bgDeep: '#0B0B12',
+  surface: 'rgba(255, 255, 255, 0.06)',
+  surfaceLight: 'rgba(255, 255, 255, 0.09)',
   glass: 'rgba(255, 255, 255, 0.05)',
-  glassStrong: 'rgba(255, 255, 255, 0.08)',
-  glassBorder: 'rgba(255, 255, 255, 0.10)',
-  glassBorderStrong: 'rgba(168, 85, 247, 0.40)',
-  /** كروت شفافة (زجاج) — الأورورا بتبان من وراها مش بس في الفراغات.
-   *  الغامق: أبيض 8% فوق الخلفية؛ الفاتح: أبيض 60% فوق الأورورا الفاتحة.
-   *  (GlowCard أصلًا فوقها BlurView، فالشفافية دي هي اللي بتخلي
-   *  الخلفية تبان فعلًا بدل ما الكارت يطلع أسود معتم.) */
-  card: 'rgba(255, 255, 255, 0.08)',
-  stroke: 'rgba(255, 255, 255, 0.16)',
-  primary: '#a855f7',
-  primaryBright: '#c084fc',
-  primaryCalm: '#7e6ba8',
-  accent: '#a855f7',
-  magenta: '#d946ef',
-  pink: '#f472b6',
-  violet: '#7c3aed',
-  cyan: '#22d3ee',
-  gold: '#d4af37',
-  text: '#ffffff',
-  muted: '#a3a3a3',
-  faint: '#737373',
-  danger: '#fb4d6d',
-  dangerSoft: 'rgba(251, 77, 109, 0.80)',
-  success: '#34d399',
+  glassStrong: 'rgba(255, 255, 255, 0.09)',
+  glassBorder: 'transparent',
+  glassBorderStrong: 'transparent',
+  card: 'rgba(255, 255, 255, 0.06)',
+  stroke: 'transparent',
+  primary: '#7C3AED',
+  primaryBright: '#C4B5FD',
+  primaryCalm: '#7C3AED',
+  accent: '#A855F7',
+  magenta: '#A855F7',
+  pink: '#C4B5FD',
+  violet: '#7C3AED',
+  cyan: '#C4B5FD',
+  gold: '#C4B5FD',
+  text: '#F4F2FF',
+  muted: '#9B97B3',
+  faint: '#6E6A87',
+  danger: '#FF5C6C',
+  dangerSoft: 'rgba(255, 92, 108, 0.80)',
+  success: '#34D399',
   white: '#ffffff',
   onPrimary: '#ffffff',
-  /** خلفية شريط التبويبات السفلي — شفافة (فوقها BlurView) عشان
-   *  الأورورا تبان من ورا الشريط. */
-  tabBar: 'rgba(8, 2, 18, 0.35)',
-  // توهجات شبه معدومة — بنفسجي خافت جدًا، من غير أي نيون
-  glowTop: 'rgba(168,85,247,0.06)',
-  glowMid: 'rgba(168,85,247,0.03)',
-  glowBottom: 'rgba(168,85,247,0.04)',
+  tabBar: 'rgba(28, 26, 42, 0.92)',
+  glowTop: 'transparent',
+  glowMid: 'transparent',
+  glowBottom: 'transparent',
 };
 
 /** الفاتح: أبيض سادة (#ffffff) + كروت رمادي فاتح + نص أسود،
  *  ونفس البنفسجي #a855f7 كلون تمييز. زي الشاشة اليمين في الصورة المرجعية. */
 export const lightColors: ThemePalette = {
-  bg: '#ffffff',
-  bgDeep: '#f4f4f4',
-  surface: '#f2f2f2',
-  surfaceLight: '#ececec',
-  glass: 'rgba(0, 0, 0, 0.03)',
-  glassStrong: 'rgba(0, 0, 0, 0.05)',
-  glassBorder: 'rgba(0, 0, 0, 0.08)',
-  glassBorderStrong: 'rgba(168, 85, 247, 0.45)',
-  card: 'rgba(255, 255, 255, 0.60)',
-  stroke: 'rgba(0, 0, 0, 0.12)',
-  primary: '#a855f7',
-  primaryBright: '#9333ea',
-  primaryCalm: '#7e6ba8',
-  accent: '#9333ea',
-  magenta: '#d946ef',
-  pink: '#db2777',
-  violet: '#7c3aed',
-  cyan: '#0891b2',
-  gold: '#d97706',
-  text: '#111111',
-  muted: '#616161',
-  faint: '#9a9a9a',
-  danger: '#e11d48',
+  // «فاتح هادي» (معتمد 2026-12-15): خلفية #FBFAFD، نص #17141F،
+  // ثانوي #6E6A87، نفس البنفسجي، أسطح داكنة شفافة .045-.06،
+  // شريط تابات أبيض شبه معتم بظل خفيف. نفس توزيع الداكن بالظبط.
+  bg: '#FBFAFD',
+  bgDeep: '#FBFAFD',
+  surface: 'rgba(23, 20, 31, 0.05)',
+  surfaceLight: 'rgba(23, 20, 31, 0.06)',
+  glass: 'rgba(23, 20, 31, 0.045)',
+  glassStrong: 'rgba(23, 20, 31, 0.06)',
+  glassBorder: 'transparent',
+  glassBorderStrong: 'transparent',
+  card: 'rgba(23, 20, 31, 0.045)',
+  stroke: 'transparent',
+  primary: '#7C3AED',
+  primaryBright: '#7C3AED',
+  primaryCalm: '#7C3AED',
+  accent: '#A855F7',
+  magenta: '#A855F7',
+  pink: '#7C3AED',
+  violet: '#7C3AED',
+  cyan: '#7C3AED',
+  gold: '#7C3AED',
+  text: '#17141F',
+  muted: '#6E6A87',
+  faint: '#8A86A3',
+  danger: '#E11D48',
   dangerSoft: 'rgba(225, 29, 72, 0.80)',
   success: '#059669',
   white: '#ffffff',
   onPrimary: '#ffffff',
-  tabBar: 'rgba(255, 255, 255, 0.45)',
-  // توهجات شبه معدومة — زي الداكن، التصميم مسطّح
-  glowTop: 'rgba(168,85,247,0.05)',
-  glowMid: 'rgba(168,85,247,0.02)',
-  glowBottom: 'rgba(168,85,247,0.03)',
+  tabBar: 'rgba(255, 255, 255, 0.94)',
+  glowTop: 'transparent',
+  glowMid: 'transparent',
+  glowBottom: 'transparent',
 };
 
 /** اللوحة الافتراضية (الداكنة — الأسود) — للتوافق مع أي كود لم يُهاجَر بعد */
@@ -137,9 +136,9 @@ export const colors: ThemePalette = darkColors;
 export type ThemeColors = ThemePalette;
 
 export const gradients = {
-  primary: ['#7c3aed', '#a855f7', '#e879f9'] as const,
-  button: ['#8b5cf6', '#d946ef'] as const,
-  neon: ['#7c3aed', '#c026d3', '#ec4899'] as const,
+  primary: ['#A855F7', '#7C3AED'] as const,
+  button: ['#A855F7', '#7C3AED'] as const,
+  neon: ['#A855F7', '#7C3AED'] as const,
   gold: ['#f59e0b', '#fbbf24', '#fde68a'] as const,
   bgGlow: ['rgba(124,58,237,0.40)', 'rgba(3,0,20,0)'] as const,
   bgGlowPink: ['rgba(217,70,239,0.28)', 'rgba(3,0,20,0)'] as const,
@@ -157,7 +156,7 @@ export const fonts = {
 export const shadowGlow: ViewStyle = {
   shadowColor: '#a855f7',
   shadowOffset: { width: 0, height: 0 },
-  shadowOpacity: 0.55,
+  shadowOpacity: 0.25,
   shadowRadius: 18,
   elevation: 10,
 };
@@ -165,7 +164,7 @@ export const shadowGlow: ViewStyle = {
 export const shadowGlowSoft: ViewStyle = {
   shadowColor: '#7c3aed',
   shadowOffset: { width: 0, height: 4 },
-  shadowOpacity: 0.35,
+  shadowOpacity: 0.18,
   shadowRadius: 16,
   elevation: 6,
 };
@@ -189,13 +188,13 @@ export const lightShadowGlowSoft: ViewStyle = {
 
 // توهج نص نيون (للعناوين واللوجو)
 export const textGlow: TextStyle = {
-  textShadowColor: 'rgba(232, 121, 249, 0.65)',
+  textShadowColor: 'transparent',
   textShadowOffset: { width: 0, height: 0 },
   textShadowRadius: 14,
 };
 
 export const lightTextGlow: TextStyle = {
-  textShadowColor: 'rgba(168, 85, 247, 0.30)',
+  textShadowColor: 'transparent',
   textShadowOffset: { width: 0, height: 0 },
   textShadowRadius: 8,
 };

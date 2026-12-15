@@ -197,8 +197,6 @@ const makeStyles = (colors: ThemeColors) =>
     },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     chip: {
-      borderWidth: 1,
-      borderColor: colors.stroke,
       borderRadius: 999,
       paddingHorizontal: 12,
       paddingVertical: 7,

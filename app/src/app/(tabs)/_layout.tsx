@@ -6,13 +6,12 @@ import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
 import type { TabTriggerSlotProps } from 'expo-router/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
-import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
 import { useAuth, getCachedProfile } from '../../contexts/AuthContext';
 import { NeonButton } from '../../components/ui';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
-import { fonts, gradients, radius, spacing } from '../../theme';
+import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { useUnreadChatsTotal } from '../../lib/useUnreadChatsTotal';
@@ -20,11 +19,13 @@ import type { ThemeColors } from '../../theme';
 // شريط تبويبات سفلي زجاجي بأيقونات خطية متوهجة (ستايل Muse)
 // (مبني على Tabs المدمج في expo-router/ui — بديل material-top-tabs الذي كان
 // يفشل عند التسجيل: Couldn't register the navigator)
+// أربع خانات فقط (معتمد 2026-12-15): الرئيسية (التايم لاين) ·
+// المحادثات · البحث · البروفايل. شاشة المجتمع (timeline) مخفية من
+// الشريط فقط ولسه موجودة وقابلة للوصول من الرئيسية — لا حذف.
 const TABS = [
   { name: 'home', href: '/(tabs)/home', icon: 'home-outline', iconFocused: 'home', labelKey: 'tabs.home' },
-  { name: 'timeline', href: '/(tabs)/timeline', icon: 'newspaper-outline', iconFocused: 'newspaper', labelKey: 'tabs.timeline' },
-  { name: 'discover', href: '/(tabs)/discover', icon: 'compass-outline', iconFocused: 'compass', labelKey: 'tabs.discover' },
-  { name: 'chats', href: '/(tabs)/chats', icon: 'chatbubbles-outline', iconFocused: 'chatbubbles', labelKey: 'tabs.chats' },
+  { name: 'chats', href: '/(tabs)/chats', icon: 'paper-plane-outline', iconFocused: 'paper-plane', labelKey: 'tabs.chats' },
+  { name: 'discover', href: '/(tabs)/discover', icon: 'search-outline', iconFocused: 'search', labelKey: 'tabs.discover' },
   { name: 'profile', href: '/(tabs)/profile', icon: 'person-outline', iconFocused: 'person', labelKey: 'tabs.profile' },
 ] as const;
 
@@ -44,19 +45,11 @@ const TabButton = forwardRef<
       }}
       style={styles.tab}>
       <View style={styles.iconWrap}>
-        {isFocused ? (
-          <LinearGradient
-            colors={
-              [...gradients.primary]
-            }
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.activeIcon}>
-            <Ionicons name={iconFocused as never} size={22} color={colors.onPrimary} />
-          </LinearGradient>
-        ) : (
-          <Ionicons name={icon as never} size={24} color={colors.muted} />
-        )}
+        <Ionicons
+          name={(isFocused ? iconFocused : icon) as never}
+          size={25}
+          color={isFocused ? colors.primaryBright : colors.muted}
+        />
         {badge != null && badge > 0 ? (
           <View style={styles.badge}>
             <Text style={styles.badgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
@@ -191,10 +184,12 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
     flexDirection: 'row',
     // اتجاه ثابت LTR للشريط نفسه — الرئيسية في أقصى الشمال دايمًا
     // (TABS أصلًا مرتبة كده: home, timeline, discover, chats, profile)
-    direction: 'ltr',
     backgroundColor: colors.tabBar,
-    borderWidth: 1,
-    borderColor: colors.glassBorderStrong,
+    shadowColor: '#17141F',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.14,
+    shadowRadius: 18,
+    elevation: 6,
     borderRadius: radius.full,
     // قصّ البلور على شكل الحبة — من غيره الـ BlurView بيطلع مربع من الأطراف
     overflow: 'hidden',
@@ -202,7 +197,7 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
     // على الموبايل: الشريط بيعوم فوق شريط إيماءات أندرويد بمسافة
     // الأمان السفلية؛ على الويب الـ inset صفر وبيفضل زي ما هو.
     marginBottom: spacing.sm + bottomInset,
-    height: 62,
+    height: 66,
     paddingBottom: 8,
     paddingTop: 6,
     // على الويب: الشريط لازم يبقى مثبّت في أسفل الشاشة — من غيره
@@ -243,14 +238,4 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
   },
   badgeText: { color: colors.onPrimary, fontSize: 10, fontWeight: fonts.weights.bold },
   label: { fontSize: fonts.sizes.xs, fontWeight: fonts.weights.medium },
-  // الأيقونة النشطة: كبسولة بتدرج السلسلة البنفسجي + توهج — هوية التطبيق
-  activeIcon: {
-    borderRadius: 999,
-    padding: 7,
-    shadowColor: colors.accent,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6,
-    shadowRadius: 10,
-    elevation: 5,
-  },
 });

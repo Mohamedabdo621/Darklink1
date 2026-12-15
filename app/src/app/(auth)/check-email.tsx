@@ -8,6 +8,7 @@ import { fonts, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
+import { Ionicons } from '@expo/vector-icons';
 export default function CheckEmail() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -39,7 +40,9 @@ export default function CheckEmail() {
       <View style={{ flex: 1, justifyContent: 'center' }}>
         <View style={{ alignItems: 'center', marginBottom: spacing.xl }}>
           <Logo size={30} />
-          <Text style={{ fontSize: 52, marginTop: spacing.lg }}>📧</Text>
+          <View style={{ width: 96, height: 96, borderRadius: 48, backgroundColor: colors.glassStrong, alignItems: 'center', justifyContent: 'center', marginTop: spacing.lg }}>
+            <Ionicons name="mail-outline" size={44} color={colors.primaryBright} />
+          </View>
           <Text style={styles.title}>{t('auth.checkEmailTitle')}</Text>
           <Text style={styles.body}>
             {mode === 'signup' ? t('auth.checkEmailBody') : t('auth.checkEmailRecoveryBody')}

@@ -428,7 +428,7 @@ export default function CompleteProfile() {
                   size={96}
                 />
                 <Text style={styles.changePhoto}>
-                  📷 {t('completeProfile.changePhoto')}
+                  {t('completeProfile.changePhoto')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -555,8 +555,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   errorText: { color: colors.danger, fontSize: fonts.sizes.sm, marginTop: -spacing.sm },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.full,
     paddingHorizontal: 14,
     paddingVertical: 8,

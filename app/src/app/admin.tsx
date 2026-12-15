@@ -211,7 +211,7 @@ export default function Admin() {
               <View key={u.id} style={styles.card}>
                 <Text style={{ color: colors.text, fontWeight: '700' }}>
                   {u.shown_name}{' '}
-                  {u.is_suspended ? '⛔' : ''}
+                  {u.is_suspended ? ' · موقوف' : ''}
                 </Text>
                 <Text style={styles.meta}>
                   {u.email}
@@ -767,8 +767,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginVertical: spacing.md,
   },
   chip: {
-    borderWidth: 1,
-    borderColor: colors.stroke,
     backgroundColor: colors.card,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
@@ -791,8 +789,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   statLabel: { color: colors.muted, fontSize: fonts.sizes.xs, marginTop: 2 },
   card: {
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.lg,
     padding: spacing.md,
     marginBottom: spacing.sm,
@@ -815,11 +811,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   smallBtnText: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.sm },
   input: {
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
+    backgroundColor: 'transparent',
+    borderBottomWidth: 1.5,
+    borderBottomColor: colors.surfaceLight,
+    paddingHorizontal: 2,
     paddingVertical: 11,
     color: colors.text,
     fontSize: fonts.sizes.md,

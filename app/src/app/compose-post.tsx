@@ -337,9 +337,9 @@ export default function ComposePost() {
           ) : null}
           {mediaUri && mediaType === 'voice' ? (
             <View style={styles.voiceRow}>
-              <Ionicons name="mic" size={22} color={colors.primaryBright} />
+              <Ionicons name="mic-outline" size={22} color={colors.primaryBright} />
               <Text style={styles.voiceText}>
-                🎙️ {fmt(voiceDuration ?? 0)}
+                {fmt(voiceDuration ?? 0)}
               </Text>
               <TouchableOpacity onPress={clearMedia}>
                 <Text style={styles.remove}>{t('timeline.removeVoice')}</Text>
@@ -464,8 +464,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   /** بطاقة البوست الأصلي المضمّنة في إعادة النشر بتعليق — للعرض فقط. */
   quoteCard: {
     backgroundColor: colors.surfaceLight,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     padding: spacing.md,
     marginBottom: spacing.md,
@@ -522,8 +520,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     padding: spacing.sm,
     borderRadius: radius.lg,
     backgroundColor: colors.surfaceLight,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
   },
   voiceText: { color: colors.text, fontWeight: '700', flex: 1 },
   attachRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg, marginTop: spacing.md },
@@ -542,8 +538,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   pollInput: {
     color: colors.text,
     fontSize: fonts.sizes.md,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,

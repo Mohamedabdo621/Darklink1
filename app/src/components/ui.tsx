@@ -14,7 +14,6 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -278,7 +277,7 @@ export function NeonInput({
         style={[
           styles.input,
           focused && styles.inputFocused,
-          error ? { borderColor: colors.danger } : null,
+          error ? { borderBottomColor: colors.danger } : null,
         ]}
         {...props}
       />
@@ -290,32 +289,15 @@ export function NeonInput({
 export function GlowCard({
   children,
   style,
-  strong,
 }: {
   children: React.ReactNode;
   style?: ViewStyle;
-  /** بلور أقوى بوضوح من المعتاد — للكروت اللي لازم تبان مميزة عن باقي
-   *  الإزاز (بوستات المجتمع). الشدة متعمدة واطية: على أندرويد BlurView
-   *  من غير blurTarget بيرسم طبقة لون بس (DARK: شفافيتها = الشدة ×
-   *  0.69) — شدة 64 كانت بتخلي الكروت سودا معتمة وبتخفي الأورورا. */
+  /** متوافق مع الاستدعاءات القديمة — الستايل الهادي مسطّح من غير بلور */
   strong?: boolean;
 }) {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const intensity = resolved === 'light' ? (strong ? 28 : 14) : (strong ? 36 : 20);
-  return (
-    <View style={[styles.card, style]}>
-      <BlurView intensity={intensity} tint={resolved === 'light' ? 'light' : 'dark'} style={StyleSheet.absoluteFill} />
-      <LinearGradient
-        colors={[...gradients.glassSheen]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 0, y: 1 }}
-        style={styles.cardSheen}
-        pointerEvents="none"
-      />
-      <View style={{ position: 'relative' }}>{children}</View>
-    </View>
-  );
+  return <View style={[styles.card, style]}>{children}</View>;
 }
 
 export function ToggleRow({
@@ -340,8 +322,8 @@ export function ToggleRow({
       <Switch
         value={value}
         onValueChange={onChange}
-        trackColor={{ false: '#3b2358', true: colors.primary }}
-        thumbColor={value ? colors.primaryBright : colors.muted}
+        trackColor={{ false: colors.surfaceLight, true: colors.primary }}
+        thumbColor={colors.white}
       />
     </View>
   );
@@ -377,9 +359,6 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
   },
   headerTitle: {
     flex: 1,
@@ -434,9 +413,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.md,
     paddingVertical: 13,
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
-    backgroundColor: colors.glass,
+    backgroundColor: colors.glassStrong,
   },
   ghostBtnText: {
     color: colors.text,
@@ -449,27 +426,23 @@ const makeStyles = (colors: ThemeColors) => {
     marginBottom: 6,
     textAlign: rtl ? 'right' : 'left',
   },
+  // خانة نص من غير صندوق/حدود — المؤشر بس وخط سفلي هادي (قاعدة ثابتة)
   input: {
-    backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
-    borderRadius: radius.md,
+    backgroundColor: 'transparent',
+    borderBottomWidth: 1.5,
+    borderBottomColor: colors.surfaceLight,
     color: colors.text,
     fontSize: fonts.sizes.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
+    paddingHorizontal: 2,
+    paddingVertical: 10,
     textAlign: rtl ? 'right' : 'left',
   },
   inputFocused: {
-    borderColor: colors.accent,
-    backgroundColor: colors.glassStrong,
-    ...shadowGlowSoft,
+    borderBottomColor: colors.accent,
   },
   errorText: { color: colors.danger, fontSize: fonts.sizes.xs, marginTop: 4 },
   card: {
     backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.lg,
     padding: spacing.lg,
     overflow: 'hidden',
@@ -485,15 +458,11 @@ const makeStyles = (colors: ThemeColors) => {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
     gap: spacing.md,
   },
   toggleTitle: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.medium },
   toggleDesc: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
   chip: {
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     borderRadius: radius.full,
     paddingHorizontal: 10,
     paddingVertical: 3,

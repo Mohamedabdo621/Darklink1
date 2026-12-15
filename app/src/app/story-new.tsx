@@ -183,8 +183,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
   input: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: radius.md,
     color: colors.text,
     fontSize: fonts.sizes.md,

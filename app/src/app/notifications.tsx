@@ -216,8 +216,6 @@ export default function Notifications() {
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   enableBtn: {
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.stroke,
     borderRadius: 12,
     paddingVertical: 10,
     alignItems: 'center',
@@ -242,8 +240,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     paddingVertical: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.stroke,
   },
   dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.accent },
 });

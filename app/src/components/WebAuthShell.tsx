@@ -139,8 +139,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     height: 44,
     borderRadius: 22,
     backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
