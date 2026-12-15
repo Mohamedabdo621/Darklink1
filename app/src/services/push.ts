@@ -21,16 +21,18 @@ const REPLY_ACTION_ID = 'reply';
 /** قناة إشعارات أندرويد الأساسية — معرّف جديد عشان الإعدادات تطبق
  *  على الأجهزة المثبّت عليها التطبيق أصلًا (أندرويد بيحفظ إعدادات
  *  القناة من أول تثبيت، فتعديل قناة قديمة مكنش هيطبق). القناة دي
- *  بصوت الافتراضي #4؛ وكل صوت من العشرة ليه قناة خاصة بيه
+ *  بصوت الافتراضي #1 «هادئ»؛ وكل صوت من السبعة ليه قناة خاصة بيه
  *  (NOTIFICATION_CHANNEL_ID + رقم الصوت) — push-send بيختار
  *  القناة حسب اختيار المستخدم (profiles.notif_sound). */
 export const NOTIFICATION_CHANNEL_ID = 'darklink-notifications';
 
-/** أصوات الإشعارات العشرة — ملفات .wav محزومة مع التطبيق
+/** أصوات الإشعارات السبعة — ملفات .wav محزومة مع التطبيق
  *  (app/assets/sounds/). الـ .wav مش الـ .mp3 عشان iOS مبيشغّلش
  *  mp3 كصوت إشعار (لازم wav/caf/aiff)؛ وأندرويد بيشغّل الاتنين.
- *  الافتراضي #4 «الكلاسيك». أسماء العرض في locales
- *  (settings.notifSound1..10). */
+ *  الافتراضي #1 «هادئ». أسماء العرض في locales
+ *  (settings.notifSound<id>). الأصوات 4/5/6 اتشالت نهائيًا
+ *  بقرار Alex (2026-12-12) — أي اختيار محفوظ ليها بيقع
+ *  بأمان على الافتراضي في notificationSoundByFile. */
 export interface NotificationSound {
   id: number;
   file: string;
@@ -40,22 +42,22 @@ export const NOTIFICATION_SOUNDS: NotificationSound[] = [
   { id: 1, file: 'sound_1_calm.wav', asset: require('../../assets/sounds/sound_1_calm.wav') },
   { id: 2, file: 'sound_2_pop.wav', asset: require('../../assets/sounds/sound_2_pop.wav') },
   { id: 3, file: 'sound_3_rising.wav', asset: require('../../assets/sounds/sound_3_rising.wav') },
-  { id: 4, file: 'sound_4_wa_classic.wav', asset: require('../../assets/sounds/sound_4_wa_classic.wav') },
-  { id: 5, file: 'sound_5_wa_pop.wav', asset: require('../../assets/sounds/sound_5_wa_pop.wav') },
-  { id: 6, file: 'sound_6_wa_trio.wav', asset: require('../../assets/sounds/sound_6_wa_trio.wav') },
   { id: 7, file: 'sound_7_bird.wav', asset: require('../../assets/sounds/sound_7_bird.wav') },
   { id: 8, file: 'sound_8_bell.wav', asset: require('../../assets/sounds/sound_8_bell.wav') },
   { id: 9, file: 'sound_9_knock.wav', asset: require('../../assets/sounds/sound_9_knock.wav') },
   { id: 10, file: 'sound_10_sparkle.wav', asset: require('../../assets/sounds/sound_10_sparkle.wav') },
 ];
-export const DEFAULT_NOTIFICATION_SOUND = 'sound_4_wa_classic.wav';
+export const DEFAULT_NOTIFICATION_SOUND = 'sound_1_calm.wav';
 
-/** الصوت من اسم الملف — أي قيمة برّه القايمة بترجع للافتراضي #4. */
+/** الصوت من اسم الملف — أي قيمة برّه القايمة (ومنها اختيار
+ *  محفوظ لصوت اتشال) بترجع للافتراضي #1 من غير انهيار. */
 export function notificationSoundByFile(
   file: string | null | undefined,
 ): NotificationSound {
   return (
-    NOTIFICATION_SOUNDS.find((s) => s.file === file) ?? NOTIFICATION_SOUNDS[3]
+    NOTIFICATION_SOUNDS.find((s) => s.file === file) ??
+    NOTIFICATION_SOUNDS.find((s) => s.file === DEFAULT_NOTIFICATION_SOUND) ??
+    NOTIFICATION_SOUNDS[0]
   );
 }
 
@@ -66,7 +68,7 @@ export function notificationChannelIdForSound(file: string): string {
 
 /** مفتاح اختيار الصوت — AsyncStorage محلي للجهاز (مراية لاختيار
  *  الخادم في profiles.notif_sound — الخادم هو المرجع اللي push-send
- *  بيقراه). الغياب = الافتراضي #4. */
+ *  بيقراه). الغياب = الافتراضي #1. */
 const NOTIF_SOUND_KEY = 'darklink:notif-sound';
 
 export async function getNotificationSound(): Promise<string> {
@@ -251,7 +253,7 @@ export async function dismissNotificationsForConversation(
  *  بتتنده عند بدء التطبيق من setupNotificationHandler — لازم
  *  القنوات تكون موجودة على الجهاز قبل ما توصل رسالة بـ channelId،
  *  وإلا أندرويد بيحط الرسالة في قناة افتراضية. القناة الأساسية
- *  بصوت #4 + قناة لكل صوت من العشرة — push-send بيختار القناة
+ *  بصوت #1 + قناة لكل صوت من السبعة — push-send بيختار القناة
  *  حسب اختيار المستخدم (profiles.notif_sound). */
 async function setupNotificationChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;

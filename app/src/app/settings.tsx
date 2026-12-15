@@ -36,6 +36,7 @@ import { setLanguage } from '../i18n';
 import { supabase } from '../lib/supabase';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import {
+  DEFAULT_NOTIFICATION_SOUND,
   getNotificationSound,
   isNotificationVibrationEnabled,
   NOTIFICATION_SOUNDS,
@@ -67,19 +68,8 @@ const NOTIF_TYPES: { key: NotificationType; label: string; desc: string }[] = [
   { key: 'app_update', label: 'تحديثات التطبيق', desc: 'لما ينزل تحديث جديد' },
 ];
 
-/** مفاتيح أسماء أصوات الإشعارات في locales (settings.notifSound1..10). */
-const SOUND_LABEL_KEYS = [
-  'settings.notifSound1',
-  'settings.notifSound2',
-  'settings.notifSound3',
-  'settings.notifSound4',
-  'settings.notifSound5',
-  'settings.notifSound6',
-  'settings.notifSound7',
-  'settings.notifSound8',
-  'settings.notifSound9',
-  'settings.notifSound10',
-] as const;
+/** مفتاح اسم صوت الإشعار في locales حسب رقمه (settings.notifSound<id>). */
+const soundLabelKey = (id: number) => `settings.notifSound${id}`;
 
 const WALLPAPER_OPTIONS: { key: ChatWallpaper; label: string }[] = [
   // اختيار واحد بس — حسب الثيم (افتراضي). الفاتحة/الغامقة/بدون خلفية
@@ -122,9 +112,9 @@ export default function Settings() {
   // اهتزاز خفيف عند وصول إشعار — مفتاح محلي للجهاز (افتراضي شغال).
   // الصوت شغال دايمًا من غير مفتاح (قرار Alex).
   const [vibrateOn, setVibrateOn] = React.useState(true);
-  // صوت الإشعار المختار — الافتراضي #4 «الكلاسيك».
+  // صوت الإشعار المختار — الافتراضي #1 «هادئ».
   const [soundFile, setSoundFile] = React.useState(
-    'sound_4_wa_classic.wav',
+    DEFAULT_NOTIFICATION_SOUND,
   );
   // معاينة الصوت في المنتقي — مشغّل واحد لكل الأصوات.
   const previewPlayer = useAudioPlayer();
@@ -608,7 +598,7 @@ export default function Settings() {
                 />
                 <Text
                   style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                  {t(SOUND_LABEL_KEYS[s.id - 1])}
+                  {t(soundLabelKey(s.id))}
                 </Text>
               </View>
               <TouchableOpacity onPress={() => playPreview(s)} hitSlop={8}>
