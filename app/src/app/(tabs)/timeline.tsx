@@ -16,10 +16,8 @@ import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../../components/ui';
 import { SkeletonPost } from '../../components/Skeleton';
 import PostCard from '../../components/PostCard';
-import {
-  WebPageScroll,
-  useWebWindowScrollEndReached,
-} from '../../components/WebPageScroll';
+import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
+import { TabBarScrollView } from '../../lib/tabBarScroll';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchTimeline, type TimelineFilter } from '../../services/timeline';
@@ -189,11 +187,12 @@ export default function Timeline() {
 
   return (
     <TabSwipe current="timeline">
-      <Screen>
-        {/* على الويب الصفحة نفسها بتسكرول (WebPageScroll)؛ على الموبايل
+      {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ العنوان والفلاتر بهوامشهما */}
+      <Screen edgeToEdge>
+        {/* على الويب الصفحة نفسها بتسكرول (TabBarScrollView زي WebPageScroll)؛ على الموبايل
             flex:1 هو الإصلاح: من غيره الـ ScrollView بيكبر مع المحتوى
             والزرار العايم "+" بيتحرك مع القايمة بدل ما يثبت. */}
-        <WebPageScroll
+        <TabBarScrollView
           style={{ flex: 1 }}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -206,6 +205,7 @@ export default function Timeline() {
           {activeTag ? (
             <TouchableOpacity
               style={styles.tagChip}
+              hitSlop={2}
               onPress={() => switchFilter('all')}>
               <Text style={styles.tagChipText}>#{activeTag}</Text>
               <Ionicons name="close" size={16} color={colors.onPrimary} />
@@ -218,6 +218,7 @@ export default function Timeline() {
               {TABS.map((tab) => (
                 <TouchableOpacity
                   key={tab.key}
+                  hitSlop={2}
                   onPress={() => switchFilter(tab.key)}
                   style={[styles.tab, filter === tab.key && styles.tabOn]}>
                   {/* فلاتر نصية سادة بلا إطار/بلور — النشط بنفسجي بس */}
@@ -266,7 +267,7 @@ export default function Timeline() {
             />
           ))}
           {!timelineDone && posts.length > 0 ? (
-            <View style={{ marginBottom: spacing.xl }}>
+            <View style={{ marginBottom: spacing.xl, marginHorizontal: spacing.md }}>
               <NeonButton
                 title={t('common.loading')}
                 variant="ghost"
@@ -280,7 +281,7 @@ export default function Timeline() {
           {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
               المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
           <View style={{ height: Platform.OS === 'web' ? 86 : 0 }} />
-        </WebPageScroll>
+        </TabBarScrollView>
         {/* زر منشور جديد عايم فوق الشريط السفلي — على الويب position:fixed
             في الشاشة (من غيرها كان هيقع في آخر الصفحة الطويلة). */}
         <TouchableOpacity
@@ -309,9 +310,19 @@ const makeStyles = (colors: ThemeColors) =>
       fontSize: fonts.sizes.lg,
       fontWeight: fonts.weights.bold,
       marginBottom: spacing.md,
+      paddingHorizontal: spacing.md,
     },
-    tabsRow: { gap: spacing.sm, paddingBottom: spacing.md },
-    tab: { paddingHorizontal: spacing.sm, paddingVertical: spacing.sm },
+    tabsRow: {
+      gap: spacing.sm,
+      paddingBottom: spacing.md,
+      paddingHorizontal: spacing.md,
+    },
+    tab: {
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.sm,
+      minHeight: 44,
+      justifyContent: 'center',
+    },
     tabOn: {},
     tabText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
     tabTextOn: { color: colors.primaryBright },
@@ -324,14 +335,16 @@ const makeStyles = (colors: ThemeColors) =>
       borderRadius: radius.full,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
+      minHeight: 44,
       marginBottom: spacing.md,
+      marginHorizontal: spacing.md,
     },
     tagChipText: { color: colors.onPrimary, fontWeight: '700' },
     /** زر منشور جديد عايم — فوق الشريط السفلي على الطرف */
     fab: {
       position: 'absolute',
       bottom: spacing.lg,
-      start: spacing.lg,
+      start: spacing.lg * 2,
       width: 56,
       height: 56,
       borderRadius: 28,

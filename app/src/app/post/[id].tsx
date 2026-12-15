@@ -1,6 +1,6 @@
 import React, { useCallback, useState, useMemo } from 'react';
 import { I18nManager, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { Image } from 'expo-image';
+import { NaturalImage } from '../../components/NaturalImage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
@@ -186,7 +186,7 @@ export default function PostDetail() {
               {c.edited_at ? ' • تم التعديل' : ''}
             </Text>
           </View>
-          <Text style={styles.body}>{c.body}</Text>
+          <Text style={[styles.body, { paddingHorizontal: 0 }]}>{c.body}</Text>
         </View>
       </View>
       <View style={styles.commentActions}>
@@ -211,7 +211,7 @@ export default function PostDetail() {
   if (!profile) return <Screen>{null}</Screen>;
 
   return (
-    <Screen>
+    <Screen edgeToEdge>
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
           <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
@@ -222,10 +222,14 @@ export default function PostDetail() {
       <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
         {!loaded ? (
           <View>
-            <Skeleton circle height={44} width={44} />
-            <Skeleton height={18} width="45%" style={{ marginTop: spacing.md }} />
-            <Skeleton height={260} style={{ marginTop: spacing.md, marginHorizontal: -spacing.lg }} />
-            <Skeleton height={16} width="70%" style={{ marginTop: spacing.md }} />
+            <View style={{ paddingHorizontal: spacing.md }}>
+              <Skeleton circle height={44} width={44} />
+              <Skeleton height={18} width="45%" style={{ marginTop: spacing.md }} />
+            </View>
+            <Skeleton height={260} style={{ marginTop: spacing.md }} />
+            <View style={{ paddingHorizontal: spacing.md }}>
+              <Skeleton height={16} width="70%" style={{ marginTop: spacing.md }} />
+            </View>
           </View>
         ) : null}
         {post ? (
@@ -260,13 +264,7 @@ export default function PostDetail() {
             </View>
             {post.body ? <Text style={styles.body}>{post.body}</Text> : null}
             {imgUrl ? (
-              <Image
-                source={{ uri: imgUrl }}
-                style={styles.postImg}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                recyclingKey={imgUrl}
-              />
+              <NaturalImage uri={imgUrl} style={{ marginTop: spacing.md }} />
             ) : null}
             {/* وقت النشر (لا توجد بيانات مشاهدات في المنشور المحمل) */}
             <Text style={styles.metaLine}>
@@ -365,6 +363,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
   },
   topTitle: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
   authorRow: {
@@ -372,6 +371,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     marginVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
   },
   authorMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   followPill: {
@@ -387,20 +387,19 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   commentHead: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' },
   name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
   time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
-  body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23 },
-  /** ميديا كاملة العرض من الحافة للحافة، زوايا حادة بلا إطار */
-  postImg: {
-    marginHorizontal: -spacing.lg,
-    height: 340,
+  body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23, paddingHorizontal: spacing.md },
+  metaLine: {
+    color: colors.faint,
+    fontSize: fonts.sizes.sm,
     marginTop: spacing.md,
-    backgroundColor: colors.surfaceLight,
+    paddingHorizontal: spacing.md,
   },
-  metaLine: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: spacing.md },
   interactRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xl,
     marginTop: spacing.md,
+    paddingHorizontal: spacing.md,
   },
   interactItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   interactCount: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '600' },
@@ -410,13 +409,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fonts.weights.bold,
     marginTop: spacing.xl,
     marginBottom: spacing.md,
+    paddingHorizontal: spacing.md,
   },
-  comment: { marginBottom: spacing.lg },
+  comment: { marginBottom: spacing.lg, paddingHorizontal: spacing.md },
   /** رد متداخل تحت تعليقه الأب */
-  reply: { marginStart: spacing.xl, marginBottom: spacing.lg },
+  reply: { marginStart: spacing.xl, marginBottom: spacing.lg, paddingHorizontal: spacing.md },
   commentActions: { flexDirection: 'row', gap: spacing.lg, marginTop: spacing.xs, marginStart: 44 },
   actionText: { color: colors.muted, fontWeight: '600', fontSize: fonts.sizes.sm },
-  composerWrap: { paddingTop: spacing.sm, paddingBottom: spacing.sm },
+  composerWrap: { paddingTop: spacing.sm, paddingBottom: spacing.sm, paddingHorizontal: spacing.md },
   composerMode: {
     flexDirection: 'row',
     alignItems: 'center',

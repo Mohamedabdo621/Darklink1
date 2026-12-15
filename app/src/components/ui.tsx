@@ -44,18 +44,28 @@ export function Screen({
   children,
   style,
   title,
+  edgeToEdge,
 }: {
   children: React.ReactNode;
   style?: ViewStyle;
   title?: string;
+  /** بلا حشو أفقي: ميديا المنشورات توصل لحافة الشاشة فعلًا (الهامش
+   *  السالب كان بيتقصّ عند حدود الـ ScrollView). الشاشة نفسها مسؤولة
+   *  عن هوامش نصوصها وهيدرها. */
+  edgeToEdge?: boolean;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <SafeAreaView style={[styles.screen, style]}>
+    <SafeAreaView
+      style={[styles.screen, edgeToEdge && { paddingHorizontal: 0 }, style]}>
       <FadeIn>
         {title ? (
-          <View style={styles.header}>
+          <View
+            style={[
+              styles.header,
+              edgeToEdge && { paddingHorizontal: spacing.lg },
+            ]}>
             <Pressable
               onPress={() => router.back()}
               hitSlop={12}

@@ -483,10 +483,27 @@ export default function Admin() {
                 <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
                   <TouchableOpacity
                     style={[styles.smallBtn, { backgroundColor: colors.danger }]}
-                    onPress={async () => {
-                      await deletePost(r.post_id);
-                      loadSection('postReports');
-                    }}>
+                    onPress={() =>
+                      appAlert(
+                        t('admin.deletePost'),
+                        r.post_body
+                          ? r.post_body.length > 120
+                            ? `${r.post_body.slice(0, 120)}…`
+                            : r.post_body
+                          : undefined,
+                        [
+                          { text: t('common.cancel'), style: 'cancel' },
+                          {
+                            text: t('common.delete'),
+                            style: 'destructive',
+                            onPress: async () => {
+                              await deletePost(r.post_id);
+                              loadSection('postReports');
+                            },
+                          },
+                        ],
+                      )
+                    }>
                     <Text style={styles.smallBtnText}>{t('admin.deletePost')}</Text>
                   </TouchableOpacity>
                 </View>

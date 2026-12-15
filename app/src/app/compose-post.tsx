@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -63,6 +63,82 @@ async function uploadPostImages(uid: string, uris: string[]): Promise<string[] |
   }
 }
 
+/**
+ * مسجل الفويس — مكوّن منفصل بيتركّب بس لما المستخدم يدوس الميكروفون
+ * فعليًا، عشان إنشاء مسجل expo-audio (Native) ميحصلش بمجرد فتح الشاشة
+ * (مشتبه إنه بيخرّج التطبيق عند ضغط +). بيبدأ التسجيل فور تركيبه،
+ * وبيقف لما stopSignal تتغير، وبيبلّغ الأب بالنتيجة. فكّ تركيبه
+ * بيحرّر المسجل تلقائيًا (useAudioRecorder).
+ */
+function LazyVoiceRecorder({
+  stopSignal,
+  onTick,
+  onStopped,
+  onError,
+}: {
+  stopSignal: number;
+  onTick: (seconds: number) => void;
+  onStopped: (uri: string | null, durationSec: number) => void;
+  onError: () => void;
+}) {
+  const recorder = useAudioRecorder({
+    ...RecordingPresets.HIGH_QUALITY,
+    isMeteringEnabled: false,
+  });
+  const recState = useAudioRecorderState(recorder, 500);
+  const startedRef = useRef(false);
+  const stoppedRef = useRef(false);
+  const durationRef = useRef(0);
+  useEffect(() => {
+    durationRef.current = recState.durationMillis;
+    onTick(Math.floor(recState.durationMillis / 1000));
+  }, [recState.durationMillis, onTick]);
+
+  // بدء التسجيل مرة واحدة عند التركيب (التركيب نفسه هو ضغطة الميكروفون
+  // بعد منح الإذن في الأب).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await recorder.prepareToRecordAsync();
+        // اتطلب الإيقاف أثناء التجهيز — متبدأش تسجيل أصلًا.
+        if (cancelled || stoppedRef.current) return;
+        recorder.record();
+        startedRef.current = true;
+      } catch {
+        if (!cancelled && !stoppedRef.current) onError();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [recorder, onError]);
+
+  // الإيقاف: stopSignal بتبدأ بصفر، وأي زيادة معناها ضغطة إيقاف.
+  useEffect(() => {
+    if (stopSignal === 0 || stoppedRef.current) return;
+    stoppedRef.current = true;
+    (async () => {
+      if (startedRef.current) {
+        try {
+          await recorder.stop();
+        } catch {
+          // المسجل واقف أصلًا
+        }
+        onStopped(
+          recorder.uri,
+          Math.max(1, Math.round(durationRef.current / 1000)),
+        );
+      } else {
+        // لسه بيجهّز ومتسجّلش حاجة — مفيش ملف يرجع.
+        onStopped(null, 0);
+      }
+    })();
+  }, [stopSignal, recorder, onStopped]);
+
+  return null;
+}
+
 export default function ComposePost() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -88,7 +164,7 @@ export default function ComposePost() {
       if (found?.media_path && found.media_type === 'image') {
         setOriginalImg(await postMediaUrl(found.media_path));
       }
-    })();
+    })().catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -106,20 +182,21 @@ export default function ComposePost() {
   const [pollOn, setPollOn] = useState(false);
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
-  // الفويس: تسجيل سريع من نفس الشاشة
-  const recorder = useAudioRecorder({
-    ...RecordingPresets.HIGH_QUALITY,
-    isMeteringEnabled: false,
-  });
-  const recState = useAudioRecorderState(recorder, 500);
+  // الفويس: تسجيل سريع من نفس الشاشة — المسجل نفسه بيتنشأ بس عند ضغط
+  // الميكروفون (LazyVoiceRecorder)، مش مع فتح الشاشة.
   const [recording, setRecording] = useState(false);
+  const [recorderMounted, setRecorderMounted] = useState(false);
+  const [stopSignal, setStopSignal] = useState(0);
+  const [recSeconds, setRecSeconds] = useState(0);
   // صورتي في بطاقة المعاينة الحية (رابط موقّع زي باقي الشاشات)
   const [myAvatar, setMyAvatar] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    avatarSignedUrl(profile?.avatar_url ?? null).then((u) => {
-      if (live) setMyAvatar(u);
-    });
+    avatarSignedUrl(profile?.avatar_url ?? null)
+      .then((u) => {
+        if (live) setMyAvatar(u);
+      })
+      .catch(() => {});
     return () => {
       live = false;
     };
@@ -162,37 +239,44 @@ export default function ComposePost() {
   };
 
   const startVoice = async () => {
+    if (recording || recorderMounted) return;
     const perm = await AudioModule.requestRecordingPermissionsAsync();
     if (!perm.granted) {
       appAlert(t('common.error'), t('timeline.voicePermission'));
       return;
     }
-    try {
-      // الفويس بيلغي الصور
-      setImageUris([]);
-      await recorder.prepareToRecordAsync();
-      recorder.record();
-      setRecording(true);
-    } catch {
-      appAlert(t('common.error'), t('common.error'));
-    }
+    // الفويس بيلغي الصور — وتركيب LazyVoiceRecorder هو اللي بينشئ
+    // المسجل ويبدأ التسجيل فعليًا.
+    setImageUris([]);
+    setRecSeconds(0);
+    setStopSignal(0);
+    setRecording(true);
+    setRecorderMounted(true);
   };
 
-  const stopVoice = async () => {
-    try {
-      await recorder.stop();
-    } catch {
-      // المسجل واقف أصلًا
-    }
-    const uri = recorder.uri;
-    const dur = Math.max(1, Math.round(recState.durationMillis / 1000));
-    setRecording(false);
-    if (uri) {
-      setMediaUri(uri);
-      setMediaType('voice');
-      setVoiceDuration(dur);
-    }
+  const stopVoice = () => {
+    if (!recording) return;
+    setStopSignal((s) => s + 1);
   };
+
+  const onVoiceStopped = useCallback(
+    (uri: string | null, dur: number) => {
+      setRecording(false);
+      setRecorderMounted(false);
+      if (uri) {
+        setMediaUri(uri);
+        setMediaType('voice');
+        setVoiceDuration(dur);
+      }
+    },
+    [],
+  );
+
+  const onVoiceError = useCallback(() => {
+    setRecording(false);
+    setRecorderMounted(false);
+    appAlert(t('common.error'), t('common.error'));
+  }, [t]);
 
   /** نشر بوست متعدد الصور: رفع الكل الأول، وبعدين إنشاء البوست من غير
    *  media_path، وبعدين صف post_media لكل صورة (position 0..n). لو إنشاء
@@ -279,6 +363,14 @@ export default function ComposePost() {
 
   return (
     <Screen>
+      {recorderMounted ? (
+        <LazyVoiceRecorder
+          stopSignal={stopSignal}
+          onTick={setRecSeconds}
+          onStopped={onVoiceStopped}
+          onError={onVoiceError}
+        />
+      ) : null}
       <KeyboardAwareScrollView showsVerticalScrollIndicator={false}>
         {/* إلغاء يمين ونشر كبسولة يسار — بينوّر مع النص أو المرفق */}
         <View style={styles.topBar}>
@@ -334,7 +426,6 @@ export default function ComposePost() {
             cursorColor={colors.accent}
             selectionColor={colors.accent}
             multiline
-            autoFocus
           />
           {body.length > POST_BODY_LIMIT - 500 ? (
             <Text style={styles.counter}>{body.length}/{POST_BODY_LIMIT}</Text>
@@ -474,7 +565,7 @@ export default function ComposePost() {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.tool}
-            onPress={() => void (recording ? stopVoice() : startVoice())}>
+            onPress={() => (recording ? stopVoice() : void startVoice())}>
             <View style={styles.toolCircle}>
               <Ionicons
                 name={recording ? 'stop-circle' : 'mic-outline'}
@@ -484,7 +575,7 @@ export default function ComposePost() {
             </View>
             <Text style={[styles.toolLabel, recording && { color: colors.danger }]}>
               {recording
-                ? `${t('timeline.recording')} ${fmt(recState.durationMillis / 1000)}`
+                ? `${t('timeline.recording')} ${fmt(recSeconds)}`
                 : t('timeline.voice')}
             </Text>
           </TouchableOpacity>

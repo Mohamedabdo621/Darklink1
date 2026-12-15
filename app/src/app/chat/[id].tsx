@@ -1286,21 +1286,13 @@ export default function ChatScreen({
       const nextMine =
         !!next && !('localId' in next) && next.sender_id === item.sender_id;
       const gap = nextMine ? 2 : 10;
-      // صورة الطرف التاني عند فقاعة واحدة بس من كل مجموعة متتالية:
-      // أحدث فقاعة في المجموعة (أسفلها بصريًا زي المعاينة المعتمدة) —
-      // القائمة مقلوبة فالأحدث هو اللي قبله في المصفوفة (index - 1).
-      const prev = listData[index - 1];
-      const showAvatar =
-        !mine &&
-        (!prev || 'localId' in prev || prev.sender_id !== item.sender_id);
+      // لا صورة جنب الرسائل (قرار Alex 2026-12-15) — الفقاعات بهامش
+      // ثابت من حافة القائمة زي واتساب، بلا عمود محجوز فاضي.
       const bubble = (
         <MessageBubble
           m={item}
           mine={mine}
           myId={activeIdentityId}
-          avatarUri={showAvatar ? otherAvatar : undefined}
-          avatarName={showAvatar ? otherScopedName || undefined : undefined}
-          showAvatar={showAvatar}
           story={item.story_id ? storyMap[item.story_id] : undefined}
           replyName={item.reply_preview ? nameFor(item.reply_preview.sender_id) : undefined}
           replySnippet={item.reply_preview ? snippetFor(item.reply_preview) : undefined}
@@ -1389,8 +1381,6 @@ export default function ChatScreen({
       highlightId,
       dayKey,
       dayLabel,
-      otherAvatar,
-      otherScopedName,
       styles,
       isRTL,
     ],
@@ -1868,6 +1858,7 @@ export default function ChatScreen({
   const onBlockToggle = async () => {
     if (!otherId) return;
     setMenuOpen(false);
+    // فك الحظر فوري بلا تأكيد — التأكيد قبل الحظر بس (ضغطة مقصودة).
     if (blockedByMe) {
       if (await unblockUser(me.id, otherId)) {
         setBlockedByMe(false);
@@ -1875,10 +1866,19 @@ export default function ChatScreen({
       }
       return;
     }
-    if (await blockUser(me.id, otherId)) {
-      setBlockedByMe(true);
-      appAlert(t('userProfile.blocked'));
-    }
+    appAlert(t('chat.menuBlock'), t('chat.blockedNotice'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('chat.menuBlock'),
+        style: 'destructive',
+        onPress: async () => {
+          if (await blockUser(me.id, otherId)) {
+            setBlockedByMe(true);
+            appAlert(t('userProfile.blocked'));
+          }
+        },
+      },
+    ]);
   };
 
   const onReportUser = () => {
@@ -2043,7 +2043,7 @@ export default function ChatScreen({
         contentContainerStyle={{ padding: spacing.md }}
         ListHeaderComponent={
           typing ? (
-            <TypingBubble avatarUri={otherAvatar} avatarName={otherScopedName || undefined} />
+            <TypingBubble />
           ) : undefined
         }
         renderItem={renderItem}
@@ -2609,13 +2609,7 @@ function SlideEmoji({ e, index, active }: { e: string; index: number; active: Sh
 
 /** فقاعة مؤشر الكتابة: ٣ نقط متحركة (Animated) — بتظهر بحالة typing
  *  الموجودة أصلًا وبتختفي أول ما الرسالة توصل (المعاينة المعتمدة). */
-function TypingBubble({
-  avatarUri,
-  avatarName,
-}: {
-  avatarUri?: string | null;
-  avatarName?: string;
-}) {
+function TypingBubble() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [dots] = useState(() => [
@@ -2639,7 +2633,6 @@ function TypingBubble({
   }, [dots]);
   return (
     <View style={styles.typingRow}>
-      <Avatar uri={avatarUri} name={avatarName} size={30} />
       <View style={styles.typingBubble}>
         {dots.map((v, i) => (
           <Animated.View
@@ -2775,9 +2768,6 @@ const MessageBubble = React.memo(function MessageBubble({
   m,
   mine,
   myId,
-  avatarUri,
-  avatarName,
-  showAvatar,
   story,
   replyName,
   replySnippet,
@@ -2796,11 +2786,6 @@ const MessageBubble = React.memo(function MessageBubble({
   mine: boolean;
   /** هويتي الفعّالة — لفك الوسائط المشفرة بالمفتاح المشترك */
   myId: string;
-  /** أفاتار الطرف التاني — بيظهر جنب الفقاعات المستلمة زي الصورة المرجعية */
-  avatarUri?: string | null;
-  avatarName?: string;
-  /** الصورة بتظهر عند فقاعة واحدة من المجموعة بس — غيرها مسافة فاضية بنفس العرض عشان الفقاعات تصطف */
-  showAvatar?: boolean;
   /** الستوري الأصلية لرد الستوري — undefined لسه متجابتش، null اتمسحت */
   story?: Story | null;
   replyName?: string;
@@ -3065,14 +3050,7 @@ const MessageBubble = React.memo(function MessageBubble({
   if (emojiOnly) {
     return (
       <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
-        <View style={!mine ? styles.receivedRow : undefined}>
-          {!mine ? (
-            showAvatar ? (
-              <Avatar uri={avatarUri} name={avatarName} size={30} />
-            ) : (
-              <View style={{ width: 30 }} />
-            )
-          ) : null}
+        <View>
           <View style={[styles.emojiOnlyWrap, mine ? styles.emojiOnlyMine : styles.emojiOnlyOther]}>
           <Text
             style={{
@@ -3109,14 +3087,7 @@ const MessageBubble = React.memo(function MessageBubble({
   if (isMedia) {
     return (
       <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
-        <View style={!mine ? styles.receivedRow : undefined}>
-          {!mine ? (
-            showAvatar ? (
-              <Avatar uri={avatarUri} name={avatarName} size={30} />
-            ) : (
-              <View style={{ width: 30 }} />
-            )
-          ) : null}
+        <View>
           <View
             style={[
               highlighted ? styles.mediaHighlight : undefined,
@@ -3176,14 +3147,7 @@ const MessageBubble = React.memo(function MessageBubble({
   }
   return (
     <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
-      <View style={!mine ? styles.receivedRow : undefined}>
-        {!mine ? (
-          showAvatar ? (
-            <Avatar uri={avatarUri} name={avatarName} size={30} />
-          ) : (
-            <View style={{ width: 30 }} />
-          )
-        ) : null}
+      <View>
         {mine ? (
           <LinearGradient
             colors={SENT_GRADIENT}
@@ -3591,25 +3555,18 @@ const makeStyles = (colors: ThemeColors) => {
   bubble: {
     borderRadius: 21,
     paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 7,
+    paddingTop: 7,
+    paddingBottom: 5,
   },
   /** المرسلة: تدرج بنفسجي هادي (زي المعاينة) — بيتطبق بـ LinearGradient،
    *  فمفيش backgroundColor هنا؛ بلا إطار ولا توهج ولا ظل */
   bubbleMine: {
     borderBottomEndRadius: 7,
   },
-  /** صف الرسالة المستلمة: أفاتار صغير جنب الفقاعة (زي الصورة المرجعية) */
-  receivedRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 6,
-  },
   /** فقاعة «بيكتب دلوقتي»: سطح هادي + ٣ نقط (زي المعاينة) */
   typingRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: spacing.sm,
     marginTop: spacing.sm,
     marginBottom: spacing.xs,
   },
@@ -3633,9 +3590,8 @@ const makeStyles = (colors: ThemeColors) => {
   bubbleOther: {
     backgroundColor: colors.surfaceLight,
     borderBottomStartRadius: 7,
-    // الرسالة الطويلة كانت بتفضل سطر واحد أعرض من الشاشة وبتتقصّ
-    // (الأفاتار جنبها في صف، والفقاعة مبتتقلصش) — flexShrink بيخليها
-    // تاخد العرض المتاح والنص يلف على كذا سطر
+    // flexShrink بيخلي الفقاعة تاخد العرض المتاح (سقف 75% من الحاوية)
+    // والنص يلف على كذا سطر بدل ما يتقصّ
     flexShrink: 1,
   },
   /** وميض النطّ للرسالة الأصلية: حد ذهبي سميك مؤقت (باين على الفقاعتين) */
@@ -3643,7 +3599,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderWidth: 2,
     borderColor: colors.gold,
   },
-  msgText: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 22 },
+  msgText: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 20 },
   /** رسالة إيموجي بس: من غير فقاعة (زي واتساب) — إيموجي كبير والوقت صغير تحته */
   emojiOnlyWrap: { marginBottom: 2 },
   emojiOnlyMine: { alignItems: 'flex-end' },
@@ -3668,7 +3624,7 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: 4,
-    marginTop: 3,
+    marginTop: 1,
   },
   time: { color: colors.muted, fontSize: 11 },
   mediaImg: { width: 210, height: 210, borderRadius: radius.md },

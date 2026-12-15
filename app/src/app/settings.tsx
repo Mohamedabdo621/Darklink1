@@ -402,9 +402,18 @@ export default function Settings() {
     appAlert(t('settings.language'), t('settings.restartNeeded'));
   };
 
-  const doLogout = async () => {
-    await signOut();
-    router.replace('/(auth)/login');
+  const doLogout = () => {
+    // تأكيد قبل الخروج — ضغطة مقصودة مش بالغلط.
+    appAlert(t('auth.logout'), undefined, [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('auth.logout'),
+        onPress: async () => {
+          await signOut();
+          router.replace('/(auth)/login');
+        },
+      },
+    ]);
   };
 
   const deleteAccount = () => {

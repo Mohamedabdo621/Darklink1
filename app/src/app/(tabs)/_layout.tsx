@@ -1,7 +1,7 @@
 import React, { forwardRef, useEffect, useMemo, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { Animated, Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Redirect } from 'expo-router';
+import { Redirect, usePathname } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
 import type { TabTriggerSlotProps } from 'expo-router/ui';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,6 +15,11 @@ import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { useUnreadChatsTotal } from '../../lib/useUnreadChatsTotal';
+import {
+  reportTabBarScroll,
+  showTabBar,
+  useTabBarHidden,
+} from '../../lib/tabBarScroll';
 import type { ThemeColors } from '../../theme';
 // شريط تبويبات سفلي عايم هادي بأيقونات خط رفيع (ليل هادي/فاتح هادي)
 // (مبني على Tabs المدمج في expo-router/ui — بديل material-top-tabs الذي كان
@@ -47,7 +52,7 @@ const TabButton = forwardRef<
       <View style={styles.iconWrap}>
         <Ionicons
           name={(isFocused ? iconFocused : icon) as never}
-          size={25}
+          size={22}
           color={isFocused ? colors.primaryBright : colors.muted}
         />
         {badge != null && badge > 0 ? (
@@ -85,6 +90,42 @@ export default function TabsLayout() {
     () => makeStyles(colors, Platform.OS === 'web' ? 0 : insets.bottom),
     [colors, insets.bottom],
   );
+  // الشريط بيختفي مع التمرير لتحت ويرجع مع الطلوع (زي Nova):
+  // الشاشات بتبلّغ موضعها في lib/tabBarScroll، وهنا الحركة بس.
+  // الغلاف بيتحرك لتحت وارتفاعه بيصغر بنفس التوقيت، فالمحتوى
+  // بيتمدّد بنعومة من غير قفزة. على الويب الشريط fixed أصلًا،
+  // فالانزلاق لوحده بيطلّعه بره الشاشة.
+  const tabBarHidden = useTabBarHidden();
+  const [tabBarAnim] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    Animated.timing(tabBarAnim, {
+      toValue: tabBarHidden ? 0 : 1,
+      duration: 220,
+      // ارتفاع الغلاف خاصية تخطيط — المحرك JS للحركة كلها
+      useNativeDriver: false,
+    }).start();
+  }, [tabBarHidden, tabBarAnim]);
+  // تبديل التبويب بيظهر الشريط دايمًا — شاشة لسه مبلّغتش (محادثات/
+  // بحث على الموبايل، الليست بتاعتهم خاصة ومفيش مكوّن مشترك
+  // يبلّغ عنهم) مينفعش تستقبل شريط مختفي من الشاشة اللي قبلها.
+  const pathname = usePathname();
+  useEffect(() => {
+    showTabBar();
+  }, [pathname]);
+  // الويب: الصفحة نفسها بتسكرول في كل التبويبات (بما فيها
+  // المحادثات والبحث)، فبنرصد سكرول النافذة هنا مرة واحدة.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onScroll = () =>
+      reportTabBarScroll(
+        window.scrollY ||
+          document.documentElement.scrollTop ||
+          document.body.scrollTop ||
+          0,
+      );
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   // تاريخ الميلاد المحفوظ محليًا من آخر جلب ناجح — احتياطي للبوابة
   // (نفس المنطق في src/app/index.tsx): لو الجلب الحالي فشل/اتأخر
   // والنسخة المحفوظة فيها تاريخ ميلاد، مفيش تحويل لصفحة إكمال البيانات.
@@ -145,6 +186,24 @@ export default function TabsLayout() {
       <Tabs>
         <TabSlot />
         {isDesktopWeb ? null : (
+          <Animated.View
+            pointerEvents={tabBarHidden ? 'none' : 'auto'}
+            style={{
+              height: tabBarAnim.interpolate({
+                inputRange: [0, 1],
+                // 56 ارتفاع الشريط + هامشه السفلي (spacing.sm + أمان)
+                outputRange: [0, 56 + spacing.sm + (Platform.OS === 'web' ? 0 : insets.bottom)],
+              }),
+              opacity: tabBarAnim,
+              transform: [
+                {
+                  translateY: tabBarAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [80 + insets.bottom, 0],
+                  }),
+                },
+              ],
+            }}>
           <TabList style={styles.bar}>
             {/* بلور خفيف ورا الأيقونات فوق لون الشريط شبه المعتم
                 (حبة عايمة زي المعاينة المعتمدة). */}
@@ -169,6 +228,7 @@ export default function TabsLayout() {
               </TabTrigger>
             ))}
           </TabList>
+          </Animated.View>
         )}
       </Tabs>
     </View>
@@ -194,9 +254,9 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
     // على الموبايل: الشريط بيعوم فوق شريط إيماءات أندرويد بمسافة
     // الأمان السفلية؛ على الويب الـ inset صفر وبيفضل زي ما هو.
     marginBottom: spacing.sm + bottomInset,
-    height: 66,
-    paddingBottom: 8,
-    paddingTop: 6,
+    height: 56,
+    paddingBottom: 4,
+    paddingTop: 4,
     // على الويب: الشريط لازم يبقى مثبّت في أسفل الشاشة — من غيره
     // بيتقص تحت في المحفظة وبيختفي مع السكرول في المتجر (الصفحة
     // نفسها هي اللي بتسكرول، مش الـ TabSlot). على الموبايل بيفضل
@@ -213,7 +273,7 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
         } as unknown as ViewStyle)
       : {}),
   },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 1 },
   iconWrap: { position: 'relative' },
   // شارة عدد الرسايل غير المقروءة — نص أبيض على بنفسجي التطبيق،
   // بحلقة من لون الشريط تفصلها عن الأيقونة.
@@ -233,5 +293,5 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
     zIndex: 2,
   },
   badgeText: { color: colors.onPrimary, fontSize: 10, fontWeight: fonts.weights.bold },
-  label: { fontSize: fonts.sizes.xs, fontWeight: fonts.weights.medium },
+  label: { fontSize: 10, fontWeight: fonts.weights.medium },
 });

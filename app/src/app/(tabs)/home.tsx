@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Animated, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { Animated, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ScrollViewProps, type ViewStyle } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
@@ -26,6 +27,8 @@ import {
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
+import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
+import { reportTabBarScroll } from '../../lib/tabBarScroll';
 import { fonts, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -49,6 +52,7 @@ interface StoryGroup {
 export default function Home() {
   const { colors } = useTheme();
   const isDesktopWeb = useIsDesktopWeb();
+  const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile, activeIdentityId, isMyIdentityId } = useAuth();
@@ -227,6 +231,25 @@ export default function Home() {
     Platform.OS === 'web',
   );
 
+  // سحب للتحديث: بيجدد الستوري/الإشعارات والفيد مع بعض، بمهلة
+  // قصوى عشان مؤشر التحديث ميفضلش معلق لو طلب شبكة وقف.
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    setFeedDone(false);
+    try {
+      await withTimeout(
+        Promise.all([load(true), loadFeed()]),
+        REFRESH_TIMEOUT_MS,
+        'refresh',
+      );
+    } catch {
+      // المهلة خلصت أو التحميل فشل — المؤشر يتطفى في finally
+    } finally {
+      setRefreshing(false);
+    }
+  }, [load, loadFeed]);
+
   // Nova: بتختفي مع التمرير لتحت وترجع مع الطلوع (عرض بس).
   // الشيت/الحوار: خيارات البوست شيت داخلي في PostCard ومفيش إشارة
   // بتوصل هنا، فإخفاؤها معاه محتاج منطق جديد بره النطاق — متعملش.
@@ -234,6 +257,8 @@ export default function Home() {
   const [novaAnim] = useState(() => new Animated.Value(1));
   const lastScrollYRef = useRef(0);
   const handleScrollY = useCallback((y: number) => {
+    // شريط التبويبات بيختفي/يرجع مع نفس اتجاه Nova
+    reportTabBarScroll(y);
     const last = lastScrollYRef.current;
     if (y > last + 6 && y > 60) {
       setNovaHidden(true);
@@ -272,8 +297,13 @@ export default function Home() {
 
   return (
     <TabSwipe current="home">
-      <Screen>
-      <HomeScroll onScrollY={handleScrollY}>
+      {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ الهيدر والستوري بهوامشهما */}
+      <Screen edgeToEdge>
+      <HomeScroll
+        onScrollY={handleScrollY}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }>
         <View
           style={[
             styles.header,
@@ -293,24 +323,16 @@ export default function Home() {
                 } as unknown as ViewStyle)
               : null,
           ]}>
-          <Logo size={24} />
+          {/* الترتيب البصري بطلب Alex (زي إنستقرام): الجرس شمال،
+              الاسم في النص بالظبط، و+ يمين — بصرياً لا منطقياً،
+              فالهيدر LTR صراحة واللوجو متمركز مطلقاً مهما اختلف
+              عرض الجنبين. أيقونة المجتمع اتشالت من الهيدر بطلب Alex
+              (الشاشة نفسها باقية) */}
           <View style={styles.headerIcons}>
-            {/* المجتمع: أيقونة هادية في الهيدر (بدل شبكة الاختصارات) */}
-            <TouchableOpacity
-              onPress={() => router.push('/(tabs)/timeline')}
-              style={styles.bell}
-              accessibilityLabel={t('tabs.timeline')}>
-              <Ionicons name="people-outline" size={24} color={colors.text} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => router.push('/compose-post')}
-              style={styles.bell}
-              accessibilityLabel="compose">
-              <Ionicons name="add-outline" size={28} color={colors.text} />
-            </TouchableOpacity>
             <TouchableOpacity
               onPress={() => router.push('/notifications')}
-              style={styles.bell}>
+              style={styles.bell}
+              hitSlop={2}>
               <Ionicons name="notifications-outline" size={24} color={colors.text} />
               {/* الشارة بتظهر بس بعد ما عدد غير المقروء يتحمل فعلًا:
                   قبلها 0 مش معناها "مفيش إشعارات" — معناها "لسه متحملش".
@@ -325,11 +347,21 @@ export default function Home() {
               ) : null}
             </TouchableOpacity>
           </View>
+          <View style={styles.headerLogo} pointerEvents="none">
+            <Logo size={24} />
+          </View>
+          <TouchableOpacity
+            onPress={() => router.push('/compose-post')}
+            style={styles.bell}
+            hitSlop={2}
+            accessibilityLabel="compose">
+            <Ionicons name="add-outline" size={28} color={colors.text} />
+          </TouchableOpacity>
         </View>
 
         {/* شريط الستوري */}
         {!firstLoaded ? (
-          <View style={{ flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md }}>
+          <View style={{ flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md, paddingHorizontal: spacing.md }}>
             {[0, 1, 2, 3].map((i) => (
               <Skeleton key={i} width={68} height={68} borderRadius={34} />
             ))}
@@ -339,7 +371,7 @@ export default function Home() {
           horizontal
           showsHorizontalScrollIndicator={false}
           style={{ marginBottom: spacing.md }}
-          contentContainerStyle={{ gap: spacing.md, paddingVertical: 2 }}>
+          contentContainerStyle={{ gap: spacing.md, paddingVertical: 2, paddingHorizontal: spacing.md }}>
           {/* "قصتي": لو عندي ستوريهات الدوس عليها يفتح الستوري بتاعي (وضع المالك)،
               ولو مفيش يفتح إنشاء قصة جديدة — وعلامة + بتضيف قصة جديدة على طول */}
           <TouchableOpacity
@@ -430,7 +462,7 @@ export default function Home() {
           </View>
         {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
             المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
-        <View style={{ height: 96 }} />
+        <View style={{ height: 84 }} />
       </HomeScroll>
       {/* Nova عايمة في الرئيسية فقط — أصغر وأنزل قرب التابات،
           وبتختفي مع التمرير لتحت وترجع مع الطلوع */}
@@ -439,6 +471,9 @@ export default function Home() {
         style={[
           styles.novaWrap,
           {
+            // ملاصقة لشريط التبويبات من فوقه مباشرة بهامش صغير:
+            // 56 ارتفاع الشريط + هامشه السفلي + مسافة الأمان + 8
+            bottom: 56 + spacing.sm + insets.bottom + 8,
             opacity: novaAnim,
             transform: [
               {
@@ -458,7 +493,7 @@ export default function Home() {
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.novaFab}>
-            <Ionicons name="sparkles-outline" size={20} color={colors.onPrimary} />
+            <Ionicons name="sparkles-outline" size={18} color={colors.onPrimary} />
           </LinearGradient>
         </TouchableOpacity>
       </Animated.View>
@@ -473,9 +508,11 @@ export default function Home() {
 function HomeScroll({
   children,
   onScrollY,
+  refreshControl,
 }: {
   children: React.ReactNode;
   onScrollY: (y: number) => void;
+  refreshControl?: ScrollViewProps['refreshControl'];
 }) {
   if (Platform.OS === 'web') {
     return <View>{children}</View>;
@@ -483,6 +520,7 @@ function HomeScroll({
   return (
     <ScrollView
       showsVerticalScrollIndicator={false}
+      refreshControl={refreshControl}
       scrollEventThrottle={16}
       onScroll={(e) => onScrollY(e.nativeEvent.contentOffset.y)}>
       {children}
@@ -492,13 +530,27 @@ function HomeScroll({
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   header: {
+    // LTR صراحة: الترتيب بصري (جرس شمال، + يمين) لا منطقي RTL
+    direction: 'ltr',
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: 44,
     marginVertical: spacing.md,
+    paddingHorizontal: spacing.md,
   },
   headerIcons: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  bell: { width: 40, alignItems: 'center' },
+  headerLogo: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bell: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   bellBadge: {
     position: 'absolute',
     top: -4,
@@ -540,14 +592,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   novaWrap: {
     position: 'absolute',
-    bottom: 90,
-    start: spacing.lg,
+    // bottom بيتحسب في الـ JSX فوق الشريط مباشرة
+    start: spacing.md,
     zIndex: 6,
   },
   novaFab: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: colors.primary,

@@ -5,7 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { TabSwipe } from '../../components/TabSwipe';
-import { WebPageScroll } from '../../components/WebPageScroll';
+import { TabBarScrollView } from '../../lib/tabBarScroll';
 import { useTranslation } from 'react-i18next';
 import { Screen } from '../../components/ui';
 import { Skeleton } from '../../components/Skeleton';
@@ -71,7 +71,7 @@ export default function ProfileTab() {
   };
 
   /** قائمة ⋮ العلوية — نفس نمط قائمة ••• بتاعة البوست (appAlert):
-   *  تعديل الملف + لوحة الإدارة (للأدمن بس) + إعدادات الخصوصية. */
+   *  تعديل الملف + لوحة الإدارة (للأدمن بس) + الإعدادات. */
   const onTopMenu = useCallback(() => {
     const items: AppDialogButton[] = [
       { text: t('profile.editProfile'), onPress: () => router.push('/edit-profile') },
@@ -80,7 +80,7 @@ export default function ProfileTab() {
       items.push({ text: t('admin.title'), onPress: () => router.push('/admin') });
     }
     items.push(
-      { text: t('profile.privacySettings'), onPress: () => router.push('/edit-profile') },
+      { text: t('profile.settings'), onPress: () => router.push('/settings') },
       { text: t('common.cancel'), style: 'cancel' },
     );
     appAlert(t('profile.options'), undefined, items);
@@ -126,8 +126,9 @@ export default function ProfileTab() {
 
   return (
     <TabSwipe current="profile">
-      <Screen>
-      <WebPageScroll showsVerticalScrollIndicator={false}>
+      {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ الهوية وباقي المحتوى بهوامشه */}
+      <Screen edgeToEdge>
+      <TabBarScrollView showsVerticalScrollIndicator={false}>
         {/* الشريط العلوي: اسم المستخدم + «مين زار بروفايلي» + قائمة ⋮ */}
         <View style={styles.topBar}>
           <Text style={styles.topUsername} numberOfLines={1}>
@@ -136,11 +137,12 @@ export default function ProfileTab() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
             <TouchableOpacity
               style={styles.visitorsChip}
+              hitSlop={2}
               onPress={() => router.push('/profile-visitors')}>
               <Ionicons name="eye-outline" size={18} color={colors.accent} />
               <Text style={styles.visitorsChipText}>{t('visitors.title')}</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={onTopMenu} hitSlop={8} style={styles.menuButton}>
+            <TouchableOpacity onPress={onTopMenu} hitSlop={2} style={styles.menuButton}>
               <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
             </TouchableOpacity>
           </View>
@@ -202,7 +204,7 @@ export default function ProfileTab() {
             </TouchableOpacity>
           </View>
         </View>
-        <View style={{ marginTop: spacing.md }}>
+        <View style={{ marginTop: spacing.md, paddingHorizontal: spacing.md }}>
           <Text style={styles.name}>{shownNameOf(profile)}</Text>
           {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
           <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
@@ -345,7 +347,7 @@ export default function ProfileTab() {
             المحتوى، ومن غيرها آخر العناصر بتقعد تحته (الشريط 62px +
             مسافة 8px أسفله). */}
         <View style={{ height: Platform.OS === 'web' ? 100 : 0 }} />
-      </WebPageScroll>
+      </TabBarScrollView>
     </Screen>
     </TabSwipe>
   );
@@ -397,6 +399,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginTop: spacing.lg,
+    paddingHorizontal: spacing.md,
   },
   topUsername: {
     color: colors.text,
@@ -409,6 +412,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.xl,
     marginTop: spacing.lg,
+    paddingHorizontal: spacing.md,
   },
   statsRow: {
     flex: 1,
@@ -425,6 +429,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.sm,
     marginTop: spacing.md,
+    paddingHorizontal: spacing.md,
   },
   identityBtn: {
     flex: 1,
@@ -443,6 +448,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   levelBox: {
     marginTop: spacing.lg,
+    marginHorizontal: spacing.md,
     backgroundColor: colors.surface,
     borderRadius: 18,
     paddingVertical: 15,
@@ -468,6 +474,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: 11,
     marginTop: 14,
+    marginHorizontal: spacing.md,
     backgroundColor: 'rgba(124, 58, 237, 0.10)',
     borderRadius: 18,
     paddingVertical: 14,
@@ -489,14 +496,15 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  posterShare: { alignSelf: 'flex-start', marginTop: spacing.sm, paddingHorizontal: spacing.xs },
+  posterShare: { alignSelf: 'flex-start', marginTop: spacing.sm, marginHorizontal: spacing.md, paddingHorizontal: spacing.xs },
   posterShareText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
-  accountBox: { marginTop: spacing.lg },
-  menuButton: { padding: 8, borderRadius: 20 },
+  accountBox: { marginTop: spacing.lg, paddingHorizontal: spacing.md },
+  menuButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   visitorsChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    minHeight: 44,
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 20,
@@ -537,6 +545,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fonts.weights.bold,
     marginTop: spacing.lg,
     marginBottom: spacing.md,
+    paddingHorizontal: spacing.md,
   },
   /** صف عنوان قسم: شريحة أيقونة زجاجية + العنوان */
   sectionTitleRow: {

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,15 +20,18 @@ import { TabSwipe } from '../../components/TabSwipe';
 import { Skeleton } from '../../components/Skeleton';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { INTEREST_KEYS } from '../../lib/interests';
-import type { PublicProfile } from '../../lib/types';
+import type { FollowUser, PublicProfile } from '../../lib/types';
+import { useAuth } from '../../contexts/AuthContext';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchDiscover, fetchPublicProfile, isPublicCode } from '../../services/social';
+import { fetchFollowers, fetchFollowing } from '../../services/timeline';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
+import { reportTabBarScroll } from '../../lib/tabBarScroll';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fonts, spacing } from '../../theme';
 
@@ -36,11 +40,25 @@ import type { ThemeColors } from '../../theme';
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** مشتركون لشخص ظاهر: أول ٣ للصور المتراكبة + العدد الكلي + هل أتابعه أنا */
+interface MutualInfo {
+  mutuals: FollowUser[];
+  total: number;
+  iFollow: boolean;
+}
+
 export default function Discover() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
+  const { profile } = useAuth();
+  const myId = profile?.id;
   const [items, setItems] = useState<PublicProfile[]>([]);
+  const [mutualById, setMutualById] = useState<Record<string, MutualInfo>>({});
+  /** أشخاص اتطلب مشتركوهم خلاص — مفيش إعادة جلب لنفس الشخص في الجلسة */
+  const mutualRequestedRef = useRef<Set<string>>(new Set());
+  /** قائمة اللي بتابعهم: بتتجاب مرة واحدة لكل حساب وتتخزن كوعد مشترك */
+  const myFollowingRef = useRef<{ id: string; promise: Promise<FollowUser[]> } | null>(null);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -125,6 +143,66 @@ export default function Discover() {
     }, 400);
   };
 
+  /**
+   * تجربة مؤقتة عميل-فقط للمشتركين (N+1): fetchFollowing(أنا) مرة
+   * واحدة، وبعدها fetchFollowers لكل شخص ظاهر جديد بالتوازي، والتقاطع
+   * بيتحسب محليًا. ده غالي: صفحة ٢٠ شخص = ٢١ طلب RPC، وكل صفحة/بحث
+   * جديد بيضيف طلب لكل شخص جديد. الحل الصح لاحقًا RPC مجمّعة واحدة
+   * على الخادم ترجع المشتركين لكل القائمة مرة واحدة — لحد ما تتعمل،
+   * دي تجربة للتحقق من الشكل بس. النتائج بتتدمج في setState واحدة
+   * للكل عشان الصفوف متقفزش واحدة واحدة، وبتتخزن بالمعرف فالرجوع
+   * لنفس الأشخاص مبيعيدش الجلب ولا القفزة. فشل أي جلب بيعدي بصمت
+   * والقائمة بتفضل شغالة من غير سطر مشتركين.
+   */
+  useEffect(() => {
+    if (!myId || items.length === 0) return;
+    const missing = items.filter(
+      (it) => it.id !== myId && !mutualRequestedRef.current.has(it.id),
+    );
+    if (missing.length === 0) return;
+    missing.forEach((it) => mutualRequestedRef.current.add(it.id));
+    (async () => {
+      try {
+        if (!myFollowingRef.current || myFollowingRef.current.id !== myId) {
+          myFollowingRef.current = {
+            id: myId,
+            promise: fetchFollowing(myId).catch(() => [] as FollowUser[]),
+          };
+        }
+        const mine = await myFollowingRef.current.promise;
+        const mineIds = new Set(mine.map((u) => u.user_id));
+        const results = await Promise.all(
+          missing.map(async (it) => {
+            try {
+              const followers = await fetchFollowers(it.id);
+              const mutuals = followers.filter(
+                (f) => f.user_id !== myId && f.user_id !== it.id && mineIds.has(f.user_id),
+              );
+              const info: MutualInfo = {
+                mutuals: mutuals.slice(0, 3),
+                total: mutuals.length,
+                iFollow: mineIds.has(it.id),
+              };
+              return [it.id, info] as const;
+            } catch {
+              return null;
+            }
+          }),
+        );
+        const entries = results.filter(
+          (r): r is readonly [string, MutualInfo] => r !== null,
+        );
+        // الدمج بيحصل حتى لو القائمة اتغيرت في النص: النتيجة مربوطة
+        // بالمعرف، فهتظهر جاهزة من غير قفزة لو الشخص رجع للعرض.
+        if (entries.length > 0) {
+          setMutualById((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+        }
+      } catch {
+        // فشل الجلب لا يكسر القائمة — الصفوف بتفضل بسطرين
+      }
+    })();
+  }, [items, myId]);
+
   const onRefresh = async () => {
     setRefreshing(true);
     try {
@@ -177,10 +255,12 @@ export default function Discover() {
         showsHorizontalScrollIndicator={false}
         style={{ marginBottom: spacing.sm, flexGrow: 0 }}
         contentContainerStyle={{
-          gap: 22,
-          paddingStart: 2,
+          gap: 20,
+          // حشو بداية/رأسي أوسع: أول شريحة وحروف العربي (نقط/تشكيل)
+          // كانت بتتقص عند حافة منطقة التمرير
+          paddingStart: spacing.md,
           paddingEnd: spacing.xl,
-          paddingVertical: spacing.xs,
+          paddingVertical: spacing.sm,
         }}>
         <TouchableOpacity
           onPress={() => pickInterest(null)}
@@ -207,7 +287,7 @@ export default function Discover() {
       {Platform.OS === 'web' ? (
         <View style={styles.webList}>
           {items.map((item) => (
-            <DiscoverCard key={item.id} item={item} />
+            <DiscoverCard key={item.id} item={item} mutual={mutualById[item.id]} />
           ))}
           {loading && items.length === 0 ? <DiscoverSkeletons /> : null}
           {loading && items.length > 0 ? (
@@ -223,6 +303,8 @@ export default function Discover() {
       ) : (
       <FlatList
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onScroll={(e) => reportTabBarScroll(e.nativeEvent.contentOffset.y)}
         data={items}
         keyExtractor={(item) => item.id}
         contentContainerStyle={{
@@ -249,7 +331,9 @@ export default function Discover() {
             <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
           ) : null
         }
-        renderItem={({ item }) => <DiscoverCard item={item} />}
+        renderItem={({ item }) => (
+          <DiscoverCard item={item} mutual={mutualById[item.id]} />
+        )}
       />
       )}
     </Screen>
@@ -280,10 +364,48 @@ function DiscoverSkeletons() {
   );
 }
 
-function DiscoverCard({ item }: { item: PublicProfile }) {
+/** صورة مشترك صغيرة ٢٢ بإطار بلون الخلفية — للتراكب في سطر المشتركين */
+function MutualAvatar({ user, overlap }: { user: FollowUser; overlap: boolean }) {
+  const { colors } = useTheme();
+  const [uri, setUri] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    avatarSignedUrl(user.avatar_url)
+      .then((u) => {
+        if (live) setUri(u);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [user.avatar_url]);
+
+  return (
+    <View
+      style={{
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        padding: 2,
+        backgroundColor: colors.bg,
+        marginStart: overlap ? -8 : 0,
+      }}>
+      <Avatar uri={uri} name={user.shown_name} size={18} />
+    </View>
+  );
+}
+
+function DiscoverCard({ item, mutual }: { item: PublicProfile; mutual?: MutualInfo }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { t, i18n } = useTranslation();
   const [avatar, setAvatar] = useState<string | null>(null);
+  /** ضغطة مقصودة: نقطة اللمس الأولى وعلم إلغاء لو الإصبع اتحرك —
+   *  سحب التبويبات/التمرير فوق الصف ميدخلش البروفايل، واللمسة
+   *  الثابتة بتتنقل فورًا من غير أي تأخير */
+  const pressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pressCancelledRef = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -296,14 +418,36 @@ function DiscoverCard({ item }: { item: PublicProfile }) {
   }, [item.avatar_url]);
 
   const handle = item.username ?? item.anonymous_alias ?? null;
+  const showMutual = !!mutual && mutual.total > 0;
+  const formatCount = (n: number) =>
+    i18n.language?.startsWith('ar')
+      ? String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)])
+      : String(n);
   return (
-    <TouchableOpacity
-      style={styles.row}
-      onPress={() =>
-        router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } })
-      }>
+    // Pressable بدل TouchableOpacity: أنواعها بتقبل onTouchMove
+    // (TouchableOpacity في الإصدار ده لأ)، والشفافية عند الضغط زي ما كانت
+    <Pressable
+      style={({ pressed }) => [styles.row, { opacity: pressed ? 0.2 : 1 }]}
+      onPressIn={(e) => {
+        pressStartRef.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+        pressCancelledRef.current = false;
+      }}
+      onTouchMove={(e) => {
+        const start = pressStartRef.current;
+        if (!start) return;
+        if (
+          Math.abs(e.nativeEvent.pageX - start.x) > 10 ||
+          Math.abs(e.nativeEvent.pageY - start.y) > 10
+        ) {
+          pressCancelledRef.current = true;
+        }
+      }}
+      onPress={() => {
+        if (pressCancelledRef.current) return;
+        router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } });
+      }}>
       <Avatar uri={avatar} name={item.shown_name} size={56} />
-      <View style={{ flex: 1, minWidth: 0 }}>
+      <View style={{ flex: 1, minWidth: 0, paddingTop: 3 }}>
         <Text style={styles.rowName} numberOfLines={1}>
           {item.shown_name}
         </Text>
@@ -316,16 +460,56 @@ function DiscoverCard({ item }: { item: PublicProfile }) {
             {item.bio}
           </Text>
         ) : null}
+        {showMutual ? (
+          <View style={styles.mutualRow}>
+            <View style={styles.mutualStack}>
+              {mutual.mutuals.map((u, i) => (
+                <MutualAvatar key={u.user_id} user={u} overlap={i > 0} />
+              ))}
+            </View>
+            <Text style={styles.mutualText} numberOfLines={1}>
+              {mutual.iFollow ? (
+                <>
+                  <Text style={styles.mutualName}>{t('discover.youFollow')}</Text>
+                  {' · '}
+                </>
+              ) : null}
+              {t('discover.mutualPrefix')}{' '}
+              <Text style={styles.mutualName}>{mutual.mutuals[0]?.shown_name}</Text>
+              {mutual.total === 2 ? (
+                <>
+                  {' '}
+                  {t('discover.mutualAnd')}{' '}
+                  <Text style={styles.mutualName}>{mutual.mutuals[1]?.shown_name}</Text>
+                </>
+              ) : mutual.total > 2 ? (
+                <>
+                  {' '}
+                  <Text style={styles.mutualName}>
+                    {t('discover.mutualOthers', { count: formatCount(mutual.total - 1) })}
+                  </Text>
+                </>
+              ) : null}
+            </Text>
+          </View>
+        ) : null}
       </View>
-    </TouchableOpacity>
+    </Pressable>
   );
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  // شرائح نصية سادة من غير إطار — النشط بنفسجي بس
-  filterChip: { paddingHorizontal: 4, paddingVertical: 6 },
+  // شرائح نصية سادة من غير إطار — النشط بنفسجي بس.
+  // flexShrink 0 + lineHeight 22: الشريحة متتضغطش والنص العربي ميتقصش
+  filterChip: { paddingHorizontal: 4, paddingVertical: 8, flexShrink: 0 },
   filterChipActive: {},
-  filterText: { color: colors.muted, fontSize: fonts.sizes.md, fontWeight: fonts.weights.medium },
+  filterText: {
+    color: colors.muted,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.medium,
+    lineHeight: 22,
+    flexShrink: 0,
+  },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -357,7 +541,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
       وزر بحالة مجهولة ممكن يلغي متابعة موجودة بالغلط. */
   row: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 13,
     paddingVertical: 11,
   },
@@ -367,4 +551,19 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fonts.weights.bold,
   },
   rowHandle: { color: colors.muted, fontSize: fonts.sizes.sm + 1, marginTop: 3 },
+  // سطر المشتركين: صور متراكبة + نص هادي والأسماء بنفسجي (المعاينة)
+  mutualRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 7,
+  },
+  mutualStack: { flexDirection: 'row', flexShrink: 0 },
+  mutualText: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    lineHeight: 18,
+    flexShrink: 1,
+  },
+  mutualName: { color: colors.primaryBright, fontWeight: '600' },
 });

@@ -114,13 +114,24 @@ export default function UserProfile() {
   };
 
   const toggleBlock = async () => {
-    const ok = blocked
-      ? await unblockUser(me.id, user.id)
-      : await blockUser(me.id, user.id);
-    if (ok) {
-      if (!blocked) appAlert(t('userProfile.blocked'));
-      setBlocked(!blocked);
+    // فك الحظر فوري بلا تأكيد — التأكيد قبل الحظر بس (ضغطة مقصودة).
+    if (blocked) {
+      if (await unblockUser(me.id, user.id)) setBlocked(false);
+      return;
     }
+    appAlert(t('userProfile.block'), t('chat.blockedNotice'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('userProfile.block'),
+        style: 'destructive',
+        onPress: async () => {
+          if (await blockUser(me.id, user.id)) {
+            appAlert(t('userProfile.blocked'));
+            setBlocked(true);
+          }
+        },
+      },
+    ]);
   };
 
   const report = () => {

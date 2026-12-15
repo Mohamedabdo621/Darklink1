@@ -4,6 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { Animated, StyleSheet, View, type ViewStyle } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
+import { spacing } from '../theme';
 
 export function Skeleton({
   width,
@@ -65,7 +66,7 @@ export function SkeletonChatRow() {
 /** بطاقة بوست هيكلية */
 export function SkeletonPost() {
   // نفس هيكل المنشور الحقيقي: بلا كارت، نص بهوامش وميديا كاملة
-  // العرض حوافها حادة (الهامش السالب بيكسر هوامش Screen زي PostCard)
+  // العرض حوافها حادة (شاشات الفيد edgeToEdge زي PostCard)
   return (
     <View style={styles.post}>
       <View
@@ -73,12 +74,12 @@ export function SkeletonPost() {
           flexDirection: 'row',
           alignItems: 'center',
           gap: 10,
-          paddingHorizontal: 16,
+          paddingHorizontal: spacing.md,
         }}>
         <Skeleton width={44} height={44} borderRadius={22} />
         <Skeleton width="40%" height={14} borderRadius={7} />
       </View>
-      <View style={{ paddingHorizontal: 16, gap: 10 }}>
+      <View style={{ paddingHorizontal: spacing.md, gap: 10 }}>
         <Skeleton width="100%" height={14} borderRadius={7} />
         <Skeleton width="70%" height={14} borderRadius={7} />
       </View>
@@ -110,5 +111,5 @@ const styles = StyleSheet.create({
     gap: 12,
     marginBottom: 24,
   },
-  postMedia: { marginHorizontal: -16 },
+  postMedia: {},
 });

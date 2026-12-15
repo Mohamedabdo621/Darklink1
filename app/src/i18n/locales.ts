@@ -123,7 +123,7 @@ export const ar = {
     memberSince: 'عضو منذ',
     editProfile: 'تعديل الملف الشخصي',
     sendMessage: 'إرسال رسالة',
-    privacySettings: 'إعدادات الخصوصية',
+    settings: 'الإعدادات',
     options: 'خيارات الحساب',
   },
   editProfile: {
@@ -227,6 +227,12 @@ export const ar = {
     searchById: 'بحث بالمعرف',
     noResults: 'لا توجد نتائج',
     endOfResults: 'وصلت للنهاية',
+    // صياغة محايدة: جنس الشخص مش موجود في بيانات الاكتشاف/المتابعة،
+    // فبلا ضمير مذكر/مؤنث راجع له («يتابعه/يتابعها»)
+    mutualPrefix: 'من المتابِعين:',
+    mutualAnd: 'و',
+    mutualOthers: 'و{{count}} غيرهم',
+    youFollow: 'في متابَعاتك',
   },
   userProfile: {
     title: 'الملف الشخصي',
@@ -675,7 +681,7 @@ export const en: typeof ar = {
     memberSince: 'Member since',
     editProfile: 'Edit profile',
     sendMessage: 'Send message',
-    privacySettings: 'Privacy settings',
+    settings: 'Settings',
     options: 'Account options',
   },
   editProfile: {
@@ -779,6 +785,10 @@ export const en: typeof ar = {
     searchById: 'Search by ID',
     noResults: 'No results',
     endOfResults: 'You reached the end',
+    mutualPrefix: 'Followed by',
+    mutualAnd: 'and',
+    mutualOthers: 'and {{count}} others',
+    youFollow: 'You follow them',
   },
   userProfile: {
     title: 'Profile',

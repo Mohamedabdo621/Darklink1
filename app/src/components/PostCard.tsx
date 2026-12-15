@@ -15,6 +15,12 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { useEventListener } from 'expo';
+import {
+  NaturalImage,
+  cappedFrameRatio,
+  mediaRatioCache,
+} from './NaturalImage';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { NeonButton } from './ui';
@@ -105,21 +111,57 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
 /** حد قص نص البوست الطويل في التايم لاين (البوستات بقت لحد 5000 حرف) */
 const BODY_TRUNCATE_CHARS = 300;
 
-/** فيديو داخل كاروسيل الوسائط المتعددة — لاعب مستقل لكل عنصر */
-function CarouselVideo({ url }: { url: string }) {
+/**
+ * فيديو منشور بعرض كامل من الحافة للحافة وبنسبته الطبيعية من غير قصّ
+ * (نفس قاعدة NaturalImage: سقف إطار 4:5، والأطول يتعرض كامل
+ * بـ contain على خلفية هادية). النسبة من videoTrack أول ما يتحمل
+ * وبتتخزن في كاش النسب المشترك مفتاحه الرابط.
+ * frameRatio مفروضة من الكاروسيل (نسبة أول عنصر)؛ من غيرها نسبة
+ * الفيديو نفسه، وقبل القياس الإطار الافتراضي 4:5.
+ */
+function NaturalVideo({
+  url,
+  frameRatio,
+  onNaturalRatio,
+}: {
+  url: string;
+  frameRatio?: number;
+  onNaturalRatio?: (ratio: number) => void;
+}) {
   const { colors } = useTheme();
   const player = useVideoPlayer(url);
+  const [measured, setMeasured] = useState<
+    { url: string; ratio: number } | undefined
+  >(undefined);
+  const naturalRatio =
+    measured?.url === url ? measured.ratio : mediaRatioCache.get(url);
+  useEventListener(player, 'videoTrackChange', ({ videoTrack }) => {
+    const size = videoTrack?.size;
+    if (size && size.width > 0 && size.height > 0) {
+      const r = size.width / size.height;
+      mediaRatioCache.set(url, r);
+      setMeasured({ url, ratio: r });
+      onNaturalRatio?.(r);
+    }
+  });
+  // نسبة متخزنة من ظهور سابق: بلّغ الكاروسيل بيها من غير انتظار حدث
+  useEffect(() => {
+    const cached = mediaRatioCache.get(url);
+    if (cached) onNaturalRatio?.(cached);
+    // onNaturalRatio من الكاروسيل ثابتة بالتصميم (setState) — مش تبعية
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url]);
   return (
     <VideoView
       player={player}
       style={{
         width: '100%',
-        height: 260,
+        aspectRatio: frameRatio ?? cappedFrameRatio(naturalRatio),
         borderRadius: 0,
         backgroundColor: colors.surfaceLight,
       }}
       nativeControls
-      contentFit="cover"
+      contentFit="contain"
     />
   );
 }
@@ -176,6 +218,11 @@ export default function PostCard({
   const [carouselWidth, setCarouselWidth] = useState(
     () => Dimensions.get('window').width,
   );
+  // إطار الكاروسيل كله على نسبة أول عنصر (بسقف 4:5) — باقي العناصر
+  // بتتعرض كاملة contain جوّه نفس الإطار من غير قصّ
+  const [carouselFirstRatio, setCarouselFirstRatio] = useState<
+    number | undefined
+  >(undefined);
   // سحب التبويبات (TabSwipe) بيقرا سحبة الكاروسيل على إنها سحبة تبويب
   // وبينقلك لتبويب تاني — نفس تعارض صفوف المحادثات، ونفس الحل
   // (tabSwipeLock): القفل من أول لمسة للكاروسيل، والفتح لما السحب
@@ -220,8 +267,6 @@ export default function PostCard({
   const [bigHeart] = useState(() => new Animated.Value(0));
   // القلوب الصغيرة الطايرة
   const [floaters] = useState(() => BURST_HEARTS.map(() => new Animated.Value(0)));
-
-  const player = useVideoPlayer(post.media_type === 'video' ? mediaUrl : null);
 
   useEffect(() => {
     Animated.timing(enter, { toValue: 1, duration: 350, useNativeDriver: true }).start();
@@ -575,13 +620,16 @@ export default function PostCard({
             </Text>
           </View>
           {post.author_id !== currentUserId ? (
-            <TouchableOpacity onPress={() => void doFollow()} style={[styles.followChip, following && styles.followChipOn]}>
+            <TouchableOpacity
+              onPress={() => void doFollow()}
+              hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+              style={[styles.followChip, following && styles.followChipOn]}>
               <Text style={[styles.followText, following && styles.followTextOn]}>
                 {following ? t('timeline.following') : t('timeline.follow')}
               </Text>
             </TouchableOpacity>
           ) : null}
-          <TouchableOpacity onPress={onMenu} hitSlop={8}>
+          <TouchableOpacity onPress={onMenu} hitSlop={12}>
             <Ionicons name="ellipsis-horizontal" size={22} color={colors.muted} />
           </TouchableOpacity>
         </View>
@@ -608,7 +656,7 @@ export default function PostCard({
             {isLongBody ? (
               <TouchableOpacity
                 onPress={() => setExpanded((v) => !v)}
-                hitSlop={6}
+                hitSlop={10}
                 style={styles.showMoreBtn}>
                 <Text style={styles.showMoreText}>
                   {expanded ? showLessLabel : `... ${showMoreLabel}`}
@@ -642,14 +690,20 @@ export default function PostCard({
                       onPress={() => handlePhotoPress(index)}
                       style={{ width: carouselWidth || undefined }}>
                       {item.type === 'video' ? (
-                        <CarouselVideo url={item.url} />
+                        <NaturalVideo
+                          url={item.url}
+                          frameRatio={cappedFrameRatio(carouselFirstRatio)}
+                          onNaturalRatio={
+                            index === 0 ? setCarouselFirstRatio : undefined
+                          }
+                        />
                       ) : (
-                        <Image
-                          source={{ uri: item.url }}
-                          style={styles.carouselImg}
-                          contentFit="cover"
-                          cachePolicy="memory-disk"
-                          recyclingKey={item.url}
+                        <NaturalImage
+                          uri={item.url}
+                          frameRatio={cappedFrameRatio(carouselFirstRatio)}
+                          onNaturalRatio={
+                            index === 0 ? setCarouselFirstRatio : undefined
+                          }
                         />
                       )}
                     </TouchableOpacity>
@@ -668,42 +722,29 @@ export default function PostCard({
               <TouchableOpacity
                 activeOpacity={1}
                 onPress={() => handlePhotoPress(0)}
-                style={
-                  visibleMedia[0].type === 'video' ? styles.mediaBleed : undefined
-                }>
+                style={styles.mediaBleed}>
                 {visibleMedia[0].type === 'video' ? (
-                  <CarouselVideo url={visibleMedia[0].url} />
+                  <NaturalVideo url={visibleMedia[0].url} />
                 ) : (
-                  <Image
-                    source={{ uri: visibleMedia[0].url }}
-                    style={styles.postImg}
-                    contentFit="cover"
-                    cachePolicy="memory-disk"
-                    recyclingKey={visibleMedia[0].url}
-                  />
+                  <NaturalImage uri={visibleMedia[0].url} />
                 )}
               </TouchableOpacity>
             ) : (
               <>
                 {mediaUrl && post.media_type === 'image' ? (
-                  <TouchableOpacity activeOpacity={1} onPress={() => handlePhotoPress(0)}>
-                    <Image
-                      source={{ uri: mediaUrl }}
-                      style={styles.postImg}
-                      contentFit="cover"
-                      cachePolicy="memory-disk"
-                      recyclingKey={mediaUrl}
-                    />
+                  <TouchableOpacity
+                    activeOpacity={1}
+                    onPress={() => handlePhotoPress(0)}
+                    style={styles.mediaBleed}>
+                    <NaturalImage uri={mediaUrl} />
                   </TouchableOpacity>
                 ) : null}
                 {mediaUrl && post.media_type === 'video' ? (
-                  <TouchableOpacity activeOpacity={1} onPress={() => handlePhotoPress(0)}>
-                    <VideoView
-                      player={player}
-                      style={styles.postVideo}
-                      nativeControls
-                      contentFit="cover"
-                    />
+                  <TouchableOpacity
+                    activeOpacity={1}
+                    onPress={() => handlePhotoPress(0)}
+                    style={styles.mediaBleed}>
+                    <NaturalVideo url={mediaUrl} />
                   </TouchableOpacity>
                 ) : null}
               </>
@@ -814,7 +855,7 @@ export default function PostCard({
 
         <View style={styles.actions}>
           <View style={styles.actionBtn}>
-            <TouchableOpacity onPress={doLike} hitSlop={6}>
+            <TouchableOpacity onPress={doLike} hitSlop={8} style={styles.actionHit}>
               <Animated.View style={{ transform: [{ scale: likePop }] }}>
                 <Ionicons
                   name={liked ? 'heart' : 'heart-outline'}
@@ -823,15 +864,15 @@ export default function PostCard({
                 />
               </Animated.View>
             </TouchableOpacity>
-            <TouchableOpacity onPress={openLikers} hitSlop={6}>
+            <TouchableOpacity onPress={openLikers} hitSlop={8} style={styles.actionHit}>
               <Text style={styles.actionCount}>{likes}</Text>
             </TouchableOpacity>
           </View>
-          <TouchableOpacity onPress={() => onOpenComments(post)} style={styles.actionBtn}>
+          <TouchableOpacity onPress={() => onOpenComments(post)} hitSlop={8} style={styles.actionBtn}>
             <Ionicons name="chatbubble-outline" size={24} color={colors.text} />
             <Text style={styles.actionCount}>{post.comments_count}</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={openQuoteRepost} style={styles.actionBtn}>
+          <TouchableOpacity onPress={openQuoteRepost} hitSlop={8} style={styles.actionBtn}>
             <Ionicons
               name={reposted ? 'repeat' : 'repeat-outline'}
               size={24}
@@ -839,14 +880,14 @@ export default function PostCard({
             />
             <Text style={styles.actionCount}>{reposts}</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => void doSave()} style={styles.actionBtn}>
+          <TouchableOpacity onPress={() => void doSave()} hitSlop={8} style={styles.actionBtn}>
             <Ionicons
               name={saved ? 'bookmark' : 'bookmark-outline'}
               size={24}
               color={saved ? colors.accent : colors.text}
             />
           </TouchableOpacity>
-          <TouchableOpacity onPress={onShare} style={styles.actionBtn}>
+          <TouchableOpacity onPress={onShare} hitSlop={8} style={styles.actionBtn}>
             <Ionicons name="share-social-outline" size={24} color={colors.text} />
           </TouchableOpacity>
         </View>
@@ -862,10 +903,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     marginBottom: spacing.sm,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md,
   },
   /** هوامش المحتوى النصي (الميديا بس هي اللي من الحافة للحافة) */
-  textPad: { paddingHorizontal: spacing.lg },
+  textPad: { paddingHorizontal: spacing.md },
   avatar: { width: 38, height: 38, borderRadius: 19 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
@@ -886,19 +927,19 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     color: colors.text,
     fontSize: fonts.sizes.md,
     lineHeight: 23,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md,
   },
   /** زرار "عرض المزيد / عرض أقل" للنص الطويل في التايم لاين */
   showMoreBtn: {
     marginTop: spacing.xs,
     alignSelf: 'flex-start',
-    marginHorizontal: spacing.lg,
+    marginHorizontal: spacing.md,
   },
   showMoreText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
   /** كاروسيل الوسائط المتعددة + النقط */
-  // الميديا بتكسر هوامش Screen (16) عشان توصل لحافة الشاشة فعلًا —
-  // كل سياقات PostCard (رئيسية/مجتمع/بروفايل) جوّه Screen بنفس الهامش.
-  carouselWrap: { marginTop: spacing.sm, marginHorizontal: -spacing.lg },
+  // الميديا من الحافة للحافة: شاشات الفيد (رئيسية/مجتمع/بروفايل)
+  // edgeToEdge بلا حشو أفقي، والنصوص بهوامشها جوّه PostCard نفسه.
+  carouselWrap: { marginTop: spacing.sm },
   carouselDots: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -908,38 +949,18 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sheetHandle },
   carouselDotActive: { backgroundColor: colors.primary, width: 16 },
-  postImg: {
-    height: 260,
-    borderRadius: 0,
-    marginTop: spacing.sm,
-    marginHorizontal: -spacing.lg,
-    backgroundColor: colors.surfaceLight,
-  },
-  carouselImg: {
-    width: '100%',
-    height: 260,
-    borderRadius: 0,
-    backgroundColor: colors.surfaceLight,
-  },
-  /** فيديو مفرد: الحاوية تكسر الهوامش والفيديو يملاها */
-  mediaBleed: { marginTop: spacing.sm, marginHorizontal: -spacing.lg },
-  postVideo: {
-    height: 260,
-    borderRadius: 0,
-    marginTop: spacing.sm,
-    marginHorizontal: -spacing.lg,
-    backgroundColor: colors.surfaceLight,
-  },
+  /** ميديا مفردة من الحافة للحافة (NaturalImage/NaturalVideo بعرض كامل) */
+  mediaBleed: { marginTop: spacing.sm },
   voiceRow: {
     marginTop: spacing.sm,
-    marginHorizontal: spacing.lg,
+    marginHorizontal: spacing.md,
     padding: spacing.sm,
     borderRadius: radius.md,
     backgroundColor: colors.surface,
   },
   repostCard: {
     marginTop: spacing.sm,
-    marginHorizontal: spacing.lg,
+    marginHorizontal: spacing.md,
     padding: spacing.sm,
     borderRadius: radius.md,
     backgroundColor: colors.surface,
@@ -956,7 +977,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   poll: {
     marginTop: spacing.md,
     gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md,
   },
   pollQ: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
   pollOpt: {
@@ -1030,7 +1051,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     height: 160,
     borderRadius: 0,
     marginTop: spacing.sm,
-    marginHorizontal: -spacing.lg,
     backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1046,14 +1066,23 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  /** صف التفاعل: خمسة أعمدة متساوية ممتدة بعرض المحتوى،
+   *  وكل عمود هدف لمسه 44 ارتفاعًا على الأقل */
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.lg,
     marginTop: spacing.md,
-    paddingTop: spacing.sm,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md,
   },
-  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  actionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 44,
+  },
+  /** قلب/عدّاد اللايك جوّه عمودهما: نفس ارتفاع اللمس */
+  actionHit: { minHeight: 44, justifyContent: 'center' },
   actionCount: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
 });
