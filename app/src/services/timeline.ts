@@ -34,6 +34,29 @@ export async function fetchPost(postId: string): Promise<Post | null> {
   return data as Post;
 }
 
+/** منشورات مستخدم معين لبروفايله — لا توجد دالة خادم بفلتر كاتب،
+ *  فبنصفح التايم لاين العام (نفس بيانات get_timeline بخصوصيتها وحظرها)
+ *  ونفلتر الكاتب محلياً. سقف الصفحات يحمي من تصفح لا نهائي؛ الحل
+ *  الجذري لاحقاً دالة خادم مجمعة بفلتر كاتب (قرار Supabase منفصل). */
+export async function fetchUserPosts(userId: string): Promise<Post[]> {
+  const mine: Post[] = [];
+  const seen = new Set<string>();
+  let before: string | undefined;
+  for (let page = 0; page < 15; page++) {
+    const rows = await fetchTimeline(before, 'all');
+    if (!rows.length) break;
+    for (const r of rows) {
+      if (r.author_id === userId && !seen.has(r.id)) {
+        seen.add(r.id);
+        mine.push(r);
+      }
+    }
+    if (rows.length < 20) break;
+    before = rows[rows.length - 1].created_at;
+  }
+  return mine;
+}
+
 export interface PollDraft {
   question: string;
   options: string[];

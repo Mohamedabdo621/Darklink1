@@ -1,16 +1,17 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { I18nManager, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import * as Clipboard from 'expo-clipboard';
 import { appAlert, appPrompt } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Chip, NeonButton, Screen, Skeleton } from '../../components/ui';
-import { GlassIconChip } from '../../components/GlassIconButton';
+import { Chip, Screen, Skeleton } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
-import type { PublicProfile } from '../../lib/types';
+import type { Post, PublicProfile } from '../../lib/types';
+import PostCard from '../../components/PostCard';
+import { fetchFollowing, fetchUserPosts, toggleFollow } from '../../services/timeline';
 import { getOrCreateConversation } from '../../services/chat';
 import { fetchUserLevel } from '../../services/levels';
 import { recordProfileVisit } from '../../services/profile-visits';
@@ -31,7 +32,7 @@ export default function UserProfile() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { profile: me } = useAuth();
+  const { profile: me, activeIdentityId } = useAuth();
   const [user, setUser] = useState<PublicProfile | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [blocked, setBlocked] = useState(false);
@@ -39,6 +40,9 @@ export default function UserProfile() {
   const [isOnline, setIsOnline] = useState(false);
   const [level, setLevel] = useState<number | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [postsLoaded, setPostsLoaded] = useState(false);
+  const [following, setFollowing] = useState<boolean | null>(null);
 
   const load = useCallback(async () => {
     if (!id || !me) return;
@@ -51,6 +55,10 @@ export default function UserProfile() {
       return;
     }
     const b = await isBlockedByMe(me.id, u.id);
+    if (u.id !== me.id) {
+      const mine = await fetchFollowing(me.id).catch(() => []);
+      setFollowing(mine.some((f) => f.user_id === u.id));
+    }
     setUser(u);
     setBlocked(b);
     setLevel(await fetchUserLevel(u.id));
@@ -68,6 +76,12 @@ export default function UserProfile() {
       setSeenText(null);
     }
     setLoaded(true);
+    // منشوراته ووسائطه تحت الهوية — من نفس بيانات التايم لاين
+    // بخصوصيتها وحظرها، بلا أي تجاوز.
+    if (!b) {
+      setPosts(await fetchUserPosts(u.id));
+    }
+    setPostsLoaded(true);
   }, [id, me, t]);
 
   useEffect(() => {
@@ -103,6 +117,42 @@ export default function UserProfile() {
         <Skeleton height={90} style={{ marginTop: spacing.lg }} />
       </Screen>
     );
+
+  const isSelf = user.id === me.id;
+  const onFollow = async () => {
+    const res = await toggleFollow(user.id);
+    if (res.ok && typeof res.following === 'boolean') {
+      setFollowing(res.following);
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              followers_count: Math.max(
+                0,
+                (prev.followers_count ?? 0) + (res.following ? 1 : -1),
+              ),
+            }
+          : prev,
+      );
+    }
+  };
+  const shareProfile = async () => {
+    if (!user.public_code) return;
+    await Share.share({
+      message: `DARKLINK — كود الدعوة: ${user.public_code}\nالرابط: https://darklinkeg.vercel.app/r/${user.public_code}`,
+    });
+  };
+  const onTopMenu = () => {
+    appAlert(user.shown_name, undefined, [
+      { text: t('userProfile.report'), onPress: report },
+      {
+        text: blocked ? t('userProfile.unblock') : t('userProfile.block'),
+        style: 'destructive',
+        onPress: toggleBlock,
+      },
+      { text: t('common.cancel'), style: 'cancel' },
+    ]);
+  };
 
   const startChat = async () => {
     const cid = await getOrCreateConversation(user.id);
@@ -148,144 +198,175 @@ export default function UserProfile() {
   };
 
   return (
-    <Screen title={user.username ? `@${user.username}` : user.shown_name}>
+    <Screen edgeToEdge>
       <ScrollView showsVerticalScrollIndicator={false}>
-        {/* صورة + أرقام المتابعة في صف واحد (لا يوجد عدد منشورات في البيانات) */}
-        <View style={styles.headRow}>
+        {/* الشريط العلوي زي الملف العادي: @اسم المستخدم + ⋮ (والرجوع لأنها شاشة داخلية) */}
+        <View style={styles.topBar}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 1 }}>
+            <TouchableOpacity onPress={() => router.back()} hitSlop={8} style={styles.menuButton} accessibilityLabel="back">
+              <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
+            </TouchableOpacity>
+            <Text style={styles.topUsername} numberOfLines={1}>
+              @{user.username ?? user.shown_name}
+            </Text>
+          </View>
+          {!isSelf ? (
+            <TouchableOpacity onPress={onTopMenu} hitSlop={2} style={styles.menuButton}>
+              <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
+        {/* الهوية زي العادي: صورة بحلقة + ٣ أرقام */}
+        <View style={styles.identityRow}>
           <TouchableOpacity
             activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
               if (avatar) {
-                router.push({
-                  pathname: '/media-viewer',
-                  params: { url: avatar, type: 'image' },
-                });
+                router.push({ pathname: '/media-viewer', params: { url: avatar, type: 'image' } });
               }
             }}>
-            <Avatar uri={avatar} name={user.shown_name} size={84} />
+            <LinearGradient
+              colors={['#7C3AED', '#A855F7']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.avatarRing}>
+              <View style={styles.avatarRingInner}>
+                <Avatar uri={avatar} name={user.shown_name} size={101} />
+              </View>
+            </LinearGradient>
           </TouchableOpacity>
-          <View style={styles.followRow}>
+          <View style={styles.identityText}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+              <Text style={styles.name} numberOfLines={1}>{user.shown_name}</Text>
+              {user.follows_me ? (
+                <View style={styles.followsYouBadge}>
+                  <Text style={styles.followsYouText}>يتابعك</Text>
+                </View>
+              ) : null}
+            </View>
+            <View style={styles.statsRow}>
+            <View style={styles.followStat}>
+              <Text style={styles.followNum}>{postsLoaded ? posts.length : '—'}</Text>
+              <Text style={styles.followLabel}>منشورات</Text>
+            </View>
             <TouchableOpacity
               style={styles.followStat}
-              onPress={() =>
-                router.push({
-                  pathname: '/follow-list',
-                  params: { userId: user.id, type: 'followers' },
-                })
-              }>
-              <Text style={styles.followNum}>
-                {user.followers_count !== undefined ? user.followers_count : '—'}
-              </Text>
+              onPress={() => router.push({ pathname: '/follow-list', params: { userId: user.id, type: 'followers' } })}>
+              <Text style={styles.followNum}>{user.followers_count !== undefined ? user.followers_count : '—'}</Text>
               <Text style={styles.followLabel}>المتابعون</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.followStat}
-              onPress={() =>
-                router.push({
-                  pathname: '/follow-list',
-                  params: { userId: user.id, type: 'following' },
-                })
-              }>
-              <Text style={styles.followNum}>
-                {user.following_count !== undefined ? user.following_count : '—'}
-              </Text>
-              <Text style={styles.followLabel}>يتابع</Text>
+              onPress={() => router.push({ pathname: '/follow-list', params: { userId: user.id, type: 'following' } })}>
+              <Text style={styles.followNum}>{user.following_count !== undefined ? user.following_count : '—'}</Text>
+              <Text style={styles.followLabel}>متابعة</Text>
             </TouchableOpacity>
+            </View>
           </View>
         </View>
 
-        {/* الاسم / البايو */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md }}>
-          <Text style={[styles.name, { marginTop: 0 }]}>{user.shown_name}</Text>
-          {user.follows_me ? (
-            <View style={styles.followsYouBadge}>
-              <Text style={styles.followsYouText}>يتابعك</Text>
+        {/* بايو وكود زي العادي (الاسم جنب الصورة فوق) */}
+        <View style={{ marginTop: spacing.md, paddingHorizontal: spacing.md }}>
+          {user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
+          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
+            @{user.username ?? user.shown_name}
+            {user.public_code ? ` · ${user.public_code}` : ''}
+          </Text>
+          {seenText ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: spacing.sm }}>
+              {isOnline ? (
+                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.success }} />
+              ) : null}
+              <Text style={{ color: isOnline ? colors.success : colors.faint, fontSize: fonts.sizes.xs }}>
+                {seenText}
+              </Text>
             </View>
           ) : null}
-          {level ? <Chip label={`${t('level.level')} ${level}`} /> : null}
+          {user.interests?.length ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: spacing.sm }}>
+              {user.interests.map((k) => (
+                <Chip key={k} label={t(`interests.${k}`)} />
+              ))}
+            </View>
+          ) : null}
         </View>
-        {user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
-        {seenText ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: spacing.sm }}>
-            {isOnline ? (
-              <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.success }} />
-            ) : null}
-            <Text style={{ color: isOnline ? colors.success : colors.faint, fontSize: fonts.sizes.xs }}>
-              {seenText}
+
+        {/* زرارين مكان تعديل/مشاركة: متابعة/رسالة (ولنفسه: تعديل/مشاركة زي العادي) */}
+        <View style={styles.identityBtns}>
+          {isSelf ? (
+            <>
+              <TouchableOpacity style={[styles.identityBtn, styles.identityBtnMain]} onPress={() => router.push('/edit-profile')}>
+                <Text style={[styles.identityBtnText, { color: colors.onPrimary }]}>{t('home.editProfile')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.identityBtn} onPress={shareProfile}>
+                <Text style={[styles.identityBtnText, { color: colors.text }]}>مشاركة البروفايل</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <TouchableOpacity
+                style={[styles.identityBtn, following ? null : styles.identityBtnMain]}
+                onPress={onFollow}
+                accessibilityState={{ selected: !!following }}>
+                <Text style={[styles.identityBtnText, { color: following ? colors.primaryBright : colors.onPrimary }]}>
+                  {following ? 'يتابَع' : 'متابعة'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.identityBtn} onPress={startChat}>
+                <Text style={[styles.identityBtnText, { color: colors.text }]}>{t('profile.sendMessage')}</Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
+
+        {/* صندوق المستوى زي العادي — بيانات الغير فيها رقم المستوى بس،
+            مفيش نقاط/حد تالي فمفيش شريط تقدم مخترع */}
+        {level ? (
+          <View style={styles.levelBox}>
+            <Text style={{ color: colors.primaryBright, fontWeight: '800', fontSize: fonts.sizes.sm + 1 }}>
+              {t('level.level')} {level}
             </Text>
           </View>
         ) : null}
-        {user.interests?.length ? (
-          <View
-            style={{
-              flexDirection: 'row',
-              flexWrap: 'wrap',
-              gap: 6,
-              marginTop: spacing.sm,
-            }}>
-            {user.interests.map((k) => (
-              <Chip key={k} label={t(`interests.${k}`)} />
-            ))}
+
+        {/* «عضو منذ» ظاهرة لأي حد — قرار Alex، بلا شرط سماح. */}
+        {user.created_at ? (
+          <View style={styles.memberSinceRow}>
+            <Ionicons name="calendar-outline" size={16} color={colors.muted} />
+            <Text style={styles.memberSinceText}>
+              {t('profile.memberSince')} {new Date(user.created_at).toLocaleDateString()}
+            </Text>
           </View>
         ) : null}
 
-        {/* رسالة بعرض الشاشة (حالة المتابعة غير موجودة في بيانات الملف) */}
-        <View style={{ marginTop: spacing.lg }}>
-          <NeonButton
-            title={t('profile.sendMessage')}
-            icon="chatbubble-outline"
-            onPress={startChat}
-          />
-        </View>
 
-        {/* الكود العام للحساب (A-1…) — دوسة بتنسخه */}
-        {user.public_code ? (
-          <TouchableOpacity
-            style={styles.accountIdRow}
-            onPress={async () => {
-              await Clipboard.setStringAsync(user.public_code as string);
-              appAlert(t('common.success'), t('profile.accountIdCopied'));
-            }}>
-            <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
-              {t('profile.accountId')}
-            </Text>
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 6,
-              }}>
-              <Text
-                style={{
-                  color: colors.text,
-                  fontSize: fonts.sizes.sm,
-                  fontFamily: 'monospace',
-                }}>
-                {user.public_code}
-              </Text>
-              <Ionicons name="copy-outline" size={14} color={colors.muted} />
-            </View>
-          </TouchableOpacity>
+        {/* المنشورات قائمة زي العادي — كل منشوراته بصورها وفيديوهاتها */}
+        {!blocked ? (
+          <View style={{ marginTop: spacing.lg, marginBottom: spacing.xl }}>
+            <Text style={styles.sectionTitle}>{t('userProfile.posts')}</Text>
+            {!postsLoaded ? (
+              <View style={{ paddingHorizontal: spacing.md, gap: spacing.md }}>
+                <Skeleton height={120} />
+                <Skeleton height={120} />
+              </View>
+            ) : posts.length ? (
+              posts.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  currentUserId={activeIdentityId}
+                  isAdmin={me.is_admin}
+                  onChanged={(np) => setPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)))}
+                  onDeleted={(pid) => setPosts((prev) => prev.filter((x) => x.id !== pid))}
+                  onOpenComments={(pp) => router.push({ pathname: '/post/[id]', params: { id: pp.id } })}
+                />
+              ))
+            ) : (
+              <Text style={styles.emptyText}>{t('userProfile.noPosts')}</Text>
+            )}
+          </View>
         ) : null}
-
-        <View style={{ marginTop: spacing.md, marginBottom: spacing.xl }}>
-          <TouchableOpacity style={styles.row} onPress={report}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <GlassIconChip name="flag-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                {t('userProfile.report')}
-              </Text>
-            </View>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={toggleBlock}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <GlassIconChip name="ban-outline" size={14} danger />
-              <Text style={{ color: colors.danger, fontSize: fonts.sizes.md }}>
-                {blocked ? t('userProfile.unblock') : t('userProfile.block')}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        </View>
       </ScrollView>
     </Screen>
   );
@@ -298,19 +379,53 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: 80,
     fontSize: fonts.sizes.md,
   },
-  avatar: { width: 104, height: 104, borderRadius: 52 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
+  /** نفس أنماط الملف الشخصي العادي بالظبط */
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    justifyContent: 'center',
+    marginTop: spacing.lg,
+    paddingHorizontal: spacing.md,
+  },
+  topUsername: {
+    color: colors.text,
+    fontSize: fonts.sizes.xl - 1,
+    fontWeight: fonts.weights.black,
+    flexShrink: 1,
+  },
+  menuButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
+  identityRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 14,
+    marginTop: spacing.lg,
+    paddingHorizontal: spacing.md,
+  },
+  identityText: { flex: 1, minWidth: 0, paddingTop: 14 },
+  statsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 24,
+  },
+  avatarRing: { borderRadius: 999, padding: 3 },
+  avatarRingInner: {
+    borderRadius: 999,
+    padding: 3,
+    backgroundColor: colors.bg,
   },
   name: {
     color: colors.text,
-    fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold,
-    marginTop: spacing.md,
+    fontSize: 23,
+    fontWeight: fonts.weights.black,
+    textAlign: 'center',
+    flexShrink: 1,
   },
-  /** شارة «يتابعك» — بتظهر جنب الاسم لما صاحب الملف بيتابعني */
+  bio: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    lineHeight: 22,
+    marginTop: 2,
+  },
   followsYouBadge: {
     backgroundColor: colors.surfaceLight,
     borderRadius: radius.full,
@@ -318,37 +433,57 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 3,
   },
   followsYouText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
-  headRow: {
+  identityBtns: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    paddingHorizontal: spacing.md,
+  },
+  identityBtn: {
+    flex: 1,
+    borderRadius: 99,
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceLight,
+  },
+  identityBtnMain: { backgroundColor: colors.primary },
+  identityBtnText: { fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
+  levelBox: {
+    marginTop: spacing.lg,
+    marginHorizontal: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    paddingVertical: 15,
+    paddingHorizontal: 17,
+  },
+  memberSinceRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xl,
-    marginTop: spacing.sm,
+    gap: 6,
+    marginTop: spacing.md,
+    paddingHorizontal: spacing.md,
   },
-  followRow: {
-    flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-  },
-  followStat: { alignItems: 'center' },
+  memberSinceText: { color: colors.muted, fontSize: fonts.sizes.sm },
+  followStat: { alignItems: 'center', minWidth: 56 },
   followNum: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
     fontWeight: fonts.weights.black,
   },
   followLabel: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
-  bio: {
-    color: colors.muted,
-    fontSize: fonts.sizes.md,
-    marginTop: spacing.xs,
-    lineHeight: 22,
-  },
-  row: { paddingVertical: spacing.md },
-  accountIdRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
+  sectionTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.lg,
+    fontWeight: fonts.weights.bold,
+    marginTop: spacing.lg,
+    marginBottom: spacing.md,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+  },
+  emptyText: {
+    color: colors.muted,
+    textAlign: 'center',
+    marginTop: spacing.lg,
+    fontSize: fonts.sizes.md,
   },
 });

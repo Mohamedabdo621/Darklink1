@@ -67,14 +67,17 @@ export default function ProfileTab() {
   const copyInviteCode = async () => {
     if (!inviteCode) return;
     await Clipboard.setStringAsync(inviteCode);
-    appAlert('✓', t('referral.copied'));
+    appAlert('', t('referral.copied'), undefined, 'checkmark-circle-outline');
   };
 
   /** قائمة ⋮ العلوية — نفس نمط قائمة ••• بتاعة البوست (appAlert):
    *  تعديل الملف + لوحة الإدارة (للأدمن بس) + الإعدادات. */
-  const onTopMenu = useCallback(() => {
+  const onTopMenu = () => {
     const items: AppDialogButton[] = [
       { text: t('profile.editProfile'), onPress: () => router.push('/edit-profile') },
+      { text: t('referral.title'), onPress: copyInviteCode },
+      { text: 'مشاركة البوستر', onPress: sharePoster },
+      { text: t('visitors.title'), onPress: () => router.push('/profile-visitors') },
     ];
     if (profile?.is_admin) {
       items.push({ text: t('admin.title'), onPress: () => router.push('/admin') });
@@ -84,7 +87,7 @@ export default function ProfileTab() {
       { text: t('common.cancel'), style: 'cancel' },
     );
     appAlert(t('profile.options'), undefined, items);
-  }, [profile?.is_admin, t]);
+  };
 
   const load = useCallback(async () => {
     if (!profile) return;
@@ -129,25 +132,16 @@ export default function ProfileTab() {
       {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ الهوية وباقي المحتوى بهوامشه */}
       <Screen edgeToEdge>
       <TabBarScrollView showsVerticalScrollIndicator={false}>
-        {/* الشريط العلوي: اسم المستخدم + «مين زار بروفايلي» + قائمة ⋮ */}
+        {/* الشريط العلوي: اسم المستخدم + قائمة ⋮ (الدعوة والبوستر والزوار جواها) */}
         <View style={styles.topBar}>
           <Text style={styles.topUsername} numberOfLines={1}>
             @{profile.username ?? profile.anonymous_alias}
           </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-            <TouchableOpacity
-              style={styles.visitorsChip}
-              hitSlop={2}
-              onPress={() => router.push('/profile-visitors')}>
-              <Ionicons name="eye-outline" size={18} color={colors.accent} />
-              <Text style={styles.visitorsChipText}>{t('visitors.title')}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={onTopMenu} hitSlop={2} style={styles.menuButton}>
-              <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity onPress={onTopMenu} hitSlop={2} style={styles.menuButton}>
+            <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
+          </TouchableOpacity>
         </View>
-        {/* الهوية: صورة + ٣ أرقام ← اسم وبايو ← تعديل/مشاركة */}
+        {/* الهوية: صورة، وجنبها الاسم وتحته الأرقام موزعة بلا خطوط */}
         <View style={styles.identityRow}>
           <TouchableOpacity
             activeOpacity={avatar ? 0.7 : 1}
@@ -165,16 +159,18 @@ export default function ProfileTab() {
               end={{ x: 1, y: 1 }}
               style={styles.avatarRing}>
               <View style={styles.avatarRingInner}>
-                <Avatar uri={avatar} name={shownNameOf(profile)} size={88} />
+                <Avatar uri={avatar} name={shownNameOf(profile)} size={101} />
               </View>
             </LinearGradient>
           </TouchableOpacity>
-          <View style={styles.statsRow}>
+          <View style={styles.identityText}>
+            <Text style={styles.name} numberOfLines={1}>{shownNameOf(profile)}</Text>
+            <View style={styles.statsRow}>
             <View style={styles.followStat}>
               <Text style={styles.followNum}>
                 {myPostsCount === null ? '—' : myPostsCount >= 20 ? '20+' : myPostsCount}
               </Text>
-              <Text style={styles.followLabel}>منشور</Text>
+              <Text style={styles.followLabel}>منشورات</Text>
             </View>
             <TouchableOpacity
               style={styles.followStat}
@@ -187,7 +183,7 @@ export default function ProfileTab() {
               <Text style={styles.followNum}>
                 {followersCount !== null ? followersCount : '—'}
               </Text>
-              <Text style={styles.followLabel}>متابِع</Text>
+              <Text style={styles.followLabel}>المتابعون</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.followStat}
@@ -200,12 +196,12 @@ export default function ProfileTab() {
               <Text style={styles.followNum}>
                 {followingCount !== null ? followingCount : '—'}
               </Text>
-              <Text style={styles.followLabel}>يتابع</Text>
+              <Text style={styles.followLabel}>متابعة</Text>
             </TouchableOpacity>
+            </View>
           </View>
         </View>
         <View style={{ marginTop: spacing.md, paddingHorizontal: spacing.md }}>
-          <Text style={styles.name}>{shownNameOf(profile)}</Text>
           {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
           <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
             @{profile.anonymous_alias}
@@ -261,39 +257,6 @@ export default function ProfileTab() {
           </View>
         ) : null}
 
-        {/* صف دعوة صغير هادي بدل الكارت الضخم — النسخ والمشاركة
-            ومشاركة البوستر زي ما هم وظيفياً */}
-        <View style={styles.inviteRow}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={styles.inviteTitle}>{t('referral.title')}</Text>
-            <Text style={styles.inviteDesc} numberOfLines={2}>
-              {t('referral.desc')}
-            </Text>
-          </View>
-          <Text selectable style={styles.inviteCode}>
-            {inviteCode}
-          </Text>
-          <TouchableOpacity
-            style={styles.inviteBtn}
-            onPress={copyInviteCode}
-            hitSlop={6}
-            accessibilityLabel={t('referral.copy')}>
-            <Ionicons name="copy-outline" size={18} color={colors.primaryBright} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.inviteBtn}
-            onPress={shareInvite}
-            hitSlop={6}
-            accessibilityLabel={t('referral.share')}>
-            <Ionicons name="share-social-outline" size={18} color={colors.primaryBright} />
-          </TouchableOpacity>
-        </View>
-        {inviteCode ? (
-          <TouchableOpacity onPress={sharePoster} hitSlop={6} style={styles.posterShare}>
-            <Text style={styles.posterShareText}>مشاركة البوستر</Text>
-          </TouchableOpacity>
-        ) : null}
-
         {/* بيانات الحساب: صفوف هادية بلا كارت (مكانها الإعدادات في
             المعاينة، بس الإعدادات الحالية مفيهاش مكان لها وملفها بره
             النطاق — فبتفضل هنا هادية ونسخ المعرف شغال زي ما هو) */}
@@ -306,7 +269,7 @@ export default function ProfileTab() {
               profile.public_code
                 ? async () => {
                     await Clipboard.setStringAsync(profile.public_code as string);
-                    appAlert('✓', t('profile.accountIdCopied'));
+                    appAlert('', t('profile.accountIdCopied'), undefined, 'checkmark-circle-outline');
                   }
                 : undefined
             }
@@ -409,15 +372,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   identityRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xl,
+    alignItems: 'flex-start',
+    gap: 14,
     marginTop: spacing.lg,
     paddingHorizontal: spacing.md,
   },
+  identityText: { flex: 1, minWidth: 0, paddingTop: 14 },
   statsRow: {
-    flex: 1,
     flexDirection: 'row',
-    justifyContent: 'space-around',
+    justifyContent: 'space-between',
+    marginTop: 24,
   },
   bio: {
     color: colors.text,
@@ -433,14 +397,15 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   identityBtn: {
     flex: 1,
-    borderRadius: 13,
-    paddingVertical: 12,
+    borderRadius: 99,
+    height: 44,
+    justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: colors.surfaceLight,
   },
   identityBtnMain: { backgroundColor: colors.primary },
   identityBtnText: { fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  avatarRing: { borderRadius: 999, padding: 2.5 },
+  avatarRing: { borderRadius: 999, padding: 3 },
   avatarRingInner: {
     borderRadius: 999,
     padding: 3,
@@ -498,7 +463,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   posterShare: { alignSelf: 'flex-start', marginTop: spacing.sm, marginHorizontal: spacing.md, paddingHorizontal: spacing.xs },
   posterShareText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
-  accountBox: { marginTop: spacing.lg, paddingHorizontal: spacing.md },
+  accountBox: {
+    marginTop: 18,
+    marginHorizontal: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+  },
   menuButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   visitorsChip: {
     flexDirection: 'row',
@@ -522,10 +494,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   name: {
     color: colors.text,
-    fontSize: fonts.sizes.lg,
+    fontSize: 23,
     fontWeight: fonts.weights.black,
+    textAlign: 'center',
   },
-  followStat: { alignItems: 'center' },
+  followStat: { alignItems: 'center', minWidth: 56 },
   followNum: {
     color: colors.text,
     fontSize: fonts.sizes.lg,
@@ -536,7 +509,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: spacing.sm,
+    minHeight: 34,
     gap: spacing.md,
   },
   sectionTitle: {

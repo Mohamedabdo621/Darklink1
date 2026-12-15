@@ -29,6 +29,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
+import { IntentionalPressable } from '../components/IntentionalPressable';
 import { GlassIconButton } from '../components/GlassIconButton';
 import { formatTimeAr } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
@@ -207,6 +208,11 @@ export default function StoryViewer() {
       void getStoryStats(current.id).then((s) => {
         if (live) setStats(s);
       });
+      // تعليقات الستوري خاصة بصاحبها بس (قرار Alex): غير المالك
+      // ما بيجلبش التعليقات أصلاً ولا بيشوف قائمة المعلّقين.
+      void getStoryComments(current.id).then((list) => {
+        if (live) setComments(list);
+      });
     } else {
       void getStoryLikeState(current.id).then((s) => {
         if (live && s) {
@@ -215,11 +221,11 @@ export default function StoryViewer() {
         }
       });
     }
-    void getStoryComments(current.id).then((list) => {
-      if (live) setComments(list);
-    });
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setCommentText('');
+    // تعليقات/ورقة قصة سابقة ما تتسربش لقصة جديدة
+    setComments([]);
+    setSheet('none');
     return () => {
       live = false;
     };
@@ -351,8 +357,9 @@ export default function StoryViewer() {
     const body = commentText.trim();
     setCommentText('');
     if (await addStoryComment(current.id, body)) {
-      setComments(await getStoryComments(current.id));
+      // المعلّق نفسه ما بيشوفش تعليقات الستوري — صاحبها بس.
       if (mine) {
+        setComments(await getStoryComments(current.id));
         const s = await getStoryStats(current.id);
         if (s) setStats(s);
       }
@@ -415,8 +422,17 @@ export default function StoryViewer() {
         ))}
       </View>
       <View style={styles.header}>
-        <Avatar uri={avatar} name={name} size={34} />
-        <Text style={styles.name}>{name}</Text>
+        <IntentionalPressable
+          hitSlop={6}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}
+          onPress={() =>
+            mine
+              ? router.push('/(tabs)/profile')
+              : router.push({ pathname: '/user/[id]', params: { id: userId } })
+          }>
+          <Avatar uri={avatar} name={name} size={34} />
+          <Text style={styles.name}>{name}</Text>
+        </IntentionalPressable>
         <Text style={styles.time}>
           {formatTimeAr(current.created_at)}
         </Text>
@@ -545,10 +561,7 @@ export default function StoryViewer() {
                   <Text style={styles.barBtnText}>{likesCount}</Text>
                 </TouchableOpacity>
               </View>
-              <TouchableOpacity style={styles.barBtn} onPress={() => setSheet('comments')}>
-                <Ionicons name="chatbubble-outline" size={22} color={colors.white} />
-                <Text style={styles.barBtnText}>{comments.length}</Text>
-              </TouchableOpacity>
+              {/* لا زر تعليقات للمشاهد: تعليقات الستوري لصاحبها بس */}
               {/* رد خاص لصاحب القصة (رسالة خاصة مش تعليق عام) */}
               <TouchableOpacity
                 style={styles.barBtn}
@@ -565,7 +578,7 @@ export default function StoryViewer() {
       {/* ورقة المشاهدات / التعليقات */}
       <Modal
         transparent
-        visible={sheet !== 'none'}
+        visible={sheet !== 'none' && mine}
         animationType="fade"
         onRequestClose={() => setSheet('none')}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setSheet('none')}>
@@ -578,7 +591,13 @@ export default function StoryViewer() {
               {sheet === 'views' ? (
                 stats?.viewers.length ? (
                   stats.viewers.map((v) => (
-                    <View key={v.user_id} style={styles.personRow}>
+                    <IntentionalPressable
+                      key={v.user_id}
+                      style={styles.personRow}
+                      onPress={() => {
+                        setSheet('none');
+                        router.push({ pathname: '/user/[id]', params: { id: v.user_id } });
+                      }}>
                       <PersonAvatar
                         key={v.avatar_url ?? 'none'}
                         path={v.avatar_url}
@@ -591,14 +610,20 @@ export default function StoryViewer() {
                         </Text>
                         <Text style={styles.personTime}>{formatTimeAr(v.viewed_at)}</Text>
                       </View>
-                    </View>
+                    </IntentionalPressable>
                   ))
                 ) : (
                   <Text style={styles.emptyText}>{t('stories.noViews')}</Text>
                 )
-              ) : comments.length ? (
+              ) : mine && comments.length ? (
                 comments.map((c) => (
-                  <View key={c.id} style={styles.personRow}>
+                  <IntentionalPressable
+                    key={c.id}
+                    style={styles.personRow}
+                    onPress={() => {
+                      setSheet('none');
+                      router.push({ pathname: '/user/[id]', params: { id: c.user_id } });
+                    }}>
                     <PersonAvatar
                       key={c.avatar_url ?? 'none'}
                       path={c.avatar_url}
@@ -612,7 +637,7 @@ export default function StoryViewer() {
                       <Text style={styles.personBody}>{c.body}</Text>
                       <Text style={styles.personTime}>{formatTimeAr(c.created_at)}</Text>
                     </View>
-                  </View>
+                  </IntentionalPressable>
                 ))
               ) : (
                 <Text style={styles.emptyText}>{t('stories.noComments')}</Text>

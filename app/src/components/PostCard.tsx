@@ -18,7 +18,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEventListener } from 'expo';
 import {
   NaturalImage,
-  cappedFrameRatio,
+  frameRatioFor,
   mediaRatioCache,
 } from './NaturalImage';
 import type { TFunction } from 'i18next';
@@ -113,8 +113,8 @@ const BODY_TRUNCATE_CHARS = 300;
 
 /**
  * فيديو منشور بعرض كامل من الحافة للحافة وبنسبته الطبيعية من غير قصّ
- * (نفس قاعدة NaturalImage: سقف إطار 4:5، والأطول يتعرض كامل
- * بـ contain على خلفية هادية). النسبة من videoTrack أول ما يتحمل
+ * (نفس قاعدة NaturalImage: الإطار على النسبة الطبيعية مهما طال
+ * الفيديو، بلا سقف). النسبة من videoTrack أول ما يتحمل
  * وبتتخزن في كاش النسب المشترك مفتاحه الرابط.
  * frameRatio مفروضة من الكاروسيل (نسبة أول عنصر)؛ من غيرها نسبة
  * الفيديو نفسه، وقبل القياس الإطار الافتراضي 4:5.
@@ -156,7 +156,7 @@ function NaturalVideo({
       player={player}
       style={{
         width: '100%',
-        aspectRatio: frameRatio ?? cappedFrameRatio(naturalRatio),
+        aspectRatio: frameRatio ?? frameRatioFor(naturalRatio),
         borderRadius: 0,
         backgroundColor: colors.surfaceLight,
       }}
@@ -218,7 +218,7 @@ export default function PostCard({
   const [carouselWidth, setCarouselWidth] = useState(
     () => Dimensions.get('window').width,
   );
-  // إطار الكاروسيل كله على نسبة أول عنصر (بسقف 4:5) — باقي العناصر
+  // إطار الكاروسيل كله على نسبة أول عنصر بلا سقف — باقي العناصر
   // بتتعرض كاملة contain جوّه نفس الإطار من غير قصّ
   const [carouselFirstRatio, setCarouselFirstRatio] = useState<
     number | undefined
@@ -692,7 +692,7 @@ export default function PostCard({
                       {item.type === 'video' ? (
                         <NaturalVideo
                           url={item.url}
-                          frameRatio={cappedFrameRatio(carouselFirstRatio)}
+                          frameRatio={frameRatioFor(carouselFirstRatio)}
                           onNaturalRatio={
                             index === 0 ? setCarouselFirstRatio : undefined
                           }
@@ -700,7 +700,7 @@ export default function PostCard({
                       ) : (
                         <NaturalImage
                           uri={item.url}
-                          frameRatio={cappedFrameRatio(carouselFirstRatio)}
+                          frameRatio={frameRatioFor(carouselFirstRatio)}
                           onNaturalRatio={
                             index === 0 ? setCarouselFirstRatio : undefined
                           }

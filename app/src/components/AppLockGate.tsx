@@ -8,8 +8,8 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  View,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '../contexts/AuthContext';
@@ -111,7 +111,7 @@ export function AppLockGate() {
   if (!locked || !enabled) return null;
 
   return (
-    <View style={styles.overlay}>
+    <KeyboardAvoidingView behavior="padding" style={styles.overlay}>
       <Logo size={30} />
       <Text style={styles.title}>{t('chat.unlockTitle')}</Text>
       {canBio ? (
@@ -148,7 +148,7 @@ export function AppLockGate() {
       {canBio ? (
         <Text style={styles.note}>{t('chat.usePinInstead')}</Text>
       ) : null}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

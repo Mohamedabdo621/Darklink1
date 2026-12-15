@@ -1,5 +1,15 @@
-import React, { forwardRef, useEffect, useMemo, useState } from 'react';
-import { Animated, Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import React, { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  Easing,
+  I18nManager,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect, usePathname } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
@@ -44,16 +54,21 @@ const TabButton = forwardRef<
     <Pressable
       ref={ref}
       {...props}
+      accessibilityState={{ selected: !!isFocused }}
       onPress={(e) => {
         Haptics.selectionAsync().catch(() => {});
         props.onPress?.(e);
       }}
-      style={styles.tab}>
+      style={({ pressed }) => [
+        styles.tab,
+        // رد فعل الدوسة محسوس: انكماش بسيط + شفافية لحظية
+        pressed ? styles.tabPressed : null,
+      ]}>
       <View style={styles.iconWrap}>
         <Ionicons
           name={(isFocused ? iconFocused : icon) as never}
           size={22}
-          color={isFocused ? colors.primaryBright : colors.muted}
+          color={isFocused ? colors.tabActiveFg : colors.muted}
         />
         {badge != null && badge > 0 ? (
           <View style={styles.badge}>
@@ -64,7 +79,8 @@ const TabButton = forwardRef<
       <Text
         style={[
           styles.label,
-          { color: isFocused ? colors.primaryBright : colors.muted },
+          isFocused ? styles.labelActive : null,
+          { color: isFocused ? colors.tabActiveFg : colors.muted },
         ]}>
         {label}
       </Text>
@@ -112,6 +128,50 @@ export default function TabsLayout() {
   useEffect(() => {
     showTabBar();
   }, [pathname]);
+  // كبسولة التبويب النشط المنزلقة (زي المعاينة المعتمدة): بنفسجي
+  // شفاف خلف الأيقونة والتسمية، تنزلق بين المواضع في 340ms.
+  // الموضع بيتحسب من عرض الشريط المقاس فعليًا واتجاه الواجهة:
+  // في العربي أول تبويب (الرئيسية) على اليمين، وفي الإنجليزي شمال.
+  // شاشة مش في الشريط (المجتمع) = مفيش كبسولة.
+  const activeTabIndex = TABS.findIndex((tab) => pathname.endsWith(`/${tab.name}`));
+  const [barWidth, setBarWidth] = useState(0);
+  const [capsuleX] = useState(() => new Animated.Value(0));
+  const [capsuleOpacity] = useState(() => new Animated.Value(0));
+  const capsulePlaced = useRef(false);
+  const tabWidth = barWidth / TABS.length;
+  const capsuleWidth = Math.max(0, Math.min(tabWidth - 6, 84));
+  useEffect(() => {
+    if (barWidth <= 0) return;
+    if (activeTabIndex < 0) {
+      Animated.timing(capsuleOpacity, {
+        toValue: 0,
+        duration: 180,
+        useNativeDriver: true,
+      }).start();
+      return;
+    }
+    const slotLeft = I18nManager.isRTL
+      ? barWidth - (activeTabIndex + 1) * tabWidth
+      : activeTabIndex * tabWidth;
+    const x = slotLeft + (tabWidth - capsuleWidth) / 2;
+    if (!capsulePlaced.current) {
+      // أول موضع بيتحط فورًا من غير انزلاق من الصفر
+      capsuleX.setValue(x);
+      capsulePlaced.current = true;
+    } else {
+      Animated.timing(capsuleX, {
+        toValue: x,
+        duration: 340,
+        easing: Easing.bezier(0.3, 0.9, 0.3, 1.05),
+        useNativeDriver: true,
+      }).start();
+    }
+    Animated.timing(capsuleOpacity, {
+      toValue: 1,
+      duration: 180,
+      useNativeDriver: true,
+    }).start();
+  }, [activeTabIndex, barWidth, tabWidth, capsuleWidth, capsuleX, capsuleOpacity]);
   // الويب: الصفحة نفسها بتسكرول في كل التبويبات (بما فيها
   // المحادثات والبحث)، فبنرصد سكرول النافذة هنا مرة واحدة.
   useEffect(() => {
@@ -204,7 +264,9 @@ export default function TabsLayout() {
                 },
               ],
             }}>
-          <TabList style={styles.bar}>
+          <TabList
+            style={styles.bar}
+            onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}>
             {/* بلور خفيف ورا الأيقونات فوق لون الشريط شبه المعتم
                 (حبة عايمة زي المعاينة المعتمدة). */}
             <BlurView
@@ -213,6 +275,20 @@ export default function TabsLayout() {
               pointerEvents="none"
               style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
             />
+            {/* كبسولة النشط المنزلقة — فوق البلور وتحت الأيقونات */}
+            {barWidth > 0 ? (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.capsule,
+                  {
+                    width: capsuleWidth,
+                    opacity: capsuleOpacity,
+                    transform: [{ translateX: capsuleX }],
+                  },
+                ]}
+              />
+            ) : null}
             {TABS.map((tab) => (
               <TabTrigger
                 key={tab.name}
@@ -273,7 +349,19 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
         } as unknown as ViewStyle)
       : {}),
   },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 1 },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 1, zIndex: 1 },
+  tabPressed: { opacity: 0.75, transform: [{ scale: 0.92 }] },
+  // كبسولة النشط: ارتفاع 46 في نص الشريط (56) زي المعاينة
+  capsule: {
+    position: 'absolute',
+    top: 5,
+    left: 0,
+    height: 46,
+    borderRadius: radius.full,
+    backgroundColor: colors.tabActiveBg,
+    borderWidth: 1,
+    borderColor: colors.tabActiveBorder,
+  },
   iconWrap: { position: 'relative' },
   // شارة عدد الرسايل غير المقروءة — نص أبيض على بنفسجي التطبيق،
   // بحلقة من لون الشريط تفصلها عن الأيقونة.
@@ -294,4 +382,5 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
   },
   badgeText: { color: colors.onPrimary, fontSize: 10, fontWeight: fonts.weights.bold },
   label: { fontSize: 10, fontWeight: fonts.weights.medium },
+  labelActive: { fontWeight: '800' },
 });

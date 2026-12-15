@@ -36,7 +36,6 @@ import {
   type OutboxItem,
 } from '../../lib/outbox';
 import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
-import { EMOJI_QUICK, loadQuickEmoji, saveQuickEmoji } from '../../lib/quickEmoji';
 import { loadDataSaver } from '../../lib/dataSaver';
 import { useComposerBottomMargin } from '../../lib/composerKeyboardMargin';
 import {
@@ -83,10 +82,13 @@ import type { ThemeColors } from '../../theme';
  *  من isRTL تحت: في العربي المايك على الشمال فالإلغاء سحب لليمين */
 const REC_CANCEL_DX = 60;
 const REC_LOCK_DY = -60;
-/** مدة الضغطة المطوّلة على زرار الإيموجي قبل ما الشريط يفتح */
-const EMOJI_LONG_PRESS_MS = 500;
 /** ضغطة أقصر من كده بتفتح واجهة التسجيل بالنقرة (مش إرسال ولا إلغاء — زي واتساب) */
 const REC_TAP_MS = 200;
+/** سفر دائرة الفويس: مقاومة وحدود صارمة جوه الشاشة (المعاينة المعتمدة) */
+const REC_TRAVEL_RATIO = 0.45;
+const REC_TRAVEL_MAX = 110;
+const REC_AXIS_LOCK_PX = 12;
+const REC_AXIS_RELEASE_PX = 14;
 /** مصفوفة تفاعلات فارغة ثابتة — عشان الـ prop ما يتغيرش مع كل ريندر */
 const EMPTY_REACTIONS: { emoji: string; count: number; mine: boolean }[] = [];
 /** تدرج الفقاعة المرسلة (المعاينة المعتمدة): بنفسجي هادي */
@@ -206,7 +208,7 @@ export default function ChatScreen({
   // ارتفاع صريح = ارتفاع النافذة — من غيره (بعد ما الصفحة بقت
   // بتسكرول) الرسايل كانت هتكبّر مع المحتوى والكمبوزر هيقع في آخر
   // الصفحة.
-  const { height: winH } = useWindowDimensions();
+  const { height: winH, width: winW } = useWindowDimensions();
   // الهامش السفلي للكمبوزر بيتبع الكيبورد: 6 ثابتة والكيبورد مفتوح
   // (لازق فيه زي واتساب على كل الأجهزة)، وinsets.bottom + 8
   // والكيبورد مقفول (فوق شريط التنقل بتاع الجهاز).
@@ -259,6 +261,8 @@ export default function ChatScreen({
     Record<string, { emoji: string; count: number; mine: boolean }[]>
   >({});
   const [actionMsg, setActionMsg] = useState<Message | null>(null);
+  /** موضع ضغطة الفقاعة المطولة — منتقي التفاعل بيظهر فوق الفقاعة نفسها */
+  const [actionPos, setActionPos] = useState<{ x: number; y: number } | null>(null);
   /** الرسايل المثبتة في المحادثة دي (أحدث 5) — بتتجاب عند الفتح +
    *  بتتحدّث متفائلًا عند التثبيت/إلغاء التثبيت؛ الريلتايم بيحدّث
    *  messages فالبار المشتق بيوصله التغيير من الطرف التاني برضه */
@@ -281,26 +285,6 @@ export default function ChatScreen({
   const [editing, setEditing] = useState<Message | null>(null);
   const [editText, setEditText] = useState('');
   const [dataSaver, setDataSaver] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
-  const [quickEmoji, setQuickEmoji] = useState('❤️');
-  /** شريط الإيموجي السريع بالسحب (زي فيسبوك): الإيموجي النشط تحت الصبع،
-   *  -1 يعني مفيش إيموجي نشط (الصبع برّه الشريط أو لسه ما اتحركش) */
-  const slideActive = useSharedValue(-1);
-  const slideRowWRef = useRef(0);
-  const slideRowHRef = useRef(0);
-  const slideIdxRef = useRef(-1);
-  /** الصبع اتحرك فعلًا على الشريط ولا مجرد دوسة من غير سحب */
-  const slideMovedRef = useRef(false);
-  /** الضغطة الواحدة المتواصلة على زرار الإيموجي (زي فيسبوك): الزرار
-   *  نفسه ماسك الضغطة من أولها لآخرها — بيحس بالضغطة المطوّلة
-   *  وبيتتبع مكان الصبع على الشاشة حتى فوق الشريط */
-  const emojiRowRef = useRef<any>(null);
-  const emojiRowRectRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
-  const emojiLongTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const emojiPressStartRef = useRef<{ x: number; y: number } | null>(null);
-  const emojiSlideRef = useRef(false);
-  const emojiMovedRef = useRef(false);
-  const [emojiPressed, setEmojiPressed] = useState(false);
   const [loadedIds, setLoadedIds] = useState<Record<string, boolean>>({});
   /** الرسالة المتظللة بعد النطّ ليها من اقتباس (وميض ذهبي ~1.6 ثانية) */
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -357,16 +341,54 @@ export default function ChatScreen({
       transform: [{ scale: 1 + Math.min(1, adx / 60) * 0.3 }],
     };
   });
-  const lockAnimStyle = useAnimatedStyle(() => {
+  /** محور حركة الفويس المثبت: يا أفقي يا عمودي، مفيش زاوية قطرية؛
+   *  الرجوع قرب البداية بيفكه فيقدر يغير الاتجاه في نفس الضغطة */
+  const recAxisRef = useRef<'x' | 'y' | null>(null);
+  const effectiveRecDrag = (rawDx: number, rawDy: number) => {
+    const cancelMag = isRTL ? rawDx : -rawDx;
+    const upMag = -rawDy;
+    if (recAxisRef.current === 'x' && cancelMag < REC_AXIS_RELEASE_PX) recAxisRef.current = null;
+    if (recAxisRef.current === 'y' && upMag < REC_AXIS_RELEASE_PX) recAxisRef.current = null;
+    if (!recAxisRef.current && Math.max(cancelMag, upMag) > REC_AXIS_LOCK_PX) {
+      recAxisRef.current = cancelMag >= upMag ? 'x' : 'y';
+    }
+    if (recAxisRef.current === 'x') {
+      const mag = Math.max(0, Math.min(REC_TRAVEL_MAX / REC_TRAVEL_RATIO, cancelMag));
+      return { dx: isRTL ? mag : -mag, dy: 0 };
+    }
+    if (recAxisRef.current === 'y') {
+      const mag = Math.max(0, Math.min(REC_TRAVEL_MAX / REC_TRAVEL_RATIO, upMag));
+      return { dx: 0, dy: -mag };
+    }
+    return { dx: 0, dy: 0 };
+  };
+  /** دائرة الفويس المفصولة بتسافر مع الإصبع بمقاومة وبحدود صارمة */
+  const micTravelStyle = useAnimatedStyle(() => {
+    const dx = recDragSV.value.dx;
     const dy = recDragSV.value.dy;
-    const active = dy < -10;
+    const tx = Math.max(-REC_TRAVEL_MAX, Math.min(REC_TRAVEL_MAX, dx * REC_TRAVEL_RATIO));
+    const ty = Math.max(-REC_TRAVEL_MAX, Math.min(0, dy * REC_TRAVEL_RATIO));
+    const dist = Math.max(Math.abs(tx), Math.abs(ty));
     return {
-      opacity: active ? Math.min(1, -dy / -REC_LOCK_DY) : 0.55,
-      transform: [{ scale: 1 + (active ? Math.min(1, -dy / 60) * 0.25 : 0) }],
+      transform: [
+        { translateX: tx },
+        { translateY: ty },
+        { scale: dist > 0 ? 1.12 + Math.min(0.13, (dist / REC_TRAVEL_MAX) * 0.13) : 1 },
+      ],
+    };
+  });
+  /** عمود القفل فوق الدائرة: بيتمدد مع السحب لفوق والقفل جواه */
+  const lockColumnStyle = useAnimatedStyle(() => {
+    const up = Math.max(0, -recDragSV.value.dy);
+    const progress = Math.min(1, up / -REC_LOCK_DY);
+    return {
+      height: 46 + progress * 58,
+      opacity: up > 4 ? Math.min(1, 0.35 + progress) : 0.55,
     };
   });
   /** تصفير السحب (بعد الإرسال/الإلغاء/القفل/الإفلات) */
   const resetRecDrag = () => {
+    recAxisRef.current = null;
     recDragSV.value = { dx: 0, dy: 0 };
     recZoneRef.current = 'none';
     setRecZone('none');
@@ -405,7 +427,7 @@ export default function ChatScreen({
    *  يوم — trigger على الخادم) بدل رسالة "خطأ" عامة لا بتقول حاجة. */
   const failSendRateAware = () => {
     const rl = rateLimitMessage(getLastChatSendError());
-    if (rl) appAlert('⏳', rl);
+    if (rl) appAlert('', rl, undefined, 'hourglass-outline');
     else failSend();
   };
 
@@ -648,10 +670,18 @@ export default function ChatScreen({
   useEffect(() => {
     if (phase === 'recording' && recState.durationMillis === 0 && recPressAtRef.current) {
       setRecDisplayMs(Date.now() - recPressAtRef.current);
-    } else {
-      setRecDisplayMs(recState.durationMillis);
+    } else if (recState.durationMillis > 0) {
+      setRecDisplayMs((prev) =>
+        Math.abs(prev - recState.durationMillis) > 600 ? recState.durationMillis : prev,
+      );
     }
   }, [phase, recState.durationMillis]);
+  /** عداد سلس كل 100ms أثناء التسجيل/القفل (مدة المسجل بتزامن عند انحراف كبير بس) */
+  useEffect(() => {
+    if ((phase !== 'recording' && phase !== 'tap') || recPaused) return;
+    const id = setInterval(() => setRecDisplayMs((prev) => prev + 100), 100);
+    return () => clearInterval(id);
+  }, [phase, recPaused]);
 
   /** عينات الموجة الصوتية الحقيقية: metering بيتحدث كل 500ms أثناء
    *  التسجيل (dB، عادة -60..0) — بنجمّعها في ref (مش state عشان
@@ -685,6 +715,7 @@ export default function ChatScreen({
     recPressAtRef.current = Date.now();
     recStartPosRef.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
     recTapPendingRef.current = false;
+    recAxisRef.current = null;
     // الزرار بيكبر من أول لحظة الضغط — قبل ما التجهيز يخلص
     setMicPressed(true);
     // شريط التسجيل بيظهر فورًا مع الضغطة (قبل التجهيز ما يخلص) —
@@ -701,10 +732,10 @@ export default function ChatScreen({
   };
   const recMove = (e: GestureResponderEvent) => {
     const rawDx = e.nativeEvent.pageX - recStartPosRef.current.x;
-    // السحب للإلغاء مع اتجاه الواجهة: في العربي (المايك شمال) لليمين،
-    // وفي الإنجليزي (المايك يمين) لليسار — السحب في الاتجاه التاني بيتجاهل
-    const dx = isRTL ? Math.max(0, rawDx) : Math.min(0, rawDx);
-    const dy = Math.min(0, e.nativeEvent.pageY - recStartPosRef.current.y);
+    const rawDy = e.nativeEvent.pageY - recStartPosRef.current.y;
+    // حركة محور واحد بس: يا يمين للإلغاء يا فوق للقفل، مفيش قطر؛
+    // الرجوع قرب البداية بيفك المحور فيقدر يغير الاتجاه
+    const { dx, dy } = effectiveRecDrag(rawDx, rawDy);
     // SharedValue بس — مفيش setState هنا، فالشاشة كلها مبتتعدش رسمها
     // مع كل حركة إصبع؛ الأيقونات بتتحدث من الـ SharedValue مباشرة
     recDragSV.value = { dx, dy };
@@ -715,8 +746,8 @@ export default function ChatScreen({
     // eslint-disable-next-line react-hooks/purity -- معالج إيماءة (مش ريندر): مدة الضغطة
     const pressMs = Date.now() - recPressAtRef.current;
     const rawDx = e.nativeEvent.pageX - recStartPosRef.current.x;
-    const dx = isRTL ? Math.max(0, rawDx) : Math.min(0, rawDx);
-    const dy = Math.min(0, e.nativeEvent.pageY - recStartPosRef.current.y);
+    const rawDy = e.nativeEvent.pageY - recStartPosRef.current.y;
+    const { dx, dy } = effectiveRecDrag(rawDx, rawDy);
     // ضغطة سريعة (أقل من 200ms): مش إرسال ولا إلغاء — التسجيل بيكمل في
     // واجهة النقرة. من غير ما تلغي جلسة البدء عشان لو التسجيل لسه بيجهز
     // يكمل ويفتح الواجهة لما يبدأ.
@@ -846,7 +877,6 @@ export default function ChatScreen({
       }
       setPending(await loadOutboxFor(conversationId));
       setDataSaver(await loadDataSaver());
-      setQuickEmoji(await loadQuickEmoji());
       // حاول إرسال المعلّق لما تفتح الشات وإنت متصل
       void flushOutbox();
     })();
@@ -1060,6 +1090,24 @@ export default function ChatScreen({
     [t],
   );
 
+  /** أيقونة الاقتباس المرسومة حسب نوع الرسالة — بديل إيموجي المعاينة */
+  const snippetIconFor = useCallback(
+    (m: ReplyPreview | Message): 'mic-outline' | 'image-outline' | 'videocam-outline' | null => {
+      if (m.is_deleted) return null;
+      switch (m.type) {
+        case 'voice':
+          return 'mic-outline';
+        case 'image':
+          return 'image-outline';
+        case 'video':
+          return 'videocam-outline';
+        default:
+          return null;
+      }
+    },
+    [],
+  );
+
   /** الاسم المعروض للطرف الآخر حسب إعدادات المشاركة. */
   const otherScopedName = useMemo(() => {
     if (!other) return '';
@@ -1140,8 +1188,9 @@ export default function ChatScreen({
     [t],
   );
 
-  const onLongPress = useCallback((m: Message) => {
+  const onLongPress = useCallback((m: Message, pos?: { x: number; y: number }) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setActionPos(pos ?? null);
     setActionMsg(m);
   }, []);
 
@@ -1296,6 +1345,7 @@ export default function ChatScreen({
           story={item.story_id ? storyMap[item.story_id] : undefined}
           replyName={item.reply_preview ? nameFor(item.reply_preview.sender_id) : undefined}
           replySnippet={item.reply_preview ? snippetFor(item.reply_preview) : undefined}
+          replyIcon={item.reply_preview ? snippetIconFor(item.reply_preview) : null}
           reactions={reactions[item.id] ?? EMPTY_REACTIONS}
           onReactPress={onReact}
           onMediaPress={handleMediaPress}
@@ -1347,10 +1397,10 @@ export default function ChatScreen({
               marginBottom: gap,
             }}
             renderLeftActions={(progress) => (
-              <SwipeReplyArrow progress={progress} glyph={isRTL ? '↪' : '↩'} style={styles.replyAction} />
+              <SwipeReplyArrow progress={progress} icon={isRTL ? 'arrow-redo-outline' : 'arrow-undo-outline'} style={styles.replyAction} />
             )}
             renderRightActions={(progress) => (
-              <SwipeReplyArrow progress={progress} glyph={isRTL ? '↩' : '↪'} style={styles.replyAction} />
+              <SwipeReplyArrow progress={progress} icon={isRTL ? 'arrow-undo-outline' : 'arrow-redo-outline'} style={styles.replyAction} />
             )}
             onSwipeableOpen={() => {
               startReply(item);
@@ -1372,6 +1422,7 @@ export default function ChatScreen({
       voiceQueueIds,
       nameFor,
       snippetFor,
+      snippetIconFor,
       onReact,
       onLongPress,
       handleMediaPress,
@@ -1462,7 +1513,7 @@ export default function ChatScreen({
       // من غير ما يعرف هي بتتأخر ليه) — وبتفضل في القائمة وهتتبعت
       // تلقائيًا لما يعدّي الحد.
       const rl = rateLimitMessage(getLastChatSendError());
-      if (rl) appAlert('⏳', rl);
+      if (rl) appAlert('', rl, undefined, 'hourglass-outline');
       // فشل رغم الاتصال — حطها في القائمة وحاول تاني تلقائيًا
       const item = await enqueueOutbox({
         conversationId: targetId,
@@ -1488,177 +1539,6 @@ export default function ChatScreen({
   const onSendText = () => {
     setAttachOpen(false);
     void sendTextBody(text, true);
-  };
-
-  /** إيموجي سريع: ضغطة واحدة بتبعته فورًا من غير ما تمسح اللي مكتوب */
-  const sendQuickEmoji = (emoji: string) => {
-    void sendTextBody(emoji, false);
-  };
-
-  /** ضغطة واحدة على زرار الإيموجي: بيبعت الإيموجي السريع فورًا
-   *  (وأثناء التحرير بيفتح/يقفل الشريط زي الأول) */
-  const onEmojiPress = () => {
-    if (editing) {
-      setEmojiOpen((v) => !v);
-      return;
-    }
-    sendQuickEmoji(quickEmoji);
-  };
-
-  /** الضغطة الواحدة المتواصلة على زرار الإيموجي (زي فيسبوك): الزرار
-   *  ماسك الضغطة كلها — ضغطة سريعة بتبعت الإيموجي السريع، وضغطة
-   *  مطوّلة بتفتح الشريط في نفس الضغطة والصباع يزحلق لفوق يختار؛
-   *  الرفع على إيموجي بيبعته، والرفع برّه الإيموجي بيلغي */
-  const clearEmojiLongTimer = () => {
-    if (emojiLongTimerRef.current) {
-      clearTimeout(emojiLongTimerRef.current);
-      emojiLongTimerRef.current = null;
-    }
-  };
-
-  const emojiIndexFromPage = (pageX: number, pageY: number) => {
-    const r = emojiRowRectRef.current;
-    if (!r || r.width <= 0) return -1;
-    if (pageY < r.y - 24 || pageY > r.y + r.height + 24) return -1;
-    const raw = Math.floor((pageX - r.x) / (r.width / EMOJI_QUICK.length));
-    // الصف معروض RTL (أول إيموجي في أقصى اليمين) فالحساب بيتعكس:
-    // من غير العكس السحب فوق القلب (يمين) كان بيجيب إيموجي الناحية التانية
-    const idx = isRTL ? EMOJI_QUICK.length - 1 - raw : raw;
-    return idx >= 0 && idx < EMOJI_QUICK.length ? idx : -1;
-  };
-
-  const onEmojiGrant = (evt: GestureResponderEvent) => {
-    const { pageX, pageY } = evt.nativeEvent;
-    emojiPressStartRef.current = { x: pageX, y: pageY };
-    emojiMovedRef.current = false;
-    emojiSlideRef.current = false;
-    setEmojiPressed(true);
-    clearEmojiLongTimer();
-    emojiLongTimerRef.current = setTimeout(() => {
-      emojiLongTimerRef.current = null;
-      // الضغطة المطوّلة والصباع لسه نازل — الشريط يفتح في نفس الضغطة
-      emojiSlideRef.current = true;
-      setEmojiOpen(true);
-      requestAnimationFrame(() => {
-        emojiRowRef.current?.measureInWindow((x: number, y: number, width: number, height: number) => {
-          emojiRowRectRef.current = { x, y, width, height };
-        });
-      });
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }, EMOJI_LONG_PRESS_MS);
-  };
-
-  const onEmojiMove = (evt: GestureResponderEvent) => {
-    const { pageX, pageY } = evt.nativeEvent;
-    const start = emojiPressStartRef.current;
-    if (start && Math.hypot(pageX - start.x, pageY - start.y) > 12) {
-      emojiMovedRef.current = true;
-      // اتحرك قبل ما الضغطة المطوّلة تكمل — تتلغي
-      if (!emojiSlideRef.current) clearEmojiLongTimer();
-    }
-    if (!emojiSlideRef.current) return;
-    const idx = emojiIndexFromPage(pageX, pageY);
-    if (idx !== slideIdxRef.current) {
-      slideIdxRef.current = idx;
-      slideActive.value = idx;
-      if (idx >= 0) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
-  };
-
-  const onEmojiRelease = () => {
-    setEmojiPressed(false);
-    clearEmojiLongTimer();
-    if (emojiSlideRef.current) {
-      // ضغطة مطوّلة + سحب: الرفع على إيموجي بيبعته، برّه الإيموجي بيلغي
-      const idx = slideIdxRef.current;
-      emojiSlideRef.current = false;
-      slideActive.value = -1;
-      slideIdxRef.current = -1;
-      if (idx >= 0) {
-        onPickQuickEmoji(EMOJI_QUICK[idx]);
-      } else {
-        setEmojiOpen(false);
-      }
-      return;
-    }
-    // ضغطة واحدة سريعة من غير حركة — بتبعت الإيموجي السريع فورًا
-    if (!emojiMovedRef.current) onEmojiPress();
-  };
-
-  const onEmojiTerminate = () => {
-    setEmojiPressed(false);
-    clearEmojiLongTimer();
-    // الضغطة اتقطعت (النظام خد اللمس) — إلغاء من غير إرسال
-    if (emojiSlideRef.current) setEmojiOpen(false);
-    emojiSlideRef.current = false;
-    slideActive.value = -1;
-    slideIdxRef.current = -1;
-  };
-
-  /** اختيار إيموجي من الشريط: بيتبعت فورًا وبيبقى الإيموجي السريع الجديد
-   *  (وأثناء التحرير بيتحط في نص التحرير زي الأول) */
-  const onPickQuickEmoji = (e: string) => {
-    if (editing) {
-      onTypeEdit(editText + e);
-      return;
-    }
-    setQuickEmoji(e);
-    void saveQuickEmoji(e);
-    setEmojiOpen(false);
-    sendQuickEmoji(e);
-  };
-
-  /** شريط الإيموجي السريع بالسحب (زي فيسبوك): سطح لمس واحد — الصبع
-   *  لازم يتحرك على إيموجي، والرفع وهو على إيموجي بيبعته؛ الدوسة
-   *  من غير سحب مش بتبعت حاجة، والسحب برّه الشريط بيلغي */
-  const slideIndexFromEvent = (evt: GestureResponderEvent) => {
-    const { locationX, locationY } = evt.nativeEvent;
-    const w = slideRowWRef.current;
-    const h = slideRowHRef.current;
-    if (w <= 0) return -1;
-    if (locationY < -24 || locationY > h + 24) return -1;
-    const raw = Math.floor(locationX / (w / EMOJI_QUICK.length));
-    // نفس العكس بتاع RTL — شوف emojiIndexFromPage
-    const idx = isRTL ? EMOJI_QUICK.length - 1 - raw : raw;
-    return idx >= 0 && idx < EMOJI_QUICK.length ? idx : -1;
-  };
-
-  const onSlideStart = (evt: GestureResponderEvent) => {
-    slideMovedRef.current = false;
-    const idx = slideIndexFromEvent(evt);
-    slideIdxRef.current = idx;
-    slideActive.value = idx;
-  };
-
-  const onSlideMove = (evt: GestureResponderEvent) => {
-    slideMovedRef.current = true;
-    const idx = slideIndexFromEvent(evt);
-    if (idx !== slideIdxRef.current) {
-      slideIdxRef.current = idx;
-      slideActive.value = idx;
-      if (idx >= 0) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
-  };
-
-  const onSlideRelease = () => {
-    const idx = slideIdxRef.current;
-    slideActive.value = -1;
-    slideIdxRef.current = -1;
-    // دوسة من غير سحب — مش بتبعت، والشريط يفضل مفتوح
-    if (!slideMovedRef.current) return;
-    // اتسحب برّه الشريط — إلغاء من غير إرسال
-    if (idx < 0) {
-      setEmojiOpen(false);
-      return;
-    }
-    onPickQuickEmoji(EMOJI_QUICK[idx]);
-  };
-
-  const onSlideTerminate = () => {
-    slideActive.value = -1;
-    slideIdxRef.current = -1;
-    // السحب على الشريط اتقطع — إلغاء من غير إرسال
-    setEmojiOpen(false);
   };
 
   /** بدء تحرير رسالة نصية خاصة بي (خلال 15 دقيقة من الإرسال) */
@@ -1767,12 +1647,12 @@ export default function ChatScreen({
     setSending(false);
   };
 
-  const onAttach = async () => {
+  const onAttach = async (kind: 'images' | 'videos' | 'both' = 'both') => {
     setAttachOpen(false);
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) return;
     const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images', 'videos'],
+      mediaTypes: kind === 'both' ? ['images', 'videos'] : [kind],
       quality: 0.85,
     });
     if (res.canceled || !res.assets[0]) return;
@@ -1838,7 +1718,7 @@ export default function ChatScreen({
       async (reason) => {
         if (!reason?.trim()) return;
         if (await reportUser(me.id, m.sender_id, reason.trim(), m.id, content)) {
-          appAlert('✓', t('userProfile.reportSent'));
+          appAlert('', t('userProfile.reportSent'), undefined, 'checkmark-circle-outline');
         }
       },
     );
@@ -1862,7 +1742,7 @@ export default function ChatScreen({
     if (blockedByMe) {
       if (await unblockUser(me.id, otherId)) {
         setBlockedByMe(false);
-        appAlert('✓', t('chat.unblocked'));
+        appAlert('', t('chat.unblocked'), undefined, 'checkmark-circle-outline');
       }
       return;
     }
@@ -1891,7 +1771,7 @@ export default function ChatScreen({
       async (reason) => {
         if (!reason?.trim()) return;
         if (await reportUser(me.id, otherId, reason.trim())) {
-          appAlert('✓', t('userProfile.reportSent'));
+          appAlert('', t('userProfile.reportSent'), undefined, 'checkmark-circle-outline');
         }
       },
     );
@@ -1946,7 +1826,14 @@ export default function ChatScreen({
             ) : null}
           </View>
         </TouchableOpacity>
-        <TouchableOpacity hitSlop={10} onPress={() => setMenuOpen(true)}>
+        <TouchableOpacity
+          hitSlop={10}
+          style={styles.headerIconBtn}
+          accessibilityLabel="search"
+          onPress={() => setSearchOpen((v) => !v)}>
+          <Ionicons name="search-outline" size={22} color={colors.muted} />
+        </TouchableOpacity>
+        <TouchableOpacity hitSlop={10} style={styles.headerIconBtn} onPress={() => setMenuOpen(true)}>
           <Ionicons name="ellipsis-vertical" size={22} color={colors.muted} />
         </TouchableOpacity>
       </View>
@@ -1959,7 +1846,7 @@ export default function ChatScreen({
           <TouchableOpacity activeOpacity={0.7} onPress={openE2eeSheet} style={styles.e2eeRow}>
             <Ionicons name="lock-closed-outline" size={14} color={colors.primaryBright} />
             <Text style={styles.e2eeText}>
-              {t('chat.encryptedBanner').replace(/^🔒\s*/, '')}
+              {t('chat.encryptedBanner')}
             </Text>
           </TouchableOpacity>
         ) : (
@@ -2002,6 +1889,15 @@ export default function ChatScreen({
             disabled={!searchMatches.length}
             hitSlop={8}>
             <Ionicons name="chevron-down" size={22} color={colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              setSearchOpen(false);
+              setSearchQuery('');
+            }}
+            hitSlop={8}
+            accessibilityLabel="close-search">
+            <Ionicons name="close" size={20} color={colors.muted} />
           </TouchableOpacity>
         </View>
       ) : null}
@@ -2073,9 +1969,14 @@ export default function ChatScreen({
             <Text style={styles.replyBarName}>
               {t('chat.replyingTo')} {nameFor(replyTo.sender_id)}
             </Text>
-            <Text style={styles.replyBarText} numberOfLines={1}>
-              {snippetFor(replyTo)}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {snippetIconFor(replyTo) ? (
+                <Ionicons name={snippetIconFor(replyTo)!} size={14} color={colors.muted} />
+              ) : null}
+              <Text style={[styles.replyBarText, { flexShrink: 1 }]} numberOfLines={1}>
+                {snippetFor(replyTo)}
+              </Text>
+            </View>
           </View>
           <TouchableOpacity
             style={styles.barCloseBtn}
@@ -2092,21 +1993,24 @@ export default function ChatScreen({
           <Text style={{ color: colors.danger }}>{t('chat.blockedNotice')}</Text>
         </View>
       ) : phase === 'tap' ? (
-        <View style={styles.tapRecorder}>
+        <View style={[styles.tapRecorder, { marginBottom: insets.bottom + 8 }]}>
+          <View style={styles.attachHandle} />
           <View style={styles.tapWaveRow}>
             {recPaused ? <View style={styles.recDotPaused} /> : <PulseDot />}
             <Text style={styles.recTimer}>{recSeconds()}</Text>
             <RecWaveform metering={recState.metering} paused={recPaused} />
           </View>
-          <Text style={styles.tapHint}>{t('chat.tapSendOrCancel')}</Text>
           <View style={styles.tapControls}>
-            <TouchableOpacity onPress={() => void cancelRecording()} hitSlop={8}>
-              <Ionicons name="trash-outline" size={26} color={colors.danger} />
+            <TouchableOpacity
+              onPress={() => void cancelRecording()}
+              style={styles.tapTrashBtn}
+              accessibilityLabel="delete-recording">
+              <Ionicons name="trash-outline" size={25} color={colors.danger} />
             </TouchableOpacity>
             <TouchableOpacity onPress={toggleRecPause} style={styles.tapPausePill}>
               <Ionicons
                 name={recPaused ? 'play' : 'pause'}
-                size={16}
+                size={17}
                 color={colors.text}
               />
               <Text style={styles.tapPauseText}>
@@ -2115,7 +2019,8 @@ export default function ChatScreen({
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => void stopAndSendRecording()}
-              style={styles.tapSendBtn}>
+              style={styles.tapSendBtn}
+              accessibilityLabel="send-recording">
               <Ionicons name="send" size={22} color={colors.onPrimary} style={sendFlip} />
             </TouchableOpacity>
           </View>
@@ -2147,62 +2052,23 @@ export default function ChatScreen({
               <Text style={styles.offlineBarText}>{t('chat.offlineNotice')}</Text>
             </View>
           ) : null}
-          {emojiOpen ? (
-            <View
-              ref={emojiRowRef}
-              style={styles.emojiRowBar}
-              onLayout={(e) => {
-                slideRowWRef.current = e.nativeEvent.layout.width;
-                slideRowHRef.current = e.nativeEvent.layout.height;
-              }}
-              onStartShouldSetResponder={() => true}
-              onMoveShouldSetResponder={() => true}
-              // السحب على الشريط نفسه ميتقطعش — القايمة فوقه ممكن
-              // تسرق اللمس لما الصباع يطلع لفوق (نفس حماية زرار المايك)
-              onResponderTerminationRequest={() => false}
-              onResponderGrant={onSlideStart}
-              onResponderMove={onSlideMove}
-              onResponderRelease={onSlideRelease}
-              onResponderTerminate={onSlideTerminate}>
-              {EMOJI_QUICK.map((e, i) => (
-                <SlideEmoji key={e} e={e} index={i} active={slideActive} />
-              ))}
-            </View>
-          ) : null}
-          {/* شريط الإرفاق الهادي (صورة/كاميرا) — بيتفتح بضغطة مطوّلة
-              على زرار الكاميرا في الكبسولة، وبيتقفل بعد الاختيار */}
-          {attachOpen && phase === 'idle' && !editing ? (
-            <View style={styles.attachBar}>
-              <TouchableOpacity
-                style={styles.attachBtn}
-                onPress={() => void onAttach()}
-                accessibilityLabel="gallery">
-                <Ionicons name="image-outline" size={22} color={colors.primaryBright} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.attachBtn}
-                onPress={() => void onCamera()}
-                accessibilityLabel="camera">
-                <Ionicons name="camera-outline" size={22} color={colors.primaryBright} />
-              </TouchableOpacity>
-            </View>
-          ) : null}
           {shortRecHint ? (
             <Text style={styles.tooShortHint}>{t('chat.recTooShort')}</Text>
           ) : null}
-          {/* شريط الكتابة كبسولة واحدة (المعاينة المعتمدة): كاميرا بنفسجية
-              دائرية ← حقل بلا إطار ← ملصقات خط رفيع ← ميك خط رفيع بيتبدل
-              إرسال عند الكتابة. لا قلب إيموجي ولا + ولا ميك كبير بره.
-              الضغطة المطوّلة على الكاميرا بتفتح شريط الإرفاق (معرض/كاميرا)،
-              والملصقات نفس وظيفة الإيموجي السريع (ضغطة تبعت، مطوّلة + سحب تختار). */}
+          {/* شريط الكتابة كبسولة واحدة: كاميرا بنفسجية دائرية ← حقل
+              بلا إطار ← ميك خط رفيع بيتبدل إرسال عند الكتابة.
+              الضغط على الكاميرا بيفتح قائمة المرفقات فوق الكبسولة
+              (معرض/كاميرا/فيديو)، والضغط بره أو عليها تاني بيقفلها. */}
           <Reanimated.View style={[styles.composer, composerMarginStyle]}>
-            {/* أيقونة السلة بتظهر وتكبر كل ما السحب باتجاه الإلغاء يقرّب منه —
-                بتتحدث من الـ SharedValue من غير إعادة رسم */}
             {phase === 'recording' ? (
               <Reanimated.View
                 pointerEvents="none"
-                style={[styles.recCancelIcon, trashAnimStyle]}>
-                <Ionicons name="trash-outline" size={26} color={colors.danger} />
+                style={[
+                  styles.recCancelIcon,
+                  recZone === 'cancel' && styles.recCancelIconArmed,
+                  trashAnimStyle,
+                ]}>
+                <Ionicons name="trash-outline" size={24} color={colors.danger} />
               </Reanimated.View>
             ) : null}
             <View style={styles.capsule}>
@@ -2210,10 +2076,12 @@ export default function ChatScreen({
                 <View style={styles.recIndicator}>
                   <PulseDot />
                   <Text style={styles.recTimer}>{recSeconds()}</Text>
+                  <RecWaveform metering={recState.metering} paused={false} />
                   <Text
                     style={[
                       styles.recHint,
                       recZone === 'cancel' && { color: colors.danger },
+                      recZone === 'lock' && { color: colors.primaryBright },
                     ]}
                     numberOfLines={1}>
                     {recZone === 'cancel'
@@ -2226,10 +2094,12 @@ export default function ChatScreen({
               ) : (
                 <>
                   <TouchableOpacity
-                    onPress={() => void onCamera()}
-                    onLongPress={() => setAttachOpen((v) => !v)}
+                    onPress={() => {
+                      if (!attachOpen) Keyboard.dismiss();
+                      setAttachOpen((v) => !v);
+                    }}
                     style={styles.camBtn}
-                    accessibilityLabel="camera">
+                    accessibilityLabel="attach">
                     <Ionicons name="camera-outline" size={21} color={colors.onPrimary} />
                   </TouchableOpacity>
                   <TextInput
@@ -2243,81 +2113,97 @@ export default function ChatScreen({
                     style={styles.input}
                     multiline
                   />
-                  <View
-                    onStartShouldSetResponder={() => true}
-                    onMoveShouldSetResponder={() => true}
-                    // لازم نرفض تسليم اللمس — من غير ده الشريط أو قايمة
-                    // الرسايل بيسرقوا الضغطة أول ما الصباع يزحلق لفوق
-                    // والشريط بيتقفل في نص السحب (نفس حماية زرار المايك)
-                    onResponderTerminationRequest={() => false}
-                    onResponderGrant={onEmojiGrant}
-                    onResponderMove={onEmojiMove}
-                    onResponderRelease={onEmojiRelease}
-                    onResponderTerminate={onEmojiTerminate}
-                    style={styles.stickerBtn}>
-                    <View style={{ transform: [{ scale: emojiPressed ? 1.15 : 1 }] }}>
-                      <Ionicons name="happy-outline" size={24} color={colors.muted} />
-                    </View>
-                  </View>
                 </>
               )}
-              {editing ? (
-                <TouchableOpacity onPress={saveEdit} style={styles.sendBtn}>
-                  <Ionicons name="checkmark" size={20} color={colors.onPrimary} />
-                </TouchableOpacity>
-              ) : text.trim() ? (
-                <TouchableOpacity onPress={onSendText} style={styles.sendBtn}>
-                  <Ionicons name="send" size={18} color={colors.onPrimary} style={sendFlip} />
-                </TouchableOpacity>
-              ) : (
-                <View
-                  onStartShouldSetResponder={() => true}
-                  onMoveShouldSetResponder={() => true}
-                  onResponderTerminationRequest={() => false}
-                  onResponderGrant={recGrant}
-                  onResponderMove={recMove}
-                  onResponderRelease={recRelease}
-                  onResponderTerminate={recTerminate}
-                  style={{ padding: 2, margin: -2 }}>
-                  {/* القفل فوق زرار المايك نفسه — مربوط بالمايك مش بموضع
-                      ثابت في الشاشة، فبيظهر فوقه على طول زي واتساب */}
-                  {phase === 'recording' ? (
-                    <Reanimated.View
-                      pointerEvents="none"
-                      style={[styles.recLockIcon, lockAnimStyle]}>
-                      <Ionicons name="chevron-up" size={16} color={colors.muted} />
-                      <Ionicons
-                        name={recZone === 'lock' ? 'lock-closed' : 'lock-open-outline'}
-                        size={26}
-                        color={colors.primaryBright}
-                      />
-                    </Reanimated.View>
-                  ) : null}
-                  {/* ميك خط رفيع جوه الكبسولة — بيبقى دايرة بنفسجية وبيكبر
-                      شوية طول الضغطة/التسجيل */}
-                  <View
-                    style={[
-                      styles.micBtn,
-                      (phase === 'recording' || micPressed) && styles.micBtnHeld,
-                      micPressed && { transform: [{ scale: 1.3 }] },
-                    ]}>
-                    <Ionicons
-                      name="mic-outline"
-                      size={24}
-                      color={
-                        phase === 'recording' || micPressed
-                          ? colors.onPrimary
-                          : colors.muted
-                      }
-                    />
-                  </View>
-                </View>
-              )}
             </View>
+            {/* الدائرة المفصولة بره الكبسولة: ميك عادي والحقل فاضي،
+                وتتبدل زر إرسال في نفس المكان أول ما فيه كلام (زي واتساب) */}
+            {editing ? (
+              <TouchableOpacity onPress={saveEdit} style={styles.separatedCircle} accessibilityLabel="save-edit">
+                <Ionicons name="checkmark" size={22} color={colors.onPrimary} />
+              </TouchableOpacity>
+            ) : text.trim() ? (
+              <TouchableOpacity onPress={onSendText} style={styles.separatedCircle} accessibilityLabel="send">
+                <Ionicons name="send" size={20} color={colors.onPrimary} style={sendFlip} />
+              </TouchableOpacity>
+            ) : (
+              <View
+                onStartShouldSetResponder={() => true}
+                onMoveShouldSetResponder={() => true}
+                onResponderTerminationRequest={() => false}
+                onResponderGrant={recGrant}
+                onResponderMove={recMove}
+                onResponderRelease={recRelease}
+                onResponderTerminate={recTerminate}
+                style={styles.separatedHit}>
+                {phase === 'recording' ? (
+                  <Reanimated.View pointerEvents="none" style={[styles.recLockColumn, lockColumnStyle]}>
+                    <Ionicons
+                      name={recZone === 'lock' ? 'lock-closed' : 'lock-open-outline'}
+                      size={24}
+                      color={colors.primaryBright}
+                    />
+                    <Ionicons name="chevron-up" size={15} color={colors.muted} />
+                  </Reanimated.View>
+                ) : null}
+                <Reanimated.View
+                  style={[
+                    styles.separatedCircle,
+                    micPressed && styles.separatedCircleHeld,
+                    micTravelStyle,
+                  ]}>
+                  <Ionicons name="mic-outline" size={25} color={colors.onPrimary} />
+                </Reanimated.View>
+              </View>
+            )}
           </Reanimated.View>
         </>
       )}
       </KeyboardAvoidingView>
+
+      {/* قائمة المرفقات فوق الشات (زي واتساب): بتتفتح بالضغط على
+          الكاميرا في الكبسولة، وبتتقفل بالضغط بره أو على الكاميرا تاني.
+          الخيارات بالوظائف الموجودة فعلاً: معرض/كاميرا/فيديو من المعرض. */}
+      <Modal
+        transparent
+        visible={attachOpen && phase === 'idle' && !editing}
+        animationType="slide"
+        onRequestClose={() => setAttachOpen(false)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setAttachOpen(false)}>
+          <Pressable style={styles.attachSheet} onPress={() => {}}>
+            <View style={styles.attachHandle} />
+            <View style={styles.attachOptions}>
+              <TouchableOpacity
+                style={styles.attachOption}
+                onPress={() => void onAttach('images')}
+                accessibilityLabel="gallery">
+                <View style={styles.attachOptionIcon}>
+                  <Ionicons name="images-outline" size={26} color={colors.primaryBright} />
+                </View>
+                <Text style={styles.attachOptionLabel}>{t('chat.attachGallery')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.attachOption}
+                onPress={() => void onCamera()}
+                accessibilityLabel="camera">
+                <View style={styles.attachOptionIcon}>
+                  <Ionicons name="camera-outline" size={26} color={colors.primaryBright} />
+                </View>
+                <Text style={styles.attachOptionLabel}>{t('chat.attachCamera')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.attachOption}
+                onPress={() => void onAttach('videos')}
+                accessibilityLabel="video">
+                <View style={styles.attachOptionIcon}>
+                  <Ionicons name="videocam-outline" size={26} color={colors.primaryBright} />
+                </View>
+                <Text style={styles.attachOptionLabel}>{t('chat.attachVideo')}</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* ورقة إجراءات الرسالة: تفاعلات + رد + حذف/إبلاغ */}
       <Modal
@@ -2326,8 +2212,35 @@ export default function ChatScreen({
         animationType="fade"
         onRequestClose={() => setActionMsg(null)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setActionMsg(null)}>
+          {actionMsg && !actionMsg.is_deleted && actionPos ? (
+            <Pressable
+              style={[
+                styles.reactionPicker,
+                {
+                  top: Math.max(insets.top + 8, Math.min(actionPos.y - 84, winH - 240)),
+                  left: Math.max(12, Math.min(actionPos.x - 140, winW - 292)),
+                },
+              ]}
+              onPress={() => {}}>
+              {REACTION_EMOJIS.map((e) => {
+                const active =
+                  reactions[actionMsg.id]?.find((r) => r.mine)?.emoji === e;
+                return (
+                  <TouchableOpacity
+                    key={e}
+                    style={[styles.emojiBtn, active && styles.emojiBtnActive]}
+                    onPress={() => {
+                      onReact(actionMsg, e);
+                      setActionMsg(null);
+                    }}>
+                    <Text style={{ fontSize: 26 }}>{e}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </Pressable>
+          ) : null}
           <Pressable style={styles.sheet} onPress={() => {}}>
-            {actionMsg && !actionMsg.is_deleted ? (
+            {actionMsg && !actionMsg.is_deleted && !actionPos ? (
               <View style={styles.emojiRow}>
                 {REACTION_EMOJIS.map((e) => {
                   const active =
@@ -2452,7 +2365,7 @@ export default function ChatScreen({
         </Pressable>
       </Modal>
 
-      {/* قائمة الـ 3 نقط: البحث، الإرفاق، الوسائط، الكتم، الحظر، الإبلاغ */}
+      {/* قائمة الـ 3 نقط: الوسائط، الكتم، الحظر، الإبلاغ — البحث أيقونة باينة في الهيدر، والصورة/فيديو في قائمة الكاميرا */}
       <Modal
         transparent
         visible={menuOpen}
@@ -2460,26 +2373,6 @@ export default function ChatScreen({
         onRequestClose={() => setMenuOpen(false)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setMenuOpen(false)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
-            <TouchableOpacity
-              style={styles.sheetRow}
-              onPress={() => {
-                setMenuOpen(false);
-                setSearchOpen(true);
-              }}>
-              <Ionicons name="search-outline" size={21} color={colors.primaryBright} />
-              <Text style={styles.sheetRowText}>{t('chat.search')}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.sheetRow}
-              onPress={() => {
-                setMenuOpen(false);
-                void onAttach();
-              }}>
-              <Ionicons name="images-outline" size={21} color={colors.primaryBright} />
-              <Text style={styles.sheetRowText}>
-                {`${t('chats.photo').replace(/^\S+\s+/, '')} / ${t('chats.video').replace(/^\S+\s+/, '')}`}
-              </Text>
-            </TouchableOpacity>
             <TouchableOpacity
               style={styles.sheetRow}
               onPress={() => {
@@ -2585,28 +2478,6 @@ export default function ChatScreen({
 }
 
 /** نقطة حمرا بتنبض أثناء التسجيل (ستايل واتساب) */
-/** إيموجي واحد في شريط السحب — بيكبر بنابض لما الصبع يعدّي عليه
- *  (النشط ×1.7 ويطلع لفوق شوية، واللي جنبه ×1.2) زي فيسبوك */
-function SlideEmoji({ e, index, active }: { e: string; index: number; active: SharedValue<number> }) {
-  const style = useAnimatedStyle(() => {
-    const d = Math.abs(active.value - index);
-    const isActive = active.value === index;
-    const target = isActive ? 1.7 : d === 1 ? 1.2 : 1;
-    return {
-      transform: [
-        { scale: withSpring(target, { damping: 14, stiffness: 260 }) },
-        { translateY: withSpring(isActive ? -8 : 0, { damping: 14, stiffness: 260 }) },
-      ],
-    };
-  });
-  return (
-    <Reanimated.View
-      style={[{ width: 44, height: 48, alignItems: 'center', justifyContent: 'center' }, style]}>
-      <Text style={{ fontSize: 26 }}>{e}</Text>
-    </Reanimated.View>
-  );
-}
-
 /** فقاعة مؤشر الكتابة: ٣ نقط متحركة (Animated) — بتظهر بحالة typing
  *  الموجودة أصلًا وبتختفي أول ما الرسالة توصل (المعاينة المعتمدة). */
 function TypingBubble() {
@@ -2749,17 +2620,18 @@ function RecWaveform({ metering, paused }: { metering?: number; paused: boolean 
  *  بيظهر تدريجيًا مع السحب بس، والرد نفسه زي ما هو. */
 function SwipeReplyArrow({
   progress,
-  glyph,
+  icon,
   style,
 }: {
   progress: SharedValue<number>;
-  glyph: string;
+  icon: 'arrow-undo-outline' | 'arrow-redo-outline';
   style?: StyleProp<ViewStyle>;
 }) {
+  const { colors } = useTheme();
   const anim = useAnimatedStyle(() => ({ opacity: progress.value }));
   return (
     <Reanimated.View style={[style, anim]}>
-      <Text style={{ fontSize: 28 }}>{glyph}</Text>
+      <Ionicons name={icon} size={26} color={colors.muted} />
     </Reanimated.View>
   );
 }
@@ -2771,6 +2643,7 @@ const MessageBubble = React.memo(function MessageBubble({
   story,
   replyName,
   replySnippet,
+  replyIcon,
   reactions,
   onReactPress,
   onMediaPress,
@@ -2790,10 +2663,11 @@ const MessageBubble = React.memo(function MessageBubble({
   story?: Story | null;
   replyName?: string;
   replySnippet?: string;
+  replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | null;
   reactions: { emoji: string; count: number; mine: boolean }[];
   onReactPress: (m: Message, emoji: string) => void;
   onMediaPress: (url: string, kind: 'image' | 'video') => void;
-  onLongPress: (m: Message) => void;
+  onLongPress: (m: Message, pos?: { x: number; y: number }) => void;
   /** الضغطة على اقتباس الرد — بتنطّ للرسالة الأصلية (زي واتساب) */
   onQuotePress?: (replyToId: string) => void;
   /** متظللة بعد النطّ ليها من اقتباس (وميض ذهبي مؤقت) */
@@ -2887,6 +2761,17 @@ const MessageBubble = React.memo(function MessageBubble({
   /** وسائط (صورة/فيديو) مش محذوفة — بتترسم من غير فقاعة خالص (زي واتساب):
    *  الوسيط نفسه هو الفقاعة، والوقت فوقه. المحذوفة بتفضل نص في فقاعة. */
   const isMedia = (m.type === 'image' || m.type === 'video') && !m.is_deleted;
+  /** تعليق الوسائط: نموذج الرسالة الحالي مفيهوش حقل تعليق — body
+   *  للوسائط المشفرة ظرف مفتاح الملف، فممنوع يتعرض. التعليق بيظهر
+   *  بس لو جه نص عادي فعلاً في body لرسالة غير مشفرة. */
+  const mediaCaption =
+    isMedia &&
+    (m.enc_version ?? 0) !== 1 &&
+    !m.wasEncrypted &&
+    m.body &&
+    !m.body.trim().startsWith('{')
+      ? m.body
+      : null;
 
   /** شريط اقتباس الرد — نفسه فوق الوسائط وفوق النص (من غير فقاعة للوسائط) */
   const quoteStrip =
@@ -2901,11 +2786,20 @@ const MessageBubble = React.memo(function MessageBubble({
           numberOfLines={1}>
           {replyName ?? ''}
         </Text>
-        <Text
-          style={[styles.quoteText, mine && { color: colors.onPrimary }]}
-          numberOfLines={1}>
-          {replySnippet ?? ''}
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          {replyIcon ? (
+            <Ionicons
+              name={replyIcon}
+              size={13}
+              color={mine ? colors.onPrimary : colors.muted}
+            />
+          ) : null}
+          <Text
+            style={[styles.quoteText, { flexShrink: 1 }, mine && { color: colors.onPrimary }]}
+            numberOfLines={1}>
+            {replySnippet ?? ''}
+          </Text>
+        </View>
       </TouchableOpacity>
     ) : null;
   /** معاينة مصغّرة للستوري الأصلية فوق رد الستوري — الضغطة بتفتح
@@ -2995,6 +2889,17 @@ const MessageBubble = React.memo(function MessageBubble({
         style={{ opacity: m.read_at ? 1 : 0.8 }}
       />
     ) : null;
+  /** شريط تعليق مدمج تحت الصورة داخل نفس الفقاعة: التعليق يمين،
+   *  والوقت وعلامتا القراءة شمال (زي صورة Alex) */
+  const captionBar = mediaCaption ? (
+    <View style={[styles.captionBar, mine ? styles.captionBarMine : styles.captionBarOther]}>
+      <Text style={[styles.captionText, mine && { color: colors.onPrimary }]}>{mediaCaption}</Text>
+      <View style={styles.captionMeta}>
+        <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.8 }]}>{metaText}</Text>
+        {ticksEl}
+      </View>
+    </View>
+  ) : null;
 
   const bubbleStyle: StyleProp<ViewStyle> = [
     styles.bubble,
@@ -3049,7 +2954,7 @@ const MessageBubble = React.memo(function MessageBubble({
   );
   if (emojiOnly) {
     return (
-      <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
+      <TouchableOpacity onLongPress={(e) => onLongPress(m, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY })} activeOpacity={0.85}>
         <View>
           <View style={[styles.emojiOnlyWrap, mine ? styles.emojiOnlyMine : styles.emojiOnlyOther]}>
           <Text
@@ -3086,7 +2991,7 @@ const MessageBubble = React.memo(function MessageBubble({
    *  والوقت حبّة فوقه. شريط الاقتباس فوق الوسيط زي ما هو. */
   if (isMedia) {
     return (
-      <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
+      <TouchableOpacity onLongPress={(e) => onLongPress(m, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY })} activeOpacity={0.85}>
         <View>
           <View
             style={[
@@ -3098,20 +3003,32 @@ const MessageBubble = React.memo(function MessageBubble({
               dataSaver && !forceLoad ? (
                 <TouchableOpacity onPress={() => onLoadMedia(m.id)} style={styles.tapToLoad}>
                   <Ionicons name="image-outline" size={30} color={colors.muted} />
-                  <Text style={styles.tapToLoadText}>↓ {t('chat.tapToLoad')}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <Ionicons name="download-outline" size={14} color={colors.muted} />
+                    <Text style={styles.tapToLoadText}>{t('chat.tapToLoad')}</Text>
+                  </View>
                   <View style={styles.mediaTime}>
                     <Text style={styles.mediaTimeText}>{metaText}</Text>
                     {ticksEl}
                   </View>
                 </TouchableOpacity>
               ) : mediaUrl ? (
-                <TouchableOpacity onPress={() => onMediaPress(mediaUrl, 'image')}>
-                  <Image source={{ uri: mediaUrl }} style={styles.mediaImg} resizeMode="cover" />
-                  <View style={styles.mediaTime}>
-                    <Text style={styles.mediaTimeText}>{metaText}</Text>
-                    {ticksEl}
-                  </View>
-                </TouchableOpacity>
+                <View style={mediaCaption ? styles.mediaCaptionWrap : undefined}>
+                  <TouchableOpacity onPress={() => onMediaPress(mediaUrl, 'image')}>
+                    <Image
+                      source={{ uri: mediaUrl }}
+                      style={[styles.mediaImg, mediaCaption ? styles.mediaImgCaption : undefined]}
+                      resizeMode="cover"
+                    />
+                    {mediaCaption ? null : (
+                      <View style={styles.mediaTime}>
+                        <Text style={styles.mediaTimeText}>{metaText}</Text>
+                        {ticksEl}
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                  {captionBar}
+                </View>
               ) : (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Ionicons name="image-outline" size={18} color={colors.muted} />
@@ -3119,6 +3036,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 </View>
               )
             ) : (
+              <View style={mediaCaption ? styles.mediaCaptionWrap : undefined}>
               <TouchableOpacity onPress={() => mediaUrl && onMediaPress(mediaUrl, 'video')}>
                 <View style={[styles.mediaImg, styles.videoTile]}>
                   {thumbUrl ? (
@@ -3132,12 +3050,16 @@ const MessageBubble = React.memo(function MessageBubble({
                     <Ionicons name="play" size={26} color={colors.white} />
                   </View>
                   <Text style={styles.videoOverlay}>{t('chats.video')}</Text>
-                  <View style={styles.mediaTime}>
-                    <Text style={styles.mediaTimeText}>{metaText}</Text>
-                    {ticksEl}
-                  </View>
+                  {mediaCaption ? null : (
+                    <View style={styles.mediaTime}>
+                      <Text style={styles.mediaTimeText}>{metaText}</Text>
+                      {ticksEl}
+                    </View>
+                  )}
                 </View>
               </TouchableOpacity>
+              {captionBar}
+              </View>
             )}
             {reactionBadgeEl}
           </View>
@@ -3146,7 +3068,7 @@ const MessageBubble = React.memo(function MessageBubble({
     );
   }
   return (
-    <TouchableOpacity onLongPress={() => onLongPress(m)} activeOpacity={0.85}>
+    <TouchableOpacity onLongPress={(e) => onLongPress(m, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY })} activeOpacity={0.85}>
       <View>
         {mine ? (
           <LinearGradient
@@ -3219,6 +3141,11 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
             <Ionicons name="image-outline" size={16} color={colors.onPrimary} />
             <Text style={[styles.msgText, { color: colors.onPrimary }]}>{label}</Text>
           </View>
+        ) : item.type === 'voice' ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name="mic-outline" size={16} color={colors.onPrimary} />
+            <Text style={[styles.msgText, { color: colors.onPrimary }]}>{label}</Text>
+          </View>
         ) : (
           <Text style={[styles.msgText, { color: colors.onPrimary }]}>{label}</Text>
         )}
@@ -3256,6 +3183,7 @@ const makeStyles = (colors: ThemeColors) => {
     minHeight: 60,
   },
   backBtn: { paddingHorizontal: 2, paddingVertical: 2 },
+  headerIconBtn: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
   /** نقطة «متصل الآن» على صورة الهيدر (زي المعاينة) */
   onlineDot: {
     position: 'absolute',
@@ -3463,6 +3391,18 @@ const makeStyles = (colors: ThemeColors) => {
     paddingVertical: spacing.sm,
     marginBottom: spacing.xs,
   },
+  /** منتقي التفاعل: كبسولة صلبة فوق الفقاعة نفسها */
+  reactionPicker: {
+    position: 'absolute',
+    width: 280,
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    backgroundColor: colors.sheet,
+    borderRadius: radius.full,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    zIndex: 2,
+  },
   emojiBtn: {
     width: 48,
     height: 48,
@@ -3655,6 +3595,19 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.full,
   },
   mediaTimeText: { color: colors.white, fontSize: fonts.sizes.xs },
+  mediaCaptionWrap: { width: 210, borderRadius: radius.md, overflow: 'hidden' },
+  mediaImgCaption: { borderRadius: 0 },
+  captionBar: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: spacing.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  captionBarMine: { backgroundColor: colors.primary },
+  captionBarOther: { backgroundColor: colors.surfaceLight },
+  captionText: { flex: 1, color: colors.text, fontSize: fonts.sizes.md, lineHeight: 20 },
+  captionMeta: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   /** وميض النطّ للرسالة الأصلية على الوسائط: حد ذهبي سميك مؤقت حوالين الوسيط نفسه */
   mediaHighlight: {
     borderWidth: 2,
@@ -3679,11 +3632,16 @@ const makeStyles = (colors: ThemeColors) => {
     justifyContent: 'center',
   },
   composer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingTop: spacing.sm,
   },
   /** كبسولة الكتابة الواحدة: سطح هادي، بلا إطار ولا توهج (زي المعاينة) */
   capsule: {
+    flex: 1,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -3691,12 +3649,6 @@ const makeStyles = (colors: ThemeColors) => {
     // 26 = كبسولة كاملة في سطر واحد، وحواف هادية لما الحقل يكبر لأسطر
     borderRadius: 26,
     padding: 5,
-  },
-  stickerBtn: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   input: {
     flex: 1,
@@ -3714,25 +3666,50 @@ const makeStyles = (colors: ThemeColors) => {
     outlineWidth: 0,
     outlineStyle: 'none' as 'solid',
   },
-  /** شريط الإرفاق الهادي (صورة/كاميرا) فوق الكبسولة */
-  attachBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
+  /** قائمة المرفقات فوق الكبسولة (زي واتساب): شيت صلب هادي بمقبض،
+   *  خيارات كبيرة واضحة، وبيقعد فوق صندوق الكتابة مباشرة */
+  attachSheet: {
+    backgroundColor: colors.sheet,
+    borderRadius: 24,
     marginHorizontal: spacing.md,
-    marginBottom: spacing.sm,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.full,
-    backgroundColor: colors.surfaceLight,
+    marginBottom: 88,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.lg,
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
   },
-  attachBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.bg,
+  attachHandle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.sheetHandle,
+    marginBottom: spacing.md,
+  },
+  attachOptions: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+  },
+  attachOption: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    minWidth: 88,
+    paddingVertical: spacing.sm,
+  },
+  attachOptionIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  attachOptionLabel: {
+    color: colors.text,
+    fontSize: fonts.sizes.sm,
+    textAlign: 'center',
   },
   /** فاصل التاريخ في نص الشات — كبسولة هادية */
   datePill: {
@@ -3767,15 +3744,6 @@ const makeStyles = (colors: ThemeColors) => {
     gap: 6,
   },
   offlineBarText: { color: colors.muted, fontSize: fonts.sizes.xs },
-  /** صف الإيموجي السريع فوق لوحة الكتابة */
-  emojiRowBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingVertical: spacing.sm,
-    // من غير أي خلفية أو حدود — الإيموجي بتطفو لوحدها على خلفية الشاشة
-    // (طلب Alex 2026-11-27: "ميكون في باك جرواند لي الاموجي الي بختار منهم")
-    backgroundColor: 'transparent',
-  },
   /** مكان الصورة في وضع توفير البيانات — دوس لتحميلها */
   tapToLoad: {
     width: 210,
@@ -3795,34 +3763,27 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sendBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+  /** الدائرة المفصولة بره الكبسولة: ميك/إرسال في نفس المكان والحجم */
+  separatedCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: 5,
+    elevation: 5,
   },
-  /** الميك جوه الكبسولة: أيقونة خط رفيع هادية بلا دايرة */
-  micBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  /** الميك وهو بيسجّل/مضغوط: دايرة بنفسجية (بيكبر ×1.3 من الـ transform) */
-  micBtnHeld: {
-    backgroundColor: colors.primary,
-  },
+  separatedCircleHeld: { backgroundColor: colors.primaryBright },
+  separatedHit: { width: 52, height: 52, zIndex: 5 },
   /** مؤشر التسجيل جوه حقل الكتابة (نقطة بتنبض + مؤقت + تلميح السحب) */
   recIndicator: {
     flex: 1,
+    height: 42,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 8,
+    paddingHorizontal: spacing.sm,
   },
   recTimer: {
     color: colors.text,
@@ -3830,7 +3791,7 @@ const makeStyles = (colors: ThemeColors) => {
     fontWeight: fonts.weights.bold,
     fontVariant: ['tabular-nums'],
   },
-  recHint: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
+  recHint: { color: colors.muted, fontSize: fonts.sizes.xs, flexShrink: 1 },
   /** تلميح التسجيل القصير أوي — فوق شريط الكتابة، بيختفي لوحده */
   tooShortHint: {
     color: colors.danger,
@@ -3842,36 +3803,51 @@ const makeStyles = (colors: ThemeColors) => {
    *  (start = شمال في الإنجليزي، يمين في العربي — مع اتجاه الواجهة) */
   recCancelIcon: {
     position: 'absolute',
-    start: spacing.md,
+    start: spacing.md + 6,
     top: '50%',
-    marginTop: -13,
-    zIndex: 1,
+    marginTop: -22,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 6,
   },
+  recCancelIconArmed: { backgroundColor: 'rgba(248,113,113,0.18)' },
   /** أيقونة القفل فوق زرار المايك نفسه (باهتة طول الضغطة وبتتملي
    *  تدريجيًا كل ما السحب لفوق يقرّب من القفل) — مربوطة بالمايك
    *  بـ bottom: 100% فمستحيل تظهر في الناحية التانية من الشاشة */
-  recLockIcon: {
+  /** عمود القفل فوق الدائرة المفصولة: كبسولة صلبة بتتمدد مع السحب */
+  recLockColumn: {
     position: 'absolute',
     bottom: '100%',
     alignSelf: 'center',
-    marginBottom: 6,
-    zIndex: 1,
+    marginBottom: 8,
+    width: 44,
+    borderRadius: 22,
+    backgroundColor: colors.sheet,
     alignItems: 'center',
+    justifyContent: 'flex-start',
+    paddingTop: 8,
+    gap: 2,
+    zIndex: 6,
   },
   /** واجهة التسجيل بالنقرة (موحدة: نقرة واحدة أو قفل بالسحب لفوق) */
   tapRecorder: {
+    backgroundColor: colors.sheet,
+    borderTopStartRadius: 24,
+    borderTopEndRadius: 24,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    gap: spacing.sm,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.md,
+    gap: spacing.md,
   },
   tapWaveRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: colors.surfaceLight,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    minHeight: 44,
   },
   waveBars: {
     flex: 1,
@@ -3894,16 +3870,25 @@ const makeStyles = (colors: ThemeColors) => {
   tapControls: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: spacing.md,
+  },
+  tapTrashBtn: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(248,113,113,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tapPausePill: {
+    flex: 1,
+    height: 56,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     backgroundColor: colors.surfaceLight,
     borderRadius: radius.full,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
   },
   tapPauseText: {
     color: colors.text,
@@ -3911,9 +3896,9 @@ const makeStyles = (colors: ThemeColors) => {
     fontWeight: fonts.weights.bold,
   },
   tapSendBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',

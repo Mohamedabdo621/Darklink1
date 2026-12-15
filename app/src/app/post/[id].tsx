@@ -1,5 +1,6 @@
 import React, { useCallback, useState, useMemo } from 'react';
 import { I18nManager, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { NaturalImage } from '../../components/NaturalImage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -219,7 +220,8 @@ export default function PostDetail() {
         <Text style={styles.topTitle}>منشور</Text>
         <View style={{ width: 24 }} />
       </View>
-      <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
         {!loaded ? (
           <View>
             <View style={{ paddingHorizontal: spacing.md }}>
@@ -330,11 +332,15 @@ export default function PostDetail() {
             </View>
           ) : null}
           <View style={styles.inputRow}>
-            <Avatar
-              uri={null}
-              name={profile.display_name ?? profile.anonymous_alias}
-              size={34}
-            />
+            <TouchableOpacity
+              hitSlop={6}
+              onPress={() => router.push('/(tabs)/profile')}>
+              <Avatar
+                uri={null}
+                name={profile.display_name ?? profile.anonymous_alias}
+                size={34}
+              />
+            </TouchableOpacity>
             <TextInput
               style={styles.input}
               value={body}
@@ -353,6 +359,7 @@ export default function PostDetail() {
           </View>
         </View>
       ) : null}
+      </KeyboardAvoidingView>
     </Screen>
   );
 }

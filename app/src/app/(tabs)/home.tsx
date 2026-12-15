@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Animated, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ScrollViewProps, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ScrollViewProps, type ViewStyle } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { Logo, Screen } from '../../components/ui';
 import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
+import { IntentionalPressable } from '../../components/IntentionalPressable';
 import { StoryRing } from '../../components/StoryRing';
 import PostCard from '../../components/PostCard';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
@@ -255,6 +257,9 @@ export default function Home() {
   // بتوصل هنا، فإخفاؤها معاه محتاج منطق جديد بره النطاق — متعملش.
   const [novaHidden, setNovaHidden] = useState(false);
   const [novaAnim] = useState(() => new Animated.Value(1));
+  const [novaFloatAnim] = useState(() => new Animated.Value(0));
+  const [homeFocused, setHomeFocused] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState<boolean | null>(null);
   const lastScrollYRef = useRef(0);
   const handleScrollY = useCallback((y: number) => {
     // شريط التبويبات بيختفي/يرجع مع نفس اتجاه Nova
@@ -275,6 +280,68 @@ export default function Home() {
       useNativeDriver: true,
     }).start();
   }, [novaHidden, novaAnim]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setHomeFocused(true);
+      return () => setHomeFocused(false);
+    }, []),
+  );
+
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(enabled);
+      })
+      .catch(() => {
+        // لو تعذّرت القراءة، تفضل الحركة الهادية شغالة كالمعتاد.
+        if (mounted) setReduceMotion(false);
+      });
+    const subscription = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      setReduceMotion,
+    );
+    return () => {
+      mounted = false;
+      subscription.remove();
+    };
+  }, []);
+
+  // طفو هادي: 5px لفوق ورجوع في دورة 2.8 ثانية. بيقف وهي مخفية
+  // أو الشاشة مش في التركيز أو تقليل الحركة مفعّل، ويرجع لموضعه بسلاسة.
+  useEffect(() => {
+    if (novaHidden || !homeFocused || reduceMotion !== false) {
+      const settle = Animated.timing(novaFloatAnim, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      });
+      settle.start();
+      return () => settle.stop();
+    }
+
+    const float = Animated.loop(
+      Animated.sequence([
+        Animated.timing(novaFloatAnim, {
+          toValue: 1,
+          duration: 1400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(novaFloatAnim, {
+          toValue: 0,
+          duration: 1400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    float.start();
+    return () => float.stop();
+  }, [homeFocused, novaFloatAnim, novaHidden, reduceMotion]);
+
   // الويب: الصفحة نفسها بتسكرول، فبنرصد سكرول النافذة
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -398,30 +465,44 @@ export default function Home() {
                 </Text>
               </TouchableOpacity>
             </View>
-            <Text style={styles.storyLabel}>{t('home.yourStory')}</Text>
+            <IntentionalPressable
+              hitSlop={6}
+              onPress={() => router.push('/(tabs)/profile')}>
+              <Text style={styles.storyLabel}>{t('home.yourStory')}</Text>
+            </IntentionalPressable>
           </TouchableOpacity>
           {storyGroups
             .filter((g) => !g.mine)
             .map((g) => (
-              <TouchableOpacity
-                key={g.userId}
-                style={styles.storyItem}
-                onPress={() =>
-                  router.push({
-                    pathname: '/story-viewer',
-                    params: { userId: g.userId },
-                  })
-                }>
-                <StoryRing
-                  uri={g.avatar}
-                  name={g.shownName ?? g.user?.shown_name}
-                  size={72}
-                  seen={g.hasUnseen === false}
-                />
-                <Text style={styles.storyLabel} numberOfLines={1}>
-                  {g.shownName ?? g.user?.shown_name ?? '—'}
-                </Text>
-              </TouchableOpacity>
+              <View key={g.userId} style={styles.storyItem}>
+                {/* الحلقة تفتح الستوري، والاسم يدخل البروفايل */}
+                <TouchableOpacity
+                  onPress={() =>
+                    router.push({
+                      pathname: '/story-viewer',
+                      params: { userId: g.userId },
+                    })
+                  }
+                  onLongPress={() =>
+                    router.push({ pathname: '/user/[id]', params: { id: g.userId } })
+                  }>
+                  <StoryRing
+                    uri={g.avatar}
+                    name={g.shownName ?? g.user?.shown_name}
+                    size={72}
+                    seen={g.hasUnseen === false}
+                  />
+                </TouchableOpacity>
+                <IntentionalPressable
+                  hitSlop={6}
+                  onPress={() =>
+                    router.push({ pathname: '/user/[id]', params: { id: g.userId } })
+                  }>
+                  <Text style={styles.storyLabel} numberOfLines={1}>
+                    {g.shownName ?? g.user?.shown_name ?? '—'}
+                  </Text>
+                </IntentionalPressable>
+              </View>
             ))}
         </ScrollView>
         )}
@@ -471,9 +552,9 @@ export default function Home() {
         style={[
           styles.novaWrap,
           {
-            // ملاصقة لشريط التبويبات من فوقه مباشرة بهامش صغير:
-            // 56 ارتفاع الشريط + هامشه السفلي + مسافة الأمان + 8
-            bottom: 56 + spacing.sm + insets.bottom + 8,
+            // فوق شريط التبويبات: 56 ارتفاع الشريط + هامشه السفلي +
+            // مسافة الأمان، مرفوعة 12 عن موضعها المنخفض السابق بطلب Alex
+            bottom: 56 + spacing.sm + insets.bottom - 8,
             opacity: novaAnim,
             transform: [
               {
@@ -485,17 +566,29 @@ export default function Home() {
             ],
           },
         ]}>
-        <TouchableOpacity
-          onPress={() => router.push('/ai-chat')}
-          accessibilityLabel="Nova">
-          <LinearGradient
-            colors={['#A855F7', '#7C3AED']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.novaFab}>
-            <Ionicons name="sparkles-outline" size={18} color={colors.onPrimary} />
-          </LinearGradient>
-        </TouchableOpacity>
+        <Animated.View
+          style={{
+            transform: [
+              {
+                translateY: novaFloatAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0, -5],
+                }),
+              },
+            ],
+          }}>
+          <TouchableOpacity
+            onPress={() => router.push('/ai-chat')}
+            accessibilityLabel="Nova">
+            <LinearGradient
+              colors={['#A855F7', '#7C3AED']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.novaFab}>
+              <Ionicons name="sparkles-outline" size={22} color={colors.onPrimary} />
+            </LinearGradient>
+          </TouchableOpacity>
+        </Animated.View>
       </Animated.View>
     </Screen>
     </TabSwipe>
@@ -518,13 +611,15 @@ function HomeScroll({
     return <View>{children}</View>;
   }
   return (
-    <ScrollView
+    <KeyboardAwareScrollView
+      bottomOffset={24}
+      keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
       refreshControl={refreshControl}
       scrollEventThrottle={16}
       onScroll={(e) => onScrollY(e.nativeEvent.contentOffset.y)}>
       {children}
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 }
 
@@ -597,9 +692,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     zIndex: 6,
   },
   novaFab: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: colors.primary,

@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Screen, Skeleton } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
+import { IntentionalPressable } from '../components/IntentionalPressable';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchMyVisitors, type VisitRow } from '../services/features';
 import { avatarSignedUrl } from '../services/profile';
@@ -71,9 +72,9 @@ export default function ProfileVisitors() {
           </View>
         ) : (
           rows.map((r) => (
-            <TouchableOpacity
+            <IntentionalPressable
               key={r.visitor.id}
-              style={styles.row}
+              style={({ pressed }) => [styles.row, { opacity: pressed ? 0.6 : 1 }]}
               onPress={() =>
                 router.push({
                   pathname: '/user/[id]',
@@ -98,7 +99,7 @@ export default function ProfileVisitors() {
                   })}
                 </Text>
               </View>
-            </TouchableOpacity>
+            </IntentionalPressable>
           ))
         )}
       </ScrollView>

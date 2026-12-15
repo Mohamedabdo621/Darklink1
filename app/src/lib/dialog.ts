@@ -12,6 +12,8 @@ export interface AppDialogButton {
 export interface AppDialogState {
   id: number;
   title: string;
+  /** أيقونة خط رفيع مرسومة فوق العنوان (اسم Ionicons) — بديل أي رمز مصور */
+  icon?: string;
   message?: string;
   buttons: AppDialogButton[];
   prompt?: {
@@ -58,10 +60,12 @@ export function appAlert(
   title: string,
   message?: string,
   buttons?: AppDialogButton[],
+  icon?: string,
 ) {
   current = {
     id: seq++,
     title,
+    icon,
     message,
     buttons: buttons?.length ? buttons : [{ text: defaultOkLabel }],
   };

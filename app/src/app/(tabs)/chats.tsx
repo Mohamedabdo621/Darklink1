@@ -15,6 +15,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Avatar } from '../../components/Avatar';
+import { IntentionalPressable } from '../../components/IntentionalPressable';
 import { Logo, NeonButton, Screen } from '../../components/ui';
 import ChatScreen from '../chat/[id]';
 import { SkeletonList } from '../../components/Skeleton';
@@ -55,6 +56,8 @@ interface ChatRow {
   other: PublicProfile | null;
   avatar: string | null;
   preview: string;
+  /** أيقونة خط رفيع جنب المعاينة (صوت/صورة/فيديو/مشفرة) — بديل الإيموجي */
+  previewIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | 'lock-closed-outline' | null;
   time: string;
   /** آخر نشاط للترتيب (ISO) — لصف جديد: آخر نشاط للزوج في أي نطاق */
   sortTime: string;
@@ -206,6 +209,27 @@ export default function Chats() {
     [t],
   );
 
+  /** أيقونة المعاينة المرسومة حسب نوع آخر رسالة — كل حاجة رسم، لا إيموجي */
+  const previewIconFor = useCallback(
+    (
+      m: Awaited<ReturnType<typeof fetchLastMessage>>,
+    ): ChatRow['previewIcon'] => {
+      if (!m || m.is_deleted) return null;
+      if ((m.enc_version ?? 0) === 1 && m.type === 'text') return 'lock-closed-outline';
+      switch (m.type) {
+        case 'voice':
+          return 'mic-outline';
+        case 'image':
+          return 'image-outline';
+        case 'video':
+          return 'videocam-outline';
+        default:
+          return null;
+      }
+    },
+    [],
+  );
+
   /** تحديث أرقام الرسايل اللي متقريتش بس — من غير ما يعيد تحميل
    *  البروفايلات والصور وآخر رسالة (الكاش لسه بيخدم غرضه: فتحة سريعة).
    *  ده اللي بيخفي الرقم لما ترجع من شات قريته والكاش لسه طازج. */
@@ -309,6 +333,7 @@ export default function Chats() {
         other: other ? { ...other, shown_name: frozenName || other.shown_name } : null,
         avatar,
         preview: previewFor(last),
+        previewIcon: previewIconFor(last),
         time: last ? formatTimeAr(last.created_at) : '',
         sortTime: mine?.last_message_at ?? latestAny.last_message_at ?? '',
         lastMessageId: last?.id ?? null,
@@ -333,7 +358,7 @@ export default function Chats() {
         scheduleFallbackLoad();
       }
     }
-  }, [me, activeIdentityId, identityIds, isMyIdentityId, previewFor, cacheKey, scheduleFallbackLoad]);
+  }, [me, activeIdentityId, identityIds, isMyIdentityId, previewFor, previewIconFor, cacheKey, scheduleFallbackLoad]);
 
   useEffect(() => {
     loadRef.current = load;
@@ -378,6 +403,7 @@ export default function Chats() {
           return {
             ...r,
             preview: previewFor(msg),
+            previewIcon: previewIconFor(msg),
             time: formatTimeAr(msg.created_at),
             sortTime: msg.created_at,
             lastMessageId: msg.id,
@@ -391,7 +417,7 @@ export default function Chats() {
         return sorted;
       });
     },
-    [cacheKey, isMyIdentityId, previewFor, scheduleFallbackLoad],
+    [cacheKey, isMyIdentityId, previewFor, previewIconFor, scheduleFallbackLoad],
   );
 
   /**
@@ -415,16 +441,17 @@ export default function Chats() {
           if (r.conversationId !== msg.conversation_id) return r;
           if (!r.lastMessageId || r.lastMessageId !== msg.id) return r;
           const preview = previewFor(msg);
-          if (preview === r.preview) return r;
+          const previewIcon = previewIconFor(msg);
+          if (preview === r.preview && previewIcon === r.previewIcon) return r;
           changed = true;
-          return { ...r, preview, mine: isMyIdentityId(msg.sender_id) };
+          return { ...r, preview, previewIcon, mine: isMyIdentityId(msg.sender_id) };
         });
         if (!changed) return prev;
         if (cacheKey) void writeTabCache(cacheKey, next);
         return next;
       });
     },
-    [cacheKey, isMyIdentityId, previewFor, refreshUnreadCounts],
+    [cacheKey, isMyIdentityId, previewFor, previewIconFor, refreshUnreadCounts],
   );
 
   useEffect(() => {
@@ -595,7 +622,7 @@ export default function Chats() {
   };
 
   /** بحث بالاسم في المحادثات — الكتم هنا هو نفسه muted_for في القاعدة
-   *  (بيتكتم من القائمة الطويلة أو من جوه الشات)، والـ 🔇 باينة جنب
+   *  (بيتكتم من القائمة الطويلة أو من جوه الشات)، وكلمة «صامتة» باينة جنب
    *  الاسم؛ الكتم ده هو اللي بيوقف إشعارات الدفع كمان (الخادم بيقرأه). */
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -695,7 +722,17 @@ export default function Chats() {
         }
         onLongPress={() => onRowLongPress(item)}
         onPress={() => void openRow(item)}>
-        <Avatar uri={item.avatar} name={item.other?.shown_name} size={56} />
+        {/* صورة الشخص تدخل بروفايله، وباقي الصف يفتح المحادثة */}
+        <IntentionalPressable
+          hitSlop={6}
+          onPress={() =>
+            router.push({
+              pathname: '/user/[id]',
+              params: { id: item.other?.public_code ?? item.otherId },
+            })
+          }>
+          <Avatar uri={item.avatar} name={item.other?.shown_name} size={56} />
+        </IntentionalPressable>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text
             style={[styles.name, item.unread > 0 && styles.nameUnread]}
@@ -704,16 +741,26 @@ export default function Chats() {
             {item.pinned ? ' · مثبتة' : ''}
             {item.muted ? ' · صامتة' : ''}
           </Text>
-          <Text
-            style={[
-              styles.preview,
-              !item.preview && styles.previewEmpty,
-              item.unread > 0 && styles.previewUnread,
-            ]}
-            numberOfLines={1}>
-            {item.mine && item.preview ? t('chats.you') : ''}
-            {item.preview || t('chats.noMessages')}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}>
+            {item.previewIcon ? (
+              <Ionicons
+                name={item.previewIcon}
+                size={14}
+                color={item.unread > 0 ? colors.text : colors.muted}
+              />
+            ) : null}
+            <Text
+              style={[
+                styles.preview,
+                { marginTop: 0, flexShrink: 1 },
+                !item.preview && styles.previewEmpty,
+                item.unread > 0 && styles.previewUnread,
+              ]}
+              numberOfLines={1}>
+              {item.mine && item.preview ? t('chats.you') : ''}
+              {item.preview || t('chats.noMessages')}
+            </Text>
+          </View>
         </View>
         <View style={styles.rowSide}>
           <Text style={[styles.time, item.unread > 0 && styles.timeUnread]}>

@@ -341,9 +341,12 @@ export default function ComposePost() {
           );
     setBusy(false);
     if (res.ok) {
-      appAlert('✓', t('timeline.posted'), [
-        { text: t('common.ok'), onPress: () => router.back() },
-      ]);
+      appAlert(
+        '',
+        t('timeline.posted'),
+        [{ text: t('common.ok'), onPress: () => router.back() }],
+        'checkmark-circle-outline',
+      );
     } else if (res.reason === 'daily_limit') {
       appAlert(t('common.error'), t('timeline.dailyLimit'));
     } else if (res.reason === 'bad_poll') {
@@ -402,11 +405,15 @@ export default function ComposePost() {
             والمرفق والاستطلاع جواها زي ما البوست هيظهر */}
         <View style={styles.previewCard}>
           <View style={styles.authorRow}>
-            <Avatar
-              uri={myAvatar}
-              name={profile?.display_name ?? profile?.anonymous_alias ?? ''}
-              size={46}
-            />
+            <TouchableOpacity
+              hitSlop={6}
+              onPress={() => router.push('/(tabs)/profile')}>
+              <Avatar
+                uri={myAvatar}
+                name={profile?.display_name ?? profile?.anonymous_alias ?? ''}
+                size={46}
+              />
+            </TouchableOpacity>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.authorName} numberOfLines={1}>
                 {profile?.display_name ?? profile?.anonymous_alias ?? ''}

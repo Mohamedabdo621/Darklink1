@@ -575,10 +575,11 @@ export default function AiChat() {
                 value={input}
                 onChangeText={setInput}
                 placeholder={t('ai.placeholder')}
-                placeholderTextColor={colors.faint}
+                placeholderTextColor={colors.muted}
                 multiline
                 maxLength={MAX_INPUT}
                 style={styles.input}
+                cursorColor={colors.primaryBright}
                 selectionColor={colors.primaryBright}
                 returnKeyType="send"
                 onSubmitEditing={() => send()}
@@ -589,7 +590,7 @@ export default function AiChat() {
                 disabled={!input.trim() || sending}
                 style={{ opacity: !input.trim() || sending ? 0.45 : 1 }}>
                 <View style={[styles.sendBtn, { backgroundColor: colors.primary }]}>
-                  <Ionicons name="send" size={20} color={colors.onPrimary} style={{ transform: [{ scaleX: I18nManager.isRTL ? -1 : 1 }] }} />
+                  <Ionicons name="send" size={18} color={colors.onPrimary} style={{ transform: [{ scaleX: I18nManager.isRTL ? -1 : 1 }] }} />
                 </View>
               </TouchableOpacity>
             </View>
@@ -702,7 +703,9 @@ const makeStyles = (colors: ThemeColors) =>
     copyBtn: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
     // المسافة السفلية مش هنا — الـ marginBottom المتحرك من
     // useComposerBottomMargin هو اللي بيحددها حسب الكيبورد.
-    composerWrap: { paddingBottom: spacing.sm },
+    // هامش سالب ٤: حشو الشاشة ١٦ وكبسولة المحادثات على ١٢ من الحافة،
+    // فالصندوق يبقى بنفس عرضها بالظبط.
+    composerWrap: { paddingTop: spacing.sm, paddingBottom: spacing.sm, marginHorizontal: spacing.md - spacing.lg },
     errorBubble: {
       backgroundColor: colors.dangerSoft,
       borderRadius: radius.md,
@@ -713,15 +716,17 @@ const makeStyles = (colors: ThemeColors) =>
     errorGif: { width: 56, height: 56, marginBottom: spacing.xs },
     errorText: { color: colors.white, fontSize: fonts.sizes.sm, textAlign: 'center' },
     remaining: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: 'center', marginBottom: spacing.xs },
-    /** حقل حبة تحت */
+    /** كبسولة كتابة بنفس أبعاد كبسولة المحادثات مع الأشخاص بالظبط
+     *  (chat/[id].tsx): سطح هادي، نصف قطر ٢٦، حشو ٥. */
     composer: {
       flexDirection: 'row',
-      alignItems: 'flex-end',
-      gap: spacing.sm,
-      backgroundColor: colors.glass,
-      borderRadius: radius.full,
-      paddingHorizontal: spacing.md,
-      paddingVertical: 6,
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: colors.surfaceLight,
+      borderRadius: 26,
+      padding: 5,
+      // ارتفاع كبسولة المحادثات في سطر واحد (زر الكاميرا ٤٢ + حشو ١٠)
+      minHeight: 52,
     },
     input: {
       flex: 1,
@@ -729,16 +734,16 @@ const makeStyles = (colors: ThemeColors) =>
       color: colors.text,
       fontSize: fonts.sizes.md,
       maxHeight: 110,
-      paddingHorizontal: spacing.sm,
-      paddingVertical: spacing.xs,
+      paddingHorizontal: 6,
+      paddingVertical: 8,
       // إزالة مستطيل التركيز على الويب: outlineWidth لوحده لا يكفي
       outlineWidth: 0,
       outlineStyle: 'none' as 'solid',
     },
     sendBtn: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
+      width: 40,
+      height: 40,
+      borderRadius: 20,
       alignItems: 'center',
       justifyContent: 'center',
     },

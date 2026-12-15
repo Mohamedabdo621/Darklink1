@@ -9,7 +9,14 @@ import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import type { AppNotification } from '../lib/types';
 import { registerPushToken, requestNotificationPermission } from '../services/push';
-import { fetchNotifications, markAllNotificationsRead } from '../services/notifications';
+import {
+  fetchNotificationDetails,
+  fetchNotifications,
+  markAllNotificationsRead,
+  type NotificationDetail,
+} from '../services/notifications';
+import { Avatar } from '../components/Avatar';
+import { IntentionalPressable } from '../components/IntentionalPressable';
 import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -30,17 +37,34 @@ function NotificationRow({
   item,
   onOpen,
   text,
+  icon,
+  detail,
 }: {
   item: AppNotification;
   onOpen: (n: AppNotification) => void;
   text: string;
+  icon: GlassIconName;
+  detail?: NotificationDetail;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const actor = detail?.actor ?? null;
   return (
-    <TouchableOpacity style={styles.row} onPress={() => onOpen(item)}>
-      <GlassIconChip name={ICONS[item.type]} size={18} />
-      <View style={{ flex: 1 }}>
+    <View style={styles.row}>
+      {actor ? (
+        <IntentionalPressable
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={actor.name}
+          onPress={() =>
+            router.push({ pathname: '/user/[id]', params: { id: actor.id } })
+          }>
+          <Avatar uri={actor.avatarUrl} name={actor.name} size={46} />
+        </IntentionalPressable>
+      ) : (
+        <GlassIconChip name={icon} size={18} />
+      )}
+      <TouchableOpacity style={{ flex: 1 }} onPress={() => onOpen(item)}>
         <Text
           style={{
             color: colors.text,
@@ -49,12 +73,21 @@ function NotificationRow({
           }}>
           {text}
         </Text>
-        <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs }}>
+        {/* المقتطف جملة عادية هادية تحت الاسم بلا صندوق اقتباس؛
+            الرسالة الصوتية وصفها في العنوان فقط («رسالة صوتية») بلا مقتطف */}
+        {detail?.excerpt && detail.mediaKind !== 'voice' ? (
+          <Text
+            numberOfLines={2}
+            style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
+            {detail.excerpt}
+          </Text>
+        ) : null}
+        <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 }}>
           {new Date(item.created_at).toLocaleString()}
         </Text>
-      </View>
+      </TouchableOpacity>
       {!item.is_read ? <View style={styles.dot} /> : null}
-    </TouchableOpacity>
+    </View>
   );
 }
 
@@ -64,11 +97,17 @@ export default function Notifications() {
   const { t, i18n } = useTranslation();
   const { profile: me } = useAuth();
   const [items, setItems] = React.useState<AppNotification[]>([]);
+  const [details, setDetails] = React.useState<Record<string, NotificationDetail>>({});
   const [loaded, setLoaded] = React.useState(false);
   const load = useCallback(async () => {
     if (!me) return;
-    setItems(await fetchNotifications(me.id));
+    const list = await fetchNotifications(me.id);
+    setItems(list);
     setLoaded(true);
+    // الفاعل والمقتطف يوصلوا بعد القائمة — الصف يترسم فوراً ثم يغتني
+    fetchNotificationDetails(list, me.id)
+      .then(setDetails)
+      .catch(() => {});
   }, [me]);
 
   useEffect(() => {
@@ -103,6 +142,24 @@ export default function Notifications() {
   }, [me]);
 
   const textFor = (n: AppNotification): string => {
+    const name = details[n.id]?.actor?.name;
+    if (name) {
+      const kind = typeof n.payload.kind === 'string' ? n.payload.kind : null;
+      if (n.type === 'voice_note' || details[n.id]?.mediaKind === 'voice')
+        return t('notifications.voiceFrom', { name });
+      if (details[n.id]?.mediaKind === 'image')
+        return t('notifications.photoFrom', { name });
+      if (details[n.id]?.mediaKind === 'video')
+        return t('notifications.videoFrom', { name });
+      if (n.type === 'new_message') return t('notifications.messageFrom', { name });
+      if (kind === 'post_like') return t('notifications.postLikeBy', { name });
+      if (kind === 'post_comment' || kind === 'post_comment_reply')
+        return t('notifications.postCommentBy', { name });
+      if (kind === 'post_new') return t('notifications.postNewBy', { name });
+      if (kind === 'story_like') return t('notifications.storyLikeBy', { name });
+      if (kind === 'story_comment')
+        return t('notifications.storyCommentBy', { name });
+    }
     // إشعارات الحساب بأنواع فرعية (منشورات/ستوريهات)
     if (n.type === 'account' && typeof n.payload.kind === 'string') {
       const kind = n.payload.kind as string;
@@ -136,6 +193,23 @@ export default function Notifications() {
     }
   };
 
+
+  /** أيقونة مرسومة لكل نوع إشعار — بديل الإيموجي اللي كان آخر النص */
+  const iconFor = (n: AppNotification): GlassIconName => {
+    if (n.type === 'account' && typeof n.payload.kind === 'string') {
+      switch (n.payload.kind) {
+        case 'post_like':
+        case 'story_like':
+          return 'heart-outline';
+        case 'post_comment':
+        case 'story_comment':
+          return 'chatbubble-outline';
+        case 'post_new':
+          return 'create-outline';
+      }
+    }
+    return ICONS[n.type];
+  };
 
   const open = (n: AppNotification) => {
     const cid = n.payload.conversation_id;
@@ -219,6 +293,8 @@ export default function Notifications() {
                   item={item}
                   onOpen={open}
                   text={textFor(item)}
+                  icon={iconFor(item)}
+                  detail={details[item.id]}
                 />
               ))}
             </View>
@@ -238,7 +314,7 @@ export default function Notifications() {
             <Text style={styles.sectionTitle}>{section.title}</Text>
           )}
           renderItem={({ item }) => (
-            <NotificationRow item={item} onOpen={open} text={textFor(item)} />
+            <NotificationRow item={item} onOpen={open} text={textFor(item)} icon={iconFor(item)} detail={details[item.id]} />
           )}
         />
       )}

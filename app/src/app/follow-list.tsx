@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Screen, Skeleton } from '../components/ui';
 import { Avatar } from '../components/Avatar';
+import { IntentionalPressable } from '../components/IntentionalPressable';
 import { avatarSignedUrl } from '../services/profile';
 import { fetchFollowers, fetchFollowing } from '../services/timeline';
 import type { FollowUser } from '../lib/types';
@@ -110,9 +111,9 @@ export default function FollowList() {
           </View>
         ) : (
           visible.map((r) => (
-            <TouchableOpacity
+            <IntentionalPressable
               key={r.user_id}
-              style={styles.row}
+              style={({ pressed }) => [styles.row, { opacity: pressed ? 0.6 : 1 }]}
               onPress={() =>
                 router.push({
                   pathname: '/user/[id]',
@@ -129,7 +130,7 @@ export default function FollowList() {
                 ) : null}
               </View>
               <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
-            </TouchableOpacity>
+            </IntentionalPressable>
           ))
         )}
       </ScrollView>

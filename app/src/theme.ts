@@ -44,6 +44,12 @@ export interface ThemePalette {
   onPrimary: string;
   /** خلفية شريط التبويبات السفلي — شفافة (فوقها BlurView) */
   tabBar: string;
+  /** كبسولة التبويب النشط — بنفسجي شفاف خفيف خلف الأيقونة والتسمية */
+  tabActiveBg: string;
+  /** حدّ كبسولة التبويب النشط */
+  tabActiveBorder: string;
+  /** لون أيقونة/تسمية التبويب النشط — أعمق وواضح في الوضعين */
+  tabActiveFg: string;
   /** سطح صلب هادي للشيتات والحوارات والقوائم — معتم تمامًا، بلا شفافية/توهج */
   sheet: string;
   /** مقبض سحب الشيت السفلي */
@@ -94,6 +100,9 @@ export const darkColors: ThemePalette = {
   white: '#ffffff',
   onPrimary: '#ffffff',
   tabBar: 'rgba(28, 26, 42, 0.92)',
+  tabActiveBg: 'rgba(124, 58, 237, 0.20)',
+  tabActiveBorder: 'rgba(168, 85, 247, 0.28)',
+  tabActiveFg: '#A855F7',
   sheet: '#171423',
   sheetHandle: 'rgba(255, 255, 255, 0.22)',
   backdrop: 'rgba(3, 0, 8, 0.62)',
@@ -137,6 +146,9 @@ export const lightColors: ThemePalette = {
   white: '#ffffff',
   onPrimary: '#ffffff',
   tabBar: 'rgba(255, 255, 255, 0.94)',
+  tabActiveBg: 'rgba(124, 58, 237, 0.12)',
+  tabActiveBorder: 'rgba(124, 58, 237, 0.22)',
+  tabActiveFg: '#7C3AED',
   sheet: '#FFFFFF',
   sheetHandle: 'rgba(23, 20, 31, 0.18)',
   backdrop: 'rgba(23, 20, 31, 0.45)',

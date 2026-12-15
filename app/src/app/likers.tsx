@@ -11,6 +11,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Screen, Skeleton } from '../components/ui';
 import { Avatar } from '../components/Avatar';
+import { IntentionalPressable } from '../components/IntentionalPressable';
 import { supabase } from '../lib/supabase';
 import type { PublicProfile } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
@@ -93,9 +94,9 @@ export default function Likers() {
       ) : (
         <ScrollView showsVerticalScrollIndicator={false}>
           {rows.map((r) => (
-            <TouchableOpacity
+            <IntentionalPressable
               key={r.user_id}
-              style={styles.row}
+              style={({ pressed }) => [styles.row, { opacity: pressed ? 0.6 : 1 }]}
               onPress={() =>
                 router.push({ pathname: '/user/[id]', params: { id: r.user_id } })
               }>
@@ -109,7 +110,7 @@ export default function Likers() {
                 ) : null}
               </View>
               <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
-            </TouchableOpacity>
+            </IntentionalPressable>
           ))}
         </ScrollView>
       )}

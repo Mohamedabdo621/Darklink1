@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   FlatList,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { TabSwipe } from '../../components/TabSwipe';
+import { IntentionalPressable } from '../../components/IntentionalPressable';
 import { Skeleton } from '../../components/Skeleton';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { INTEREST_KEYS } from '../../lib/interests';
@@ -382,7 +382,14 @@ function MutualAvatar({ user, overlap }: { user: FollowUser; overlap: boolean })
   }, [user.avatar_url]);
 
   return (
-    <View
+    <IntentionalPressable
+      hitSlop={8}
+      onPress={() =>
+        router.push({
+          pathname: '/user/[id]',
+          params: { id: user.public_code ?? user.user_id },
+        })
+      }
       style={{
         width: 22,
         height: 22,
@@ -392,7 +399,7 @@ function MutualAvatar({ user, overlap }: { user: FollowUser; overlap: boolean })
         marginStart: overlap ? -8 : 0,
       }}>
       <Avatar uri={uri} name={user.shown_name} size={18} />
-    </View>
+    </IntentionalPressable>
   );
 }
 
@@ -401,11 +408,6 @@ function DiscoverCard({ item, mutual }: { item: PublicProfile; mutual?: MutualIn
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t, i18n } = useTranslation();
   const [avatar, setAvatar] = useState<string | null>(null);
-  /** ضغطة مقصودة: نقطة اللمس الأولى وعلم إلغاء لو الإصبع اتحرك —
-   *  سحب التبويبات/التمرير فوق الصف ميدخلش البروفايل، واللمسة
-   *  الثابتة بتتنقل فورًا من غير أي تأخير */
-  const pressStartRef = useRef<{ x: number; y: number } | null>(null);
-  const pressCancelledRef = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -424,28 +426,13 @@ function DiscoverCard({ item, mutual }: { item: PublicProfile; mutual?: MutualIn
       ? String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)])
       : String(n);
   return (
-    // Pressable بدل TouchableOpacity: أنواعها بتقبل onTouchMove
-    // (TouchableOpacity في الإصدار ده لأ)، والشفافية عند الضغط زي ما كانت
-    <Pressable
+    // ضغطة مقصودة: لمسة طبيعية ثابتة بس تدخل البروفايل — اللمسة
+    // الخفيفة العابرة أو الحركة أثناء اللمس لا تنفّذ شيئًا
+    <IntentionalPressable
       style={({ pressed }) => [styles.row, { opacity: pressed ? 0.2 : 1 }]}
-      onPressIn={(e) => {
-        pressStartRef.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
-        pressCancelledRef.current = false;
-      }}
-      onTouchMove={(e) => {
-        const start = pressStartRef.current;
-        if (!start) return;
-        if (
-          Math.abs(e.nativeEvent.pageX - start.x) > 10 ||
-          Math.abs(e.nativeEvent.pageY - start.y) > 10
-        ) {
-          pressCancelledRef.current = true;
-        }
-      }}
-      onPress={() => {
-        if (pressCancelledRef.current) return;
-        router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } });
-      }}>
+      onPress={() =>
+        router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } })
+      }>
       <Avatar uri={avatar} name={item.shown_name} size={56} />
       <View style={{ flex: 1, minWidth: 0, paddingTop: 3 }}>
         <Text style={styles.rowName} numberOfLines={1}>
@@ -494,7 +481,7 @@ function DiscoverCard({ item, mutual }: { item: PublicProfile; mutual?: MutualIn
           </View>
         ) : null}
       </View>
-    </Pressable>
+    </IntentionalPressable>
   );
 }
 

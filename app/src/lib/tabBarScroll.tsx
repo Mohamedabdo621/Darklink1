@@ -5,12 +5,12 @@
 import React, { useSyncExternalStore } from 'react';
 import {
   Platform,
-  ScrollView,
   View,
   type ScrollViewProps,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 
 let hidden = false;
 /** آخر موضع اتسجّل عنده قرار (إخفاء/إظهار) — null بعد إعادة الضبط،
@@ -92,7 +92,9 @@ export function TabBarScrollView({
     );
   }
   return (
-    <ScrollView
+    <KeyboardAwareScrollView
+      bottomOffset={24}
+      keyboardShouldPersistTaps="handled"
       style={style}
       contentContainerStyle={contentContainerStyle}
       refreshControl={refreshControl}
@@ -100,6 +102,6 @@ export function TabBarScrollView({
       scrollEventThrottle={16}
       onScroll={(e) => reportTabBarScroll(e.nativeEvent.contentOffset.y)}>
       {children}
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 }

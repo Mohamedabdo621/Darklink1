@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useTranslation } from 'react-i18next';
 import { Ionicons } from '@expo/vector-icons';
 import { GlowCard, NeonButton, Screen } from '../components/ui';
@@ -175,7 +176,7 @@ export default function Admin() {
         ))}
       </ScrollView>
 
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <KeyboardAwareScrollView bottomOffset={24} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {section === 'overview' && stats ? (
           <View style={{ gap: spacing.md }}>
             <View style={styles.statGrid}>
@@ -776,7 +777,7 @@ export default function Admin() {
           </View>
         ) : null}
         <View style={{ height: spacing.xxl }} />
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </Screen>
   );
 }

@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
@@ -124,6 +125,7 @@ export default function StoryNew() {
             <Ionicons name="close" size={20} color={colors.white} />
           </TouchableOpacity>
         </View>
+        <KeyboardAvoidingView behavior="padding" style={styles.editorBottomWrap}>
         <View style={[styles.editorBottom, { paddingBottom: insets.bottom + spacing.md }]}>
           {/* تعليق قصة الصورة: من غير أي صندوق أو إطار — بس خط المؤشر | زي واتساب */}
           <TextInput
@@ -137,6 +139,7 @@ export default function StoryNew() {
           />
           <NeonButton title={t('stories.post')} onPress={postImage} loading={busy} />
         </View>
+        </KeyboardAvoidingView>
       </View>
     );
   }
@@ -151,6 +154,7 @@ export default function StoryNew() {
         <View style={{ width: 22 }} />
       </View>
 
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       {/* نص القصة في الوسط بلا إطار */}
       <View style={styles.textStage}>
         <TextInput
@@ -174,6 +178,7 @@ export default function StoryNew() {
           variant="ghost"
         />
       </View>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }
@@ -186,6 +191,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginVertical: spacing.md,
   },
   title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
+  editorBottomWrap: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   textStage: { flex: 1, justifyContent: 'center', paddingHorizontal: spacing.md },
   input: {
     backgroundColor: 'transparent',
@@ -219,10 +225,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
   },
   editorBottom: {
-    position: 'absolute',
-    start: 0,
-    end: 0,
-    bottom: 0,
     paddingHorizontal: spacing.md,
     gap: spacing.sm,
   },

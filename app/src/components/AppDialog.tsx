@@ -11,9 +11,11 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Animated, { FadeIn, SlideInDown, ZoomIn } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
+import { Ionicons } from '@expo/vector-icons';
 import {
   closeDialog,
   getDialog,
@@ -74,6 +76,7 @@ export default function AppDialog() {
 
   return (
     <Modal transparent visible animationType="fade" onRequestClose={dismiss}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <Pressable
         style={[styles.backdrop, isSheet && styles.backdropSheet]}
         onPress={dismiss}>
@@ -85,6 +88,14 @@ export default function AppDialog() {
               entering={isSheet ? SlideInDown.duration(220) : ZoomIn.duration(180)}
               style={[styles.card, isSheet && styles.sheetCard]}>
               {isSheet ? <View style={styles.grabHandle} /> : null}
+              {dialog.icon ? (
+                <Ionicons
+                  name={dialog.icon as React.ComponentProps<typeof Ionicons>['name']}
+                  size={34}
+                  color={colors.primaryBright}
+                  style={{ alignSelf: 'center', marginBottom: spacing.sm }}
+                />
+              ) : null}
               {dialog.title ? <Text style={styles.title}>{dialog.title}</Text> : null}
               {dialog.message ? (
                 <Text style={styles.message}>{dialog.message}</Text>
@@ -185,6 +196,7 @@ export default function AppDialog() {
           </Pressable>
         </Animated.View>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

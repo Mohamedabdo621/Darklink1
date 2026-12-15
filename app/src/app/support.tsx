@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
@@ -118,7 +118,7 @@ export default function Support() {
 
   return (
     <Screen title={t('support.title')}>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <KeyboardAwareScrollView bottomOffset={24} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <Text style={styles.section}>{t('support.category')}</Text>
         <View>
           <View style={styles.chips}>
@@ -181,7 +181,7 @@ export default function Support() {
           ))
         )}
         <View style={{ height: spacing.xxl }} />
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </Screen>
   );
 }

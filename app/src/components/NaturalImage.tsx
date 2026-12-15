@@ -5,29 +5,28 @@ import { useTheme } from '../contexts/ThemeContext';
 
 /**
  * صورة منشور بعرض الشاشة كامل من الحافة للحافة، بنسبتها الطبيعية
- * ومن غير أي قصّ — قرار Alex 2026-12-15 («سقف للصور الطويلة أوي»).
+ * ومن غير أي قصّ — قرار Alex 2026-12-15 («الصورة كاملة مهما طالت»).
  *
  * - النسبة بتتقاس من onLoad (أبعاد المصدر) وبتتخزن في كاش بالذاكرة
  *   مفتاحه رابط الصورة، فقفزة الارتفاع بتحصل مرة واحدة بس لأول ظهور.
- * - قبل التحميل إطار افتراضي 4:5.
- * - سقف الارتفاع: الإطار أقصى نسبة 4:5 (عرض:ارتفاع). الصورة الأطول
- *   من كده بتتعرض كاملة بـ contain جوّه الإطار على خلفية هادية من
- *   الثيم — فراغ جانبي بدل القص، ولا قصّ أبدًا.
+ * - قبل التحميل إطار افتراضي 4:5، وبعد القياس الإطار على النسبة
+ *   الطبيعية نفسها مهما طالت الصورة — بلا سقف، فتملأ الجناب كاملة
+ *   من غير قص ولا فراغ جانبي.
  * - حواف حادة بلا إطار ولا زوايا دائرية (قاعدة الميديا الثابتة).
  */
 
-/** أقصى نسبة إطار (عرض/ارتفاع) — 4:5، وهي كمان النسبة الافتراضية قبل التحميل */
-export const MAX_FRAME_RATIO = 4 / 5;
+/** النسبة الافتراضية للإطار قبل تحميل الصورة وقياس نسبتها — 4:5 */
+export const DEFAULT_FRAME_RATIO = 4 / 5;
 
 /** كاش نسب الوسائط بالذاكرة: رابط → نسبة طبيعية (عرض/ارتفاع) */
 export const mediaRatioCache = new Map<string, number>();
 
-/** نسبة الإطار بعد تطبيق سقف 4:5 على النسبة الطبيعية */
-export function cappedFrameRatio(naturalRatio: number | undefined): number {
+/** نسبة الإطار: النسبة الطبيعية كما هي مهما طالت، والافتراضية قبل القياس */
+export function frameRatioFor(naturalRatio: number | undefined): number {
   if (!naturalRatio || !Number.isFinite(naturalRatio) || naturalRatio <= 0) {
-    return MAX_FRAME_RATIO;
+    return DEFAULT_FRAME_RATIO;
   }
-  return Math.max(naturalRatio, MAX_FRAME_RATIO);
+  return naturalRatio;
 }
 
 export function NaturalImage({
@@ -51,9 +50,9 @@ export function NaturalImage({
   >(undefined);
   const naturalRatio =
     measured?.uri === uri ? measured.ratio : mediaRatioCache.get(uri);
-  const ratio = frameRatio ?? cappedFrameRatio(naturalRatio);
-  // نسبة الصورة مختلفة عن الإطار (أطول من السقف، أو عنصر كاروسيل
-  // نسبته غير نسبة أول صورة) → contain كاملة بفراغ هادي؛ الإطار بنفس
+  const ratio = frameRatio ?? frameRatioFor(naturalRatio);
+  // نسبة الصورة مختلفة عن الإطار (عنصر كاروسيل نسبته غير نسبة
+  // أول صورة) → contain كاملة بفراغ هادي؛ الإطار بنفس
   // نسبتها → cover بلا أي قص فعليًا. لا قصّ في أي حالة.
   const ratioDiffers =
     naturalRatio !== undefined && Math.abs(naturalRatio - ratio) > 0.01;
