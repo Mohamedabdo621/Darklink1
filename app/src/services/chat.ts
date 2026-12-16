@@ -409,7 +409,15 @@ export async function fetchMessages(
     .eq('conversation_id', conversationId)
     .order('created_at', { ascending: false })
     .limit(100);
-  if (error) return [];
+  if (error) {
+    // ممنوع الرجوع فاضي بصمت: الشاشة كانت بتبان كأن الشات اختفى.
+    // بنسجّل السبب ونرمي الخطأ عشان الواجهة تعرض إعادة محاولة.
+    void logError(
+      new Error(`fetchMessages: ${error.code ?? ''} ${error.message}`),
+      'chat/fetchMessages',
+    );
+    throw error;
+  }
   const msgs = await decryptMessageRows((data ?? []) as Message[], myIdentityId);
   const previews = await fetchReplyPreviews(
     msgs.map((m) => m.reply_to_id).filter(Boolean) as string[],
@@ -434,7 +442,13 @@ export async function fetchMessagesBefore(
     .lt('created_at', before)
     .order('created_at', { ascending: false })
     .limit(100);
-  if (error) return [];
+  if (error) {
+    void logError(
+      new Error(`fetchMessagesBefore: ${error.code ?? ''} ${error.message}`),
+      'chat/fetchMessagesBefore',
+    );
+    throw error;
+  }
   const msgs = await decryptMessageRows((data ?? []) as Message[], myIdentityId);
   const previews = await fetchReplyPreviews(
     msgs.map((m) => m.reply_to_id).filter(Boolean) as string[],

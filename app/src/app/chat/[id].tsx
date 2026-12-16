@@ -300,6 +300,11 @@ export default function ChatScreen({
   const conversationId = conversationIdProp ?? paramId;
   const { profile: me, activeIdentityId, isMyIdentityId, identityIds } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
+  /** فشل تحميل الرسائل: الشات ما يبانش فاضي كأنه اختفى — بانر إعادة */
+  const [messagesLoadFailed, setMessagesLoadFailed] = useState(false);
+  const loadInFlightRef = useRef<Promise<void> | null>(null);
+  const loadRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadRef = useRef<((attempt?: number) => Promise<void>) | null>(null);
   const [other, setOther] = useState<PublicProfile | null>(null);
   const [otherAvatar, setOtherAvatar] = useState<string | null>(null);
   /** شريط الإرفاق (صورة/كاميرا) — بيتفتح بضغطة مطوّلة على الكاميرا أو من قائمة ⋯ */
@@ -1035,14 +1040,24 @@ export default function ChatScreen({
     }
   }, [conversationId, activeIdentityId]);
 
-  const load = useCallback(async () => {
-    if (!conversationId || !me) return;
-    let convRequestStatus: string | null = null;
-    const { data: conv } = await supabase
-      .from('conversations')
-      .select('*')
-      .eq('id', conversationId)
-      .single();
+  const load = useCallback(
+    async (attempt = 0): Promise<void> => {
+      if (!conversationId || !me) return;
+      // تحميل واحد في المرة: التركيز والفتح الأول ما يضربوش بعض
+      if (loadInFlightRef.current) return loadInFlightRef.current;
+      if (attempt === 0 && loadRetryTimerRef.current) {
+        clearTimeout(loadRetryTimerRef.current);
+        loadRetryTimerRef.current = null;
+      }
+      const run = (async () => {
+        try {
+          let convRequestStatus: string | null = null;
+          const { data: conv, error: convError } = await supabase
+            .from('conversations')
+            .select('*')
+            .eq('id', conversationId)
+            .single();
+          if (convError) throw convError;
     if (conv) {
       const oid = conv.user_a === me.id ? conv.user_b : conv.user_a;
       setOtherId(oid);
@@ -1097,8 +1112,44 @@ export default function ChatScreen({
     }
     // الشات اتفتح واتقرا — اقفل إشعارات المحادثة دي من الستارة
     // (fire-and-forget: الفشل هنا مش لازم يوقف أي حاجة).
-    void dismissNotificationsForConversation(conversationId);
-  }, [conversationId, me, activeIdentityId, identityIds, loadStoryInfo, loadPinned]);
+          void dismissNotificationsForConversation(conversationId);
+          setMessagesLoadFailed(false);
+        } catch {
+          // ما نمسحش الرسائل المعروضة: فشل التحميل يبان ببانر إعادة
+          // ومحاولات تلقائية بتراجع، مش شات فاضي كأنه اختفى
+          setMessagesLoadFailed(true);
+          if (attempt < 3) {
+            const delay = [2000, 5000, 10000][attempt];
+            if (loadRetryTimerRef.current) clearTimeout(loadRetryTimerRef.current);
+            loadRetryTimerRef.current = setTimeout(() => {
+              loadRetryTimerRef.current = null;
+              void loadRef.current?.(attempt + 1);
+            }, delay);
+          }
+        }
+      })();
+      loadInFlightRef.current = run;
+      try {
+        await run;
+      } finally {
+        if (loadInFlightRef.current === run) loadInFlightRef.current = null;
+      }
+    },
+    [conversationId, me, activeIdentityId, identityIds, loadStoryInfo, loadPinned],
+  );
+
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
+  // إلغاء إعادة المحاولة المؤجلة عند الخروج/تغيّر المحادثة
+  useEffect(
+    () => () => {
+      if (loadRetryTimerRef.current) clearTimeout(loadRetryTimerRef.current);
+      loadRetryTimerRef.current = null;
+    },
+    [conversationId],
+  );
 
   // v1.6.0 — استرجاع المسودة + الرسائل المعلقة + وضع توفير البيانات
   useEffect(() => {
@@ -1168,7 +1219,10 @@ export default function ChatScreen({
   useFocusEffect(
     useCallback(() => {
       void ensureRecPrepared().catch(() => {});
-    }, [ensureRecPrepared]),
+      // كل رجوع للشات يعيد تحميل المحادثة وحالتها والرسائل —
+      // حالة قديمة/فشل سابق ما يفضلش معلّق على الشاشة
+      void load();
+    }, [ensureRecPrepared, load]),
   );
 
   // v1.6.0 — لما عنصر معلّق يتبعت بنجاح، شيله من العرض
@@ -1205,7 +1259,6 @@ export default function ChatScreen({
 
   useEffect(() => {
     // تحميل المحادثة عند الفتح (نمط جلب بيانات قياسي)
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
   }, [load]);
 
@@ -1728,11 +1781,17 @@ export default function ChatScreen({
         const real = pool.filter((x): x is Message => !('localId' in x));
         const oldest = real[real.length - 1];
         if (!oldest || !conversationId) break;
-        const older = await fetchMessagesBefore(
-          conversationId,
-          oldest.created_at,
-          activeIdentityId,
-        );
+        let older: Message[];
+        try {
+          older = await fetchMessagesBefore(
+            conversationId,
+            oldest.created_at,
+            activeIdentityId,
+          );
+        } catch {
+          appAlert(t('chat.loadMessagesFailed'));
+          return;
+        }
         const visible = older.filter((m) => !hiddenIdsRef.current.has(m.id));
         if (!visible.length) break;
         pool = [...pool, ...visible];
@@ -2662,6 +2721,16 @@ export default function ChatScreen({
             ))}
           </ScrollView>
         </View>
+      ) : null}
+
+      {messagesLoadFailed ? (
+        <TouchableOpacity
+          style={styles.loadFailedBar}
+          onPress={() => void load()}
+          accessibilityRole="button">
+          <Ionicons name="refresh" size={16} color={colors.danger} />
+          <Text style={styles.loadFailedText}>{t('chat.loadMessagesFailed')}</Text>
+        </TouchableOpacity>
       ) : null}
 
       <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
@@ -4858,6 +4927,26 @@ const makeStyles = (colors: ThemeColors) => {
     fontSize: fonts.sizes.xs,
     textAlign: 'center',
     lineHeight: 18,
+    flexShrink: 1,
+  },
+  /** بانر فشل تحميل الرسائل — ضغطة تعيد المحاولة فورًا */
+  loadFailedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    marginHorizontal: spacing.md,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    borderRadius: radius.full,
+    backgroundColor: colors.surfaceLight,
+  },
+  loadFailedText: {
+    color: colors.danger,
+    fontSize: fonts.sizes.sm,
+    fontWeight: fonts.weights.bold,
+    textAlign: 'center',
     flexShrink: 1,
   },
   /** ورقة معلومات التشفير — بتتفتح من لافتة التشفير */
