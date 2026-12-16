@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import {
+  Animated,
   FlatList,
+  Modal,
+  PanResponder,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -92,6 +95,8 @@ function parseBirthdate(
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
+const MONTHS_AR = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+const MONTHS_EN = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const WHEEL_ITEM = 56;
 const WHEEL_HEIGHT = 280;
 const WHEEL_PAD = (WHEEL_HEIGHT - WHEEL_ITEM) / 2;
@@ -152,7 +157,7 @@ function DateWheel({
       contentContainerStyle={{ paddingVertical: WHEEL_PAD }}
       showsVerticalScrollIndicator={false}
       snapToInterval={WHEEL_ITEM}
-      decelerationRate="fast"
+      decelerationRate={0.995}
       nestedScrollEnabled
       initialScrollIndex={index}
       getItemLayout={(_, i) => ({
@@ -161,10 +166,27 @@ function DateWheel({
         index: i,
       })}
       onMomentumScrollEnd={settle}
-      onScrollEndDrag={settle}
+      onScrollEndDrag={(e) => {
+        // لو في زخم، سيب العجلة تكمل وتستقر في onMomentumScrollEnd
+        if (Math.abs(e.nativeEvent.velocity?.y ?? 0) < 0.4) settle(e);
+      }}
+      onScroll={(e) => {
+        // اختيار حي أثناء السحب — العمر والتاريخ يتحدثوا مع الإصبع
+        const y = e.nativeEvent.contentOffset.y;
+        const idx = Math.max(
+          0,
+          Math.min(values.length - 1, Math.round(y / WHEEL_ITEM)),
+        );
+        if (idx !== lastIndex.current) {
+          lastIndex.current = idx;
+          if (values[idx] !== value) onChange(values[idx]);
+        }
+      }}
+      scrollEventThrottle={16}
       accessibilityLabel={label}
       renderItem={({ item, index: i }) => {
         const selected = item === value;
+        const dist = Math.abs(i - index);
         return (
           <TouchableOpacity
             activeOpacity={0.7}
@@ -180,10 +202,13 @@ function DateWheel({
             <Text
               style={[
                 wheelStyles.itemText,
-                { color: colors.faint },
+                {
+                  color: colors.faint,
+                  opacity: dist === 0 ? 1 : dist === 1 ? 0.55 : dist === 2 ? 0.32 : 0.18,
+                  fontSize: dist === 0 ? 25 : dist === 1 ? 21 : 19,
+                },
                 selected && {
-                  color: colors.text,
-                  fontSize: 25,
+                  color: '#ffffff',
                   fontWeight: '900',
                 },
               ]}>
@@ -287,20 +312,57 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     () => Number(profile.birthdate?.split('-')[0]) || nowYear - 20,
   );
   const [birthErr, setBirthErr] = useState('');
-  const birthIso = parseBirthdate(String(day), String(month), String(year));
-  const age = birthIso ? calcAge(new Date(birthIso)) : 0;
-  const under16 = age < 16;
+  // ورقة تاريخ الميلاد: مسودة منفصلة، «تمام» يطبّقها والحفظ على الخادم
+  // هو اللي بيحسب مرة من مرتين الشهر.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [dDay, setDDay] = useState(day);
+  const [dMonth, setDMonth] = useState(month);
+  const [dYear, setDYear] = useState(year);
+  const [changesLeft, setChangesLeft] = useState<number | null>(null);
+  const [sheetY] = useState(() => new Animated.Value(600));
+  useEffect(() => {
+    let live = true;
+    supabase.rpc('birthdate_changes_left').then(({ data, error }) => {
+      if (live && !error && typeof data === 'number') setChangesLeft(data);
+    });
+    return () => { live = false; };
+  }, []);
+  const openSheet = () => {
+    setDDay(day); setDMonth(month); setDYear(year);
+    setSheetOpen(true);
+    sheetY.setValue(600);
+    Animated.spring(sheetY, { toValue: 0, useNativeDriver: true, damping: 26, stiffness: 260 }).start();
+  };
+  const closeSheet = () => {
+    Animated.timing(sheetY, { toValue: 600, duration: 240, useNativeDriver: true }).start(() => setSheetOpen(false));
+  };
+  const sheetPan = useMemo(
+    () => PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => g.dy > 8 && Math.abs(g.dy) > Math.abs(g.dx),
+      onPanResponderMove: (_, g) => sheetY.setValue(Math.max(0, g.dy)),
+      onPanResponderRelease: (_, g) => {
+        if (g.dy > 90 || g.vy > 0.5) {
+          Animated.timing(sheetY, { toValue: 600, duration: 220, useNativeDriver: true }).start(() => setSheetOpen(false));
+        } else {
+          Animated.spring(sheetY, { toValue: 0, useNativeDriver: true, damping: 26, stiffness: 260 }).start();
+        }
+      },
+      }),
+    [sheetY],
+  );
   const years = useMemo(
     () => Array.from({ length: 81 }, (_, i) => nowYear - i),
     [nowYear],
   );
   const days = useMemo(() => Array.from({ length: 31 }, (_, i) => 31 - i), []);
   const months = useMemo(() => Array.from({ length: 12 }, (_, i) => 12 - i), []);
-  // اليوم يتقيّد بعدد أيام الشهر المختار (٣٠ في فبراير يرجع لآخر يوم صحيح)
-  const clampDay = (y: number, m: number) => {
+  const draftIso = parseBirthdate(String(dDay), String(dMonth), String(dYear));
+  const draftAge = draftIso ? calcAge(new Date(draftIso)) : 0;
+  const clampDraftDay = (y: number, m: number) => {
     const maxDay = new Date(y, m, 0).getDate();
-    if (day > maxDay) setDay(maxDay);
+    if (dDay > maxDay) setDDay(maxDay);
   };
+  const birthLocked = !!profile.birthdate && changesLeft === 0;
   const [friends, setFriends] = useState<FollowUser[]>([]);
   const [friendAvatars, setFriendAvatars] = useState<Record<string, string | null>>({});
   useEffect(() => {
@@ -406,7 +468,12 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     });
     setBusy(false);
     if (!res.ok) {
-      if (res.taken) {
+      if (res.reason === 'birthdate_change_limit') {
+        setBirthErr(ar
+          ? 'غيّرت تاريخ ميلادك مرتين الشهر ده — تقدر تغيّره تاني من أول الشهر الجاي'
+          : 'You changed your birthdate twice this month — you can change it again next month');
+        setChangesLeft(0);
+      } else if (res.taken) {
         if (res.takenField === 'display_name') {
           setNameErr(t('misc.nameTaken'));
           setSuggestions(await suggestDisplayNames(dname));
@@ -528,80 +595,128 @@ function EditProfileForm({ profile }: { profile: Profile }) {
         <Text style={[styles.title, { marginTop: spacing.xl }]}>
           {t('completeProfile.birthdate')}
         </Text>
-        <Text style={[styles.dateLine, { textAlign: ar ? 'right' : 'left' }]}>
-          {year}  {day}  {month}
-        </Text>
-        <View style={styles.wheelLabels}>
-          <Text style={[styles.wheelLabel, { flex: 1.35 }]}>
-            {t('completeProfile.year')}
+        <TouchableOpacity
+          style={[styles.birthRow, birthLocked && { opacity: 0.55 }]}
+          activeOpacity={0.75}
+          disabled={birthLocked}
+          onPress={openSheet}>
+          <Text style={styles.birthRowDate}>
+            {day} {(ar ? MONTHS_AR : MONTHS_EN)[month - 1]} {year}
           </Text>
-          <Text style={[styles.wheelLabel, { flex: 1 }]}>
-            {t('completeProfile.day')}
-          </Text>
-          <Text style={[styles.wheelLabel, { flex: 1 }]}>
-            {t('completeProfile.month')}
+          <Ionicons
+            name={isAppRTL() ? 'chevron-back' : 'chevron-forward'}
+            size={18}
+            color={colors.faint}
+          />
+        </TouchableOpacity>
+        <View style={styles.birthMeta}>
+          <View style={styles.birthDots}>
+            {[0, 1].map((i) => (
+              <View
+                key={i}
+                style={[
+                  styles.birthDot,
+                  changesLeft !== null && i < changesLeft && styles.birthDotOn,
+                ]}
+              />
+            ))}
+          </View>
+          <Text style={styles.birthMetaText}>
+            {birthLocked
+              ? ar
+                ? 'خلصت مرتين الشهر ده — تقدر تغيّره تاني من أول الشهر الجاي'
+                : 'Both changes used this month — you can change it again next month'
+              : changesLeft === 1
+                ? ar ? 'فاضل لك مرة واحدة الشهر ده' : 'One change left this month'
+                : ar ? 'تقدر تغيّره مرتين في الشهر' : 'You can change it twice a month'}
           </Text>
         </View>
-        <View style={styles.wheels}>
-          <View style={styles.wheelBand} pointerEvents="none" />
-          <DateWheel
-            values={years}
-            value={year}
-            onChange={(v) => {
-              setYear(v);
-              clampDay(v, month);
-              setBirthErr('');
-            }}
-            flex={1.35}
-            colors={colors}
-            label={t('completeProfile.year')}
-          />
-          <DateWheel
-            values={days}
-            value={day}
-            onChange={(v) => {
-              setDay(Math.min(v, new Date(year, month, 0).getDate()));
-              setBirthErr('');
-            }}
-            flex={1}
-            colors={colors}
-            label={t('completeProfile.day')}
-          />
-          <DateWheel
-            values={months}
-            value={month}
-            onChange={(v) => {
-              setMonth(v);
-              clampDay(year, v);
-              setBirthErr('');
-            }}
-            flex={1}
-            colors={colors}
-            label={t('completeProfile.month')}
-          />
-          <LinearGradient
-            colors={[colors.bg, 'transparent']}
-            style={styles.wheelFadeTop}
-            pointerEvents="none"
-          />
-          <LinearGradient
-            colors={['transparent', colors.bg]}
-            style={styles.wheelFadeBottom}
-            pointerEvents="none"
-          />
-        </View>
-        <Text style={styles.ageText}>
-          {ar ? 'عمرك ' : 'You are '}
-          <Text style={{ color: colors.primaryBright, fontSize: 26 }}>{age}</Text>
-          {ar ? ' سنة' : ' years old'}
-        </Text>
-        {under16 ? (
-          <Text style={styles.under16Text}>{t('completeProfile.underage')}</Text>
-        ) : null}
-        {birthErr && !under16 ? (
-          <Text style={styles.errorText}>{birthErr}</Text>
-        ) : null}
+        {birthErr ? <Text style={styles.errorText}>{birthErr}</Text> : null}
         <Text style={styles.hint}>{t('completeProfile.birthdateHint')}</Text>
+
+        <Modal visible={sheetOpen} transparent animationType="none" onRequestClose={closeSheet}>
+          <View style={styles.sheetWrap}>
+            <TouchableOpacity style={styles.sheetBackdrop} activeOpacity={1} onPress={closeSheet} />
+            <Animated.View
+              style={[styles.sheet, { transform: [{ translateY: sheetY }] }]}
+              {...sheetPan.panHandlers}>
+              <View style={styles.sheetHandle} />
+              <Text style={styles.sheetTitle}>{t('completeProfile.birthdate')}</Text>
+              <View style={styles.sheetNote}>
+                <View style={styles.birthDotOn} />
+                <Text style={styles.sheetNoteText}>
+                  {ar
+                    ? 'التغيير بيتحسب لما تحفظ — مرتين بس في الشهر'
+                    : 'A change counts when you save — twice a month only'}
+                </Text>
+              </View>
+              <View style={styles.wheelLabels}>
+                <Text style={[styles.wheelLabel, { flex: 1.35 }]}>{t('completeProfile.year')}</Text>
+                <Text style={[styles.wheelLabel, { flex: 1 }]}>{t('completeProfile.day')}</Text>
+                <Text style={[styles.wheelLabel, { flex: 1 }]}>{t('completeProfile.month')}</Text>
+              </View>
+              <View style={styles.wheelsBox}>
+                <View style={styles.wheels}>
+                  <LinearGradient
+                    colors={[colors.primary, colors.accent]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.wheelBand}
+                    pointerEvents="none"
+                  />
+                  <DateWheel
+                    values={years}
+                    value={dYear}
+                    onChange={(v) => { setDYear(v); clampDraftDay(v, dMonth); }}
+                    flex={1.35}
+                    colors={colors}
+                    label={t('completeProfile.year')}
+                  />
+                  <DateWheel
+                    values={days}
+                    value={dDay}
+                    onChange={(v) => setDDay(Math.min(v, new Date(dYear, dMonth, 0).getDate()))}
+                    flex={1}
+                    colors={colors}
+                    label={t('completeProfile.day')}
+                  />
+                  <DateWheel
+                    values={months}
+                    value={dMonth}
+                    onChange={(v) => { setDMonth(v); clampDraftDay(dYear, v); }}
+                    flex={1}
+                    colors={colors}
+                    label={t('completeProfile.month')}
+                  />
+                  <LinearGradient colors={[colors.sheet, 'transparent']} style={styles.wheelFadeTop} pointerEvents="none" />
+                  <LinearGradient colors={['transparent', colors.sheet]} style={styles.wheelFadeBottom} pointerEvents="none" />
+                </View>
+              </View>
+              <View style={styles.ageCapsule}>
+                <Text style={styles.ageText}>
+                  {ar ? 'عمرك ' : 'You are '}
+                  <Text style={{ color: colors.primaryBright, fontSize: 22 }}>{draftAge}</Text>
+                  {ar ? ' سنة' : ' years old'}
+                </Text>
+              </View>
+              {draftAge < 16 ? (
+                <Text style={styles.under16Text}>{t('completeProfile.underage')}</Text>
+              ) : null}
+              <TouchableOpacity
+                style={[styles.sheetDone, draftAge < 16 && { opacity: 0.45 }]}
+                activeOpacity={0.85}
+                disabled={draftAge < 16}
+                onPress={() => {
+                  setDay(dDay); setMonth(dMonth); setYear(dYear);
+                  setBirthErr('');
+                  closeSheet();
+                }}>
+                <Text style={styles.sheetDoneText}>{ar ? 'تمام' : 'Done'}</Text>
+              </TouchableOpacity>
+            </Animated.View>
+          </View>
+        </Modal>
+
 
         <Text style={[styles.title, { marginTop: spacing.xl }]}>{t('editProfile.privacy')}</Text>
         <View>
@@ -865,13 +980,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 6,
     backgroundColor: colors.glass,
   },
-  dateLine: {
-    color: colors.primaryBright,
-    fontSize: 17,
-    fontWeight: '700',
-    writingDirection: 'ltr',
-    marginBottom: spacing.lg,
-  },
   wheelLabels: { flexDirection: 'row', gap: 12, marginBottom: spacing.sm },
   wheelLabel: {
     color: colors.muted,
@@ -891,7 +999,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.tabActiveBg,
     borderWidth: 1.5,
     borderColor: colors.tabActiveBorder,
-    zIndex: 2,
+    zIndex: 0,
   },
   wheelFadeTop: {
     position: 'absolute',
@@ -911,11 +1019,89 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   ageText: {
     color: colors.text,
-    fontSize: 19,
+    fontSize: 17,
     fontWeight: '800',
     textAlign: 'center',
+  },
+  birthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.glass,
+    borderRadius: 20,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 16,
+  },
+  birthRowDate: { color: colors.text, fontSize: 17, fontWeight: '800' },
+  birthMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+    marginBottom: spacing.md,
+  },
+  birthDots: { flexDirection: 'row', gap: 6 },
+  birthDot: {
+    width: 8, height: 8, borderRadius: 4,
+    backgroundColor: colors.glassStrong,
+  },
+  birthDotOn: {
+    width: 8, height: 8, borderRadius: 4,
+    backgroundColor: colors.primary,
+  },
+  birthMetaText: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
+  sheetWrap: { flex: 1, justifyContent: 'flex-end' },
+  sheetBackdrop: {
+    position: 'absolute', top: 0, bottom: 0, start: 0, end: 0,
+    backgroundColor: colors.backdrop,
+  },
+  sheet: {
+    backgroundColor: colors.sheet,
+    borderTopStartRadius: 28,
+    borderTopEndRadius: 28,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xl,
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 44, height: 5, borderRadius: 3,
+    backgroundColor: colors.sheetHandle,
+    marginBottom: spacing.md,
+  },
+  sheetTitle: {
+    color: colors.text, fontSize: fonts.sizes.lg,
+    fontWeight: fonts.weights.bold, textAlign: 'center',
+    marginBottom: spacing.md,
+  },
+  sheetNote: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    justifyContent: 'center', marginBottom: spacing.lg,
+  },
+  sheetNoteText: { color: colors.muted, fontSize: fonts.sizes.sm },
+  wheelsBox: {
+    backgroundColor: colors.glass,
+    borderRadius: 24,
+    paddingHorizontal: spacing.sm,
+    overflow: 'hidden',
+  },
+  ageCapsule: {
+    alignSelf: 'center',
+    backgroundColor: colors.glass,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 8,
     marginTop: spacing.lg,
   },
+  sheetDone: {
+    backgroundColor: colors.primary,
+    borderRadius: radius.full,
+    minHeight: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: spacing.lg,
+  },
+  sheetDoneText: { color: colors.onPrimary, fontSize: fonts.sizes.md, fontWeight: '800' },
   under16Text: {
     color: colors.danger,
     fontSize: fonts.sizes.md,

@@ -43,7 +43,7 @@ export async function fetchMyProfileResult(
 export async function updateMyProfile(
   userId: string,
   fields: Partial<Profile>,
-): Promise<{ ok: boolean; taken?: boolean; takenField?: 'display_name' | 'username' }> {
+): Promise<{ ok: boolean; taken?: boolean; takenField?: 'display_name' | 'username'; reason?: string }> {
   const { error } = await supabase
     .from('profiles')
     .update(fields)
@@ -56,6 +56,10 @@ export async function updateMyProfile(
         taken: true,
         takenField: msg.includes('display_name') ? 'display_name' : 'username',
       };
+    }
+    const msg = (error as { message?: string }).message ?? '';
+    if (msg.includes('birthdate_change_limit')) {
+      return { ok: false, reason: 'birthdate_change_limit' };
     }
     return { ok: false };
   }
