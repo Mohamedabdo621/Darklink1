@@ -3,7 +3,6 @@ import {
   Animated,
   Dimensions,
   FlatList,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -27,6 +26,7 @@ import { NeonButton } from './ui';
 import { Avatar } from './Avatar';
 import VoiceBubble from './VoiceBubble';
 import { ReelVideo } from './ReelVideo';
+import { SharePostSheet } from './SharePostSheet';
 import { appAlert, appPrompt } from '../lib/dialog';
 import { loadDataSaver } from '../lib/dataSaver';
 import { supabase } from '../lib/supabase';
@@ -41,6 +41,7 @@ import {
   toggleFollow,
   togglePinPost,
   togglePostLike,
+  toggleRepost,
   toggleSavePost,
   votePoll,
 } from '../services/timeline';
@@ -187,10 +188,11 @@ export default function PostCard({
   const { t } = useTranslation();
   const [liked, setLiked] = useState(post.liked_by_me);
   const [likes, setLikes] = useState(post.likes_count);
-  // إعادة النشر بقت بتعليق بس — مفيش تبديل محلي للعدّاد هنا؛
-  // القيمتين من البوست نفسه وبيتحدثوا مع onChanged / إعادة تحميل الفيد.
-  const reposted = post.reposted_by_me;
-  const reposts = post.reposts_count;
+  // إعادة نشر فورية زي إنستجرام (قرار Alex 2026-12-16): دوس السهمين
+  // يعيد النشر على طول بلا شاشة تعليق، ودوس تاني يلغي.
+  const [reposted, setReposted] = useState(post.reposted_by_me);
+  const [reposts, setReposts] = useState(post.reposts_count);
+  const [shareOpen, setShareOpen] = useState(false);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [repostImgUrl, setRepostImgUrl] = useState<string | null>(null);
@@ -264,6 +266,8 @@ export default function PostCard({
   const [enter] = useState(() => new Animated.Value(0));
   // نبضة زر اللايك
   const [likePop] = useState(() => new Animated.Value(1));
+  // نبضة سهمي إعادة النشر — ناعمة بلا لفة كاملة وبلا ألوان
+  const [repostPop] = useState(() => new Animated.Value(1));
   // القلب الكبير في النص
   const [bigHeart] = useState(() => new Animated.Value(0));
   // القلوب الصغيرة الطايرة
@@ -446,18 +450,30 @@ export default function PostCard({
     [liked, burst, doLike, openViewer],
   );
 
-  const onShare = useCallback(async () => {
-    await Share.share({
-      message: `${post.shown_name}: ${post.body}\nhttps://darklinkeg.vercel.app/post/${post.id}`,
-    });
-  }, [post]);
-
-  /** إعادة النشر دايمًا بتعليق: بيفتح شاشة الكتابة والبوست الأصلي
-   *  مضمّن جواها. مفيش إعادة نشر فوري من غير تعليق — العدّاد بيزيد
-   *  لما النشر يتم (الـ RPC بيسجّل صف في post_reposts). */
-  const openQuoteRepost = useCallback(() => {
-    router.push({ pathname: '/compose-post', params: { repostOf: post.id } });
-  }, [post.id]);
+  /** إعادة نشر فورية: متفائلة محليًا، والخادم بيأكد العدّاد.
+   *  السهمين أبيض وخطهم أتخن عند التفعيل — بلا ألوان (قرار Alex). */
+  const doRepost = useCallback(async () => {
+    const was = reposted;
+    setReposted(!was);
+    setReposts((n) => Math.max(0, n + (was ? -1 : 1)));
+    Animated.sequence([
+      Animated.timing(repostPop, { toValue: 0.82, duration: 110, useNativeDriver: true }),
+      Animated.spring(repostPop, { toValue: 1, useNativeDriver: true, speed: 22, bounciness: 6 }),
+    ]).start();
+    const res = await toggleRepost(post.id);
+    if (res.ok && res.reposted !== undefined) {
+      setReposted(res.reposted);
+      if (res.reposts_count !== undefined) setReposts(res.reposts_count);
+      onChanged({
+        ...post,
+        reposted_by_me: res.reposted,
+        reposts_count: res.reposts_count ?? reposts,
+      });
+    } else {
+      setReposted(was);
+      setReposts((n) => Math.max(0, n + (was ? 1 : -1)));
+    }
+  }, [reposted, reposts, repostPop, post, onChanged]);
 
   const doSave = useCallback(async () => {
     const res = await toggleSavePost(post.id);
@@ -856,6 +872,10 @@ export default function PostCard({
           </TouchableOpacity>
         ) : null}
 
+        {/* صف أفعال زي إنستجرام: قلب، تعليق، إعادة نشر، سهم إرسال
+            متجمعين في جهة البداية، والحفظ لوحده في الطرف التاني.
+            flexDirection row بيحترم الاتجاه: العربي يبدأ من اليمين
+            والحفظ شمال، والإنجليزي العكس. */}
         <View style={styles.actions}>
           <View style={styles.actionBtn}>
             <TouchableOpacity onPress={doLike} hitSlop={8} style={styles.actionHit}>
@@ -875,25 +895,38 @@ export default function PostCard({
             <Ionicons name="chatbubble-outline" size={24} color={colors.text} />
             <Text style={styles.actionCount}>{post.comments_count}</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={openQuoteRepost} hitSlop={8} style={styles.actionBtn}>
-            <Ionicons
-              name={reposted ? 'repeat' : 'repeat-outline'}
-              size={24}
-              color={reposted ? colors.accent : colors.text}
-            />
+          <TouchableOpacity onPress={() => void doRepost()} hitSlop={8} style={styles.actionBtn}>
+            <Animated.View style={{ transform: [{ scale: repostPop }] }}>
+              <Ionicons
+                name={reposted ? 'repeat' : 'repeat-outline'}
+                size={25}
+                color={colors.text}
+              />
+            </Animated.View>
             <Text style={styles.actionCount}>{reposts}</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => void doSave()} hitSlop={8} style={styles.actionBtn}>
+          <TouchableOpacity onPress={() => setShareOpen(true)} hitSlop={8} style={styles.actionBtn}>
+            <Ionicons name="paper-plane-outline" size={23} color={colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => void doSave()}
+            hitSlop={8}
+            style={[styles.actionBtn, styles.actionSave]}>
             <Ionicons
               name={saved ? 'bookmark' : 'bookmark-outline'}
               size={24}
               color={saved ? colors.accent : colors.text}
             />
           </TouchableOpacity>
-          <TouchableOpacity onPress={onShare} hitSlop={8} style={styles.actionBtn}>
-            <Ionicons name="share-social-outline" size={24} color={colors.text} />
-          </TouchableOpacity>
         </View>
+        {shareOpen ? (
+          <SharePostSheet
+            post={post}
+            currentUserId={currentUserId}
+            visible={shareOpen}
+            onClose={() => setShareOpen(false)}
+          />
+        ) : null}
       </View>
     </Animated.View>
   );
@@ -1069,22 +1102,22 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  /** صف التفاعل: خمسة أعمدة متساوية ممتدة بعرض المحتوى،
-   *  وكل عمود هدف لمسه 44 ارتفاعًا على الأقل */
+  /** صف أفعال إنستجرام: المجموعة في جهة البداية والحفظ في الطرف
+   *  التاني (marginStart auto) — الاتجاه بيقلب مع اللغة لوحده */
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: spacing.lg,
     marginTop: spacing.md,
     paddingHorizontal: spacing.md,
   },
   actionBtn: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 6,
     minHeight: 44,
   },
+  actionSave: { marginStart: 'auto' },
   /** قلب/عدّاد اللايك جوّه عمودهما: نفس ارتفاع اللمس */
   actionHit: { minHeight: 44, justifyContent: 'center' },
   actionCount: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },

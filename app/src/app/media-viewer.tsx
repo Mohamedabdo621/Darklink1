@@ -54,7 +54,7 @@ function parseItems(params: { url?: string; type?: string; photos?: string }): V
 /** فيديو داخل العارض — بيتشغل لما يبقى الصورة النشطة بس */
 function ViewerVideo({ url, active }: { url: string; active: boolean }) {
   const player = useVideoPlayer(url, (p) => {
-    p.loop = false;
+    p.loop = true; // شاشة كاملة: يعيد نفسه زي الريلز
   });
   React.useEffect(() => {
     if (active) player.play();
