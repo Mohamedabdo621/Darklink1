@@ -2,6 +2,25 @@
 export type IdentityMode = 'public';
 export type Language = 'ar' | 'en';
 
+// ---------------- الخصوصية (حزمة أ) ----------------
+/** الاكتشاف: الكل / بالبحث المباشر بس (كود/يوزر) / محدش */
+export type Discoverability = 'all' | 'direct' | 'none';
+/** جمهور آخر ظهور */
+export type LastSeenAudience = 'all' | 'friends' | 'none';
+/** جمهور "متصل الآن": زي آخر ظهور / الكل */
+export type OnlineAudience = 'same' | 'all';
+/** جمهور الستوري */
+export type StoryAudience = 'all' | 'close_friends';
+/** حالة طلب الرسائل في محادثة */
+export type MessageRequestState = 'accepted' | 'pending' | 'declined';
+/** وصف آخر ظهور من الخادم (get_public_profile.last_seen_label) */
+export type LastSeenLabel =
+  | 'online'
+  | 'recently'
+  | 'within_week'
+  | 'within_month'
+  | 'long_ago';
+
 export interface Profile {
   id: string;
   email: string;
@@ -15,6 +34,20 @@ export interface Profile {
   share_photo: boolean;
   share_info: boolean;
   show_last_seen: boolean;
+  /** حساب خاص — المتابعة بطلب والمنشورات للمتابِعين بس (اختياري حتى وصوله) */
+  is_private?: boolean;
+  /** الاكتشاف ثلاثي: all/direct/none (اختياري حتى وصوله) */
+  discoverability?: Discoverability;
+  /** مين يشوف آخر ظهور: all/friends/none */
+  last_seen_audience?: LastSeenAudience;
+  /** مين يشوف "متصل الآن": same (زي آخر ظهور) / all */
+  online_audience?: OnlineAudience;
+  /** إيصالات القراءة (علامات الصح الزرقا) */
+  read_receipts?: boolean;
+  /** إظهار زوار البروفايل */
+  show_visitors?: boolean;
+  /** الأصدقاء المقربون (UUIDs) — لستوري الأصدقاء المقربين */
+  close_friends?: string[];
   interests: string[];
   /** تاريخ الميلاد (YYYY-MM-DD) — يُجمع في صفحة إكمال البيانات بعد التسجيل */
   birthdate: string | null;
@@ -66,6 +99,18 @@ export interface PublicProfile {
   follows_me?: boolean;
   /** حساب رسمي من فريق DARKLINK — بيوصل من get_public_profile (هجرة E2EE) */
   is_team?: boolean;
+  /** حساب خاص؟ — من get_public_profile */
+  is_private?: boolean;
+  /** أقدر أشوف منشوراته/ستوريهاته؟ (عام، أو خاص وأنا متابِع) */
+  can_view?: boolean;
+  /** أنا بعتّ طلب متابعة ولسه معلّق؟ */
+  follow_requested?: boolean;
+  /** متصل الآن؟ (حسب online_audience بتاعه) */
+  online?: boolean;
+  /** وصف آخر ظهور الجاهز من الخادم — null لو مخفي عني */
+  last_seen_label?: LastSeenLabel | null;
+  /** إيصالات القراءة عنده مفعّلة؟ (لعرض علامات الصح) */
+  read_receipts?: boolean;
   created_at: string;
 }
 
@@ -77,6 +122,22 @@ export interface FollowUser {
   avatar_url: string | null;
   /** الكود العام للحساب (A-1…) — للتنقل للملف بالكود بدل الـ UUID */
   public_code?: string | null;
+  /** حساب خاص؟ (صفوف الاكتشاف/المتابعة) */
+  is_private?: boolean;
+  /** طلب متابعتي له معلّق؟ */
+  follow_requested?: boolean;
+}
+
+/** طلب متابعة وارد — بيرجع من list_follow_requests */
+export interface FollowRequest {
+  user_id: string;
+  shown_name: string;
+  username: string | null;
+  avatar_url: string | null;
+  public_code?: string | null;
+  /** وقت الطلب — الاسم حسب الخادم */
+  requested_at?: string | null;
+  created_at?: string | null;
 }
 
 export interface Conversation {
@@ -90,6 +151,16 @@ export interface Conversation {
   hidden_for: string[];
   pinned_for: string[];
   muted_for: string[];
+  /** حالة طلب الرسائل: accepted/pending/declined (اختياري حتى وصوله) */
+  request_state?: MessageRequestState;
+  /** مين بدأ المحادثة/الطلب — UUID */
+  requested_by?: string | null;
+  /** منع تحميل/حفظ الوسائط في المحادثة دي */
+  media_download_blocked?: boolean;
+  /** آخر قراءة لطرف user_a — أساس غير المقروء وعلامات الصح */
+  read_a_at?: string | null;
+  /** آخر قراءة لطرف user_b */
+  read_b_at?: string | null;
 }
 
 /** تجميع تفاعلات رسالة واحدة للعرض */
@@ -102,10 +173,14 @@ export interface ReactionSummary {
 export interface Story {
   id: string;
   user_id: string;
-  type: 'text' | 'image';
+  type: 'text' | 'image' | 'video';
   body: string | null;
   media_path: string | null;
   caption: string | null;
+  /** مدة ستوري الفيديو بالثواني — عمود اختياري حتى تطبيق الهجرة */
+  duration_sec?: number | null;
+  /** جمهور الستوري: all / close_friends (اختياري حتى وصوله) */
+  audience?: StoryAudience;
   created_at: string;
   expires_at: string;
   /** تُملأ من العميل بعد الجلب — الستوري خلصت مدتها (24 ساعة) ولا لأ */
@@ -125,6 +200,8 @@ export interface ReplyPreview {
   type: MessageType;
   body: string | null;
   is_deleted: boolean;
+  /** الاقتباس من رسالة مرة واحدة: بيظهر كوصف بس، من غير محتوى */
+  view_once?: boolean;
 }
 
 export interface Message {
@@ -148,6 +225,13 @@ export interface Message {
   story_id?: string | null;
   /** وقت آخر تعديل — null لو لم تُعدَّل (عمود اختياري حتى تطبيق الـ migration) */
   edited_at?: string | null;
+  /** رسالة مرة واحدة (صورة/فويس): بتتفتح مرة عند المستلم وبعدها
+   *  الخادم بيمسح media_path وملف التخزين بيتمسح من العميل */
+  view_once?: boolean;
+  /** وقت فتح المستلم لرسالة مرة واحدة — null لو لسه متفتحتش */
+  viewed_at?: string | null;
+  /** انتهاء رسالة مرة واحدة لو متفتحتش — null لو الخادم محطش انتهاء */
+  view_once_expires_at?: string | null;
   /** نسخة التشفير: 0 = نص عادي، 1 = مشفرة E2EE (المرحلة 1) */
   enc_version?: number;
   /** تُملأ من العميل بعد الجلب — الرسالة مشفرة وفكها فشل (مفتاح ضايع
@@ -166,7 +250,8 @@ export interface Message {
 export type NotificationType =
   | 'new_message' | 'voice_note'
   | 'account' | 'security' | 'app_update'
-  | 'post_like' | 'post_comment';
+  | 'post_like' | 'post_comment'
+  | 'follow_request' | 'follow_accepted';
 
 export interface AppNotification {
   id: string;

@@ -174,6 +174,13 @@ export default function Discover() {
         const results = await Promise.all(
           missing.map(async (it) => {
             try {
+              // حساب خاص مش بتابع صاحبه: قائمته محجوبة خادميًا، بلا طلب
+              if (
+                (it as { is_private?: boolean }).is_private &&
+                !mineIds.has(it.id)
+              ) {
+                return [it.id, { mutuals: [], total: 0, iFollow: false }] as const;
+              }
               const followers = await fetchFollowers(it.id);
               const mutuals = followers.filter(
                 (f) => f.user_id !== myId && f.user_id !== it.id && mineIds.has(f.user_id),
@@ -436,9 +443,14 @@ function DiscoverCard({ item, mutual }: { item: PublicProfile; mutual?: MutualIn
       }>
       <Avatar uri={avatar} name={item.shown_name} size={56} />
       <View style={{ flex: 1, minWidth: 0, paddingTop: 3 }}>
-        <Text style={styles.rowName} numberOfLines={1}>
-          {item.shown_name}
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+          <Text style={[styles.rowName, { flexShrink: 1 }]} numberOfLines={1}>
+            {item.shown_name}
+          </Text>
+          {(item as { is_private?: boolean }).is_private ? (
+            <Ionicons name="lock-closed" size={13} color={colors.muted} />
+          ) : null}
+        </View>
         {handle ? (
           <Text style={styles.rowHandle} numberOfLines={1}>
             @{handle}

@@ -118,14 +118,26 @@ export async function validateDisplayName(
   return { ok: true };
 }
 
+/** حقول الخصوصية القابلة للتحديث واحدًا واحدًا من الإعدادات.
+ *  القيم: boolean للمفاتيح، ونص للجمهور/الاكتشاف
+ *  (discoverability: all|direct|none، last_seen_audience: all|friends|none،
+ *  online_audience: same|all). close_friends بتتحدث بـ setCloseFriends. */
+export type PrivacySettingField =
+  | 'discoverable'
+  | 'share_photo'
+  | 'share_info'
+  | 'show_last_seen'
+  | 'is_private'
+  | 'discoverability'
+  | 'last_seen_audience'
+  | 'online_audience'
+  | 'read_receipts'
+  | 'show_visitors';
+
 /** تحديث إعداد خصوصية واحد فقط في كل مرة */
 export async function updatePrivacySetting(
   userId: string,
-  field:
-    | 'discoverable'
-    | 'share_photo'
-    | 'share_info'
-    | 'show_last_seen',
+  field: PrivacySettingField,
   value: string | boolean,
 ): Promise<boolean> {
   const { error } = await supabase
@@ -146,8 +158,9 @@ export async function uploadAvatar(userId: string, localUri: string): Promise<st
   // الأفاتار القديم زي upsert.
   const stored = await uploadMedia('avatars', path, bytes, 'image/jpeg');
   if (!stored) return null;
-  // الصورة الجديدة بتتشارك افتراضيًا (المستخدم يقدر يقفلها من تعديل الملف)
-  const upd = await updateMyProfile(userId, { avatar_url: stored, share_photo: true });
+  // رفع صورة جديدة لا يغيّر share_photo — اختيار المشاركة بتاع
+  // المستخدم يفضل زي ما هو (مبيتفرضش عليه المشاركة).
+  const upd = await updateMyProfile(userId, { avatar_url: stored });
   return upd.ok ? stored : null;
 }
 

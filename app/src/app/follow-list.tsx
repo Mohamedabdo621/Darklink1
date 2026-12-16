@@ -9,6 +9,7 @@ import { Avatar } from '../components/Avatar';
 import { IntentionalPressable } from '../components/IntentionalPressable';
 import { avatarSignedUrl } from '../services/profile';
 import { fetchFollowers, fetchFollowing } from '../services/timeline';
+import { fetchPublicProfile } from '../services/social';
 import type { FollowUser } from '../lib/types';
 import { fonts, spacing } from '../theme';
 
@@ -16,7 +17,8 @@ import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 /** قائمة المتابعين / المتابَعين لمستخدم — بتتفتح من عدّادات المتابعة في الملف */
 export default function FollowList() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const ar = i18n.language?.startsWith('ar');
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { userId, type } = useLocalSearchParams<{
@@ -27,10 +29,22 @@ export default function FollowList() {
   const [rows, setRows] = useState<FollowUser[]>([]);
   const [avatars, setAvatars] = useState<Record<string, string | null>>({});
   const [loaded, setLoaded] = useState(false);
+  const [locked, setLocked] = useState(false);
   const [query, setQuery] = useState('');
 
   const load = useCallback(async () => {
     if (!userId) return;
+    // حساب خاص لغير المتابِع: الخادم يرجع [] — نميّز الحجب عن الفراغ
+    const owner = (await fetchPublicProfile(userId).catch(() => null)) as
+      | { is_private?: boolean; can_view?: boolean }
+      | null;
+    const isLocked = !!owner?.is_private && owner?.can_view === false;
+    setLocked(isLocked);
+    if (isLocked) {
+      setRows([]);
+      setLoaded(true);
+      return;
+    }
     const res = isFollowers
       ? await fetchFollowers(userId)
       : await fetchFollowing(userId);
@@ -84,6 +98,7 @@ export default function FollowList() {
         <View style={{ width: 24 }} />
       </View>
       {/* بحث بلا إطار */}
+      {!locked ? (
       <View style={styles.searchRow}>
         <Ionicons name="search-outline" size={18} color={colors.faint} />
         <TextInput
@@ -94,6 +109,7 @@ export default function FollowList() {
           placeholderTextColor={colors.faint}
         />
       </View>
+      ) : null}
 
       <ScrollView showsVerticalScrollIndicator={false}>
         {!loaded ? (
@@ -104,6 +120,11 @@ export default function FollowList() {
                 <Skeleton height={16} width="50%" />
               </View>
             ))}
+          </View>
+        ) : locked ? (
+          <View style={styles.emptyWrap}>
+            <Ionicons name="lock-closed" size={36} color={colors.faint} />
+            <Text style={styles.empty}>{ar ? 'حساب خاص' : 'Private account'}</Text>
           </View>
         ) : visible.length === 0 ? (
           <View style={styles.emptyWrap}>

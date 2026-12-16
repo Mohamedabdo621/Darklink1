@@ -110,3 +110,37 @@ export async function resolveMediaUrl(
   const { data } = await supabase.storage.from(bucket).createSignedUrl(path, 3600);
   return data?.signedUrl ?? null;
 }
+
+/**
+ * رفع مع تقدم حي وإلغاء — XMLHttpRequest لأن fetch مفيهوش تقدم رفع.
+ * onProgress نسبة 0..1، وregisterAbort بيستلم دالة إلغاء الرفع الحالي.
+ * بيرجع المسار المخزّن أو null (فشل أو إلغاء).
+ */
+export async function uploadMediaWithProgress(
+  bucket: MediaBucket,
+  path: string,
+  bytes: Uint8Array,
+  contentType: string,
+  opts?: {
+    onProgress?: (ratio: number) => void;
+    registerAbort?: (abort: () => void) => void;
+  },
+): Promise<string | null> {
+  const url = await signMedia('put', bucket, path, contentType);
+  if (!url) return null;
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    opts?.registerAbort?.(() => xhr.abort());
+    xhr.open('PUT', url);
+    xhr.setRequestHeader('Content-Type', contentType);
+    xhr.setRequestHeader('x-amz-content-sha256', 'UNSIGNED-PAYLOAD');
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) opts?.onProgress?.(e.loaded / e.total);
+    };
+    xhr.onload = () =>
+      resolve(xhr.status >= 200 && xhr.status < 300 ? `${B2_PREFIX}${path}` : null);
+    xhr.onerror = () => resolve(null);
+    xhr.onabort = () => resolve(null);
+    xhr.send(bytes as unknown as XMLHttpRequestBodyInit);
+  });
+}

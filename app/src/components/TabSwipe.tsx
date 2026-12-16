@@ -1,37 +1,48 @@
-import React from 'react';
-import {
-  Directions,
-  Gesture,
-  GestureDetector,
-} from 'react-native-gesture-handler';
-import { isAppRTL } from '../lib/direction';
+import React, { useEffect } from 'react';
+import { useWindowDimensions } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { router } from 'expo-router';
+import { isAppRTL } from '../lib/direction';
 import {
   closeOpenRows,
   isTabSwipeLocked,
   registerTabSwipeGo,
 } from '../lib/tabSwipeLock';
 
-// سحبة واحدة = نقلة واحدة: تجاهل أي تنقل تاني لنفس الهدف
-// (الفيلنج الواحد ممكن يولّد onEnd مرتين ورا بعض).
-// التنقلات المتتالية هدفها مختلف دايمًا (بتروح لتبويب تاني)،
-// فمقارنة الهدف الأخير بس كافية — من غير توقيت.
-// حالة على مستوى الموديول مش ref — الفيلنج بيتعمل أثناء الريندر
-// والـ lint بيمنع قراية/كتابة refs من الكولباكات اللي بتتبعت لـ onEnd.
+// سحبة واحدة = نقلة واحدة: تجاهل تكرار نفس الهدف في مهلة قصيرة
+// (الإيماءة الواحدة ممكن تولّد onEnd مرتين ورا بعض). الحارس بيتصفّر
+// لما التبويب الحالي يتغيّر وبيسقط بعد المهلة — قبل كده كان ثابت
+// للأبد، فالسحب لنفس الهدف بعد الرجوع من الشريط كان بيتمنع
+// والشاشة تبان معلّقة (شكوى Alex من المحادثات 2026-12-16).
+// حالة على مستوى الموديول مش ref — الإيماءة بتتبني أثناء الريندر
+// والـ lint بيمنع قراية/كتابة refs من كولباكات الإيماءات.
 let lastNavTarget = '';
+let lastNavAt = 0;
+const NAV_GUARD_MS = 800;
 
-// التنقل بين التبويبات الرئيسية بالسحب يمين/شمال (بديل السحب المدمج
-// في material-top-tabs — يعمل مع Tabs المدمج في expo-router)
-// الترتيب المنطقي = ترتيب الشريط الحالي (٤ تبويبات معتمدة
-// 2026-12-15): الرئيسية · المحادثات · البحث · البروفايل. في العربي
-// الشريط RTL فالرئيسية أقصى اليمين والبروفايل أقصى الشمال،
-// والتبويب «التالي» قاعد على شمال الحالي — فالسحب يمين (زقّ
-// المحتوى يمين) بيكشف اللي على الشمال = التالي، والسحب شمال
-// بيرجع للي على اليمين = السابق. في LTR العكس بالظبط.
-// (قبل كده الاتجاه كان LTR ثابت فكان معكوس عند Alex في العربي،
-// والترتيب كان قديم: timeline مخفية بين الرئيسية والبحث
-// والمحادثات/البروفايل متبدلين عن الشريط.)
+// التنقل بين التبويبات الرئيسية بالسحب يمين/شمال — سحب Pan يتبع
+// الإصبع لحظة بلحظة زي النموذج المعتمد
+// (darklink-navigation-preview.html) وواتساب العربي: الصفحة تتحرك
+// في نفس اتجاه الإصبع، والسحب يمين في العربي يوديك للتبويب اللي
+// بعده (اللي على شماله في الشريط) وشمال يرجعك للي قبله. في LTR
+// العكس بالظبط. قبل كده كان Fling بس: السحبة البطيئة ما بتعملش
+// حاجة والصفحة ما بتتبعش الإصبع.
+// الترتيب المنطقي = ترتيب الشريط (٤ تبويبات معتمدة 2026-12-15):
+// الرئيسية · المحادثات · البحث · البروفايل.
 const ORDER = ['home', 'chats', 'discover', 'profile'] as const;
+
+// عتبات الاستقرار: مسافة كافية أو سرعة كافية تنقّل، غير كده ترجع.
+const SETTLE_DISTANCE = 70;
+const SETTLE_VELOCITY = 600;
+// مقاومة عند الطرفين (مفيش تبويب في الاتجاه ده).
+const EDGE_RESISTANCE = 0.35;
 
 export function TabSwipe({
   current,
@@ -42,42 +53,130 @@ export function TabSwipe({
   current: (typeof ORDER)[number] | 'timeline';
   children: React.ReactNode;
 }) {
+  const { width } = useWindowDimensions();
   const found = ORDER.indexOf(current as (typeof ORDER)[number]);
   const idx = found < 0 ? 0 : found;
-  // dir هنا كود اتجاه السحبة الفيزيائي زي ما بييجي من الفلينج ومن
-  // سحبة صفوف المحادثات (chats.tsx: 1 = سحب شمال، ‎-1 = سحب يمين)
-  // — التحويل لخطوة منطقية (+1 تالي/‎-1 سابق) بيحصل هنا مرة واحدة
-  // حسب اتجاه الواجهة، فالمسارين بيتصلحوا مع بعض.
+  const rtl = isAppRTL();
+  const translateX = useSharedValue(0);
+  // هل السحبة الحالية مسموحة؟ بتتحدد على خيط JS عند بداية السحبة
+  // (قفل الكاروسيل/صف مفتوح) وبيقراها الووركلت.
+  const swipeAllowed = useSharedValue(true);
+  const settling = useSharedValue(false);
+
+  // تصفير حارس التنقل عند تغيّر التبويب الحالي.
+  /* eslint-disable react-hooks/immutability -- قيم مشتركة للإيماءة، الكتابة من الووركلتات مقصودة */
+  useEffect(() => {
+    lastNavTarget = '';
+    lastNavAt = 0;
+    translateX.value = 0;
+  }, [current, translateX]);
+
+  // dir هنا كود اتجاه السحبة الفيزيائي (1 = سحب شمال، ‎-1 = سحب
+  // يمين) — التحويل لخطوة منطقية (+1 تالي/‎-1 سابق) بيحصل هنا مرة
+  // واحدة حسب اتجاه الواجهة.
   const go = (dir: 1 | -1) => {
-    const step = isAppRTL() ? -dir : dir;
+    const step = rtl ? -dir : dir;
     // سحبة أفقية صلبة شغالة جوه المحتوى (كاروسيل صور) — السحبة دي ليه مش للتبويبات
     if (isTabSwipeLocked()) return;
     // صف شات مفتوح مستقر: السحبة دي تقفله بس، متقلبش التبويب
     if (closeOpenRows()) return;
     const next = ORDER[idx + step];
     if (!next) return;
-    if (lastNavTarget === next) return;
-    // الكتابة هنا مقصودة: حارس ضد تكرار onEnd لنفس الفيلنج،
-    // والـ lint مبيقدرش يفرّق كولباك الـ onEnd عن كود الريندر.
+    // eslint-disable-next-line react-hooks/purity -- go بتتنادى من حدث مش أثناء الريندر
+    const now = Date.now();
+    if (lastNavTarget === next && now - lastNavAt < NAV_GUARD_MS) return;
+    // الكتابة هنا مقصودة: حارس ضد تكرار onEnd لنفس الإيماءة،
+    // والـ lint مبيقدرش يفرّق كولباك الإيماءة عن كود الريندر.
     // eslint-disable-next-line react-hooks/globals
     lastNavTarget = next;
+    // eslint-disable-next-line react-hooks/globals
+    lastNavAt = now;
     router.push(`/(tabs)/${next}`);
   };
-  const flingLeft = Gesture.Fling()
-    .direction(Directions.LEFT)
-    .runOnJS(true)
-    .onEnd(() => go(1));
-  const flingRight = Gesture.Fling()
-    .direction(Directions.RIGHT)
-    .runOnJS(true)
-    .onEnd(() => go(-1));
+
+  // فحص بداية السحبة على خيط JS: قفل الكاروسيل أو صف مفتوح يلغي
+  // متابعة الإصبع (والصف المفتوح يتقفل بالسحبة دي بس).
+  const checkSwipeStart = () => {
+    if (isTabSwipeLocked()) {
+      swipeAllowed.value = false;
+      return;
+    }
+    if (closeOpenRows()) {
+      swipeAllowed.value = false;
+      return;
+    }
+    swipeAllowed.value = true;
+  };
+
+  const hasNext = idx < ORDER.length - 1;
+  const hasPrev = idx > 0;
+  // في العربي: سحب يمين (+x) = التالي، سحب شمال (-x) = السابق.
+  // في LTR العكس. المقاومة لما مفيش تبويب في اتجاه السحبة.
+  const pan = Gesture.Pan()
+    // أفقي واضح بس: التمرير الرأسي والدوسة العادية ما يتأثروش،
+    // والسحب من على صف محادثة ينقّل وما يفتحش الشات (الإيماءة
+    // بتكسب اللمس بعد ١٤ نقطة أفقية فالدوسة بتتلغي).
+    .activeOffsetX([-14, 14])
+    .failOffsetY([-12, 12])
+    .onBegin(() => {
+      settling.value = false;
+      runOnJS(checkSwipeStart)();
+    })
+    .onUpdate((e) => {
+      if (!swipeAllowed.value) return;
+      const tx = e.translationX;
+      const towardNext = rtl ? tx > 0 : tx < 0;
+      const hasTarget = towardNext ? hasNext : hasPrev;
+      translateX.value = hasTarget ? tx : tx * EDGE_RESISTANCE;
+    })
+    .onEnd((e) => {
+      if (!swipeAllowed.value) {
+        translateX.value = withSpring(0, { damping: 22, stiffness: 320 });
+        return;
+      }
+      const tx = e.translationX;
+      const vx = e.velocityX;
+      const dir: 1 | -1 = tx < 0 ? 1 : -1;
+      const towardNext = rtl ? tx > 0 : tx < 0;
+      const hasTarget = towardNext ? hasNext : hasPrev;
+      const settle =
+        hasTarget &&
+        (Math.abs(tx) > SETTLE_DISTANCE ||
+          (Math.abs(vx) > SETTLE_VELOCITY && Math.sign(vx) === Math.sign(tx)));
+      if (settle) {
+        settling.value = true;
+        // الصفحة تكمل خروجها في اتجاه الإصبع وبعدين التنقل.
+        translateX.value = withTiming(
+          Math.sign(tx) * width,
+          { duration: 180 },
+          (finished) => {
+            if (finished) runOnJS(go)(dir);
+          },
+        );
+      } else {
+        translateX.value = withSpring(0, { damping: 22, stiffness: 320 });
+      }
+    })
+    .onFinalize(() => {
+      // إلغاء الإيماءة (مكالمة/تنبيه) ما يسيبش الصفحة مزاحة.
+      if (!settling.value && Math.abs(translateX.value) < width) {
+        translateX.value = withSpring(0, { damping: 22, stiffness: 320 });
+      }
+    });
+
+  /* eslint-enable react-hooks/immutability */
+  const animatedStyle = useAnimatedStyle(() => ({
+    flex: 1,
+    transform: [{ translateX: translateX.value }],
+  }));
+
   // تسجيل go() بمفتاح التبويب — سحبة سريعة على صف شات بتناديه عند
   // الإفلات. الكتابة أثناء الريندر مقصودة: go بتتغير مع كل ريندر
   // والتسجيل لازم يفضل طازة.
   registerTabSwipeGo(current, go);
   return (
-    <GestureDetector gesture={Gesture.Exclusive(flingLeft, flingRight)}>
-      {children}
+    <GestureDetector gesture={pan}>
+      <Animated.View style={animatedStyle}>{children}</Animated.View>
     </GestureDetector>
   );
 }

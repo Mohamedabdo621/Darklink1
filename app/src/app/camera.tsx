@@ -24,6 +24,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { NeonButton } from '../components/ui';
+import { OnceIcon } from '../components/OnceIcon';
 import { appAlert } from '../lib/dialog';
 import {
   deleteChatFile,
@@ -67,6 +68,8 @@ export default function CameraScreen() {
   const [retryKey, setRetryKey] = useState(0);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [photoSource, setPhotoSource] = useState<'camera' | 'gallery'>('camera');
+  /** مرة واحدة لصورة الكاميرا — نفس أيقونة ١ بتاعة المعرض في الشات */
+  const [viewOnce, setViewOnce] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [focusPoint, setFocusPoint] = useState<{ x: number; y: number } | null>(null);
@@ -230,6 +233,7 @@ export default function CameraScreen() {
       });
       if (photo?.uri) {
         setPhotoSource('camera');
+        setViewOnce(false);
         setPhotoUri(photo.uri);
       }
     } catch {
@@ -248,6 +252,7 @@ export default function CameraScreen() {
     });
     if (res.canceled || !res.assets[0]) return;
     setPhotoSource('gallery');
+    setViewOnce(false);
     setPhotoUri(res.assets[0].uri);
   }, []);
 
@@ -277,6 +282,8 @@ export default function CameraScreen() {
         'image',
         path,
         replyToId,
+        null,
+        viewOnce,
       );
       if (!msg) {
         // الرفع نجح بس الرسالة متحفظتش — امسح الملف من التخزين عشان
@@ -305,7 +312,7 @@ export default function CameraScreen() {
     } finally {
       setBusy(false);
     }
-  }, [photoUri, photoSource, conversationId, senderId, replyToId, busy, t]);
+  }, [photoUri, photoSource, viewOnce, conversationId, senderId, replyToId, busy, t]);
 
   // ---- الإذن ----
   if (!permission) {
@@ -341,12 +348,25 @@ export default function CameraScreen() {
         <Image source={{ uri: photoUri }} style={styles.preview} resizeMode="contain" />
         <View style={styles.previewBar}>
           <TouchableOpacity
-            onPress={() => setPhotoUri(null)}
+            onPress={() => {
+              setPhotoUri(null);
+              setViewOnce(false);
+            }}
             style={styles.retakeBtn}
             disabled={busy}
             hitSlop={8}>
             <Ionicons name="refresh-outline" size={20} color={colors.white} />
             <Text style={styles.previewBtnText}>{t('camera.retake')}</Text>
+          </TouchableOpacity>
+          {/* مرة واحدة: نفس أيقونة ١ وقاعدة اللون (أبيض ليلي/أسود
+              نهاري) بتاعة معاينة صورة المعرض في الشات */}
+          <TouchableOpacity
+            onPress={() => setViewOnce((v) => !v)}
+            disabled={busy}
+            hitSlop={6}
+            accessibilityLabel={t('chat.viewOnce')}
+            accessibilityState={{ selected: viewOnce }}>
+            <OnceIcon size={40} active={viewOnce} />
           </TouchableOpacity>
           <NeonButton title={t('camera.send')} onPress={() => void sendPhoto()} loading={busy} />
         </View>

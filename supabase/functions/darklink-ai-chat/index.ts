@@ -1,4 +1,4 @@
-// DARKLINK AI — محادثة المساعد الذكي (Edge Function)
+// Nova AI — محادثة المساعد الذكي (Edge Function)
 // التدفق: JWT → ملكية المحادثة → الحد اليومي → السياق + قاعدة المعرفة
 // → المزوّد الأول، وعند فشله المزوّد الثاني تلقائيًا → حفظ + عدّادات → الرد.
 // قاعدة صارمة: لا يظهر اسم أي مزود للمستخدم أبدًا — كل رسائل الخطأ
@@ -128,7 +128,7 @@ Deno.serve(async (req) => {
   const maxInput = Math.max(100, parseInt(cfg.ai_max_input_chars ?? "2000", 10) || 2000);
   const maxOutput = Math.max(128, parseInt(cfg.ai_max_output_tokens ?? "1024", 10) || 1024);
   const systemPrompt = cfg.ai_system_prompt ??
-    "أنت Darklink AI، المساعد الذكي الرسمي لمنصة DARKLINK.";
+    "أنت Nova AI، المساعد الذكي الرسمي لمنصة DARKLINK.";
   const providerOrder = (cfg.ai_provider_order ?? "gemini,groq")
     .split(",").map((s) => s.trim()).filter(Boolean);
   const models: Record<string, string> = {

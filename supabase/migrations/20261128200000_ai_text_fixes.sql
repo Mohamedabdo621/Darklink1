@@ -1,0 +1,15 @@
+-- DOCUMENTATION ONLY — original SQL text not recoverable (checked 2026-12-16).
+-- This migration IS recorded in supabase_migrations.schema_migrations on the
+-- live project (Darklink-launch) and was applied live on 2026-11-28, but its
+-- `statements` column on the server is NULL and no local copy of the file
+-- exists in the repo, the app/ migrations folder, or git history.
+-- Do NOT invent replacement SQL here. On a fresh database this file is a
+-- no-op and the change below would be missing.
+--
+-- What it did (from the 2026-11-28 work log): rewrote Darklink AI knowledge
+-- topics download/launch/install (Arabic + English) with the real facts
+-- (APK on 2026-12-01, announcement on the Telegram channel, web version live,
+-- no "notify me" button), replaced Instagram references in block/links/support
+-- topics with the Telegram channel link, fixed a wrong FAQ line in support,
+-- and updated ai_system_prompt (support = Telegram channel; write Arabic
+-- sentences fully in Arabic letters).

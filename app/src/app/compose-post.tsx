@@ -587,6 +587,14 @@ export default function ComposePost() {
                 : t('timeline.voice')}
             </Text>
           </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.tool}
+            onPress={() => router.push({ pathname: '/create-media', params: { destination: 'reel' } })}>
+            <View style={styles.toolCircle}>
+              <Ionicons name="play-circle-outline" size={22} color={colors.primaryBright} />
+            </View>
+            <Text style={styles.toolLabel}>{t('reels.addReel')}</Text>
+          </TouchableOpacity>
           <TouchableOpacity style={styles.tool} onPress={() => setPollOn((v) => !v)}>
             <View style={[styles.toolCircle, pollOn && styles.toolCircleOn]}>
               <Ionicons

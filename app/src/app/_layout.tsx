@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ErrorUtils, Platform, View } from 'react-native';
 import { Stack } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -18,6 +19,14 @@ import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
 import { setNavReady, setupNotificationHandler } from '../services/push';
 import { checkForUpdate, type UpdateInfo } from '../services/updateCheck';
 import { logError } from '../services/errorLog';
+
+// انتقال ناعم من شاشة فتح النظام لشاشة تحميل التطبيق — من غير
+// ما نمسك الشاشة أو نأخّر الفتح (مفيش preventAutoHide).
+try {
+  SplashScreen.setOptions({ duration: 350, fade: true });
+} catch {
+  // غير متاح (ويب/Expo Go) — التجاهل آمن
+}
 
 function ThemedRoot() {
   const { resolved } = useTheme();

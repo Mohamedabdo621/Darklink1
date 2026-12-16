@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -19,8 +20,22 @@ import { fonts, spacing } from '../theme';
 import { Skeleton } from '../components/ui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { decryptedMediaUri, fetchConversationMedia } from '../services/chat';
+import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import type { Message } from '../lib/types';
+
+/** منع تحميل الوسائط — نفس قاعدة شاشة الشات بالظبط: العلم العام
+ *  أو قائمة المحظور عنهم. قراءة العلم بس كانت بتسيب التحميل شغال
+ *  من الوسائط المشتركة لو المنع متسجل في القائمة. */
+function isDownloadBlocked(row: {
+  media_download_blocked?: boolean;
+  media_download_blocked_for?: string[];
+} | null | undefined): boolean {
+  return (
+    row?.media_download_blocked === true ||
+    (row?.media_download_blocked_for ?? []).length > 0
+  );
+}
 
 export default function ChatMedia() {
   const { colors } = useTheme();
@@ -32,11 +47,25 @@ export default function ChatMedia() {
   const [items, setItems] = useState<Message[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  // مقفول افتراضيًا لحد ما حالة المنع تتأكد من الخادم — فشل الجلب
+  // ما يفتحش التحميل بالغلط
+  const [downloadBlocked, setDownloadBlocked] = useState(true);
 
   useEffect(() => {
     if (!conversationId) return;
     (async () => {
-      const msgs = await fetchConversationMedia(conversationId, activeIdentityId);
+      // select('*') زي شاشة الشات: عمود القائمة اختياري في المخطط،
+      // وتسميته صراحة كانت هتوقع الاستعلام كله لو مش موجود
+      const { data: conv } = await supabase
+        .from('conversations')
+        .select('*')
+        .eq('id', conversationId)
+        .maybeSingle();
+      if (conv) setDownloadBlocked(isDownloadBlocked(conv));
+      // مرة واحدة مستبعدة من الخدمة، وفلتر تاني هنا دفاعيًا
+      const msgs = (await fetchConversationMedia(conversationId, activeIdentityId)).filter(
+        (m) => !m.view_once,
+      );
       setItems(msgs);
       const map: Record<string, string> = {};
       await Promise.all(
@@ -53,16 +82,46 @@ export default function ChatMedia() {
     })();
   }, [conversationId, activeIdentityId]);
 
+  // الطرف التاني فعّل/لغى منع التحميل والشبكة مفتوحة — يسري فورًا
+  // زي شاشة الشات، من غير ما نستنى إعادة فتح الشاشة
+  useEffect(() => {
+    if (!conversationId) return;
+    const channel = supabase
+      .channel(`chat-media-dl-${conversationId}-${Math.random().toString(36).slice(2)}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'conversations',
+          filter: `id=eq.${conversationId}`,
+        },
+        (payload) => {
+          const row = payload.new as {
+            media_download_blocked?: boolean;
+            media_download_blocked_for?: string[];
+          };
+          if ('media_download_blocked' in row || 'media_download_blocked_for' in row) {
+            setDownloadBlocked(isDownloadBlocked(row));
+          }
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [conversationId]);
+
   const open = useCallback(
     (m: Message) => {
       const url = urls[m.id];
       if (!url) return;
       router.push({
         pathname: '/media-viewer',
-        params: { url, type: m.type },
+        params: { url, type: m.type, downloadable: downloadBlocked ? '0' : '1' },
       });
     },
-    [urls],
+    [urls, downloadBlocked],
   );
 
   if (loading) {
@@ -84,7 +143,13 @@ export default function ChatMedia() {
   }
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top + spacing.sm }]}>
+    <View
+      style={[styles.root, { paddingTop: insets.top + spacing.sm }]}
+      // على الويب: منع قائمة «حفظ الصورة» بالزر الأيمن من الشبكة
+      // نفسها وقت منع التحميل — زي العارض بالظبط
+      {...(downloadBlocked && Platform.OS === 'web'
+        ? { onContextMenu: (e: { preventDefault: () => void }) => e.preventDefault() }
+        : {})}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
           <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />

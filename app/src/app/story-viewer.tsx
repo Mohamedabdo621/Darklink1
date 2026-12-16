@@ -19,6 +19,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import { useEventListener } from 'expo';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   interpolate,
@@ -59,6 +61,34 @@ import type { ThemeColors } from '../theme';
 /** مدة القصة الواحدة — شريط التقدم بيمتلئ خلالها */
 const STORY_MS = 5000;
 
+/** ستوري فيديو ملء الشاشة — يشتغل بصوت ويقف مع إيقاف الستوري،
+ *  ومدته الحقيقية بتتبلغ لشريط التقدم. */
+function StoryVideo({ url, paused, onDuration }: { url: string; paused: boolean; onDuration: (sec: number) => void }) {
+  const player = useVideoPlayer(url, (p) => {
+    p.loop = false;
+    p.play();
+  });
+  useEffect(() => {
+    try {
+      if (paused) player.pause();
+      else player.play();
+    } catch {
+      // المشغل اتفك
+    }
+  }, [player, paused]);
+  useEventListener(player, 'timeUpdate', () => {
+    if (player.duration > 0) onDuration(player.duration);
+  });
+  return (
+    <VideoView
+      player={player}
+      style={StyleSheet.absoluteFill}
+      contentFit="cover"
+      nativeControls={false}
+    />
+  );
+}
+
 /** عارض قصص مستخدم واحد: تقدم تلقائي + تنقل باللمس */
 export default function StoryViewer() {
   const { colors } = useTheme();
@@ -89,6 +119,7 @@ export default function StoryViewer() {
   const barValueRef = useRef(0);
   // ضغطة مطولة على الستوري = إيقاف مؤقت (زي واتساب)
   const [holding, setHolding] = useState(false);
+  const [videoDur, setVideoDur] = useState<{ id: string; sec: number } | null>(null);
 
   // سحب لتحت للخروج من الاستوري (زي واتساب): الشاشة بتنزل مع الصباع
   // وبتبهت؛ الإفلات بعد ربع الشاشة (أو بسرعة كافية لتحت) بيقفلها،
@@ -168,13 +199,13 @@ export default function StoryViewer() {
 
   useEffect(() => {
     let live = true;
-    if (current?.type === 'image') {
+    if (current?.type === 'image' || current?.type === 'video') {
       storySignedUrl(current.media_path).then((u) => {
         if (!live) return;
         setMediaUrl(u);
         // أبعاد الصورة الفعلية — لو معرفناهاش، الافتراضي الآمن هو
         // العرض الكامل جوه الشاشة (من غير أي جزء يعدي برّه).
-        if (u) {
+        if (u && current.type === 'image') {
           Image.getSize(
             u,
             (w, h) => {
@@ -279,7 +310,11 @@ export default function StoryViewer() {
       });
       return;
     }
-    const remaining = Math.max(200, (1 - barValueRef.current) * STORY_MS);
+    const storyMs =
+      current.type === 'video'
+        ? Math.max(1000, (current.duration_sec ?? (videoDur?.id === current.id ? videoDur.sec : 60)) * 1000)
+        : STORY_MS;
+    const remaining = Math.max(200, (1 - barValueRef.current) * storyMs);
     const anim = Animated.timing(barAnim, {
       toValue: 1,
       duration: remaining,
@@ -291,7 +326,7 @@ export default function StoryViewer() {
       else router.back();
     });
     return () => anim.stop();
-  }, [idx, paused, stories.length, current, barAnim]);
+  }, [idx, paused, stories.length, current, barAnim, videoDur]);
 
   if (!current) {
     return (
@@ -444,7 +479,17 @@ export default function StoryViewer() {
       </View>
       </View>
 
-      {current.type === 'image' ? (
+      {current.type === 'video' ? (
+        mediaUrl ? (
+          <StoryVideo
+            url={mediaUrl}
+            paused={paused}
+            onDuration={(sec) => setVideoDur({ id: current.id, sec })}
+          />
+        ) : (
+          <Text style={styles.loading}>…</Text>
+        )
+      ) : current.type === 'image' ? (
         mediaUrl ? (
           <Image source={{ uri: mediaUrl }} style={styles.image} resizeMode={exactFit ? 'cover' : 'contain'} />
         ) : (
@@ -458,7 +503,7 @@ export default function StoryViewer() {
 
       {/* تعليق قصة الصورة — فوق الصورة وتحت شريط التفاعل، واللمس بيعدّي
           من تحته (pointerEvents none) عشان التنقل بالضغطة يفضل شغال */}
-      {current.type === 'image' && caption ? (
+      {(current.type === 'image' || current.type === 'video') && caption ? (
         <View style={styles.captionWrap} pointerEvents="none">
           <Text style={styles.captionText}>{caption}</Text>
         </View>

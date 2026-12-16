@@ -1,0 +1,12 @@
+-- DOCUMENTATION ONLY — original SQL text not recoverable (checked 2026-12-16).
+-- This migration IS recorded in supabase_migrations.schema_migrations on the
+-- live project (Darklink-launch) and was applied and verified live on
+-- 2026-12-11, but its `statements` column on the server is NULL and no local
+-- copy of the file exists in the repo, the app/ migrations folder, or git
+-- history. Do NOT invent replacement SQL here. On a fresh database this file
+-- is a no-op and the change below would be missing.
+--
+-- What it did (plan item 19, from the 2026-12-11 work log): old posts kept
+-- the author's avatar/name snapshot from publish time; this migration made
+-- reads resolve the author's CURRENT avatar (and name) live from profiles,
+-- keeping the snapshot only as a fallback (e.g. deleted account).

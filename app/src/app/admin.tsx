@@ -69,7 +69,7 @@ export default function Admin() {
   // errors (سجل الأخطاء — قراءة فقط)
   const [errors, setErrors] = useState<ErrorLogRow[]>([]);
   const [errorsLoaded, setErrorsLoaded] = useState(false);
-  // Darklink AI
+  // Nova AI
   const [aiStats, setAiStats] = useState<AdminAiStats | null>(null);
   const [aiKb, setAiKb] = useState<AiKbRow[]>([]);
   // تذاكر الدعم + سجل إجراءات الإدارة
@@ -136,7 +136,7 @@ export default function Admin() {
     { key: 'reports', label: t('admin.reports'), icon: 'warning-outline' },
     { key: 'tickets', label: t('admin.tickets'), icon: 'chatbox-ellipses-outline' },
     { key: 'postReports', label: t('admin.postReports'), icon: 'document-text-outline' },
-    { key: 'ai', label: 'Darklink AI', icon: 'sparkles-outline' },
+    { key: 'ai', label: 'Nova AI', icon: 'sparkles-outline' },
     { key: 'errors', label: t('misc.adminErrors'), icon: 'bug-outline' },
     { key: 'actions', label: t('admin.actions'), icon: 'list-outline' },
   ];

@@ -11,7 +11,7 @@ DARKLINK تطبيق تواصل اجتماعي للتعارف والدردشة و
 
 ## 2. إيه البيانات اللي بنجمعها؟
 - **بيانات حسابك:** إيميلك، اسم المستخدم، الاسم المعروض أو الاسم المستعار، تاريخ ميلادك، النوع (اختياري)، النبذة والاهتمامات (اختياري)، صورتك (اختياري).
-- **اللي بتنشره وبتبعته:** رسايلك (نص وصوت وصور)، منشوراتك وتعليقاتك وقصصك وتفاعلاتك، إعادة النشر والحفظ والمتابعة، ومحادثاتك مع مساعد DARKLINK الذكي.
+- **اللي بتنشره وبتبعته:** رسايلك (نص وصوت وصور)، منشوراتك وتعليقاتك وقصصك وتفاعلاتك، إعادة النشر والحفظ والمتابعة، ومحادثاتك مع Nova AI.
 - **عشان الأمان:** سجلات الدخول، تقارير الأخطاء، البلاغات اللي بتبعتها أو بتتبعت ضدك، وسجلات إجراءات الإدارة.
 - **الإشعارات:** رمز خاص بجهازك عشان نبعتلك إشعارات الرسايل. تقدر توقفها من إعدادات جهازك.
 
@@ -26,7 +26,7 @@ DARKLINK تطبيق تواصل اجتماعي للتعارف والدردشة و
 مع الخدمات اللي بتشغّل التطبيق وبس:
 - **Supabase:** قاعدة البيانات والتخزين وتسجيل الدخول.
 - **Backblaze B2:** تخزين الصور والفيديو والرسايل الصوتية.
-- **Google Gemini وGroq:** عشان مساعد DARKLINK الذكي يرد عليك.
+- **Google Gemini وGroq:** عشان Nova AI يرد عليك.
 - **Brevo:** عشان نبعت إيميلات الدعم.
 - **Expo:** عشان توصلك الإشعارات.
 - مش بنشارك بياناتك مع معلنين، ومش بنبيعها.
@@ -46,7 +46,7 @@ DARKLINK تطبيق تواصل اجتماعي للتعارف والدردشة و
 
 ## 7. أمان بياناتك
 - رسايلك الخاصة (1:1) مشفرة طرف لطرف: النص والصور والفيديو والرسايل الصوتية — محدش يقدر يقراها غيرك انت والطرف التاني، ولا حتى إحنا.
-- المش مشفر: محادثاتك مع مساعد DARKLINK الذكي (لازم المساعد يقراها عشان يرد)، ومحادثاتك مع فريق DARKLINK (عشان الفريق يقدر يرد عليك)، ومنشوراتك وقصصك وتعليقاتك (عامة بالتصميم).
+- المش مشفر: محادثاتك مع Nova AI (لازم المساعد يقراها عشان يرد)، ومحادثاتك مع فريق DARKLINK (عشان الفريق يقدر يرد عليك)، ومنشوراتك وقصصك وتعليقاتك (عامة بالتصميم).
 - مفاتيح التشفير عايشة على موبايلك بس، وعمرها ما بتتبعت لينا.
 - مفيش نسخة احتياطية للمفاتيح دلوقتي: لو أعدت تثبيت التطبيق أو غيّرت موبايلك، الرسايل المشفرة القديمة مش هتتقرا تاني.
 - لما تبلّغ عن رسالة مشفرة، نصها المفكوك بيتبعت مع البلاغ بموافقتك، عشان الإدارة تقدر تراجعها.
@@ -70,7 +70,7 @@ If you have any question about your data: **Darklinksupport@gmail.com**.
 
 ## 2. What data do we collect?
 - **Your account:** your email, username, display name or alias, date of birth, gender (optional), bio and interests (optional), your photo (optional).
-- **What you post and send:** your messages (text, voice, media), posts, comments, stories, reactions, reposts, saves, follows, and your chats with the DARKLINK AI assistant.
+- **What you post and send:** your messages (text, voice, media), posts, comments, stories, reactions, reposts, saves, follows, and your chats with the Nova AI assistant.
 - **For safety:** sign-in records, error reports, reports you send or that are sent against you, and moderation action records.
 - **Notifications:** a token for your device so we can send you message notifications. You can stop them from your device settings.
 
@@ -85,7 +85,7 @@ If you have any question about your data: **Darklinksupport@gmail.com**.
 Only with the services that run the app:
 - **Supabase:** the database, storage, and sign-in.
 - **Backblaze B2:** storage for photos, videos, and voice notes.
-- **Google Gemini and Groq:** so the DARKLINK AI assistant can reply to you.
+- **Google Gemini and Groq:** so the Nova AI assistant can reply to you.
 - **Brevo:** so we can send support emails.
 - **Expo:** so notifications reach your device.
 - We do not share your data with advertisers, and we do not sell it.
@@ -105,7 +105,7 @@ Only with the services that run the app:
 
 ## 7. Keeping your data safe
 - Your private (1:1) chats are end-to-end encrypted: text, photos, videos, and voice notes — nobody can read them except you and the other person, not even us.
-- What is not encrypted: your chats with the DARKLINK AI assistant (the assistant has to read them to reply), your chats with the DARKLINK team (so the team can reply to you), and your posts, stories, and comments (public by design).
+- What is not encrypted: your chats with the Nova AI assistant (the assistant has to read them to reply), your chats with the DARKLINK team (so the team can reply to you), and your posts, stories, and comments (public by design).
 - Encryption keys live on your phone only, and are never sent to us.
 - There is no key backup right now: if you reinstall the app or change phones, your old encrypted messages cannot be read again.
 - When you report an encrypted message, its decrypted text is sent with the report with your consent, so our team can review it.
@@ -253,7 +253,7 @@ Do not post or send: sexual content without consent or that exploits children; h
 - **Version: 1.2 — Date: 6 December 2026.**`,
   },
   ai: {
-    ar: `## 1. إيه هو DARKLINK AI؟
+    ar: `## 1. إيه هو Nova AI؟
 - مساعد ذكاء اصطناعي جوه التطبيق بيجاوب على أسئلتك وبيساعدك تفهم مزايا التطبيق وتستخدمها، بالعربي أو بالإنجليزي.
 
 ## 2. رسايلك مع المساعد بيحصل فيها إيه؟
@@ -278,7 +278,7 @@ Do not post or send: sexual content without consent or that exploits children; h
 ## 6. حذف محادثاتك مع المساعد
 - محادثاتك مع المساعد بتتمسح نهائيًا لما تحذف حسابك.
 - **النسخة: 1.2 — التاريخ: 6 ديسمبر 2026.**`,
-    en: `## 1. What is DARKLINK AI?
+    en: `## 1. What is Nova AI?
 - An AI assistant inside the app that answers your questions and helps you understand and use the app's features, in Arabic or English.
 
 ## 2. What happens to your messages with the assistant?

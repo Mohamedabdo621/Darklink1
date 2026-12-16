@@ -1,0 +1,12 @@
+-- DOCUMENTATION ONLY — original SQL text not recoverable (checked 2026-12-16).
+-- This migration was applied and verified live on 2026-12-11 and registered
+-- retroactively in supabase_migrations.schema_migrations on 2026-12-16
+-- (ledger INSERT only, the migration SQL was NOT re-run). No local copy of
+-- the original file exists in the repo, the app/ migrations folder, or git
+-- history, and the server ledger holds no statements text for it.
+-- Do NOT invent replacement SQL here. On a fresh database this file is a
+-- no-op and the change below would be missing.
+--
+-- What it did (from the 2026-12-11 work log): added messages.forward_count
+-- and reports.samples. Both columns exist on the live DB (verified
+-- 2026-12-16).

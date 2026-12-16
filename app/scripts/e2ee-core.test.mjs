@@ -1,0 +1,73 @@
+// اختبارات دورة حياة مفاتيح E2EE — تشغيل:
+//   npx tsc --ignoreConfig src/lib/e2eeCore.ts --module commonjs --target es2022 --moduleResolution node10 --ignoreDeprecations 6.0 --outDir .e2ee-test-tmp
+//   node scripts/e2ee-core.test.mjs
+import assert from 'node:assert';
+import nacl from 'tweetnacl';
+import util from 'tweetnacl-util';
+const { encodeBase64, decodeBase64 } = util;
+import { createRequire } from 'node:module';
+const {
+  decryptBackup, decryptTextV1, decryptTextV2, deriveLegacySecret,
+  deviceSetFingerprint, encryptBackup, encryptTextV1, encryptTextV2,
+  generateRecoveryCode,
+} = createRequire(import.meta.url)('../.e2ee-test-tmp/e2eeCore.js');
+
+const dev = (id) => { const kp = nacl.box.keyPair(); return { deviceId: id, secret: kp.secretKey, publicKey: encodeBase64(kp.publicKey) }; };
+const recip = (d) => ({ deviceId: d.deviceId, publicKey: d.publicKey });
+const keysOf = (...ds) => new Map(ds.map((d) => [d.deviceId, d.secret]));
+
+// ١) إرسال عادي: المستلم والمرسل (جهازه التاني) يفكوا، الغريب لأ
+const alicePhone = dev('alice-phone'), aliceTablet = dev('alice-tablet');
+const bobPhone = dev('bob-phone'), stranger = dev('stranger');
+let body = encryptTextV2(alicePhone.secret, alicePhone.publicKey,
+  [recip(bobPhone), recip(alicePhone), recip(aliceTablet)], 'سلام يا بوب');
+assert.equal(decryptTextV2(keysOf(bobPhone), body), 'سلام يا بوب');
+assert.equal(decryptTextV2(keysOf(aliceTablet), body), 'سلام يا بوب');
+assert.equal(decryptTextV2(keysOf(stranger), body), null);
+
+// ٢) إعادة تثبيت بوب: جهاز جديد، الرسايل الجديدة تتفك عنده،
+//    والقديمة (ملفوفة للجهاز القديم بس) ما تتفكش من غير نسخة احتياطية
+const bobNew = dev('bob-new');
+body = encryptTextV2(alicePhone.secret, alicePhone.publicKey,
+  [recip(bobNew), recip(alicePhone)], 'بعد إعادة التثبيت');
+assert.equal(decryptTextV2(keysOf(bobNew), body), 'بعد إعادة التثبيت');
+const oldBody = encryptTextV2(alicePhone.secret, alicePhone.publicKey,
+  [recip(bobPhone)], 'قبل إعادة التثبيت');
+assert.equal(decryptTextV2(keysOf(bobNew), oldBody), null);
+
+// ٣) كشف تغيّر مجموعة الأجهزة
+assert.notEqual(deviceSetFingerprint([recip(bobPhone)]), deviceSetFingerprint([recip(bobNew)]));
+assert.equal(deviceSetFingerprint([recip(bobPhone), recip(alicePhone)]),
+             deviceSetFingerprint([recip(alicePhone), recip(bobPhone)]));
+
+// ٤) جهاز ملغي: ما يبقاش مستلم، فما يقدرش يفك الجديد
+body = encryptTextV2(alicePhone.secret, alicePhone.publicKey,
+  [recip(bobNew)], 'بعد الإلغاء');
+assert.equal(decryptTextV2(keysOf(bobPhone), body), null);
+
+// ٥) مفيش مستلمين = رمي صريح (مش نص عادي)
+assert.throws(() => encryptTextV2(alicePhone.secret, alicePhone.publicKey, [], 'x'),
+  /e2ee_no_recipients/);
+
+// ٦) توافق v1 القديم
+const legacySecret = deriveLegacySecret(bobPhone.publicKey, alicePhone.secret);
+const legacySecretBob = deriveLegacySecret(alicePhone.publicKey, bobPhone.secret);
+assert.deepEqual(legacySecret, legacySecretBob);
+assert.equal(decryptTextV1(legacySecretBob, encryptTextV1(legacySecret, 'قديمة')), 'قديمة');
+
+// ٧) النسخة الاحتياطية: عبارة صح تفك وترجع مفاتيح الأجهزة، غلط = null
+const payload = { v: 1, identitySecret: encodeBase64(alicePhone.secret),
+  devices: [{ deviceId: bobPhone.deviceId, secret: encodeBase64(bobPhone.secret) }] };
+const blob = encryptBackup('عبارة مرور طويلة جدًا للاختبار', payload, 5000);
+const restored = decryptBackup('عبارة مرور طويلة جدًا للاختبار', blob);
+assert.equal(restored.devices[0].deviceId, 'bob-phone');
+assert.equal(decryptBackup('غلط', blob), null);
+// والمفتاح المسترد يفك الرسالة القديمة فعلًا
+assert.equal(decryptTextV2(new Map([[restored.devices[0].deviceId, decodeBase64(restored.devices[0].secret)]]), oldBody),
+  'قبل إعادة التثبيت');
+
+// ٨) كود الاسترداد طويل ومجمّع
+const code = generateRecoveryCode();
+assert.match(code, /^[A-Z2-9]{4}(-[A-Z2-9]{4}){7}$/);
+
+console.log('e2ee-core: all tests passed');

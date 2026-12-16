@@ -28,13 +28,24 @@ import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
+
+/** حقول الخصوصية/الحضور من get_public_profile (اختيارية لحد ما الهجرة تتطبق) */
+type PrivacyProfile = PublicProfile & {
+  is_private?: boolean;
+  can_view?: boolean;
+  follow_requested?: boolean;
+  i_follow?: boolean;
+  online?: boolean;
+  last_seen_label?: string | null;
+};
 export default function UserProfile() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const ar = i18n.language?.startsWith('ar');
   const { id } = useLocalSearchParams<{ id: string }>();
   const { profile: me, activeIdentityId } = useAuth();
-  const [user, setUser] = useState<PublicProfile | null>(null);
+  const [user, setUser] = useState<PrivacyProfile | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [seenText, setSeenText] = useState<string | null>(null);
@@ -44,12 +55,13 @@ export default function UserProfile() {
   const [posts, setPosts] = useState<Post[]>([]);
   const [postsLoaded, setPostsLoaded] = useState(false);
   const [following, setFollowing] = useState<boolean | null>(null);
+  const [requested, setRequested] = useState(false);
 
   const load = useCallback(async () => {
     if (!id || !me) return;
     // الـ id ممكن يكون الكود العام (A-1…) أو UUID قديم — الملف بيرجع
     // الـ UUID الداخلي، وباقي الطلبات (مستوى/حظر/زيارة) بتستخدمه.
-    const u = await fetchPublicProfile(id);
+    const u = (await fetchPublicProfile(id)) as PrivacyProfile | null;
     if (!u) {
       setUser(null);
       setLoaded(true);
@@ -57,15 +69,37 @@ export default function UserProfile() {
     }
     const b = await isBlockedByMe(me.id, u.id);
     if (u.id !== me.id) {
-      const mine = await fetchFollowing(me.id).catch(() => []);
-      setFollowing(mine.some((f) => f.user_id === u.id));
+      // i_follow من الخادم؛ القائمة احتياطي لحد ما الهجرة تتطبق
+      if (typeof u.i_follow === 'boolean') {
+        setFollowing(u.i_follow);
+      } else {
+        const mine = await fetchFollowing(me.id).catch(() => []);
+        setFollowing(mine.some((f) => f.user_id === u.id));
+      }
+      setRequested(!!u.follow_requested);
     }
     setUser(u);
     setBlocked(b);
     setLevel(await fetchUserLevel(u.id));
     setAvatar(await avatarSignedUrl(u.avatar_url));
     recordProfileVisit(u.id);
-    if (u.last_seen_at) {
+    // الحضور من الخادم: online + last_seen_label التقريبي؛
+    // last_seen_at الدقيق بييجي للأصدقاء بس. الاحتياطي للخادم القديم.
+    const labelText: Record<string, string> = ar
+      ? { recently: 'مؤخرًا', within_week: 'خلال أسبوع', within_month: 'خلال شهر', long_ago: 'منذ فترة' }
+      : { recently: 'recently', within_week: 'within a week', within_month: 'within a month', long_ago: 'a while ago' };
+    if (typeof u.online === 'boolean' || u.last_seen_label) {
+      setIsOnline(!!u.online);
+      setSeenText(
+        u.online
+          ? t('chat.online')
+          : u.last_seen_label && labelText[u.last_seen_label]
+            ? `${t('chat.lastSeen')} ${labelText[u.last_seen_label]}`
+            : u.last_seen_at
+              ? `${t('chat.lastSeen')} ${formatTimeAr(new Date(u.last_seen_at))}`
+              : null,
+      );
+    } else if (u.last_seen_at) {
       const seen = new Date(u.last_seen_at);
       const online = Date.now() - seen.getTime() < 90000;
       setIsOnline(online);
@@ -79,11 +113,15 @@ export default function UserProfile() {
     setLoaded(true);
     // منشوراته ووسائطه تحت الهوية — من نفس بيانات التايم لاين
     // بخصوصيتها وحظرها، بلا أي تجاوز.
-    if (!b) {
+    const lockedNow =
+      u.id !== me.id && !!u.is_private && u.can_view === false;
+    if (!b && !lockedNow) {
       setPosts(await fetchUserPosts(u.id));
+    } else {
+      setPosts([]);
     }
     setPostsLoaded(true);
-  }, [id, me, t]);
+  }, [id, me, t, ar]);
 
   useEffect(() => {
     // تحميل الملف عند الفتح (نمط جلب بيانات قياسي)
@@ -120,21 +158,28 @@ export default function UserProfile() {
     );
 
   const isSelf = user.id === me.id;
+  // حساب خاص لغير المتابِع: قفل، بلا منشورات ولا قوائم — الأعداد باينة
+  const locked = !isSelf && !!user.is_private && following !== true;
   const onFollow = async () => {
-    const res = await toggleFollow(user.id);
+    const res = (await toggleFollow(user.id)) as {
+      ok: boolean;
+      following?: boolean;
+      requested?: boolean;
+    };
     if (res.ok && typeof res.following === 'boolean') {
+      const delta = (res.following ? 1 : 0) - (following ? 1 : 0);
       setFollowing(res.following);
-      setUser((prev) =>
-        prev
-          ? {
-              ...prev,
-              followers_count: Math.max(
-                0,
-                (prev.followers_count ?? 0) + (res.following ? 1 : -1),
-              ),
-            }
-          : prev,
-      );
+      setRequested(!!res.requested);
+      if (delta !== 0) {
+        setUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                followers_count: Math.max(0, (prev.followers_count ?? 0) + delta),
+              }
+            : prev,
+        );
+      }
     }
   };
   const shareProfile = async () => {
@@ -224,7 +269,11 @@ export default function UserProfile() {
             activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
               if (avatar) {
-                router.push({ pathname: '/media-viewer', params: { url: avatar, type: 'image' } });
+                router.push({
+                  pathname: '/media-viewer',
+                  // صورة بروفايل الغير ممنوع تحميلها؛ صاحبها بس يقدر
+                  params: { url: avatar, type: 'image', downloadable: isSelf ? '1' : '0' },
+                });
               }
             }}>
             <LinearGradient
@@ -240,6 +289,9 @@ export default function UserProfile() {
           <View style={styles.identityText}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
               <Text style={styles.name} numberOfLines={1}>{user.shown_name}</Text>
+              {user.is_private ? (
+                <Ionicons name="lock-closed" size={16} color={colors.muted} />
+              ) : null}
               {user.follows_me ? (
                 <View style={styles.followsYouBadge}>
                   <Text style={styles.followsYouText}>{t('misc.followsYou')}</Text>
@@ -248,17 +300,19 @@ export default function UserProfile() {
             </View>
             <View style={styles.statsRow}>
             <View style={styles.followStat}>
-              <Text style={styles.followNum}>{postsLoaded ? posts.length : '—'}</Text>
+              <Text style={styles.followNum}>{locked || !postsLoaded ? '—' : posts.length}</Text>
               <Text style={styles.followLabel}>{t('misc.posts')}</Text>
             </View>
             <TouchableOpacity
               style={styles.followStat}
+              disabled={locked}
               onPress={() => router.push({ pathname: '/follow-list', params: { userId: user.id, type: 'followers' } })}>
               <Text style={styles.followNum}>{user.followers_count !== undefined ? user.followers_count : '—'}</Text>
               <Text style={styles.followLabel}>{t('misc.followers')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.followStat}
+              disabled={locked}
               onPress={() => router.push({ pathname: '/follow-list', params: { userId: user.id, type: 'following' } })}>
               <Text style={styles.followNum}>{user.following_count !== undefined ? user.following_count : '—'}</Text>
               <Text style={styles.followLabel}>{t('misc.following')}</Text>
@@ -303,11 +357,17 @@ export default function UserProfile() {
           ) : (
             <>
               <TouchableOpacity
-                style={[styles.identityBtn, following ? null : styles.identityBtnMain]}
+                style={[styles.identityBtn, following || requested ? null : styles.identityBtnMain]}
                 onPress={onFollow}
-                accessibilityState={{ selected: !!following }}>
-                <Text style={[styles.identityBtnText, { color: following ? colors.primaryBright : colors.onPrimary }]}>
-                  {following ? t('misc.followed') : t('misc.following')}
+                accessibilityState={{ selected: !!following || requested }}>
+                <Text style={[styles.identityBtnText, { color: following || requested ? colors.primaryBright : colors.onPrimary }]}>
+                  {following
+                    ? t('misc.followed')
+                    : requested
+                      ? ar ? 'تم الطلب' : 'Requested'
+                      : user.is_private
+                        ? ar ? 'طلب متابعة' : 'Request to follow'
+                        : t('misc.following')}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.identityBtn} onPress={startChat}>
@@ -338,8 +398,15 @@ export default function UserProfile() {
         ) : null}
 
 
-        {/* المنشورات قائمة زي العادي — كل منشوراته بصورها وفيديوهاتها */}
-        {!blocked ? (
+        {/* حساب خاص لغير المتابِع: قفل بدل المنشورات */}
+        {locked && !blocked ? (
+          <View style={styles.privateWrap}>
+            <View style={styles.privateLock}>
+              <Ionicons name="lock-closed" size={26} color={colors.muted} />
+            </View>
+            <Text style={styles.privateText}>{ar ? 'حساب خاص' : 'Private account'}</Text>
+          </View>
+        ) : !blocked ? (
           <View style={{ marginTop: spacing.lg, marginBottom: spacing.xl }}>
             <Text style={styles.sectionTitle}>{t('userProfile.posts')}</Text>
             {!postsLoaded ? (
@@ -477,6 +544,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.md,
     paddingHorizontal: spacing.md,
   },
+  privateWrap: { alignItems: 'center', marginTop: spacing.xl, marginBottom: spacing.xl, gap: spacing.sm },
+  privateLock: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.surfaceLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  privateText: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
   emptyText: {
     color: colors.muted,
     textAlign: 'center',

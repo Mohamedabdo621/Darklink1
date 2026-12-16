@@ -147,7 +147,7 @@ export async function fetchAdminPostReports(): Promise<PostReportRow[]> {
   return data as PostReportRow[];
 }
 
-/** إحصاءات Darklink AI (للمشرف فقط — عبر RPC آمن) */
+/** إحصاءات Nova AI (للمشرف فقط — عبر RPC آمن) */
 export interface AdminAiStats {
   total_messages: number;
   today_messages: number;

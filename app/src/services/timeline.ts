@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
-import type { FollowUser, Post, PostComment } from '../lib/types';
+import type { FollowRequest, FollowUser, Post, PostComment } from '../lib/types';
 
 export type TimelineFilter = 'all' | 'friends' | 'saved' | 'mine' | 'tag' | 'foryou';
 
@@ -244,12 +244,34 @@ export async function votePoll(
   return data as { ok: boolean; votes?: number[]; my_vote?: number };
 }
 
+/** متابعة/إلغاء متابعة. الحساب الخاص: أول ضغطة بتبعت طلب متابعة
+ *  (requested=true وfollowing=false)، وضغطة تانية بتلغي الطلب. */
 export async function toggleFollow(
   userId: string,
-): Promise<{ ok: boolean; following?: boolean }> {
+): Promise<{ ok: boolean; following?: boolean; requested?: boolean }> {
   const { data, error } = await supabase.rpc('toggle_follow', { p_user: userId });
   if (error) return { ok: false };
-  return data as { ok: boolean; following?: boolean };
+  return data as { ok: boolean; following?: boolean; requested?: boolean };
+}
+
+/** طلبات المتابعة الواردة ليّ (للحساب الخاص) */
+export async function fetchFollowRequests(): Promise<FollowRequest[]> {
+  const { data, error } = await supabase.rpc('list_follow_requests');
+  if (error || !data) return [];
+  return data as FollowRequest[];
+}
+
+/** قبول/رفض طلب متابعة وارد */
+export async function decideFollowRequest(
+  requesterId: string,
+  accept: boolean,
+): Promise<boolean> {
+  const { data, error } = await supabase.rpc('decide_follow_request', {
+    p_requester: requesterId,
+    p_accept: accept,
+  });
+  if (error) return false;
+  return (data as { ok?: boolean } | null)?.ok ?? true;
 }
 
 export async function toggleRepost(

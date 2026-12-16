@@ -68,6 +68,10 @@ interface ChatRow {
   mine: boolean;
   pinned: boolean;
   muted: boolean;
+  /** حالة طلب الرسائل (خصوصية): pending لسه مستني قبول الطرف التاني */
+  requestStatus?: 'pending' | 'accepted' | 'declined' | null;
+  /** مين بدأ المحادثة وطلبها — الطلب الوارد هو اللي الطالب فيه مش أنا */
+  requesterId?: string | null;
 }
 
 /** مفتاح الصف — الشات نفسه أو معرّف مؤقت لصف لسه متعملش. */
@@ -87,7 +91,10 @@ function sortChatRows(rows: ChatRow[]): ChatRow[] {
 export default function Chats() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const ar = i18n.language?.startsWith('ar');
+  const L = (key: string, arText: string, enText: string) =>
+    t(key, { defaultValue: ar ? arText : enText });
   const { profile: me, activeIdentityId, identityIds, isMyIdentityId } = useAuth();
   // ويب ديسكتوب: القايمة + الشات جنب بعض (master-detail) بدل الدفع بملء الشاشة
   const isDesktopWeb = useIsDesktopWeb();
@@ -104,6 +111,8 @@ export default function Chats() {
   const [query, setQuery] = useState('');
   /** فلترة نصية محلية: الكل / غير المقروء — من الصفوف المحملة بس */
   const [unreadOnly, setUnreadOnly] = useState(false);
+  /** عرض قائمة طلبات الرسائل الواردة بدل القائمة الرئيسية */
+  const [showRequests, setShowRequests] = useState(false);
   /** صورتي في هيدر المحادثات (ترتيب معتمد) */
   const [myAvatar, setMyAvatar] = useState<string | null>(null);
   /** كاش أولي + خنق إعادة الجلب (60 ثانية) — نفس نمط home. */
@@ -192,7 +201,7 @@ export default function Chats() {
       if (!m) return '';
       if (m.is_deleted) return t('chats.deleted');
       // الرسالة المشفرة معاينتها نص عام — الظرف مبيظهرش في القايمة.
-      if ((m.enc_version ?? 0) === 1 && m.type === 'text') {
+      if ((m.enc_version ?? 0) >= 1 && m.type === 'text') {
         return t('chats.encryptedMessage');
       }
       switch (m.type) {
@@ -215,7 +224,7 @@ export default function Chats() {
       m: Awaited<ReturnType<typeof fetchLastMessage>>,
     ): ChatRow['previewIcon'] => {
       if (!m || m.is_deleted) return null;
-      if ((m.enc_version ?? 0) === 1 && m.type === 'text') return 'lock-closed-outline';
+      if ((m.enc_version ?? 0) >= 1 && m.type === 'text') return 'lock-closed-outline';
       switch (m.type) {
         case 'voice':
           return 'mic-outline';
@@ -341,6 +350,10 @@ export default function Chats() {
         mine: !!last && isMyIdentityId(last.sender_id),
         pinned: mine ? (mine.pinned_for ?? []).some((x) => identityIds.includes(x)) : false,
         muted: mine ? (mine.muted_for ?? []).some((x) => identityIds.includes(x)) : false,
+        requestStatus:
+          (mine as { request_state?: ChatRow['requestStatus'] } | null)?.request_state ?? null,
+        requesterId:
+          (mine as { requested_by?: string | null } | null)?.requested_by ?? null,
       });
     }
     sortChatRows(built);
@@ -470,6 +483,12 @@ export default function Chats() {
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'messages' },
         (payload) => patchUpdatedMessage(payload.new as Message),
+      )
+      // حالة طلب الرسائل اتغيرت (قبول/رفض من أي جهاز) — إعادة بناء صامتة
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'conversations' },
+        () => scheduleFallbackLoad(),
       )
       .subscribe((status) => {
         if (status !== 'SUBSCRIBED') return;
@@ -621,17 +640,62 @@ export default function Chats() {
     ]);
   };
 
+  /** طلب وارد: المحادثة pending والطالب مش أنا (من غير requested_by
+   *  بنحكم من آخر رسالة — الطالب هو اللي بعت الأول) */
+  const isIncomingRequest = useCallback(
+    (r: ChatRow) =>
+      r.requestStatus === 'pending' &&
+      (r.requesterId ? !isMyIdentityId(r.requesterId) : !r.mine),
+    [isMyIdentityId],
+  );
+
+  const requestRows = useMemo(
+    () => (rows ?? []).filter(isIncomingRequest),
+    [rows, isIncomingRequest],
+  );
+
+  /** قبول/رفض طلب رسائل — متفائل محليًا، وبيتراجع لو الـ RPC فشل.
+   *  القبول بينقل الصف للقائمة الرئيسية، والرفض بيشيله خالص. */
+  const decideRequest = async (item: ChatRow, accept: boolean) => {
+    if (!item.conversationId) return;
+    const prevRows = rowsRef.current;
+    setRows((prev) => {
+      const next = (prev ?? [])
+        .map((r) =>
+          chatRowKey(r) === chatRowKey(item)
+            ? { ...r, requestStatus: accept ? ('accepted' as const) : ('declined' as const) }
+            : r,
+        )
+        .filter((r) => accept || chatRowKey(r) !== chatRowKey(item));
+      if (cacheKey) void writeTabCache(cacheKey, next);
+      return next;
+    });
+    const { error } = await supabase.rpc('decide_message_request', {
+      p_conversation: item.conversationId,
+      p_accept: accept,
+    });
+    if (error) {
+      setRows(prevRows);
+      if (cacheKey && prevRows) void writeTabCache(cacheKey, prevRows);
+      appAlert(t('common.error'), t('common.error'));
+    }
+  };
+
   /** بحث بالاسم في المحادثات — الكتم هنا هو نفسه muted_for في القاعدة
    *  (بيتكتم من القائمة الطويلة أو من جوه الشات)، وكلمة «صامتة» باينة جنب
-   *  الاسم؛ الكتم ده هو اللي بيوقف إشعارات الدفع كمان (الخادم بيقرأه). */
+   *  الاسم؛ الكتم ده هو اللي بيوقف إشعارات الدفع كمان (الخادم بيقرأه).
+   *  الطلبات الواردة pending بره القائمة الرئيسية — ليها قائمتها. */
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (rows ?? []).filter(
+    const base = showRequests
+      ? requestRows
+      : (rows ?? []).filter((r) => !isIncomingRequest(r));
+    return base.filter(
       (r) =>
         (!unreadOnly || r.unread > 0) &&
         (!q || (r.other?.shown_name ?? '').toLowerCase().includes(q)),
     );
-  }, [rows, query, unreadOnly]);
+  }, [rows, requestRows, showRequests, isIncomingRequest, query, unreadOnly]);
 
   // جسم القايمة (هيدر + بحث + صفوف) — بيتشارك بين عرض الموبايل
   // (جوه Screen) وعرض الديسكتوب (عمود القايمة في الـ master-detail).
@@ -687,6 +751,27 @@ export default function Chats() {
           </TouchableOpacity>
         ) : null}
       </View>
+      {/* صف طلبات الرسائل بشارة العدد — بيظهر بس لو فيه طلبات واردة */}
+      {requestRows.length > 0 || showRequests ? (
+        <TouchableOpacity
+          style={styles.requestsRow}
+          onPress={() => setShowRequests((v) => !v)}
+          hitSlop={4}>
+          <Ionicons
+            name={showRequests ? 'arrow-forward-outline' : 'mail-unread-outline'}
+            size={22}
+            color={colors.primaryBright}
+          />
+          <Text style={styles.requestsText}>
+            {L('privacy.messageRequests', 'طلبات الرسائل', 'Message requests')}
+          </Text>
+          {!showRequests && requestRows.length > 0 ? (
+            <View style={styles.requestsBadge}>
+              <Text style={styles.requestsBadgeText}>{requestRows.length}</Text>
+            </View>
+          ) : null}
+        </TouchableOpacity>
+      ) : null}
       <FlatList
         showsVerticalScrollIndicator={false}
         scrollEventThrottle={16}
@@ -703,7 +788,11 @@ export default function Chats() {
             <SkeletonList rows={6} />
           ) : (
             <Text style={styles.empty}>
-              {query || unreadOnly ? t('misc.noMatchingResults') : t('chats.empty')}
+              {showRequests
+                ? L('privacy.noRequests', 'مفيش طلبات رسائل', 'No message requests')
+                : query || unreadOnly
+                  ? t('misc.noMatchingResults')
+                  : t('chats.empty')}
             </Text>
           )
         }
@@ -762,12 +851,33 @@ export default function Chats() {
             </Text>
           </View>
         </View>
-        <View style={styles.rowSide}>
-          <Text style={[styles.time, item.unread > 0 && styles.timeUnread]}>
-            {item.time}
-          </Text>
-          {item.unread > 0 ? <View style={styles.unreadDot} /> : null}
-        </View>
+        {showRequests ? (
+          <View style={styles.decideBtns}>
+            <TouchableOpacity
+              style={[styles.decideBtn, styles.acceptBtn]}
+              hitSlop={4}
+              onPress={() => void decideRequest(item, true)}>
+              <Text style={styles.acceptText}>
+                {L('privacy.accept', 'قبول', 'Accept')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.decideBtn}
+              hitSlop={4}
+              onPress={() => void decideRequest(item, false)}>
+              <Text style={styles.rejectText}>
+                {L('privacy.reject', 'رفض', 'Decline')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.rowSide}>
+            <Text style={[styles.time, item.unread > 0 && styles.timeUnread]}>
+              {item.time}
+            </Text>
+            {item.unread > 0 ? <View style={styles.unreadDot} /> : null}
+          </View>
+        )}
       </Pressable>
         )}
       />
@@ -937,4 +1047,38 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.accent,
   },
   previewUnread: { color: colors.text, fontWeight: fonts.weights.bold },
+  /** صف طلبات الرسائل + شارة العدد */
+  requestsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: 11,
+  },
+  requestsText: {
+    flex: 1,
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+  },
+  requestsBadge: {
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    paddingHorizontal: 6,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  requestsBadgeText: { color: colors.white, fontSize: fonts.sizes.xs + 1, fontWeight: fonts.weights.bold },
+  /** قبول/رفض في صف الطلب */
+  decideBtns: { flexDirection: 'row', gap: spacing.sm, flexShrink: 0 },
+  decideBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: colors.surface,
+  },
+  acceptBtn: { backgroundColor: colors.primary },
+  acceptText: { color: colors.white, fontSize: fonts.sizes.sm + 1, fontWeight: fonts.weights.bold },
+  rejectText: { color: colors.danger, fontSize: fonts.sizes.sm + 1, fontWeight: fonts.weights.bold },
 });

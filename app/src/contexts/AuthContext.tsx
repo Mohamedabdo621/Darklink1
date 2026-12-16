@@ -13,6 +13,7 @@ import { supabase } from '../lib/supabase';
 import type { Profile } from '../lib/types';
 import {
   clearDecryptedMediaCache,
+  ensureMyDevice,
   ensureMyKeypair,
   purgeE2EEMemory,
 } from '../lib/e2ee';
@@ -135,6 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // E2EE: تأكد من زوج مفاتيح المستخدم (بيتولّد ويترفع أول
       // مرة بعد التحديث) — في الخلفية، من غير ما يوقف الدخول.
       void ensureMyKeypair(p.id);
+      void ensureMyDevice(p.id).catch(() => null);
     }
   }, [applyProfile]);
 

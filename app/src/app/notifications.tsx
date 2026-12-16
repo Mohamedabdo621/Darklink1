@@ -29,6 +29,8 @@ const ICONS: Record<AppNotification['type'], GlassIconName> = {
   app_update: 'sparkles-outline',
   post_like: 'heart-outline',
   post_comment: 'chatbox-outline',
+  follow_request: 'person-outline',
+  follow_accepted: 'person-outline',
 };
 
 /** صف إشعار واحد — مكون مستقل عشان يترسم في الـ FlatList (موبايل)
@@ -152,6 +154,8 @@ export default function Notifications() {
       if (details[n.id]?.mediaKind === 'video')
         return t('notifications.videoFrom', { name });
       if (n.type === 'new_message') return t('notifications.messageFrom', { name });
+      if (n.type === 'follow_request') return t('privacy.wantsToFollowYou', { name });
+      if (n.type === 'follow_accepted') return t('privacy.followRequestAccepted', { name });
       if (kind === 'post_like') return t('notifications.postLikeBy', { name });
       if (kind === 'post_comment' || kind === 'post_comment_reply')
         return t('notifications.postCommentBy', { name });
@@ -212,6 +216,20 @@ export default function Notifications() {
   };
 
   const open = (n: AppNotification) => {
+    if (n.type === 'follow_request') {
+      router.push('/follow-requests');
+      return;
+    }
+    if (n.type === 'follow_accepted') {
+      // القابل هو actor_id في الحمولة — الضغط يفتح بروفايله
+      const actorId =
+        details[n.id]?.actor?.id ??
+        (typeof n.payload.actor_id === 'string' ? n.payload.actor_id : null);
+      if (actorId) {
+        router.push({ pathname: '/user/[id]', params: { id: actorId } });
+      }
+      return;
+    }
     const cid = n.payload.conversation_id;
     if ((n.type === 'new_message' || n.type === 'voice_note') && typeof cid === 'string') {
       // via=notification: الشات بيتفتح زي ما هو (الشات اللي الرسالة فيه)

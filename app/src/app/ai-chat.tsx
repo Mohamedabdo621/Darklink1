@@ -1,7 +1,7 @@
 // ============================================================
-// DARKLINK AI — شاشة المساعد الذكي (محادثة + سجل)
+// Nova AI — شاشة المساعد الذكي (محادثة + سجل)
 // قاعدة صارمة: لا يظهر اسم أي مزود للمستخدم أبدًا —
-// الواجهة والرسائل والأخطاء تقول "Darklink AI" فقط.
+// الواجهة والرسائل والأخطاء تقول "Nova AI" فقط.
 // فقاعات المستخدم: تدرج بنفسجي غامق→فوشيا + نص أبيض (لا فقاعات
 // فاتحة/شفافة — اترفضت مرتين). رسائل المساعد: زجاجية.
 // لا BlurView هنا أصلًا (بيحجب اللمس والنص) — زجاج عادي فقط.
@@ -460,7 +460,7 @@ export default function AiChat() {
           <View style={styles.headerCenter}>
             <Image source={NOVA_GIFS.idle} style={styles.headerAvatar} />
             <View>
-              <Text style={styles.headerTitle}>Darklink AI</Text>
+              <Text style={styles.headerTitle}>Nova AI</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                 <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.success }} />
                 <Text style={styles.headerStatus}>{t('ai.online')}</Text>
@@ -502,7 +502,7 @@ export default function AiChat() {
                   <TouchableOpacity style={styles.convCard} onPress={() => openConversation(item)}>
                     <View style={{ flex: 1, flexShrink: 1 }}>
                       <Text style={styles.convTitle} numberOfLines={1}>
-                        {item.title || 'Darklink AI'}
+                        {item.title || 'Nova AI'}
                       </Text>
                       <Text style={styles.convDate}>{fmtDate(item.updated_at)}</Text>
                     </View>

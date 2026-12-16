@@ -12,7 +12,9 @@ import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { compressImage } from '../lib/compressImage';
-import { createImageStory, createTextStory } from '../services/stories';
+import { supabase } from '../lib/supabase';
+import { readLocalFileBytes } from '../lib/localFile';
+import { uploadMedia } from '../lib/mediaStorage';
 import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -53,10 +55,15 @@ export default function StoryNew() {
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const ar = i18n.language?.startsWith('ar');
+  const L = (key: string, arText: string, enText: string) =>
+    t(key, { defaultValue: ar ? arText : enText });
   const { profile: me } = useAuth();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  /** جمهور الستوري: الكل أو المقربون بس */
+  const [audience, setAudience] = useState<'all' | 'close_friends'>('all');
   // قصة صورة: الصورة المختارة + التعليق (caption) قبل النشر
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [caption, setCaption] = useState('');
@@ -70,9 +77,16 @@ export default function StoryNew() {
   const postText = async () => {
     if (!text.trim()) return;
     setBusy(true);
-    const ok = await createTextStory(me.id, text);
+    const { error } = await supabase.from('stories').insert({
+      user_id: me.id,
+      type: 'text',
+      body: text.trim(),
+      audience,
+      shown_name: null,
+      author_avatar_url: null,
+    });
     setBusy(false);
-    if (ok) router.back();
+    if (!error) router.back();
     else appAlert(t('common.error'), t('common.error'));
   };
 
@@ -103,7 +117,21 @@ export default function StoryNew() {
     setBusy(true);
     // ضغط قبل الرفع: أطول ضلع 1080 @ 80% — مع الحفاظ على نسبة الأبعاد.
     const uri = await compressImage(imageUri, { maxSide: 1080, quality: 0.8 });
-    const ok = await createImageStory(me.id, uri, caption);
+    const bytes = await readLocalFileBytes(uri);
+    const stored = await uploadMedia('stories', `${me.id}/${Date.now()}.jpg`, bytes, 'image/jpeg');
+    let ok = false;
+    if (stored) {
+      const { error } = await supabase.from('stories').insert({
+        user_id: me.id,
+        type: 'image',
+        media_path: stored,
+        caption: caption.trim() ? caption.trim() : null,
+        audience,
+        shown_name: null,
+        author_avatar_url: null,
+      });
+      ok = !error;
+    }
     setBusy(false);
     if (ok) router.back();
     else appAlert(t('common.error'), t('common.error'));
@@ -113,6 +141,39 @@ export default function StoryNew() {
     setImageUri(null);
     setCaption('');
   };
+
+  /** اختيار جمهور الستوري: الكل / مقربون — شرائح نصية، النشطة بنفسجية */
+  const audienceRow = (onImage: boolean) => (
+    <View style={styles.audienceRow}>
+      {(['all', 'close_friends'] as const).map((a) => (
+        <TouchableOpacity
+          key={a}
+          hitSlop={6}
+          onPress={() => setAudience(a)}
+          style={[
+            styles.audienceChip,
+            onImage && styles.audienceChipOnImage,
+            audience === a && styles.audienceChipOn,
+          ]}>
+          <Ionicons
+            name={a === 'all' ? 'globe-outline' : 'people-outline'}
+            size={15}
+            color={audience === a ? colors.white : onImage ? colors.white : colors.muted}
+          />
+          <Text
+            style={[
+              styles.audienceText,
+              onImage && { color: colors.white },
+              audience === a && { color: colors.white },
+            ]}>
+            {a === 'all'
+              ? L('privacy.audienceAll', 'الكل', 'Everyone')
+              : L('privacy.audienceClose', 'مقربون', 'Close friends')}
+          </Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
 
   // محرر صورة الستوري — ملء الشاشة زي إنستجرام: الصورة النهائية
   // (مقصوصة على مقاس الشاشة) بتملا الشاشة، والتعليق وزرار النشر
@@ -138,6 +199,7 @@ export default function StoryNew() {
             multiline
             maxLength={200}
           />
+          {audienceRow(true)}
           <NeonButton title={t('stories.post')} onPress={postImage} loading={busy} />
         </View>
         </KeyboardAvoidingView>
@@ -170,7 +232,22 @@ export default function StoryNew() {
       </View>
 
       <View style={{ gap: spacing.sm, paddingBottom: spacing.md }}>
+        {audienceRow(false)}
         <NeonButton title={t('stories.post')} onPress={postText} loading={busy} />
+        <NeonButton
+          title={t('reels.videoStory')}
+          icon="videocam-outline"
+          onPress={() =>
+            router.push({
+              pathname: '/create-media',
+              // الجمهور المختار هنا (الكل/مقربون) بيتنقل معانا لشاشة
+              // الفيديو — من غيره كانت بترجع «الكل» دايمًا
+              params: { destination: 'story', audience },
+            })
+          }
+          loading={busy}
+          variant="ghost"
+        />
         <NeonButton
           title={t('stories.imageStory')}
           icon="image-outline"
@@ -191,6 +268,19 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     marginVertical: spacing.md,
   },
+  audienceRow: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'center' },
+  audienceChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: colors.surface,
+  },
+  audienceChipOnImage: { backgroundColor: 'rgba(0,0,0,0.45)' },
+  audienceChipOn: { backgroundColor: colors.primary },
+  audienceText: { color: colors.muted, fontWeight: '700', fontSize: fonts.sizes.sm + 1 },
   title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
   editorBottomWrap: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   textStage: { flex: 1, justifyContent: 'center', paddingHorizontal: spacing.md },

@@ -30,24 +30,38 @@ interface LikerRow {
 
 /** قائمة اللي عجبهم بوست أو قصة — بتتفتح من عدّاد الإعجابات */
 export default function Likers() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const ar = i18n.language?.startsWith('ar');
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { type, id } = useLocalSearchParams<{ type: 'post' | 'story'; id: string }>();
   const isStory = type === 'story';
   const [rows, setRows] = useState<LikerRow[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [locked, setLocked] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
     setLoaded(false);
     const table = isStory ? 'story_likes' : 'post_likes';
     const key = isStory ? 'story_id' : 'post_id';
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from(table)
       .select('user_id')
       .eq(key, id)
       .order('created_at', { ascending: false });
+    // الحجب (حساب خاص لغير المتابِع) يرجع فراغًا/خطأ — نميّزه عن لا إعجاب:
+    // المنشور/القصة نفسها مش باينة لي = محجوبة عني
+    if (error || !(data ?? []).length) {
+      const { data: target } = await supabase
+        .from(isStory ? 'stories' : 'posts')
+        .select('id')
+        .eq('id', id)
+        .maybeSingle();
+      setLocked(!!error || !target);
+    } else {
+      setLocked(false);
+    }
     const out: LikerRow[] = [];
     for (const r of (data ?? []) as { user_id: string }[]) {
       const p = await fetchPublicProfile(r.user_id);
@@ -88,6 +102,11 @@ export default function Likers() {
             </View>
           ))}
         </View>
+      ) : rows.length === 0 && locked ? (
+        <View style={styles.emptyWrap}>
+          <Ionicons name="lock-closed" size={36} color={colors.faint} />
+          <Text style={styles.empty}>{ar ? 'حساب خاص' : 'Private account'}</Text>
+        </View>
       ) : rows.length === 0 ? (
         <View style={styles.emptyWrap}>
           <Ionicons name="heart-outline" size={36} color={colors.faint} />
@@ -104,9 +123,14 @@ export default function Likers() {
               }>
               <Avatar uri={r.avatar} name={r.profile.shown_name} size={46} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.name} numberOfLines={1}>
-                  {r.profile.shown_name}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {r.profile.shown_name}
+                  </Text>
+                  {(r.profile as { is_private?: boolean }).is_private ? (
+                    <Ionicons name="lock-closed" size={13} color={colors.faint} />
+                  ) : null}
+                </View>
                 {r.profile.username ? (
                   <Text style={styles.sub}>@{r.profile.username}</Text>
                 ) : null}

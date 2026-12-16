@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Redirect } from 'expo-router';
 import { useAuth, getCachedProfile } from '../contexts/AuthContext';
+import { AppLoading } from '../components/AppLoading';
 import { Logo, NeonButton } from '../components/ui';
 import { useTranslation } from 'react-i18next';
 
@@ -39,23 +40,10 @@ export default function Index() {
     AsyncStorage.getItem(ONBOARDING_KEY).then((v) => setSeen(v === '1'));
   }, []);
 
+  // شاشة تحميل الفتح الهادية (أيقونة + اسم + نقط) أثناء تحميل
+  // الجلسة الحقيقي بس — أول ما تجهز بيحصل التحويل فورًا.
   if (loading || seen === null || !cacheReady) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: 'transparent',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: spacing.xl,
-        }}>
-        <Logo size={38} />
-        <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, textAlign: 'center' }}>
-          {t('common.tagline')}
-        </Text>
-        <ActivityIndicator color={colors.primary} />
-      </View>
-    );
+    return <AppLoading />;
   }
 
   if (!seen) return <Redirect href="/onboarding" />;

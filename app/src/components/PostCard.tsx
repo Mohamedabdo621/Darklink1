@@ -26,6 +26,7 @@ import { useTranslation } from 'react-i18next';
 import { NeonButton } from './ui';
 import { Avatar } from './Avatar';
 import VoiceBubble from './VoiceBubble';
+import { ReelVideo } from './ReelVideo';
 import { appAlert, appPrompt } from '../lib/dialog';
 import { loadDataSaver } from '../lib/dataSaver';
 import { supabase } from '../lib/supabase';
@@ -724,7 +725,7 @@ export default function PostCard({
                 onPress={() => handlePhotoPress(0)}
                 style={styles.mediaBleed}>
                 {visibleMedia[0].type === 'video' ? (
-                  <NaturalVideo url={visibleMedia[0].url} />
+                  <ReelVideo url={visibleMedia[0].url} />
                 ) : (
                   <NaturalImage uri={visibleMedia[0].url} />
                 )}
@@ -744,7 +745,7 @@ export default function PostCard({
                     activeOpacity={1}
                     onPress={() => handlePhotoPress(0)}
                     style={styles.mediaBleed}>
-                    <NaturalVideo url={mediaUrl} />
+                    <ReelVideo url={mediaUrl} />
                   </TouchableOpacity>
                 ) : null}
               </>
@@ -757,6 +758,8 @@ export default function PostCard({
                   durationSec={post.voice_duration}
                   mine={false}
                   bucket="post-media"
+                  avatarUri={avatarUrl}
+                  avatarName={post.shown_name}
                 />
               </View>
             ) : null}

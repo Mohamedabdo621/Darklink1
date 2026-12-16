@@ -5,6 +5,7 @@ import { File, Paths } from 'expo-file-system';
 import { mediaSignedUrl } from '../services/chat';
 import { registerVoiceUri, setVoiceRate, toggleVoice, useVoicePlayback } from '../lib/voicePlayback';
 import { fonts, radius } from '../theme';
+import { Avatar } from './Avatar';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -42,6 +43,9 @@ export default function VoiceBubble({
   queue,
   decryptedUri,
   encrypted = false,
+  avatarUri,
+  avatarName,
+  subLabel,
 }: {
   messageId: string;
   mediaPath: string | null;
@@ -58,6 +62,11 @@ export default function VoiceBubble({
   /** true لو الرسالة مشفرة — من غير decryptedUri بتفضل في حالة
    *  تحميل بدل ما تشغّل بايتات مشفرة */
   encrypted?: boolean;
+  /** صورة صاحب الفويس + شارة ميك على طرفها (النموذج المعتمد) */
+  avatarUri?: string | null;
+  avatarName?: string | null;
+  /** وصف تحت الموجة جنب المدة (رسالة صوتية / مرة واحدة / تم الفتح) */
+  subLabel?: string;
 }) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -187,6 +196,55 @@ export default function VoiceBubble({
 
   return (
     <View style={styles.row}>
+      {avatarName !== undefined ? (
+        <View style={styles.avatarWrap}>
+          <Avatar uri={avatarUri} name={avatarName} size={46} />
+          <View style={[styles.micBadge, { backgroundColor: colors.bg }]}>
+            <Ionicons name="mic" size={11} color="#38BDF8" />
+          </View>
+        </View>
+      ) : null}
+      <View style={styles.body}>
+        <View style={styles.bars}>
+          {bars.map((h, i) => (
+            <View
+              key={i}
+              style={{
+                width: 3,
+                height: h,
+                borderRadius: 2,
+                backgroundColor:
+                  i / bars.length <= progress
+                    ? mine
+                      ? colors.onPrimary
+                      : colors.accent
+                    : mine
+                      ? 'rgba(255,255,255,0.35)'
+                      : resolved === 'light'
+                        ? 'rgba(23,20,31,0.25)'
+                        : 'rgba(255,255,255,0.28)',
+              }}
+            />
+          ))}
+        </View>
+        <View style={styles.subRow}>
+          <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.85 }]}>
+            {fmt(playback.playing || playback.currentTime > 0 ? playback.currentTime : duration)}
+          </Text>
+          {subLabel ? (
+            <Text
+              style={[styles.subLabel, mine && { color: colors.onPrimary, opacity: 0.85 }]}
+              numberOfLines={1}>
+              {subLabel}
+            </Text>
+          ) : null}
+          <TouchableOpacity onPress={cycleSpeed} style={styles.speedBtn} hitSlop={6}>
+            <Text style={[styles.speedText, mine && { color: colors.onPrimary }]}>
+              {SPEEDS[speedIdx]}x
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
       <TouchableOpacity
         onPress={toggle}
         disabled={preparing}
@@ -197,36 +255,6 @@ export default function VoiceBubble({
           <Ionicons name={playback.playing ? 'pause' : 'play'} size={17} color={colors.onPrimary} />
         )}
       </TouchableOpacity>
-      <View style={styles.bars}>
-        {bars.map((h, i) => (
-          <View
-            key={i}
-            style={{
-              width: 3,
-              height: h,
-              borderRadius: 2,
-              backgroundColor:
-                i / bars.length <= progress
-                  ? mine
-                    ? colors.onPrimary
-                    : colors.accent
-                  : mine
-                    ? 'rgba(255,255,255,0.35)'
-                    : resolved === 'light'
-                      ? 'rgba(23,20,31,0.25)'
-                      : 'rgba(255,255,255,0.28)',
-            }}
-          />
-        ))}
-      </View>
-      <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.85 }]}>
-        {fmt(playback.playing || playback.currentTime > 0 ? playback.currentTime : duration)}
-      </Text>
-      <TouchableOpacity onPress={cycleSpeed} style={styles.speedBtn}>
-        <Text style={[styles.speedText, mine && { color: colors.onPrimary }]}>
-          {SPEEDS[speedIdx]}x
-        </Text>
-      </TouchableOpacity>
     </View>
   );
 }
@@ -236,21 +264,39 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    minWidth: 205,
+    minWidth: 232,
     paddingVertical: 2,
   },
+  avatarWrap: { width: 46, height: 46, flexShrink: 0 },
+  micBadge: {
+    position: 'absolute',
+    bottom: -2,
+    end: -2,
+    width: 19,
+    height: 19,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  body: { flex: 1, minWidth: 0 },
+  subRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 1,
+  },
+  subLabel: { color: colors.muted, fontSize: 11.5, flexShrink: 1 },
   /** زر تشغيل بنفسجي دائري (زي المعاينة) — على فقاعتي بيبقى أفتح سنة */
   playBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   playBtnMine: { backgroundColor: 'rgba(255,255,255,0.22)' },
   bars: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2.5,

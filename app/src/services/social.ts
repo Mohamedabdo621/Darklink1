@@ -45,6 +45,16 @@ export async function fetchPublicProfile(userId: string): Promise<PublicProfile 
   return data as PublicProfile;
 }
 
+/** تعيين قائمة الأصدقاء المقربين كاملة (ستوري close_friends).
+ *  القائمة الحالية بتيجي في profile.close_friends. */
+export async function setCloseFriends(ids: string[]): Promise<boolean> {
+  const { data, error } = await supabase.rpc('set_close_friends', {
+    p_ids: [...new Set(ids)],
+  });
+  if (error) return false;
+  return (data as { ok?: boolean } | null)?.ok ?? true;
+}
+
 export async function blockUser(myId: string, otherId: string): Promise<boolean> {
   const { error } = await supabase
     .from('blocks')

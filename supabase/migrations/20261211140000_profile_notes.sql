@@ -1,0 +1,14 @@
+-- DOCUMENTATION ONLY — original SQL text not recoverable (checked 2026-12-16).
+-- This migration was applied and verified live on 2026-12-11 and registered
+-- retroactively in supabase_migrations.schema_migrations on 2026-12-16
+-- (ledger INSERT only, the migration SQL was NOT re-run). No local copy of
+-- the original file exists in the repo, the app/ migrations folder, or git
+-- history, and the server ledger holds no statements text for it.
+-- Do NOT invent replacement SQL here. On a fresh database this file is a
+-- no-op and the change below would be missing.
+--
+-- What it did (from the 2026-12-11 work log): created profile_notes —
+-- 60-character check, expiry defaulting to creation + 24 hours, one note per
+-- user via unique user_id, RLS read for owner/followers and write for owner
+-- only. The table exists on the live DB (verified 2026-12-16); its exact
+-- definition can be read from the live catalog if it ever needs rebuilding.

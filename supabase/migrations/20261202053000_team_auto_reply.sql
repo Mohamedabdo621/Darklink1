@@ -1,0 +1,15 @@
+-- DOCUMENTATION ONLY — original SQL text not recoverable (checked 2026-12-16).
+-- This migration IS recorded in supabase_migrations.schema_migrations on the
+-- live project (Darklink-launch, name column NULL there; the name
+-- team_auto_reply comes from the 2026-12-02 work log) and was applied live,
+-- but its `statements` column on the server is NULL and no local copy of the
+-- file exists in the repo, the app/ migrations folder, or git history.
+-- Do NOT invent replacement SQL here. On a fresh database this file is a
+-- no-op and the change below would be missing.
+--
+-- What it did (from the 2026-12-02 work log): created trigger
+-- messages_team_reply so any DM to a team account gets a contextual reply
+-- from the same account after ~15-20s, via the team-auto-reply Edge Function
+-- (verify_jwt false). The trigger still exists on the live DB (verified
+-- 2026-12-16). Its exact definition can be read from pg_trigger/pg_proc on
+-- the live DB if it ever needs rebuilding.

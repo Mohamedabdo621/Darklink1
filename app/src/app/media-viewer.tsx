@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Dimensions, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, Platform, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Image } from 'expo-image';
@@ -15,6 +15,7 @@ import { GlassIconButton } from '../components/GlassIconButton';
 import { fonts, spacing } from '../theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { downloadMedia, fileNameFromPath } from '../lib/mediaDownload';
+import * as ScreenCapture from 'expo-screen-capture';
 import { appAlert } from '../lib/dialog';
 
 type ViewerItem = { url: string; type: string };
@@ -76,10 +77,12 @@ function ZoomStage({
   item,
   onSwipeLeft,
   onSwipeRight,
+  viewOnce = false,
 }: {
   item: ViewerItem;
   onSwipeLeft: () => void;
   onSwipeRight: () => void;
+  viewOnce?: boolean;
 }) {
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
@@ -143,7 +146,7 @@ function ZoomStage({
             source={{ uri: item.url }}
             style={styles.media}
             contentFit="contain"
-            cachePolicy="memory-disk"
+            cachePolicy={viewOnce ? 'memory' : 'memory-disk'}
           />
         )}
       </Animated.View>
@@ -155,12 +158,25 @@ function ZoomStage({
 export default function MediaViewer() {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
-  const { url, type, photos, index } = useLocalSearchParams<{
+  const { url, type, photos, index, downloadable, viewOnce } = useLocalSearchParams<{
     url: string;
     type: string;
     photos: string;
     index: string;
+    downloadable: string;
+    viewOnce: string;
   }>();
+  // مرة واحدة: لا تحميل ولا حفظ ولا لقطة شاشة أثناء العرض
+  const isViewOnce = viewOnce === '1';
+  // صورة بروفايل شخص تاني: العرض مسموح والتحميل ممنوع (downloadable=0)
+  const canDownload = downloadable !== '0' && !isViewOnce;
+  React.useEffect(() => {
+    if (!isViewOnce) return;
+    void ScreenCapture.preventScreenCaptureAsync('darklink-view-once').catch(() => {});
+    return () => {
+      void ScreenCapture.allowScreenCaptureAsync('darklink-view-once').catch(() => {});
+    };
+  }, [isViewOnce]);
   const items = useMemo(() => parseItems({ url, type, photos }), [url, type, photos]);
   const startIndex = useMemo(() => {
     const parsed = parseInt(index ?? '', 10);
@@ -175,7 +191,7 @@ export default function MediaViewer() {
 
   /** تنزيل الصورة/الفيديو الحالي إلى المعرض (أو تحميله على الويب) */
   const onDownload = async () => {
-    if (!item?.url) return;
+    if (!canDownload || !item?.url) return;
     const clean = item.url.split('?')[0];
     const result = await downloadMedia(item.url, fileNameFromPath(clean));
     if (result === 'ok') appAlert(t('common.success'), t('chat.downloaded'));
@@ -183,7 +199,12 @@ export default function MediaViewer() {
   };
 
   return (
-    <View style={styles.root}>
+    <View
+      style={styles.root}
+      // على الويب: منع قائمة «حفظ الصورة» بالزر الأيمن لصورة بروفايل الغير
+      {...(!canDownload && Platform.OS === 'web'
+        ? { onContextMenu: (e: { preventDefault: () => void }) => e.preventDefault() }
+        : {})}>
       <GlassIconButton
         name="close"
         size={20}
@@ -199,16 +220,18 @@ export default function MediaViewer() {
           </Text>
         </View>
       ) : null}
-      <GlassIconButton
-        name="download-outline"
-        size={22}
-        inverse
-        circular
-        onPress={onDownload}
-        style={{ ...styles.download, bottom: insets.bottom + spacing.lg }}
-      />
+      {canDownload ? (
+        <GlassIconButton
+          name="download-outline"
+          size={22}
+          inverse
+          circular
+          onPress={onDownload}
+          style={{ ...styles.download, bottom: insets.bottom + spacing.lg }}
+        />
+      ) : null}
       {item ? (
-        <ZoomStage key={item.url} item={item} onSwipeLeft={goNext} onSwipeRight={goPrev} />
+        <ZoomStage key={item.url} item={item} onSwipeLeft={goNext} onSwipeRight={goPrev} viewOnce={isViewOnce} />
       ) : null}
     </View>
   );

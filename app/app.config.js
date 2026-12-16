@@ -15,8 +15,10 @@ module.exports = {
   expo: {
     android: {
       adaptiveIcon: {
-        backgroundColor: '#07010d',
+        backgroundColor: '#CCBAF7',
+        backgroundImage: './assets/android-icon-background.png',
         foregroundImage: './assets/android-icon-foreground.png',
+        monochromeImage: './assets/android-icon-monochrome.png',
       },
       package: 'com.alex.darklink',
       permissions: [
@@ -73,6 +75,13 @@ module.exports = {
       'expo-localization',
       'expo-video',
       [
+        'expo-media-library',
+        {
+          photosPermission: 'DARKLINK needs access to your photos and videos so you can post reels and stories.',
+          savePhotosPermission: 'DARKLINK needs permission to save media to your gallery.',
+        },
+      ],
+      [
         'expo-notifications',
         {
           color: '#a855f7',
@@ -96,8 +105,12 @@ module.exports = {
       [
         'expo-splash-screen',
         {
-          backgroundColor: '#07010d',
+          backgroundColor: '#FBFAFD',
           image: './assets/splash-icon.png',
+          dark: {
+            image: './assets/splash-icon.png',
+            backgroundColor: '#0B0B12',
+          },
           imageWidth: 200,
           resizeMode: 'contain',
         },
@@ -106,7 +119,7 @@ module.exports = {
     scheme: 'darklink',
     slug: 'darklink',
     splash: {
-      backgroundColor: '#07010d',
+      backgroundColor: '#0B0B12',
       image: './assets/splash-icon.png',
       resizeMode: 'contain',
     },
