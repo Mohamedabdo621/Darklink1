@@ -408,7 +408,7 @@ export default function ComposePost() {
           <View style={styles.authorRow}>
             <TouchableOpacity
               hitSlop={6}
-              onPress={() => router.push('/(tabs)/profile')}>
+              onPress={() => router.navigate('/(tabs)/profile')}>
               <Avatar
                 uri={myAvatar}
                 name={profile?.display_name ?? profile?.anonymous_alias ?? ''}

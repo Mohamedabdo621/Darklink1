@@ -462,7 +462,7 @@ export default function StoryViewer() {
           style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}
           onPress={() =>
             mine
-              ? router.push('/(tabs)/profile')
+              ? router.navigate('/(tabs)/profile')
               : router.push({ pathname: '/user/[id]', params: { id: userId } })
           }>
           <Avatar uri={avatar} name={name} size={34} />

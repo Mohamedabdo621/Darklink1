@@ -1,3 +1,5 @@
+import { makeMutable } from 'react-native-reanimated';
+
 // DARKLINK — قفل مشترك لسحب التبويبات
 // لما صف محادثة بيتسحب (Swipeable مفتوح/بيتسحب)، سحبة التبويبات
 // (TabSwipe) لازم تستنى — وإلا السحبة الواحدة بتنفّذ الاتنين مع بعض
@@ -21,12 +23,19 @@ export function requestTabSwipe(tab: string, dir: 1 | -1) {
   tabSwipeGoByTab.get(tab)?.(dir);
 }
 
+
 // القفل الصلب: سحبة أفقية جوه المحتوى (كاروسيل الصور في PostCard)
 // لازم تمنع تبديل التبويب تمامًا وهي شغالة — الكاروسيل هو صاحب السحبة.
 let rowSwipeActive = false;
 
+// نسخة مشتركة من القفل بيقراها ووركلت الإيماءة متزامنًا عند بداية
+// السحبة — قبل كده الفحص كان runOnJS فأول حركات onUpdate ممكن
+// تعدّي قبل ما القفل يتحدّث (سباق كان بيحرّك الصفحة رغم القفل).
+export const tabSwipeLockedShared = makeMutable(false);
+
 export function setTabSwipeLocked(locked: boolean) {
   rowSwipeActive = locked;
+  tabSwipeLockedShared.value = locked;
 }
 
 export function isTabSwipeLocked() {

@@ -1,19 +1,19 @@
-import React, { useEffect } from 'react';
-import { useWindowDimensions } from 'react-native';
+import React, { useCallback, useEffect } from 'react';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  makeMutable,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { isAppRTL } from '../lib/direction';
 import {
   closeOpenRows,
   isTabSwipeLocked,
   registerTabSwipeGo,
+  tabSwipeLockedShared,
 } from '../lib/tabSwipeLock';
 
 // سحبة واحدة = نقلة واحدة: تجاهل تكرار نفس الهدف في مهلة قصيرة
@@ -26,6 +26,11 @@ import {
 let lastNavTarget = '';
 let lastNavAt = 0;
 const NAV_GUARD_MS = 800;
+// قفل انتقال مشترك بين كل نسخ TabSwipe: أثناء تبديل التبويب مفيش
+// سحبة جديدة تبدأ لحد ما الشاشة الجديدة تستقر — سحبة فوق انتقال
+// شغال كانت بتكدّس تنقلات وتعلّق الواجهة (فيديو Alex 2026-12-16).
+const transitionShared = makeMutable(false);
+const TRANSITION_LOCK_MS = 400;
 
 // التنقل بين التبويبات الرئيسية بالسحب يمين/شمال — سحب Pan يتبع
 // الإصبع لحظة بلحظة زي النموذج المعتمد
@@ -53,7 +58,6 @@ export function TabSwipe({
   current: (typeof ORDER)[number] | 'timeline';
   children: React.ReactNode;
 }) {
-  const { width } = useWindowDimensions();
   const found = ORDER.indexOf(current as (typeof ORDER)[number]);
   const idx = found < 0 ? 0 : found;
   const rtl = isAppRTL();
@@ -69,7 +73,25 @@ export function TabSwipe({
     lastNavTarget = '';
     lastNavAt = 0;
     translateX.value = 0;
-  }, [current, translateX]);
+    settling.value = false;
+  }, [current, translateX, settling]);
+
+  // تصفير مضمون كل ما الشاشة تاخد التركيز: current ثابت لكل شاشة
+  // فالـ effect اللي فوق ما بيشتغلش عند الرجوع للتبويب — من غير ده
+  // الشاشة كانت بترجع مزاحة برّه الشاشة وسوداء فاضية.
+  useFocusEffect(
+    useCallback(() => {
+      translateX.value = 0;
+      settling.value = false;
+    }, [translateX, settling]),
+  );
+
+  // رجوع ناعم لمكانها — كل مسار ما بينقّلش لازم يعدّي من هنا،
+  // مفيش مسار يسيب الصفحة مزاحة.
+  const springBack = () => {
+    settling.value = false;
+    translateX.value = withSpring(0, { damping: 22, stiffness: 320 });
+  };
 
   // dir هنا كود اتجاه السحبة الفيزيائي (1 = سحب شمال، ‎-1 = سحب
   // يمين) — التحويل لخطوة منطقية (+1 تالي/‎-1 سابق) بيحصل هنا مرة
@@ -77,35 +99,47 @@ export function TabSwipe({
   const go = (dir: 1 | -1) => {
     const step = rtl ? -dir : dir;
     // سحبة أفقية صلبة شغالة جوه المحتوى (كاروسيل صور) — السحبة دي ليه مش للتبويبات
-    if (isTabSwipeLocked()) return;
+    if (isTabSwipeLocked()) return springBack();
+    // انتقال تبويب لسه شغال — السحبة دي تتجاهل وترجع مكانها
+    if (transitionShared.value) return springBack();
     // صف شات مفتوح مستقر: السحبة دي تقفله بس، متقلبش التبويب
-    if (closeOpenRows()) return;
+    if (closeOpenRows()) return springBack();
     const next = ORDER[idx + step];
-    if (!next) return;
+    if (!next) return springBack();
     // eslint-disable-next-line react-hooks/purity -- go بتتنادى من حدث مش أثناء الريندر
     const now = Date.now();
-    if (lastNavTarget === next && now - lastNavAt < NAV_GUARD_MS) return;
+    if (lastNavTarget === next && now - lastNavAt < NAV_GUARD_MS)
+      return springBack();
     // الكتابة هنا مقصودة: حارس ضد تكرار onEnd لنفس الإيماءة،
     // والـ lint مبيقدرش يفرّق كولباك الإيماءة عن كود الريندر.
     // eslint-disable-next-line react-hooks/globals
     lastNavTarget = next;
     // eslint-disable-next-line react-hooks/globals
     lastNavAt = now;
-    router.push(`/(tabs)/${next}`);
+    transitionShared.value = true;
+    setTimeout(() => {
+      transitionShared.value = false;
+    }, TRANSITION_LOCK_MS);
+    // navigate مش push: تبديل تبويب حقيقي ما بيكدّسش نسخ فوق
+    // بعضها — push كان بيحط نسخة جديدة كل سحبة والرجوع بيعدّي
+    // عليهم واحدة واحدة متداخلة (فيديو Alex 2026-12-16).
+    router.navigate(`/(tabs)/${next}`);
+    // تصفير فوري بعد التنقل: الشاشة دي لما ترجع للتركيز لازم
+    // تكون في مكانها، مش مزاحة من سحبتها اللي فاتت.
+    translateX.value = 0;
+    settling.value = false;
   };
 
   // فحص بداية السحبة على خيط JS: قفل الكاروسيل أو صف مفتوح يلغي
   // متابعة الإصبع (والصف المفتوح يتقفل بالسحبة دي بس).
   const checkSwipeStart = () => {
-    if (isTabSwipeLocked()) {
-      swipeAllowed.value = false;
-      return;
-    }
+    // قفل الكاروسيل والانتقال اتفحصوا متزامنًا في الووركلت من
+    // القيم المشتركة — هنا بس قافل الصفوف (أثر جانبي على JS):
+    // لو قفل صف مفتوح، السحبة دي ليه وترجع الصفحة مكانها.
     if (closeOpenRows()) {
       swipeAllowed.value = false;
-      return;
+      springBack();
     }
-    swipeAllowed.value = true;
   };
 
   const hasNext = idx < ORDER.length - 1;
@@ -120,7 +154,11 @@ export function TabSwipe({
     .failOffsetY([-12, 12])
     .onBegin(() => {
       settling.value = false;
-      runOnJS(checkSwipeStart)();
+      // فحص متزامن من القيم المشتركة — مفيش سباق runOnJS يعدّي
+      // أول حركات قبل ما القفل يتحدّث.
+      swipeAllowed.value =
+        !tabSwipeLockedShared.value && !transitionShared.value;
+      if (swipeAllowed.value) runOnJS(checkSwipeStart)();
     })
     .onUpdate((e) => {
       if (!swipeAllowed.value) return;
@@ -145,21 +183,19 @@ export function TabSwipe({
           (Math.abs(vx) > SETTLE_VELOCITY && Math.sign(vx) === Math.sign(tx)));
       if (settle) {
         settling.value = true;
-        // الصفحة تكمل خروجها في اتجاه الإصبع وبعدين التنقل.
-        translateX.value = withTiming(
-          Math.sign(tx) * width,
-          { duration: 180 },
-          (finished) => {
-            if (finished) runOnJS(go)(dir);
-          },
-        );
+        // تنقل فوري عند العتبة: الصفحة تتبع الإصبع لحد العتبة بس،
+        // مفيش خروج لعرض الشاشة على خلفية فاضية ولا حركة تانية
+        // تنافس انتقال الـ Stack (المعطّل لمجموعة التبويبات).
+        runOnJS(go)(dir);
       } else {
         translateX.value = withSpring(0, { damping: 22, stiffness: 320 });
       }
     })
     .onFinalize(() => {
-      // إلغاء الإيماءة (مكالمة/تنبيه) ما يسيبش الصفحة مزاحة.
-      if (!settling.value && Math.abs(translateX.value) < width) {
+      // إلغاء الإيماءة (مكالمة/تنبيه) ما يسيبش الصفحة مزاحة أبدًا —
+      // بلا شرط مسافة: أي إزاحة ترجع بنابض (go مسؤول عن حالة
+      // الاستقرار الناجح وبيصفّر بنفسه).
+      if (!settling.value) {
         translateX.value = withSpring(0, { damping: 22, stiffness: 320 });
       }
     });

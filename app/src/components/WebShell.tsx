@@ -237,7 +237,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
         </View>
         <View style={{ flex: 1 }} />
         <SidebarButton
-          onPress={() => router.push('/(tabs)/profile')}
+          onPress={() => router.navigate('/(tabs)/profile')}
           style={styles.miniProfile}
           hoverStyle={styles.navItemHover}>
           <Avatar uri={profile?.avatar_url} name={shownName} size={40} />

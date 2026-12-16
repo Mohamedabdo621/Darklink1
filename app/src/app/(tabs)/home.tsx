@@ -467,7 +467,7 @@ export default function Home() {
             </View>
             <IntentionalPressable
               hitSlop={6}
-              onPress={() => router.push('/(tabs)/profile')}>
+              onPress={() => router.navigate('/(tabs)/profile')}>
               <Text style={styles.storyLabel}>{t('home.yourStory')}</Text>
             </IntentionalPressable>
           </TouchableOpacity>

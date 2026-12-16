@@ -335,7 +335,7 @@ export default function PostDetail() {
           <View style={styles.inputRow}>
             <TouchableOpacity
               hitSlop={6}
-              onPress={() => router.push('/(tabs)/profile')}>
+              onPress={() => router.navigate('/(tabs)/profile')}>
               <Avatar
                 uri={null}
                 name={profile.display_name ?? profile.anonymous_alias}

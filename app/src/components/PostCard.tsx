@@ -87,7 +87,7 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
               key={i}
               style={{ color: colors.primaryBright, fontWeight: '700' }}
               onPress={() =>
-                router.push({ pathname: '/(tabs)/timeline', params: { tag: part.slice(1) } })
+                router.navigate({ pathname: '/(tabs)/timeline', params: { tag: part.slice(1) } })
               }>
               {part}
             </Text>

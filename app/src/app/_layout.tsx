@@ -93,8 +93,13 @@ function ThemedRoot() {
             // التنقل للأمام بينعكس مع اللغة: من الشمال في العربي
             animation: isAppRTL() ? 'slide_from_left' : 'slide_from_right',
             gestureEnabled: true,
-          }}
-        />
+          }}>
+          {/* مجموعة التبويبات بلا أنيميشن Stack: تبديل التبويب
+              (سحب/شريط) انتقاله هو حركة الصفحة مع الإصبع وكبسولة
+              الشريط — أنيميشن الـ Stack فوقها كان انتقال مزدوج
+              بيعلّق ويداخل الشاشات (فيديو Alex 2026-12-16). */}
+          <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
+        </Stack>
       </WebShell>
       {update?.status === 'optional' && !updateDismissed ? (
         <UpdateScreen info={update} onDismiss={() => setUpdateDismissed(true)} />

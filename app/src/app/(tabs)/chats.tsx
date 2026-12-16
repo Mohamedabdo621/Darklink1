@@ -704,7 +704,7 @@ export default function Chats() {
       {/* هيدر الترتيب المعتمد: صورتي + العنوان في النص + محادثة جديدة */}
       <View style={styles.chatsHeader}>
         <TouchableOpacity
-          onPress={() => router.push('/(tabs)/profile')}
+          onPress={() => router.navigate('/(tabs)/profile')}
           hitSlop={8}
           accessibilityLabel={t('tabs.profile')}>
           <Avatar uri={myAvatar} name={me?.display_name ?? me?.anonymous_alias} size={38} />
@@ -713,7 +713,7 @@ export default function Chats() {
           {t('chats.title')}
         </Text>
         <TouchableOpacity
-          onPress={() => router.push('/(tabs)/discover')}
+          onPress={() => router.navigate('/(tabs)/discover')}
           hitSlop={8}
           accessibilityLabel={t('ai.newChat')}>
           <Ionicons name="create-outline" size={24} color={colors.text} />
@@ -908,7 +908,7 @@ export default function Chats() {
                 </Text>
                 <NeonButton
                   title={t('web.startChat')}
-                  onPress={() => router.push('/(tabs)/discover')}
+                  onPress={() => router.navigate('/(tabs)/discover')}
                 />
               </View>
             )}
