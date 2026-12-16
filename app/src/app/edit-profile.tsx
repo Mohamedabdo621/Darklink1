@@ -1,9 +1,6 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import {
-  Animated,
   FlatList,
-  Modal,
-  PanResponder,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -23,6 +20,7 @@ import { NeonInput, Screen, Skeleton, ToggleRow } from '../components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
+import { SmoothSheet } from '../components/SmoothSheet';
 import { useAuth } from '../contexts/AuthContext';
 import type {
   Discoverability,
@@ -319,7 +317,6 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   const [dMonth, setDMonth] = useState(month);
   const [dYear, setDYear] = useState(year);
   const [changesLeft, setChangesLeft] = useState<number | null>(null);
-  const [sheetY] = useState(() => new Animated.Value(600));
   useEffect(() => {
     let live = true;
     supabase.rpc('birthdate_changes_left').then(({ data, error }) => {
@@ -330,26 +327,9 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   const openSheet = () => {
     setDDay(day); setDMonth(month); setDYear(year);
     setSheetOpen(true);
-    sheetY.setValue(600);
-    Animated.spring(sheetY, { toValue: 0, useNativeDriver: true, damping: 26, stiffness: 260 }).start();
   };
-  const closeSheet = () => {
-    Animated.timing(sheetY, { toValue: 600, duration: 240, useNativeDriver: true }).start(() => setSheetOpen(false));
-  };
-  const sheetPan = useMemo(
-    () => PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 8 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => sheetY.setValue(Math.max(0, g.dy)),
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 90 || g.vy > 0.5) {
-          Animated.timing(sheetY, { toValue: 600, duration: 220, useNativeDriver: true }).start(() => setSheetOpen(false));
-        } else {
-          Animated.spring(sheetY, { toValue: 0, useNativeDriver: true, damping: 26, stiffness: 260 }).start();
-        }
-      },
-      }),
-    [sheetY],
-  );
+  // القفل ناعم دايمًا من SmoothSheet: بتنزل منزلقة لتحت
+  const closeSheet = () => setSheetOpen(false);
   const years = useMemo(
     () => Array.from({ length: 81 }, (_, i) => nowYear - i),
     [nowYear],
@@ -634,13 +614,11 @@ function EditProfileForm({ profile }: { profile: Profile }) {
         {birthErr ? <Text style={styles.errorText}>{birthErr}</Text> : null}
         <Text style={styles.hint}>{t('completeProfile.birthdateHint')}</Text>
 
-        <Modal visible={sheetOpen} transparent animationType="none" onRequestClose={closeSheet}>
-          <View style={styles.sheetWrap}>
-            <TouchableOpacity style={styles.sheetBackdrop} activeOpacity={1} onPress={closeSheet} />
-            <Animated.View
-              style={[styles.sheet, { transform: [{ translateY: sheetY }] }]}
-              {...sheetPan.panHandlers}>
-              <View style={styles.sheetHandle} />
+        <SmoothSheet
+          visible={sheetOpen}
+          onClose={closeSheet}
+          dragHandleOnly
+          sheetStyle={styles.sheet}>
               <Text style={styles.sheetTitle}>{t('completeProfile.birthdate')}</Text>
               <View style={styles.sheetNote}>
                 <View style={styles.birthDotOn} />
@@ -713,9 +691,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
                 }}>
                 <Text style={styles.sheetDoneText}>{ar ? 'تمام' : 'Done'}</Text>
               </TouchableOpacity>
-            </Animated.View>
-          </View>
-        </Modal>
+        </SmoothSheet>
 
 
         <Text style={[styles.title, { marginTop: spacing.xl }]}>{t('editProfile.privacy')}</Text>
@@ -1050,11 +1026,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.primary,
   },
   birthMetaText: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
-  sheetWrap: { flex: 1, justifyContent: 'flex-end' },
-  sheetBackdrop: {
-    position: 'absolute', top: 0, bottom: 0, start: 0, end: 0,
-    backgroundColor: colors.backdrop,
-  },
   sheet: {
     backgroundColor: colors.sheet,
     borderTopStartRadius: 28,
@@ -1062,12 +1033,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     paddingBottom: spacing.xl,
-  },
-  sheetHandle: {
-    alignSelf: 'center',
-    width: 44, height: 5, borderRadius: 3,
-    backgroundColor: colors.sheetHandle,
-    marginBottom: spacing.md,
   },
   sheetTitle: {
     color: colors.text, fontSize: fonts.sizes.lg,

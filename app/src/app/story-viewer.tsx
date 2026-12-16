@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react'
 import {
   Animated,
   Image,
-  Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -33,6 +31,7 @@ import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { IntentionalPressable } from '../components/IntentionalPressable';
 import { GlassIconButton } from '../components/GlassIconButton';
+import { SmoothSheet } from '../components/SmoothSheet';
 import { formatTimeAr } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
@@ -621,14 +620,11 @@ export default function StoryViewer() {
       </KeyboardAvoidingView>
 
       {/* ورقة المشاهدات / التعليقات */}
-      <Modal
-        transparent
+      <SmoothSheet
         visible={sheet !== 'none' && mine}
-        animationType="fade"
-        onRequestClose={() => setSheet('none')}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setSheet('none')}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
-            <View style={styles.sheetHandle} />
+        onClose={() => setSheet('none')}
+        dragHandleOnly
+        sheetStyle={styles.sheet}>
             <Text style={styles.sheetTitle}>
               {sheet === 'views' ? t('stories.viewers') : t('stories.comments')}
             </Text>
@@ -641,7 +637,9 @@ export default function StoryViewer() {
                       style={styles.personRow}
                       onPress={() => {
                         setSheet('none');
-                        router.push({ pathname: '/user/[id]', params: { id: v.user_id } });
+                        setTimeout(() => {
+                          router.push({ pathname: '/user/[id]', params: { id: v.user_id } });
+                        }, 300);
                       }}>
                       <PersonAvatar
                         key={v.avatar_url ?? 'none'}
@@ -688,9 +686,7 @@ export default function StoryViewer() {
                 <Text style={styles.emptyText}>{t('stories.noComments')}</Text>
               )}
             </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      </SmoothSheet>
       </Reanimated.View>
     </GestureDetector>
   );
@@ -823,11 +819,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.md,
     textAlign: isAppRTL() ? 'right' : 'left',
   },
-  sheetBackdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
   sheet: {
     backgroundColor: colors.sheet,
     borderTopStartRadius: 26,
@@ -837,14 +828,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     width: '100%',
     maxWidth: 480,
     alignSelf: 'center',
-  },
-  sheetHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.sheetHandle,
-    alignSelf: 'center',
-    marginBottom: spacing.md,
   },
   sheetTitle: {
     color: colors.text,

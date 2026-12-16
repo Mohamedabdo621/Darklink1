@@ -2,15 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SmoothSheet } from './SmoothSheet';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -120,98 +118,97 @@ export function SharePostSheet({
     }
     onClose();
     if (firstConversation) {
-      router.push({ pathname: '/chat/[id]', params: { id: firstConversation } });
+      const cid = firstConversation;
+      // فتح الشات بعد ما الورقة تنزل بنعومة
+      setTimeout(() => {
+        router.push({ pathname: '/chat/[id]', params: { id: cid } });
+      }, 300);
     }
   };
 
   const isVideo = post.media_type === 'video';
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <TouchableOpacity style={styles.backdropTap} activeOpacity={1} onPress={onClose} />
-        <View style={styles.sheet}>
-          <View style={styles.handle} />
-          <Text style={styles.title}>
-            {isVideo ? t('timeline.shareSendReel') : t('timeline.shareSendPost')}
-          </Text>
-          <View style={styles.searchRow}>
-            <Ionicons name="search" size={18} color={colors.muted} />
-            <TextInput
-              style={styles.searchInput}
-              value={query}
-              onChangeText={setQuery}
-              placeholder={t('timeline.shareSearch')}
-              placeholderTextColor={colors.faint}
-            />
-          </View>
-          {loading ? (
-            <ActivityIndicator color={colors.accent} style={styles.loading} />
-          ) : (
-            <FlatList
-              data={filtered}
-              keyExtractor={(u) => u.user_id}
-              style={styles.list}
-              ListEmptyComponent={<Text style={styles.empty}>{t('timeline.shareNoPeople')}</Text>}
-              renderItem={({ item }) => {
-                const on = selected.has(item.user_id);
-                return (
-                  <TouchableOpacity
-                    style={styles.row}
-                    activeOpacity={0.7}
-                    onPress={() => toggle(item.user_id)}>
-                    <Avatar uri={avatars[item.user_id] ?? null} name={item.shown_name} size={44} />
-                    <View style={styles.rowText}>
-                      <Text style={styles.name} numberOfLines={1}>
-                        {item.shown_name}
-                      </Text>
-                      {item.username ? (
-                        <Text style={styles.username} numberOfLines={1}>
-                          @{item.username}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <View style={[styles.check, on && styles.checkOn]}>
-                      {on ? <Ionicons name="checkmark" size={16} color={colors.white} /> : null}
-                    </View>
-                  </TouchableOpacity>
-                );
-              }}
-            />
-          )}
-          <TextInput
-            style={styles.messageInput}
-            value={message}
-            onChangeText={setMessage}
-            placeholder={t('timeline.shareMessagePlaceholder')}
-            placeholderTextColor={colors.faint}
-          />
+    <SmoothSheet
+      visible={visible}
+      onClose={onClose}
+      dragHandleOnly
+      keyboardAvoiding
+      sheetStyle={styles.sheet}>
+  <Text style={styles.title}>
+    {isVideo ? t('timeline.shareSendReel') : t('timeline.shareSendPost')}
+  </Text>
+  <View style={styles.searchRow}>
+    <Ionicons name="search" size={18} color={colors.muted} />
+    <TextInput
+      style={styles.searchInput}
+      value={query}
+      onChangeText={setQuery}
+      placeholder={t('timeline.shareSearch')}
+      placeholderTextColor={colors.faint}
+    />
+  </View>
+  {loading ? (
+    <ActivityIndicator color={colors.accent} style={styles.loading} />
+  ) : (
+    <FlatList
+      data={filtered}
+      keyExtractor={(u) => u.user_id}
+      style={styles.list}
+      ListEmptyComponent={<Text style={styles.empty}>{t('timeline.shareNoPeople')}</Text>}
+      renderItem={({ item }) => {
+        const on = selected.has(item.user_id);
+        return (
           <TouchableOpacity
-            style={[styles.sendBtn, selected.size === 0 && styles.sendBtnOff]}
-            disabled={selected.size === 0 || sending}
-            onPress={() => void doSend()}>
-            {sending ? (
-              <ActivityIndicator color={colors.white} />
-            ) : (
-              <Text style={styles.sendText}>
-                {selected.size > 1
-                  ? t('timeline.shareSendToCount', { count: selected.size })
-                  : t('timeline.send')}
+            style={styles.row}
+            activeOpacity={0.7}
+            onPress={() => toggle(item.user_id)}>
+            <Avatar uri={avatars[item.user_id] ?? null} name={item.shown_name} size={44} />
+            <View style={styles.rowText}>
+              <Text style={styles.name} numberOfLines={1}>
+                {item.shown_name}
               </Text>
-            )}
+              {item.username ? (
+                <Text style={styles.username} numberOfLines={1}>
+                  @{item.username}
+                </Text>
+              ) : null}
+            </View>
+            <View style={[styles.check, on && styles.checkOn]}>
+              {on ? <Ionicons name="checkmark" size={16} color={colors.white} /> : null}
+            </View>
           </TouchableOpacity>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+        );
+      }}
+    />
+  )}
+  <TextInput
+    style={styles.messageInput}
+    value={message}
+    onChangeText={setMessage}
+    placeholder={t('timeline.shareMessagePlaceholder')}
+    placeholderTextColor={colors.faint}
+  />
+  <TouchableOpacity
+    style={[styles.sendBtn, selected.size === 0 && styles.sendBtnOff]}
+    disabled={selected.size === 0 || sending}
+    onPress={() => void doSend()}>
+    {sending ? (
+      <ActivityIndicator color={colors.white} />
+    ) : (
+      <Text style={styles.sendText}>
+        {selected.size > 1
+          ? t('timeline.shareSendToCount', { count: selected.size })
+          : t('timeline.send')}
+      </Text>
+    )}
+  </TouchableOpacity>
+    </SmoothSheet>
   );
 }
 
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
-    backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
-    backdropTap: { flex: 1 },
     sheet: {
       backgroundColor: colors.sheet,
       borderTopStartRadius: 28,
@@ -220,14 +217,6 @@ const makeStyles = (colors: ThemeColors) =>
       paddingBottom: spacing.lg,
       paddingTop: spacing.sm,
       maxHeight: '82%',
-    },
-    handle: {
-      alignSelf: 'center',
-      width: 44,
-      height: 5,
-      borderRadius: 3,
-      backgroundColor: colors.sheetHandle,
-      marginBottom: spacing.md,
     },
     title: {
       color: colors.text,

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo, type ComponentRef } from 'react';
-import { AccessibilityInfo, Animated, BackHandler, FlatList, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, Animated, BackHandler, Easing, FlatList, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,6 +28,7 @@ import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, type
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import VoiceBubble from '../../components/VoiceBubble';
+import { SmoothSheet } from '../../components/SmoothSheet';
 import { OnceIcon } from '../../components/OnceIcon';
 import {
   ChatVideoPicker,
@@ -403,25 +404,8 @@ export default function ChatScreen({
   const [e2eeKeyChanged, setE2eeKeyChanged] = useState(false);
   /** ورقة معلومات التشفير — بتتفتح من لافتة التشفير فوق الرسايل */
   const [e2eeSheetOpen, setE2eeSheetOpen] = useState(false);
-  const e2eeSheetY = useSharedValue(0);
   const closeE2eeSheet = () => setE2eeSheetOpen(false);
-  const openE2eeSheet = () => {
-    e2eeSheetY.value = 0;
-    setE2eeSheetOpen(true);
-  };
-  /** السحب لتحت بيقفل الورقة (فوق 100px) وإلا بترجع مكانها بنابض */
-  const e2eeSheetPan = Gesture.Pan()
-    .activeOffsetY(10)
-    .onUpdate((e) => {
-      if (e.translationY > 0) e2eeSheetY.value = e.translationY;
-    })
-    .onEnd((e) => {
-      if (e.translationY > 100) runOnJS(closeE2eeSheet)();
-      else e2eeSheetY.value = withSpring(0);
-    });
-  const e2eeSheetAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: e2eeSheetY.value }],
-  }));
+  const openE2eeSheet = () => setE2eeSheetOpen(true);
   /** الستوريهات الأصلية لردود الستوري — null للّي اتمسحت، وغياب
    *  المفتاح يعني لسه متجابتش (عشان المعاينة متظهرش "انتهت" بالغلط). */
   const [storyMap, setStoryMap] = useState<Record<string, Story | null>>({});
@@ -435,6 +419,9 @@ export default function ChatScreen({
     Record<string, { emoji: string; count: number; mine: boolean }[]>
   >({});
   const [actionMsg, setActionMsg] = useState<Message | null>(null);
+  /** وضع طبقة الرسالة: قائمة كاملة (ضغطة طويلة) أو شريط تفاعل بس
+   *  (ضغطتين على الرسالة أو دوس كبسولة التفاعل — زي واتساب) */
+  const [actionMode, setActionMode] = useState<'menu' | 'reactions'>('menu');
   /** قياس الفقاعة المضغوطة مطولًا وسياقها — المجموعة البارزة
    *  (تفاعلات فوق + فقاعة كاملة بساعتها + قائمة تحت) بتترسم منه */
   const [actionRect, setActionRect] = useState<BubbleRect | null>(null);
@@ -444,13 +431,17 @@ export default function ChatScreen({
   const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
   /** دخول/خروج ناعم لطبقة الضغطة المطولة (شفافية بس) */
   const [liftAnim] = useState(() => new Animated.Value(0));
-  const closeAction = () => {
+  const closeAction = (then?: () => void) => {
     Animated.timing(liftAnim, {
       toValue: 0,
-      duration: 140,
+      duration: 280,
+      easing: Easing.inOut(Easing.cubic),
       useNativeDriver: true,
     }).start(({ finished }) => {
-      if (finished) setActionMsg(null);
+      if (finished) {
+        setActionMsg(null);
+        then?.();
+      }
     });
   };
   // زر الرجوع يقفل طبقة الضغطة المطولة الأول (كانت Modal وبتعمل
@@ -1834,20 +1825,35 @@ export default function ChatScreen({
     [],
   );
 
-  const onLongPress = useCallback(
-    (m: Message, rect?: BubbleRect, extras?: BubbleExtras) => {
+  const openAction = useCallback(
+    (m: Message, mode: 'menu' | 'reactions', rect?: BubbleRect, extras?: BubbleExtras) => {
+      if (m.is_deleted && mode === 'reactions') return;
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       setActionRect(rect ?? null);
       setActionExtras(extras ?? null);
+      setActionMode(mode);
       setActionMsg(m);
       liftAnim.setValue(0);
       Animated.timing(liftAnim, {
         toValue: 1,
-        duration: 180,
+        duration: 340,
+        easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();
     },
     [liftAnim],
+  );
+  const onLongPress = useCallback(
+    (m: Message, rect?: BubbleRect, extras?: BubbleExtras) =>
+      openAction(m, 'menu', rect, extras),
+    [openAction],
+  );
+  /** ضغطتين على الرسالة / دوس كبسولة التفاعل: شريط الرموز بس —
+   *  تفاعل واحد لكل شخص، رمز مختلف يبدّله ونفس الرمز يلغيه */
+  const onReactionPicker = useCallback(
+    (m: Message, rect?: BubbleRect, extras?: BubbleExtras) =>
+      openAction(m, 'reactions', rect, extras),
+    [openAction],
   );
 
   /** فاصل التاريخ: "اليوم" أو التاريخ — يظهر فوق أول رسالة في اليوم */
@@ -2166,9 +2172,9 @@ export default function ChatScreen({
           replySnippet={item.reply_preview ? snippetFor(item.reply_preview) : undefined}
           replyIcon={item.reply_preview ? snippetIconFor(item.reply_preview) : null}
           reactions={reactions[item.id] ?? EMPTY_REACTIONS}
-          onReactPress={onReact}
           onMediaPress={handleMediaPress}
           onLongPress={onLongPress}
+          onReactionPicker={onReactionPicker}
           onQuotePress={jumpToMessage}
           highlighted={highlightId === item.id}
           dataSaver={dataSaver}
@@ -2260,9 +2266,9 @@ export default function ChatScreen({
       nameFor,
       snippetFor,
       snippetIconFor,
-      onReact,
       retryPending,
       onLongPress,
+      onReactionPicker,
       handleMediaPress,
       handleLoadMedia,
       startReply,
@@ -2585,7 +2591,6 @@ export default function ChatScreen({
   };
 
   const sheetDelete = async (m: Message) => {
-    setActionMsg(null);
     setDeleteMsg(null);
     if (await deleteMessageForEveryone(m)) {
       // حذف للجميع: الطرف التاني يشوف «رسالة محذوفة» (الصف
@@ -2610,7 +2615,7 @@ export default function ChatScreen({
   };
 
   const sheetReport = (m: Message) => {
-    setActionMsg(null);
+    closeAction();
     // E2EE: الإبلاغ عن رسالة مشفرة بيبعت نصها المفكوك مع البلاغ —
     // من غيره الإدارة مش هتقدر تراجعها. الموافقة صريحة في نص
     // الحوار نفسه قبل ما المستخدم يكتب السبب.
@@ -2621,7 +2626,7 @@ export default function ChatScreen({
     const promptMessage =
       t('userProfile.reportReason') +
       (content ? `\n\n${t('chat.reportIncludesContent')}` : '');
-    appPrompt(
+    setTimeout(() => appPrompt(
       t('userProfile.report'),
       promptMessage,
       t('common.send'),
@@ -2630,7 +2635,7 @@ export default function ChatScreen({
         // بلا رسالة تأكيد بعد الإجراء (قرار Alex) — الإجراء بيبان من نفسه
         await reportUser(me.id, m.sender_id, reason.trim(), m.id, content);
       },
-    );
+    ), 300);
   };
 
   // ---------- قائمة الـ 3 نقط في الهيدر (5 عناصر — من غير عرض البروفايل:
@@ -2685,7 +2690,7 @@ export default function ChatScreen({
       }
       return;
     }
-    appAlert(t('chat.menuBlock'), t('chat.blockedNotice'), [
+    setTimeout(() => appAlert(t('chat.menuBlock'), t('chat.blockedNotice'), [
       { text: t('common.cancel'), style: 'cancel' },
       {
         text: t('chat.menuBlock'),
@@ -2696,13 +2701,13 @@ export default function ChatScreen({
           }
         },
       },
-    ]);
+    ]), 300);
   };
 
   const onReportUser = () => {
     if (!otherId) return;
     setMenuOpen(false);
-    appPrompt(
+    setTimeout(() => appPrompt(
       t('userProfile.report'),
       t('userProfile.reportReason'),
       t('common.send'),
@@ -2710,7 +2715,7 @@ export default function ChatScreen({
         if (!reason?.trim()) return;
         await reportUser(me.id, otherId, reason.trim());
       },
-    );
+    ), 300);
   };
 
   return (
@@ -3244,14 +3249,10 @@ export default function ChatScreen({
       {/* قائمة المرفقات فوق الشات (زي واتساب): بتتفتح بالضغط على
           الكاميرا في الكبسولة، وبتتقفل بالضغط بره أو على الكاميرا تاني.
           الخيارات بالوظائف الموجودة فعلاً: معرض/كاميرا/فيديو من المعرض. */}
-      <Modal
-        transparent
+      <SmoothSheet
         visible={attachOpen && phase === 'idle' && !editing}
-        animationType="slide"
-        onRequestClose={() => setAttachOpen(false)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setAttachOpen(false)}>
-          <Pressable style={styles.attachSheet} onPress={() => {}}>
-            <View style={styles.attachHandle} />
+        onClose={() => setAttachOpen(false)}
+        sheetStyle={styles.attachSheet}>
             <View style={styles.attachOptions}>
               <TouchableOpacity
                 style={styles.attachOption}
@@ -3281,9 +3282,7 @@ export default function ChatScreen({
                 <Text style={styles.attachOptionLabel}>{t('chat.attachVideo')}</Text>
               </TouchableOpacity>
             </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      </SmoothSheet>
 
       <ChatVideoPicker
         visible={videoPickerOpen}
@@ -3304,7 +3303,7 @@ export default function ChatScreen({
       {actionMsg ? (
         <Animated.View
           style={[styles.liftBackdrop, { opacity: liftAnim }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={closeAction}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => closeAction()}>
           <BlurView
             intensity={20}
             blurReductionFactor={6}
@@ -3318,6 +3317,7 @@ export default function ChatScreen({
           {actionMsg ? (() => {
             const mine = actionExtras?.mine ?? isMyIdentityId(actionMsg.sender_id);
             const showPicker = !actionMsg.is_deleted;
+            const showMenu = actionMode === 'menu';
             const rowCount =
               // رد + تثبيت (مرة واحدة: رد بس — لا تثبيت ولا حفظ ولا نسخ ولا إعادة توجيه)
               (actionMsg.is_deleted ? 0 : actionMsg.view_once ? 1 : 2) +
@@ -3330,7 +3330,7 @@ export default function ChatScreen({
               (!isMyIdentityId(actionMsg.sender_id) ? 1 : 0) + // إبلاغ
               1; // إلغاء
             const pickerH = showPicker ? 54 : 0;
-            const menuH = rowCount * 44 + 10;
+            const menuH = showMenu ? rowCount * 44 + 10 : 0;
             const gap = 10;
             const margin = 16;
             const bubbleW = Math.min(actionRect?.width ?? 280, winW - margin * 2);
@@ -3338,17 +3338,18 @@ export default function ChatScreen({
             const availH = winH - insets.top - insets.bottom - margin * 2;
             const maxBubbleH = Math.max(
               80,
-              availH - (showPicker ? pickerH + gap : 0) - gap - menuH,
+              availH - (showPicker ? pickerH + gap : 0) - (showMenu ? gap + menuH : 0),
             );
             // تكبير بسيط 1.04 زي المعاينة، ولو الفقاعة طويلة أوي
             // بتتصغّر على قد المساحة عشان المجموعة تفضل كاملة جوه الشاشة
             const scaleF = Math.min(1.04, maxBubbleH / Math.max(1, bubbleH));
             const effW = bubbleW * scaleF;
             const effH = bubbleH * scaleF;
-            const groupH = (showPicker ? pickerH + gap : 0) + effH + gap + menuH;
+            const groupH =
+              (showPicker ? pickerH + gap : 0) + effH + (showMenu ? gap + menuH : 0);
             const groupW = Math.min(
               winW - margin * 2,
-              Math.max(showPicker ? 244 : 0, 208, effW),
+              Math.max(showPicker ? 244 : 0, showMenu ? 208 : 0, effW),
             );
             const anchorLeft = actionRect
               ? mine
@@ -3367,12 +3368,58 @@ export default function ChatScreen({
             // القائمة والتفاعلات محاذاة يمين الشاشة دايمًا تحت
             // الرسالة (في العربي flex-start هي اليمين)
             const menuAlign = isRTL ? 'flex-start' : 'flex-end';
+            // حركة ناعمة: المجموعة بتكبر سنة وتطلع، الشريط والقائمة
+            // بيظهروا ورا بعض — والقفل بيعكسها كلها بسلاسة
+            const groupScale = liftAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0.96, 1],
+            });
+            const groupY = liftAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [12, 0],
+            });
+            const pickerOpacity = liftAnim.interpolate({
+              inputRange: [0.1, 1],
+              outputRange: [0, 1],
+              extrapolate: 'clamp',
+            });
+            const pickerY = liftAnim.interpolate({
+              inputRange: [0.1, 1],
+              outputRange: [8, 0],
+              extrapolate: 'clamp',
+            });
+            const menuOpacity = liftAnim.interpolate({
+              inputRange: [0.3, 1],
+              outputRange: [0, 1],
+              extrapolate: 'clamp',
+            });
+            const menuY = liftAnim.interpolate({
+              inputRange: [0.3, 1],
+              outputRange: [12, 0],
+              extrapolate: 'clamp',
+            });
             return (
-              <Pressable
-                onPress={() => {}}
-                style={[styles.liftGroup, { top, left, width: groupW }]}>
+              <Animated.View
+                style={[
+                  styles.liftGroup,
+                  {
+                    top,
+                    left,
+                    width: groupW,
+                    transform: [{ scale: groupScale }, { translateY: groupY }],
+                  },
+                ]}>
+              <Pressable onPress={() => {}} style={{ gap: 10 }}>
                 {showPicker ? (
-                  <View style={[styles.reactionPicker, { alignSelf: menuAlign }]}>
+                  <Animated.View
+                    style={[
+                      styles.reactionPicker,
+                      {
+                        alignSelf: menuAlign,
+                        opacity: pickerOpacity,
+                        transform: [{ translateY: pickerY }],
+                      },
+                    ]}>
                     {REACTION_EMOJIS.map((e) => {
                       const active =
                         reactions[actionMsg.id]?.find((r) => r.mine)?.emoji === e;
@@ -3388,7 +3435,7 @@ export default function ChatScreen({
                         </TouchableOpacity>
                       );
                     })}
-                  </View>
+                  </Animated.View>
                 ) : null}
                 <View
                   pointerEvents="none"
@@ -3406,9 +3453,9 @@ export default function ChatScreen({
                       replySnippet={actionExtras?.replySnippet}
                       replyIcon={actionExtras?.replyIcon ?? null}
                       reactions={reactions[actionMsg.id] ?? EMPTY_REACTIONS}
-                      onReactPress={() => {}}
                       onMediaPress={() => {}}
                       onLongPress={() => {}}
+                      onReactionPicker={() => {}}
                       dataSaver={dataSaver}
                       receiptsOn={receiptsOn}
                       forceLoad={!!loadedIds[actionMsg.id]}
@@ -3425,16 +3472,24 @@ export default function ChatScreen({
                     />
                   </View>
                 </View>
-                <View style={[styles.actionMenu, { alignSelf: menuAlign }]}>
+                {showMenu ? (
+                <Animated.View
+                  style={[
+                    styles.actionMenu,
+                    {
+                      alignSelf: menuAlign,
+                      opacity: menuOpacity,
+                      transform: [{ translateY: menuY }],
+                    },
+                  ]}>
                   {!actionMsg.is_deleted ? (
                     <TouchableOpacity
                       style={styles.actionRow}
                       onPress={() => {
-                        closeAction();
-                        // startReply بيقرا inputRef جوه setTimeout
-                        // (حدث مش رندر) — تحذير المترجم هنا إيجابي كاذب
+                        const m = actionMsg;
+                        // startReply بيقرا inputRef جوه setTimeout (حدث مش رندر)
                         // eslint-disable-next-line react-hooks/refs
-                        startReply(actionMsg);
+                        closeAction(() => startReply(m));
                       }}>
                       <Ionicons name="return-up-back-outline" size={19} color={colors.primaryBright} />
                       <Text style={styles.actionRowText}>{t('chat.reply')}</Text>
@@ -3459,8 +3514,8 @@ export default function ChatScreen({
                     <TouchableOpacity
                       style={styles.actionRow}
                       onPress={() => {
-                        setActionMsg(null);
-                        startEdit(actionMsg);
+                        const m = actionMsg;
+                        closeAction(() => startEdit(m));
                       }}>
                       <Ionicons name="pencil-outline" size={19} color={colors.primaryBright} />
                       <Text style={styles.actionRowText}>{t('chat.editMessage')}</Text>
@@ -3470,8 +3525,8 @@ export default function ChatScreen({
                     <TouchableOpacity
                       style={styles.actionRow}
                       onPress={() => {
-                        setActionMsg(null);
-                        setDeleteMsg(actionMsg);
+                        const m = actionMsg;
+                        closeAction(() => setDeleteMsg(m));
                       }}>
                       <Ionicons name="trash-outline" size={19} color={colors.danger} />
                       <Text style={[styles.actionRowText, { color: colors.danger }]}>
@@ -3491,13 +3546,15 @@ export default function ChatScreen({
                   ) : null}
                   <TouchableOpacity
                     style={styles.actionRow}
-                    onPress={closeAction}>
+                    onPress={() => closeAction()}>
                     <Text style={[styles.actionRowText, { color: colors.muted }]}>
                       {t('common.cancel')}
                     </Text>
                   </TouchableOpacity>
-                </View>
+                </Animated.View>
+                ) : null}
               </Pressable>
+              </Animated.View>
             );
           })() : null}
         </Pressable>
@@ -3507,13 +3564,10 @@ export default function ChatScreen({
       {/* اختيار نوع الحذف: "لدي" (بتختفي عندي بس) أو "لدي الجميع"
           (الطرف التاني يشوف «رسالة محذوفة» وأنا ما أشوفهاش خالص)
           — رسايل غيري ملهاش إلا "لدي" */}
-      <Modal
-        transparent
+      <SmoothSheet
         visible={!!deleteMsg}
-        animationType="fade"
-        onRequestClose={() => setDeleteMsg(null)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setDeleteMsg(null)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
+        onClose={() => setDeleteMsg(null)}
+        sheetStyle={styles.sheet}>
             <TouchableOpacity
               style={styles.sheetRow}
               onPress={() => deleteMsg && void deleteForMe(deleteMsg)}>
@@ -3537,26 +3591,23 @@ export default function ChatScreen({
                 {t('common.cancel')}
               </Text>
             </TouchableOpacity>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      </SmoothSheet>
 
       {/* قائمة الـ 3 نقط: الوسائط، الكتم، الحظر، الإبلاغ — البحث أيقونة باينة في الهيدر، والصورة/فيديو في قائمة الكاميرا */}
-      <Modal
-        transparent
+      <SmoothSheet
         visible={menuOpen}
-        animationType="fade"
-        onRequestClose={() => setMenuOpen(false)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setMenuOpen(false)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
+        onClose={() => setMenuOpen(false)}
+        sheetStyle={styles.sheet}>
             <TouchableOpacity
               style={styles.sheetRow}
               onPress={() => {
                 setMenuOpen(false);
-                router.push({
-                  pathname: '/chat-media',
-                  params: { conversationId },
-                });
+                setTimeout(() => {
+                  router.push({
+                    pathname: '/chat-media',
+                    params: { conversationId },
+                  });
+                }, 300);
               }}>
               <Ionicons name="image-outline" size={21} color={colors.primaryBright} />
               <Text style={styles.sheetRowText}>{t('chat.menuMedia')}</Text>
@@ -3603,9 +3654,7 @@ export default function ChatScreen({
                 {t('common.cancel')}
               </Text>
             </TouchableOpacity>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      </SmoothSheet>
 
       {/* عارض صورة مرة واحدة بملء الشاشة — بلا تحميل ولا حفظ،
           والإغلاق بيحذف التخزين وبيعلّم «تم الفتح» */}
@@ -3664,16 +3713,10 @@ export default function ChatScreen({
       </Modal>
 
       {/* ورقة معلومات التشفير — بتتفتح من لافتة التشفير فوق الرسايل */}
-      <Modal
-        transparent
+      <SmoothSheet
         visible={e2eeSheetOpen}
-        animationType="slide"
-        onRequestClose={closeE2eeSheet}>
-        <View style={styles.sheetBackdrop}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={closeE2eeSheet} />
-          <GestureDetector gesture={e2eeSheetPan}>
-            <Reanimated.View style={[styles.sheet, styles.e2eeSheet, e2eeSheetAnimStyle]}>
-              <View style={styles.e2eeSheetHandle} />
+        onClose={closeE2eeSheet}
+        sheetStyle={[styles.sheet, styles.e2eeSheet]}>
               <TouchableOpacity
                 style={styles.e2eeSheetClose}
                 onPress={closeE2eeSheet}
@@ -3709,14 +3752,11 @@ export default function ChatScreen({
                 style={styles.e2eeSheetButton}
                 onPress={() => {
                   closeE2eeSheet();
-                  router.push('/trust-center');
+                  setTimeout(() => router.push('/trust-center'), 300);
                 }}>
                 <Text style={styles.e2eeSheetButtonText}>{t('chat.e2eeSheetLearnMore')}</Text>
               </TouchableOpacity>
-            </Reanimated.View>
-          </GestureDetector>
-        </View>
-      </Modal>
+      </SmoothSheet>
 
     </View>
   );
@@ -4203,9 +4243,9 @@ const MessageBubble = React.memo(function MessageBubble({
   replySnippet,
   replyIcon,
   reactions,
-  onReactPress,
   onMediaPress,
   onLongPress,
+  onReactionPicker,
   onQuotePress,
   highlighted,
   dataSaver,
@@ -4232,9 +4272,10 @@ const MessageBubble = React.memo(function MessageBubble({
   replySnippet?: string;
   replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | null;
   reactions: { emoji: string; count: number; mine: boolean }[];
-  onReactPress: (m: Message, emoji: string) => void;
   onMediaPress: (url: string, kind: 'image' | 'video') => void;
   onLongPress: (m: Message, rect?: BubbleRect, extras?: BubbleExtras) => void;
+  /** ضغطتين على الرسالة أو دوس كبسولة التفاعل: شريط رموز التفاعل بس */
+  onReactionPicker: (m: Message, rect?: BubbleRect, extras?: BubbleExtras) => void;
   /** الضغطة على اقتباس الرد — بتنطّ للرسالة الأصلية (زي واتساب) */
   onQuotePress?: (replyToId: string) => void;
   /** متظللة بعد النطّ ليها من اقتباس (وميض ذهبي مؤقت) */
@@ -4266,15 +4307,56 @@ const MessageBubble = React.memo(function MessageBubble({
   const { t } = useTranslation();
   /** مرجع الفقاعة لقياسها الحقيقي لحظة الضغطة المطولة */
   const bubbleRef = useRef<any>(null);
-  const handleLongPress = () => {
+  const measureThen = (
+    cb: (m: Message, rect?: BubbleRect, extras?: BubbleExtras) => void,
+  ) => {
     const extras: BubbleExtras = { mine, story, replyName, replySnippet, replyIcon };
     const node = bubbleRef.current;
     if (node && typeof node.measureInWindow === 'function') {
       node.measureInWindow((x: number, y: number, width: number, height: number) =>
-        onLongPress(m, { x, y, width, height }, extras),
+        cb(m, { x, y, width, height }, extras),
       );
     } else {
-      onLongPress(m, undefined, extras);
+      cb(m, undefined, extras);
+    }
+  };
+  const handleLongPress = () => measureThen(onLongPress);
+  const openReactionPicker = () => {
+    if (!m.is_deleted) measureThen(onReactionPicker);
+  };
+  // ضغطتين على الرسالة تفتح شريط رموز التفاعل (قرار Alex زي
+  // واتساب في التفاعل الواحد) — والضغطة الواحدة على الصورة/
+  // الفيديو بتفتح العارض بعد مهلة الضغطتين عشان ما تفتحش بالغلط
+  const lastTapRef = useRef(0);
+  const singleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (singleTimerRef.current) clearTimeout(singleTimerRef.current);
+    },
+    [],
+  );
+  const handleTap = (singleAction?: () => void) => {
+    if (m.is_deleted) {
+      singleAction?.();
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTapRef.current < 340) {
+      lastTapRef.current = 0;
+      if (singleTimerRef.current) {
+        clearTimeout(singleTimerRef.current);
+        singleTimerRef.current = null;
+      }
+      openReactionPicker();
+    } else {
+      lastTapRef.current = now;
+      if (singleAction) {
+        if (singleTimerRef.current) clearTimeout(singleTimerRef.current);
+        singleTimerRef.current = setTimeout(() => {
+          singleTimerRef.current = null;
+          singleAction();
+        }, 350);
+      }
     }
   };
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
@@ -4475,17 +4557,18 @@ const MessageBubble = React.memo(function MessageBubble({
         </TouchableOpacity>
       )
     ) : null;
-  /** التفاعلات: شارة صغيرة متداخلة مع حافة الفقاعة السفلية (زي
-      المعاينة) — مش صف تحت المحتوى، والفقاعة بتاخد مسافة تحتها
-      لما في ريأكشن عشان الشارة متغطيش الرسالة اللي بعدها.
-      كل الإيموجي في نفس الشارة، والعدد بيظهر لما يتكرر إيموجي واحد.
-      الضغطة بتبدّل التفاعل الأول المعروض. */
+  /** التفاعلات: كبسولة صغيرة مضغوطة تحت الرسالة بالكامل (قرار
+      Alex — مش راكبة على حرفها)، والفقاعة بتاخد مسافة محجوزة
+      تحتها عشان ما تزحمش الرسالة اللي بعدها. تفاعل واحد لكل
+      شخص: أقصاها رمزين مختلفين، أو رمز واحد بعدده لو الطرفين
+      اختاروا نفس الرمز. دوس الكبسولة يفتح شريط الرموز للتغيير
+      أو الإلغاء زي واتساب. */
   const reactionBadgeEl = reactions.length ? (
     <TouchableOpacity
       style={styles.reactionBadge}
       activeOpacity={0.8}
       onLongPress={handleLongPress}
-      onPress={() => onReactPress(m, reactions[0].emoji)}>
+      onPress={openReactionPicker}>
       <Text style={styles.reactionBadgeText}>
         {reactions.map((r) => r.emoji).join('')}
         {reactions.length === 1 && reactions[0].count > 1 ? ` ${reactions[0].count}` : ''}
@@ -4522,7 +4605,7 @@ const MessageBubble = React.memo(function MessageBubble({
     highlighted ? styles.bubbleHighlight : null,
     // الريأكشن متداخل مع حافة الفقاعة السفلية — مسافة تحتها عشان
     // ميغطيش الرسالة اللي بعدها (زي المعاينة)
-    reactions.length ? { marginBottom: 12 } : null,
+    reactions.length ? { marginBottom: 31 } : null,
   ];
   const bubbleInner = (
     <>
@@ -4735,7 +4818,10 @@ const MessageBubble = React.memo(function MessageBubble({
   );
   if (emojiOnly) {
     return (
-      <TouchableOpacity onLongPress={handleLongPress} activeOpacity={0.85}>
+      <TouchableOpacity
+        onLongPress={handleLongPress}
+        onPress={() => handleTap()}
+        activeOpacity={0.85}>
         <View ref={bubbleRef}>
           <View style={[styles.emojiOnlyWrap, mine ? styles.emojiOnlyMine : styles.emojiOnlyOther]}>
           <Text
@@ -4753,7 +4839,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 style={styles.emojiOnlyBadge}
                 activeOpacity={0.8}
                 onLongPress={handleLongPress}
-                onPress={() => onReactPress(m, reactions[0].emoji)}>
+                onPress={openReactionPicker}>
                 <Text style={styles.reactionBadgeText}>
                   {reactions.map((r) => r.emoji).join('')}
                   {reactions.length === 1 && reactions[0].count > 1
@@ -4773,18 +4859,21 @@ const MessageBubble = React.memo(function MessageBubble({
    *  والوقت حبّة فوقه. شريط الاقتباس فوق الوسيط زي ما هو. */
   if (isMedia) {
     return (
-      <TouchableOpacity onLongPress={handleLongPress} activeOpacity={0.85}>
+      <TouchableOpacity
+        onLongPress={handleLongPress}
+        onPress={() => handleTap()}
+        activeOpacity={0.85}>
         <View ref={bubbleRef}>
           <View
             style={[
               highlighted ? styles.mediaHighlight : undefined,
-              reactions.length ? { marginBottom: 12 } : undefined,
+              reactions.length ? { marginBottom: 31 } : undefined,
             ]}>
             {quoteStrip}
             {m.type === 'image' ? (
               dataSaver && !forceLoad ? (
                 <TouchableOpacity
-                  onPress={() => onLoadMedia(m.id)}
+                  onPress={() => handleTap(() => onLoadMedia(m.id))}
                   onLongPress={handleLongPress}
                   style={styles.tapToLoad}>
                   <Ionicons name="image-outline" size={30} color={colors.muted} />
@@ -4800,7 +4889,7 @@ const MessageBubble = React.memo(function MessageBubble({
               ) : mediaUrl ? (
                 <View style={mediaCaption ? styles.mediaCaptionWrap : undefined}>
                   <TouchableOpacity
-                    onPress={() => onMediaPress(mediaUrl, 'image')}
+                    onPress={() => handleTap(() => onMediaPress(mediaUrl, 'image'))}
                     onLongPress={handleLongPress}>
                     <Image
                       source={{ uri: mediaUrl }}
@@ -4825,7 +4914,11 @@ const MessageBubble = React.memo(function MessageBubble({
             ) : (
               <View style={mediaCaption ? styles.mediaCaptionWrap : undefined}>
               <TouchableOpacity
-                onPress={() => mediaUrl && onMediaPress(mediaUrl, 'video')}
+                onPress={() =>
+                  handleTap(() => {
+                    if (mediaUrl) onMediaPress(mediaUrl, 'video');
+                  })
+                }
                 onLongPress={handleLongPress}>
                 <View style={[styles.mediaImg, styles.videoTile]}>
                   {thumbUrl ? (
@@ -4857,7 +4950,10 @@ const MessageBubble = React.memo(function MessageBubble({
     );
   }
   return (
-    <TouchableOpacity onLongPress={handleLongPress} activeOpacity={0.85}>
+    <TouchableOpacity
+      onLongPress={handleLongPress}
+      onPress={() => handleTap()}
+      activeOpacity={0.85}>
       <View ref={bubbleRef}>
         {mine ? (
           <LinearGradient
@@ -5276,7 +5372,7 @@ const makeStyles = (colors: ThemeColors) => {
    *  (زي المعاينة) — خلفية صلبة من الثيم بلا شفافية ولا توهج */
   reactionBadge: {
     position: 'absolute',
-    bottom: -11,
+    bottom: -27,
     start: 10,
     backgroundColor: colors.tabBar,
     borderRadius: radius.full,
