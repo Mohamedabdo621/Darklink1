@@ -1,14 +1,19 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
   PanResponder,
+  Pressable,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
+import { useFocusEffect } from 'expo-router';
+import { setAudioModeAsync } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEventListener } from 'expo';
 import { useTheme } from '../contexts/ThemeContext';
@@ -17,7 +22,12 @@ import { spacing } from '../theme';
 import { isAppRTL } from '../lib/direction';
 import { formatClock } from '../lib/videoProcess';
 
-/** معاينة فيديو صامتة مكررة — في المعرض فوق، وفي القص داخل النافذة. */
+/**
+ * معاينة فيديو بصوت مكررة — في المعرض فوق أثناء الاختيار (الصوت
+ * بيطلع وهو شغال زي ما Alex طلب)، وفي القص داخل النافذة. زر سماعة
+ * للكتم، والدوس على المعاينة يوقف/يشغّل، وبتقف لما الشاشة تخرج
+ * من التركيز (مثلاً «التالي» لصفحة القص) عشان صوتين ما يشتغلوش.
+ */
 export function PreviewVideo({
   uri,
   start = 0,
@@ -29,16 +39,49 @@ export function PreviewVideo({
   end?: number;
   style: StyleProp<ViewStyle>;
 }) {
+  const { i18n } = useTranslation();
+  const ar = i18n.language?.startsWith('ar');
+  const [muted, setMuted] = useState(false);
+  const [playing, setPlaying] = useState(true);
+  const [focused, setFocused] = useState(true);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
-    p.muted = true;
+    p.muted = false;
+    p.volume = 1;
     p.play();
   });
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
+  // اختيار فيديو جديد من المعرض يشغّله من الأول بصوته
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPlaying(true);
+  }, [uri]);
+  useEffect(() => {
+    try {
+      // eslint-disable-next-line react-hooks/immutability
+      player.muted = muted;
+      if (playing && focused) {
+        if (!muted) {
+          // الصوت يطلع حتى لو مفتاح الصامت شغال (iOS)
+          setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+        }
+        player.play();
+      } else {
+        player.pause();
+      }
+    } catch {
+      // المشغل اتفك — تجاهل
+    }
+  }, [player, muted, playing, focused]);
   useEffect(() => {
     try {
       // eslint-disable-next-line react-hooks/immutability
       player.currentTime = start;
-      player.play();
     } catch {
       // المشغل لسه بيجهز — حدث الوقت هيظبطه
     }
@@ -53,8 +96,62 @@ export function PreviewVideo({
       }
     }
   });
-  return <VideoView player={player} style={style} contentFit="cover" nativeControls={false} />;
+  return (
+    <View style={style}>
+      <VideoView
+        player={player}
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+        nativeControls={false}
+      />
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={() => setPlaying((v) => !v)}
+        accessibilityLabel={playing ? (ar ? 'إيقاف' : 'Pause') : ar ? 'تشغيل' : 'Play'}
+      />
+      {!playing ? (
+        <View style={previewStyles.playBadge} pointerEvents="none">
+          <Ionicons name="play" size={26} color="#ffffff" />
+        </View>
+      ) : null}
+      <TouchableOpacity
+        style={previewStyles.soundBtn}
+        hitSlop={8}
+        onPress={() => setMuted((v) => !v)}
+        accessibilityLabel={muted ? (ar ? 'تشغيل الصوت' : 'Unmute') : ar ? 'كتم الصوت' : 'Mute'}
+        accessibilityState={{ selected: muted }}>
+        <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={19} color="#ffffff" />
+      </TouchableOpacity>
+    </View>
+  );
 }
+
+const previewStyles = StyleSheet.create({
+  soundBtn: {
+    position: 'absolute',
+    top: 10,
+    start: 10,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playBadge: {
+    position: 'absolute',
+    top: '50%',
+    start: '50%',
+    width: 56,
+    height: 56,
+    marginTop: -28,
+    marginStart: -28,
+    borderRadius: 28,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
 
 
 /**
