@@ -4,6 +4,7 @@
 // من غير تكرار (كل رسالة ليها معرّف محلي فريد). الوسائط بتترفع من
 // الملف المحلي لما النت يرجع، فالرسالة مش بتضيع.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import { appAlert } from './dialog';
 import i18n from '../i18n';
 import type { Message } from './types';
@@ -21,6 +22,9 @@ import {
 
 const OUTBOX_KEY = 'darklink:outbox:v1';
 const MAX_ATTEMPTS = 3;
+/** تراجع إعادة المحاولة التلقائية: ٥ ثم ١٥ ثم ٦٠ ثانية */
+const RETRY_DELAYS_MS = [5_000, 15_000, 60_000];
+export const OUTBOX_MAX_ATTEMPTS = MAX_ATTEMPTS;
 
 export type OutboxItemType = 'text' | 'image' | 'video' | 'voice';
 
@@ -41,6 +45,8 @@ export interface OutboxItem {
   replyToId?: string | null;
   createdAt: number;
   attempts: number;
+  /** آخر سبب فشل (للعرض المفهوم عند الفشل النهائي) */
+  lastError?: string | null;
 }
 
 function newLocalId(): string {
@@ -66,6 +72,29 @@ async function saveOutbox(items: OutboxItem[]): Promise<void> {
   }
 }
 
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let foregroundHooked = false;
+
+/** عودة التطبيق للمقدمة تفرّغ الطابور — مش بس فتح الشات/تغيّر الشبكة */
+function hookForegroundFlush(): void {
+  if (foregroundHooked) return;
+  foregroundHooked = true;
+  AppState.addEventListener('change', (state) => {
+    if (state === 'active') void flushOutbox();
+  });
+}
+
+/** جدولة تفريغ تلقائي بتراجع زمني — أي فشل عابر ما يبقاش تعليقًا دائمًا */
+export function scheduleOutboxRetry(attempts = 0): void {
+  hookForegroundFlush();
+  if (retryTimer) clearTimeout(retryTimer);
+  const delay = RETRY_DELAYS_MS[Math.min(attempts, RETRY_DELAYS_MS.length - 1)];
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    void flushOutbox();
+  }, delay);
+}
+
 export async function enqueueOutbox(
   item: Omit<OutboxItem, 'localId' | 'createdAt' | 'attempts'>,
 ): Promise<OutboxItem> {
@@ -78,6 +107,8 @@ export async function enqueueOutbox(
   const items = await loadOutbox();
   items.push(full);
   await saveOutbox(items);
+  // إعادة محاولة تلقائية بعد ٥ ثوانٍ حتى لو مفيش فتح شات/تغيّر شبكة
+  scheduleOutboxRetry(0);
   return full;
 }
 
@@ -137,7 +168,9 @@ export function onOutboxRateLimited(fn: OutboxRateLimitedListener): () => void {
 export async function retryOutboxItem(localId: string): Promise<void> {
   const items = await loadOutbox();
   await saveOutbox(
-    items.map((i) => (i.localId === localId ? { ...i, attempts: 0 } : i)),
+    items.map((i) =>
+      i.localId === localId ? { ...i, attempts: 0, lastError: null } : i,
+    ),
   );
   rateLimitNotified = false;
   await flushOutbox();
@@ -160,7 +193,10 @@ function describeItem(item: OutboxItem): string {
  *  بيتنبّه مع عرض إعادة المحاولة أو الحذف. */
 function notifyFailed(item: OutboxItem): void {
   failedListeners.forEach((fn) => fn(item));
-  appAlert(i18n.t('misc.sendFailedTitle'), i18n.t('misc.sendFailedBody', { desc: describeItem(item) }), [
+  const reason = item.lastError
+    ? `\n${i18n.t('chat.sendFailedRetry')}: ${item.lastError}`
+    : '';
+  appAlert(i18n.t('misc.sendFailedTitle'), i18n.t('misc.sendFailedBody', { desc: describeItem(item) }) + reason, [
     {
       text: i18n.t('misc.retrySend'),
       onPress: () => void retryOutboxItem(item.localId),
@@ -267,6 +303,7 @@ let flushing = false;
  *  اللي بعده بتكمل عشان القائمة متقفش للأبد. حد السرعة (20/دقيقة أو
  *  300/يوم) مش بيستهلك محاولة: الإرسال بيوقف والتنبيه بيطلع مرة. */
 export async function flushOutbox(): Promise<void> {
+  hookForegroundFlush();
   if (flushing) return;
   flushing = true;
   try {
@@ -281,27 +318,39 @@ export async function flushOutbox(): Promise<void> {
         msg = null;
       }
       if (!msg) {
+        const err = getLastChatSendError();
         // حد السرعة: مش فشل شبكة — لا محاولة بتتحسب ولا القائمة بتتقدم،
         // والرسالة بتفضل في مكانها لحد ما المستخدم يعيد المحاولة.
-        if (isRateLimitError(getLastChatSendError())) {
+        if (isRateLimitError(err)) {
           notifyRateLimited(item);
           break;
         }
         const next = item.attempts + 1;
         const all = await loadOutbox();
+        const failedItem: OutboxItem = {
+          ...item,
+          attempts: Math.min(next, MAX_ATTEMPTS),
+          lastError: err,
+        };
+        await saveOutbox(
+          all.map((i) => (i.localId === item.localId ? failedItem : i)),
+        );
         if (next >= MAX_ATTEMPTS) {
-          await saveOutbox(
-            all.map((i) =>
-              i.localId === item.localId ? { ...i, attempts: MAX_ATTEMPTS } : i,
-            ),
-          );
-          notifyFailed(item);
+          notifyFailed(failedItem);
           continue;
         }
-        await saveOutbox(
-          all.map((i) => (i.localId === item.localId ? { ...i, attempts: next } : i)),
-        );
-        break;
+        // فشل شبكي (أو رفع بلا خطأ خادم): وقّف حفاظًا على الترتيب
+        // وجدول إعادة تلقائية بتراجع ١٥ ثم ٦٠ ثانية.
+        const networkish =
+          !err || /network|fetch|timeout|timed out|connection/i.test(err);
+        if (networkish) {
+          scheduleOutboxRetry(next);
+          break;
+        }
+        // خطأ خادم/تشفير غير شبكي: ما يحبسش الطابور كله — كمّل للي بعده
+        // والعنصر ده هيتعاد تلقائيًا برضه.
+        scheduleOutboxRetry(next);
+        continue;
       }
       await removeOutbox(item.localId);
       rateLimitNotified = false;

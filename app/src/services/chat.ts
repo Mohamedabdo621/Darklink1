@@ -1,4 +1,6 @@
 import { registerSignedUrlClearer } from '../lib/signedUrlCache';
+import { withTimeout } from '../lib/withTimeout';
+import { logError } from './errorLog';
 import i18n from '../i18n';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
@@ -453,17 +455,39 @@ async function insertMessage(
   senderId: string,
   fields: Partial<Message>,
 ): Promise<Message | null> {
-  const { data, error } = await supabase
-    .from('messages')
-    .insert({ conversation_id: conversationId, sender_id: senderId, ...fields })
-    .select()
-    .single();
-  if (error) {
-    lastSendError = error.message;
+  let data: Message | null = null;
+  try {
+    // مهلة زمنية: طلب معلّق شبكيًا ميفضلش مجمّد طابور الإرسال للأبد
+    const res = await withTimeout(
+      Promise.resolve(
+        supabase
+          .from('messages')
+          .insert({ conversation_id: conversationId, sender_id: senderId, ...fields })
+          .select()
+          .single(),
+      ),
+      15_000,
+      'insertMessage',
+    );
+    if (res.error) {
+      lastSendError = res.error.message;
+      // تسجيل السبب الحقيقي (غير حد السرعة المتوقع) بدل ابتلاعه صامتًا
+      if (!isRateLimitError(res.error.message)) {
+        void logError(
+          new Error(`insertMessage: ${res.error.code ?? ''} ${res.error.message}`),
+          'chat/insertMessage',
+        );
+      }
+      return null;
+    }
+    data = res.data as Message;
+  } catch (e) {
+    lastSendError = `network:${e instanceof Error ? e.message : 'insert_failed'}`;
+    void logError(e, 'chat/insertMessage');
     return null;
   }
   lastSendError = null;
-  return data as Message;
+  return data;
 }
 
 /** حد سرعة الرسايل على السيرفر (trigger على messages): أكتر من 20 رسالة

@@ -44,7 +44,9 @@ import {
   enqueueOutbox,
   flushOutbox,
   loadOutboxFor,
+  onOutboxFailed,
   onOutboxSent,
+  retryOutboxItem,
   type OutboxItem,
 } from '../../lib/outbox';
 import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
@@ -1178,6 +1180,29 @@ export default function ChatScreen({
     return off;
   }, []);
 
+  // فشل نهائي: الفقاعة تتحول «فشل الإرسال — إعادة» قابلة للضغط
+  useEffect(() => {
+    const off = onOutboxFailed((item) => {
+      setPending((prev) =>
+        prev.map((p) =>
+          p.localId === item.localId
+            ? { ...p, attempts: item.attempts, lastError: item.lastError }
+            : p,
+        ),
+      );
+    });
+    return off;
+  }, []);
+
+  const retryPending = useCallback((localId: string) => {
+    setPending((prev) =>
+      prev.map((p) =>
+        p.localId === localId ? { ...p, attempts: 0, lastError: null } : p,
+      ),
+    );
+    void retryOutboxItem(localId);
+  }, []);
+
   useEffect(() => {
     // تحميل المحادثة عند الفتح (نمط جلب بيانات قياسي)
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -1924,7 +1949,7 @@ export default function ChatScreen({
       }
       // رسالة معلّقة (أوفلاين) — فقاعة شفافة بعلامة ساعة
       if ('localId' in item) {
-        return <PendingBubble item={item} />;
+        return <PendingBubble item={item} onRetry={retryPending} />;
       }
       const mine = isMyIdentityId(item.sender_id);
       // فاصل التاريخ فوق أول رسالة في اليوم (الأقدم في المجموعة)
@@ -2042,6 +2067,7 @@ export default function ChatScreen({
       snippetFor,
       snippetIconFor,
       onReact,
+      retryPending,
       onLongPress,
       handleMediaPress,
       handleLoadMedia,
@@ -4675,11 +4701,12 @@ const UploadingVideoBubble = React.memo(function UploadingVideoBubble({
 });
 
 /** فقاعة رسالة معلّقة (أوفلاين): شفافة شوية، بعلامة ساعة، بتتبعت لما النت يرجع */
-const PendingBubble = React.memo(function PendingBubble({ item }: { item: OutboxItem }) {
+const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { item: OutboxItem; onRetry: (localId: string) => void }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const isMedia = item.type === 'image' || item.type === 'video';
+  const failed = item.attempts >= 3;
   const label =
     item.type === 'text'
       ? item.body ?? ''
@@ -4689,12 +4716,14 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
   // إيموجي بس معلّق: من غير فقاعة زي واتساب
   if (item.type === 'text' && isEmojiOnly(item.body ?? '')) {
     return (
-      <View
+      <Pressable
+        disabled={!failed}
+        onPress={() => onRetry(item.localId)}
         style={{
           alignSelf: 'flex-end',
           maxWidth: '75%',
           marginBottom: 10,
-          opacity: 0.65,
+          opacity: failed ? 1 : 0.65,
         }}>
         <Text style={{ fontSize: 48, lineHeight: 56 }}>{item.body}</Text>
         <View
@@ -4705,19 +4734,23 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
             gap: 3,
             marginTop: 3,
           }}>
-          <Ionicons name="time-outline" size={11} color={colors.muted} />
-          <Text style={[styles.time, { marginTop: 0 }]}>{t('chat.sending')}</Text>
+          <Ionicons name={failed ? 'alert-circle-outline' : 'time-outline'} size={11} color={failed ? colors.danger : colors.muted} />
+          <Text style={[styles.time, { marginTop: 0, color: failed ? colors.danger : undefined }]}>
+            {failed ? t('chat.sendFailedRetry') : t('chat.sending')}
+          </Text>
         </View>
-      </View>
+      </Pressable>
     );
   }
   return (
-    <View
+    <Pressable
+      disabled={!failed}
+      onPress={() => onRetry(item.localId)}
       style={{
         alignSelf: 'flex-end',
         maxWidth: '75%',
         marginBottom: 10,
-        opacity: 0.65,
+        opacity: failed ? 1 : 0.65,
       }}>
       <LinearGradient
         colors={SENT_GRADIENT}
@@ -4745,13 +4778,13 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
             gap: 3,
             marginTop: 3,
           }}>
-          <Ionicons name="time-outline" size={11} color={colors.onPrimary} />
-          <Text style={[styles.time, { color: colors.onPrimary, opacity: 0.7, marginTop: 0 }]}>
-            {t('chat.sending')}
+          <Ionicons name={failed ? 'alert-circle-outline' : 'time-outline'} size={11} color={colors.onPrimary} />
+          <Text style={[styles.time, { color: colors.onPrimary, opacity: 0.9, marginTop: 0 }]}>
+            {failed ? t('chat.sendFailedRetry') : t('chat.sending')}
           </Text>
         </View>
       </LinearGradient>
-    </View>
+    </Pressable>
   );
 });
 
