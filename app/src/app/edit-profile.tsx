@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { I18nManager, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { appAlert } from '../lib/dialog';
 import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
@@ -105,10 +106,10 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       setBusy(false);
       if (!check.ok) {
         if (check.reason === 'pattern') {
-          setNameErr('مينفعش الاسم يكون على شكل كود (زي A-1) — اختار اسم تاني');
+          setNameErr(t('misc.nameLooksLikeCode'));
           setSuggestions([]);
         } else {
-          setNameErr('الاسم ده مستخدم بالفعل، جرّب تضيف رقم أو رمز');
+          setNameErr(t('misc.nameTaken'));
           setSuggestions(check.suggestions ?? []);
         }
         return;
@@ -127,7 +128,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     if (!res.ok) {
       if (res.taken) {
         if (res.takenField === 'display_name') {
-          setNameErr('الاسم ده مستخدم بالفعل، جرّب تضيف رقم أو رمز');
+          setNameErr(t('misc.nameTaken'));
           setSuggestions(await suggestDisplayNames(dname));
         } else {
           setUsernameErr(t('editProfile.usernameTaken'));
@@ -154,7 +155,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       {/* رجوع + عنوان + حفظ في الطرف */}
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
-          <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
+          <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.topTitle}>{t('editProfile.title')}</Text>
         <TouchableOpacity onPress={save} disabled={busy} hitSlop={8}>
@@ -188,7 +189,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
         />
         {suggestions.length > 0 ? (
           <View style={styles.suggestRow}>
-            <Text style={styles.suggestLabel}>اقتراحات متاحة:</Text>
+            <Text style={styles.suggestLabel}>{t('misc.availableSuggestions')}</Text>
             {suggestions.map((s) => (
               <TouchableOpacity
                 key={s}

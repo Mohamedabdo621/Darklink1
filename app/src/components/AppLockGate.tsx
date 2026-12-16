@@ -111,7 +111,7 @@ export function AppLockGate() {
   if (!locked || !enabled) return null;
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={styles.overlay}>
+    <KeyboardAvoidingView automaticOffset behavior="padding" style={styles.overlay}>
       <Logo size={30} />
       <Text style={styles.title}>{t('chat.unlockTitle')}</Text>
       {canBio ? (

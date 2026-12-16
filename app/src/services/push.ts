@@ -8,6 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { sendTextMessage } from './chat';
+import i18n from '../i18n';
 
 // فئة إشعارات الرسائل النصية: زر "رد" بحقل نص — الرد من ستارة
 // الإشعارات دون فتح التطبيق (opensAppToForeground: false).
@@ -21,7 +22,7 @@ const REPLY_ACTION_ID = 'reply';
 /** قناة إشعارات أندرويد الأساسية — معرّف جديد عشان الإعدادات تطبق
  *  على الأجهزة المثبّت عليها التطبيق أصلًا (أندرويد بيحفظ إعدادات
  *  القناة من أول تثبيت، فتعديل قناة قديمة مكنش هيطبق). القناة دي
- *  بصوت الافتراضي #1 «هادئ»؛ وكل صوت من السبعة ليه قناة خاصة بيه
+ *  بصوت الافتراضي #7 «بلبل»؛ وكل صوت من السبعة ليه قناة خاصة بيه
  *  (NOTIFICATION_CHANNEL_ID + رقم الصوت) — push-send بيختار
  *  القناة حسب اختيار المستخدم (profiles.notif_sound). */
 export const NOTIFICATION_CHANNEL_ID = 'darklink-notifications';
@@ -29,7 +30,7 @@ export const NOTIFICATION_CHANNEL_ID = 'darklink-notifications';
 /** أصوات الإشعارات السبعة — ملفات .wav محزومة مع التطبيق
  *  (app/assets/sounds/). الـ .wav مش الـ .mp3 عشان iOS مبيشغّلش
  *  mp3 كصوت إشعار (لازم wav/caf/aiff)؛ وأندرويد بيشغّل الاتنين.
- *  الافتراضي #1 «هادئ». أسماء العرض في locales
+ *  الافتراضي #7 «بلبل». أسماء العرض في locales
  *  (settings.notifSound<id>). الأصوات 4/5/6 اتشالت نهائيًا
  *  بقرار Alex (2026-12-12) — أي اختيار محفوظ ليها بيقع
  *  بأمان على الافتراضي في notificationSoundByFile. */
@@ -47,7 +48,7 @@ export const NOTIFICATION_SOUNDS: NotificationSound[] = [
   { id: 9, file: 'sound_9_knock.wav', asset: require('../../assets/sounds/sound_9_knock.wav') },
   { id: 10, file: 'sound_10_sparkle.wav', asset: require('../../assets/sounds/sound_10_sparkle.wav') },
 ];
-export const DEFAULT_NOTIFICATION_SOUND = 'sound_1_calm.wav';
+export const DEFAULT_NOTIFICATION_SOUND = 'sound_7_bird.wav';
 
 /** الصوت من اسم الملف — أي قيمة برّه القايمة (ومنها اختيار
  *  محفوظ لصوت اتشال) بترجع للافتراضي #1 من غير انهيار. */
@@ -68,7 +69,7 @@ export function notificationChannelIdForSound(file: string): string {
 
 /** مفتاح اختيار الصوت — AsyncStorage محلي للجهاز (مراية لاختيار
  *  الخادم في profiles.notif_sound — الخادم هو المرجع اللي push-send
- *  بيقراه). الغياب = الافتراضي #1. */
+ *  بيقراه). الغياب = الافتراضي #7 «بلبل». */
 const NOTIF_SOUND_KEY = 'darklink:notif-sound';
 
 export async function getNotificationSound(): Promise<string> {
@@ -171,8 +172,8 @@ async function registerMessageReplyCategory(): Promise<void> {
     await Notifications.setNotificationCategoryAsync(MESSAGE_CATEGORY_ID, [
       {
         identifier: REPLY_ACTION_ID,
-        buttonTitle: 'رد',
-        textInput: { submitButtonTitle: 'إرسال', placeholder: 'اكتب ردك...' },
+        buttonTitle: i18n.t('misc.reply'),
+        textInput: { submitButtonTitle: i18n.t('common.send'), placeholder: i18n.t('misc.writeReply') },
         options: { opensAppToForeground: false },
       },
     ]);

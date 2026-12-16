@@ -4,7 +4,7 @@ import {
   Gesture,
   GestureDetector,
 } from 'react-native-gesture-handler';
-import { I18nManager } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { router } from 'expo-router';
 import {
   closeOpenRows,
@@ -49,7 +49,7 @@ export function TabSwipe({
   // — التحويل لخطوة منطقية (+1 تالي/‎-1 سابق) بيحصل هنا مرة واحدة
   // حسب اتجاه الواجهة، فالمسارين بيتصلحوا مع بعض.
   const go = (dir: 1 | -1) => {
-    const step = I18nManager.isRTL ? -dir : dir;
+    const step = isAppRTL() ? -dir : dir;
     // سحبة أفقية صلبة شغالة جوه المحتوى (كاروسيل صور) — السحبة دي ليه مش للتبويبات
     if (isTabSwipeLocked()) return;
     // صف شات مفتوح مستقر: السحبة دي تقفله بس، متقلبش التبويب

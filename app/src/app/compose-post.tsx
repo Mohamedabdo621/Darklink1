@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -216,7 +217,7 @@ export default function ComposePost() {
   /** اختيار صور (لحد 10 إجمالي) — اختيار متعدد من مكتبة الصور */
   const pickPhotos = async () => {
     if (imageUris.length >= MAX_POST_PHOTOS) {
-      appAlert(t('common.error'), `الحد الأقصى ${MAX_POST_PHOTOS} صور في البوست`);
+      appAlert(t('common.error'), t('misc.maxPhotos', { count: MAX_POST_PHOTOS }));
       return;
     }
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -352,15 +353,15 @@ export default function ComposePost() {
     } else if (res.reason === 'bad_poll') {
       appAlert(t('common.error'), t('timeline.pollNeedTwo'));
     } else if (res.reason === 'upload_failed') {
-      appAlert(t('common.error'), 'تعذّر رفع الملف — اتأكد من النت وحاول تاني');
+      appAlert(t('common.error'), t('misc.uploadFailed'));
     } else if (res.reason === 'not_authenticated') {
-      appAlert(t('common.error'), 'انتهت جلستك — سجّل دخولك من جديد وحاول تاني');
+      appAlert(t('common.error'), t('misc.sessionExpired'));
     } else if (res.reason === 'media_rows_failed') {
-      appAlert(t('common.error'), 'تم نشر البوست بس الصور متحفظتش — حاول تاني', [
+      appAlert(t('common.error'), t('misc.postPublishedPhotosFailed'), [
         { text: t('common.ok'), onPress: () => router.back() },
       ]);
     } else {
-      appAlert(t('common.error'), 'حصل خطأ غير متوقع — حاول تاني');
+      appAlert(t('common.error'), t('misc.unexpectedError'));
     }
   };
 
@@ -664,7 +665,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     outlineStyle: 'none' as 'solid',
     ...( { caretColor: colors.accent } as unknown as object ),
   },
-  counter: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: I18nManager.isRTL ? 'left' : 'right', marginTop: 4 },
+  counter: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: isAppRTL() ? 'left' : 'right', marginTop: 4 },
   /** بطاقة البوست الأصلي المضمّنة في إعادة النشر بتعليق — للعرض فقط */
   quoteCard: {
     backgroundColor: colors.surfaceLight,

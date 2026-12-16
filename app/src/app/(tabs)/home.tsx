@@ -390,11 +390,21 @@ export default function Home() {
                 } as unknown as ViewStyle)
               : null,
           ]}>
-          {/* الترتيب البصري بطلب Alex (زي إنستقرام): الجرس شمال،
-              الاسم في النص بالظبط، و+ يمين — بصرياً لا منطقياً،
-              فالهيدر LTR صراحة واللوجو متمركز مطلقاً مهما اختلف
-              عرض الجنبين. أيقونة المجتمع اتشالت من الهيدر بطلب Alex
-              (الشاشة نفسها باقية) */}
+          {/* الهيدر بينعكس مع اللغة (Alex 2026-12-16): + في البداية
+              والجرس في النهاية وDARKLINK في النص بالظبط — عربي:
+              + يمين وجرس شمال، إنجليزي: العكس. اللوجو متمركز
+              مطلقاً مهما اختلف عرض الجنبين. أيقونة المجتمع اتشالت
+              من الهيدر بطلب Alex (الشاشة نفسها باقية) */}
+          <TouchableOpacity
+            onPress={() => router.push('/compose-post')}
+            style={styles.bell}
+            hitSlop={2}
+            accessibilityLabel={t('misc.a11yCompose')}>
+            <Ionicons name="add-outline" size={28} color={colors.text} />
+          </TouchableOpacity>
+          <View style={styles.headerLogo} pointerEvents="none">
+            <Logo size={24} />
+          </View>
           <View style={styles.headerIcons}>
             <TouchableOpacity
               onPress={() => router.push('/notifications')}
@@ -414,16 +424,6 @@ export default function Home() {
               ) : null}
             </TouchableOpacity>
           </View>
-          <View style={styles.headerLogo} pointerEvents="none">
-            <Logo size={24} />
-          </View>
-          <TouchableOpacity
-            onPress={() => router.push('/compose-post')}
-            style={styles.bell}
-            hitSlop={2}
-            accessibilityLabel="compose">
-            <Ionicons name="add-outline" size={28} color={colors.text} />
-          </TouchableOpacity>
         </View>
 
         {/* شريط الستوري */}
@@ -625,8 +625,7 @@ function HomeScroll({
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   header: {
-    // LTR صراحة: الترتيب بصري (جرس شمال، + يمين) لا منطقي RTL
-    direction: 'ltr',
+    // بينعكس مع اتجاه الواجهة (+ بداية، جرس نهاية، لوجو في النص)
     position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',

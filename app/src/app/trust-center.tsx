@@ -1,12 +1,12 @@
 import React, { useMemo } from 'react';
 import {
-  I18nManager,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -112,7 +112,7 @@ export default function TrustCenter() {
                   <Text style={styles.cardSubtitle}>{t(d.subtitleKey)}</Text>
                 </View>
                 <Ionicons
-                  name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'}
+                  name={isAppRTL() ? 'chevron-back' : 'chevron-forward'}
                   size={20}
                   color={colors.muted}
                 />

@@ -5,6 +5,7 @@
 // الملف المحلي لما النت يرجع، فالرسالة مش بتضيع.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { appAlert } from './dialog';
+import i18n from '../i18n';
 import type { Message } from './types';
 import {
   clearChatSendError,
@@ -145,13 +146,13 @@ export async function retryOutboxItem(localId: string): Promise<void> {
 function describeItem(item: OutboxItem): string {
   switch (item.type) {
     case 'text':
-      return item.body ? `«${item.body.slice(0, 40)}»` : 'رسالة نصية';
+      return item.body ? `«${item.body.slice(0, 40)}»` : i18n.t('misc.textMessage');
     case 'image':
-      return 'صورة';
+      return i18n.t('misc.photo');
     case 'video':
-      return 'فيديو';
+      return i18n.t('misc.video');
     case 'voice':
-      return 'رسالة صوتية';
+      return i18n.t('misc.voiceMessage');
   }
 }
 
@@ -159,17 +160,17 @@ function describeItem(item: OutboxItem): string {
  *  بيتنبّه مع عرض إعادة المحاولة أو الحذف. */
 function notifyFailed(item: OutboxItem): void {
   failedListeners.forEach((fn) => fn(item));
-  appAlert('تعذّر إرسال رسالة', `الرسالة دي متحفظتش بعد 3 محاولات (${describeItem(item)}) — هتفضل محفوظة لحد ما تختار.`, [
+  appAlert(i18n.t('misc.sendFailedTitle'), i18n.t('misc.sendFailedBody', { desc: describeItem(item) }), [
     {
-      text: 'إعادة المحاولة',
+      text: i18n.t('misc.retrySend'),
       onPress: () => void retryOutboxItem(item.localId),
     },
     {
-      text: 'حذف الرسالة',
+      text: i18n.t('misc.deleteMessage'),
       style: 'destructive',
       onPress: () => void removeOutbox(item.localId),
     },
-    { text: 'لاحقًا', style: 'cancel' },
+    { text: i18n.t('misc.later'), style: 'cancel' },
   ]);
 }
 
@@ -182,15 +183,15 @@ function notifyRateLimited(item: OutboxItem): void {
   if (rateLimitNotified) return;
   rateLimitNotified = true;
   appAlert(
-    'بتبعت بسرعة كبيرة',
+    i18n.t('misc.sendingTooFast'),
     rateLimitMessage(getLastChatSendError()) ??
-      'بتبعت بسرعة كبيرة — استنى شوية وحاول تاني',
+      i18n.t('misc.sendingTooFastBody'),
     [
       {
-        text: 'حاول تاني',
+        text: i18n.t('common.retry'),
         onPress: () => void retryOutboxItem(item.localId),
       },
-      { text: 'لاحقًا', style: 'cancel' },
+      { text: i18n.t('misc.later'), style: 'cancel' },
     ],
   );
 }

@@ -143,10 +143,10 @@ export default function CompleteProfile() {
         });
         if (!check.ok) {
           if (check.reason === 'pattern') {
-            setNameErr('مينفعش الاسم يكون على شكل كود (زي A-1) — اختار اسم تاني');
+            setNameErr(t('misc.nameLooksLikeCode'));
             setSuggestions([]);
           } else {
-            setNameErr('الاسم ده مستخدم بالفعل، جرّب تضيف رقم أو رمز');
+            setNameErr(t('misc.nameTaken'));
             setSuggestions(check.suggestions ?? []);
           }
           return;
@@ -199,7 +199,7 @@ export default function CompleteProfile() {
       if (res.taken) {
         // سباق: الاسم اتاخد بعد التحقق المسبق — نرجع لخطوة الاسم
         setStep(0);
-        setNameErr('الاسم ده مستخدم بالفعل، جرّب تضيف رقم أو رمز');
+        setNameErr(t('misc.nameTaken'));
         setSuggestions(await suggestDisplayNames(displayName.trim()));
         return;
       }
@@ -210,7 +210,7 @@ export default function CompleteProfile() {
     // المستخدم يفضل هنا ويقدر يدوس "إنهاء" تاني بدل ما يدخل بملف قديم.
     const ok = await refreshProfile();
     if (!ok) {
-      appAlert(t('common.error'), 'اتحفظت بياناتك بس تعذّر تحديث ملفك — دوس إنهاء تاني');
+      appAlert(t('common.error'), t('misc.profileSavedUpdateFailed'));
       return;
     }
     router.replace('/(tabs)/home');
@@ -240,10 +240,10 @@ export default function CompleteProfile() {
         <View style={styles.center}>
           <Logo size={32} />
           <Text style={styles.title}>
-            {profileError ? 'تعذّر تحميل ملفك' : 'ملفك لسه بيتجهز'}
+            {profileError ? t('misc.profileLoadFailed') : t('misc.profilePreparing')}
           </Text>
           <Text style={styles.subtitle}>
-            {profileError ? 'اتأكد من النت وحاول تاني' : 'حاول تاني بعد شوية'}
+            {profileError ? t('misc.checkNetRetry') : t('misc.tryAgainLater')}
           </Text>
           <NeonButton title={t('common.retry')} onPress={() => void refreshProfile()} />
           <TouchableOpacity onPress={doSignOut} style={styles.backBtn}>
@@ -319,7 +319,7 @@ export default function CompleteProfile() {
             />
             {suggestions.length > 0 ? (
               <View style={styles.suggestRow}>
-                <Text style={styles.suggestLabel}>اقتراحات متاحة:</Text>
+                <Text style={styles.suggestLabel}>{t('misc.availableSuggestions')}</Text>
                 {suggestions.map((s) => (
                   <TouchableOpacity
                     key={s}
@@ -338,8 +338,7 @@ export default function CompleteProfile() {
               {t('completeProfile.displayNameHint')}
             </Text>
             <Text style={[styles.hint, { marginTop: spacing.xs }]}>
-              الاسم ده بيظهر للناس بس لما يكون «مشاركة معلوماتي» مفعّلة —
-              وهي هتتفعّل تلقائيًا لما تكمّل.
+              {t('misc.shareInfoNote')}
             </Text>
 
             <Text style={[styles.sectionTitle, { marginTop: spacing.lg }]}>

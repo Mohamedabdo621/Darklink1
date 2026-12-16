@@ -1,7 +1,9 @@
 import React, { useCallback, useState, useMemo } from 'react';
-import { I18nManager, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useTranslation } from 'react-i18next';
 import { Screen, Skeleton } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { IntentionalPressable } from '../components/IntentionalPressable';
@@ -14,6 +16,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 /** قائمة المتابعين / المتابَعين لمستخدم — بتتفتح من عدّادات المتابعة في الملف */
 export default function FollowList() {
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { userId, type } = useLocalSearchParams<{
@@ -59,7 +62,7 @@ export default function FollowList() {
     <Screen>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
-          <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
+          <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         {/* تابات نصية: المتابعون / يتابع */}
         <View style={styles.tabs}>
@@ -67,14 +70,14 @@ export default function FollowList() {
             onPress={() => router.setParams({ type: 'followers' })}
             hitSlop={6}>
             <Text style={[styles.tabText, isFollowers && styles.tabTextActive]}>
-              المتابعون
+              {t('misc.followers')}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => router.setParams({ type: 'following' })}
             hitSlop={6}>
             <Text style={[styles.tabText, !isFollowers && styles.tabTextActive]}>
-              يتابع
+              {t('misc.following')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -87,7 +90,7 @@ export default function FollowList() {
           style={styles.searchInput}
           value={query}
           onChangeText={setQuery}
-          placeholder="بحث"
+          placeholder={t('common.search')}
           placeholderTextColor={colors.faint}
         />
       </View>
@@ -106,7 +109,7 @@ export default function FollowList() {
           <View style={styles.emptyWrap}>
             <Ionicons name="people-outline" size={36} color={colors.faint} />
             <Text style={styles.empty}>
-              {isFollowers ? 'لسه مفيش متابعين' : 'لسه مبيتابعش حد'}
+              {isFollowers ? t('misc.noFollowersYet') : t('misc.notFollowingAnyone')}
             </Text>
           </View>
         ) : (
@@ -129,7 +132,7 @@ export default function FollowList() {
                   <Text style={styles.sub}>@{r.username}</Text>
                 ) : null}
               </View>
-              <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
+              <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
             </IntentionalPressable>
           ))
         )}

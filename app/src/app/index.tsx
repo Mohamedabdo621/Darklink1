@@ -77,16 +77,16 @@ export default function Index() {
         <Logo size={38} />
         <Text
           style={{ color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold, textAlign: 'center' }}>
-          تعذّر تحميل ملفك
+          {t('misc.profileLoadFailed')}
         </Text>
         <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, textAlign: 'center', lineHeight: 20 }}>
-          اتأكد من النت وحاول تاني
+          {t('misc.checkNetRetry')}
         </Text>
-        <NeonButton title="حاول تاني" onPress={() => void refreshProfile()} />
+        <NeonButton title={t('common.retry')} onPress={() => void refreshProfile()} />
         <TouchableOpacity
           onPress={() => void signOut()}
           style={{ paddingVertical: 12 }}>
-          <Text style={{ color: colors.faint, fontSize: fonts.sizes.sm }}>تسجيل خروج</Text>
+          <Text style={{ color: colors.faint, fontSize: fonts.sizes.sm }}>{t('misc.logout')}</Text>
         </TouchableOpacity>
       </View>
     );

@@ -94,7 +94,7 @@ function NotificationRow({
 export default function Notifications() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { profile: me } = useAuth();
   const [items, setItems] = React.useState<AppNotification[]>([]);
   const [details, setDetails] = React.useState<Record<string, NotificationDetail>>({});
@@ -248,15 +248,14 @@ export default function Notifications() {
 
   // تجميع محلي من البيانات المحملة: جديد (غير مقروء) / اليوم / هذا الأسبوع / أقدم
   const sections = React.useMemo(() => {
-    const ar = i18n.language === 'ar';
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const weekAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
     const groups: { title: string; data: AppNotification[] }[] = [
-      { title: ar ? 'جديد' : 'New', data: [] },
-      { title: ar ? 'اليوم' : 'Today', data: [] },
-      { title: ar ? 'هذا الأسبوع' : 'This week', data: [] },
-      { title: ar ? 'أقدم' : 'Older', data: [] },
+      { title: t('misc.newGroup'), data: [] },
+      { title: t('misc.todayGroup'), data: [] },
+      { title: t('misc.thisWeekGroup'), data: [] },
+      { title: t('misc.olderGroup'), data: [] },
     ];
     for (const n of items) {
       const ts = new Date(n.created_at).getTime();
@@ -266,7 +265,7 @@ export default function Notifications() {
       else groups[3].data.push(n);
     }
     return groups.filter((g) => g.data.length > 0);
-  }, [items, i18n.language]);
+  }, [items, t]);
 
   return (
     <Screen>

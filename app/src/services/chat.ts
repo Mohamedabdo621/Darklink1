@@ -1,4 +1,5 @@
 import { registerSignedUrlClearer } from '../lib/signedUrlCache';
+import i18n from '../i18n';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
@@ -416,9 +417,9 @@ export function isRateLimitError(err: string | null): boolean {
 export function rateLimitMessage(err: string | null): string | null {
   if (!isRateLimitError(err)) return null;
   if (err?.includes('rate_limit_day')) {
-    return 'وصلت لحد الرسايل المسموح بيه النهاردة (300) — حاول تاني بكرا';
+    return i18n.t('misc.dailyLimitReached');
   }
-  return 'بتبعت بسرعة كبيرة — استنى شوية وحاول تاني';
+  return i18n.t('misc.sendingTooFastBody');
 }
 
 export async function sendTextMessage(

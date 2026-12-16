@@ -664,7 +664,7 @@ export default function Chats() {
         </TouchableOpacity>
         <TouchableOpacity onPress={() => setUnreadOnly(true)} hitSlop={6}>
           <Text style={[styles.filterChipText, unreadOnly && styles.filterChipOn]}>
-            غير المقروء
+            {t('misc.unread')}
           </Text>
         </TouchableOpacity>
       </View>
@@ -703,7 +703,7 @@ export default function Chats() {
             <SkeletonList rows={6} />
           ) : (
             <Text style={styles.empty}>
-              {query || unreadOnly ? 'لا توجد نتائج مطابقة' : t('chats.empty')}
+              {query || unreadOnly ? t('misc.noMatchingResults') : t('chats.empty')}
             </Text>
           )
         }
@@ -738,8 +738,8 @@ export default function Chats() {
             style={[styles.name, item.unread > 0 && styles.nameUnread]}
             numberOfLines={1}>
             {item.other?.shown_name ?? '—'}
-            {item.pinned ? ' · مثبتة' : ''}
-            {item.muted ? ' · صامتة' : ''}
+            {item.pinned ? t('misc.pinnedChat') : ''}
+            {item.muted ? t('misc.mutedChat') : ''}
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}>
             {item.previewIcon ? (

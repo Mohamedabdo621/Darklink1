@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
-  I18nManager,
   Platform,
   StyleSheet,
   Switch,
@@ -13,10 +12,12 @@ import {
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useTheme } from '../contexts/ThemeContext';
+import i18n from '../i18n';
 import { fonts, radius, spacing, type ThemeColors } from '../theme';
 
 function FadeIn({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
@@ -70,9 +71,9 @@ export function Screen({
               onPress={() => router.back()}
               hitSlop={12}
               style={styles.backBtn}
-              accessibilityLabel="back">
+              accessibilityLabel={i18n.t('misc.a11yBack')}>
               <Ionicons
-                name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'}
+                name={isAppRTL() ? 'chevron-forward' : 'chevron-back'}
                 size={26}
                 color={colors.text}
               />
@@ -308,7 +309,7 @@ export function Chip({ label, gold }: { label: string; gold?: boolean }) {
 
 const makeStyles = (colors: ThemeColors) => {
   // اتجاه الواجهة وقت إنشاء الستايلات (بيتعاد مع كل ريندر)
-  const rtl = I18nManager.isRTL;
+  const rtl = isAppRTL();
   return StyleSheet.create({
   // خلفية سادة من الثيم في كل مكان
   screen: { flex: 1, backgroundColor: colors.bg, paddingHorizontal: spacing.lg },

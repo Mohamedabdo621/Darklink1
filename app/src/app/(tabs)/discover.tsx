@@ -253,7 +253,7 @@ export default function Discover() {
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        style={{ marginBottom: spacing.sm, flexGrow: 0 }}
+        style={{ marginBottom: spacing.sm, flexGrow: 0, height: 64 }}
         contentContainerStyle={{
           gap: 20,
           // حشو بداية/رأسي أوسع: أول شريحة وحروف العربي (نقط/تشكيل)
@@ -261,6 +261,7 @@ export default function Discover() {
           paddingStart: spacing.md,
           paddingEnd: spacing.xl,
           paddingVertical: spacing.sm,
+          alignItems: 'center',
         }}>
         <TouchableOpacity
           onPress={() => pickInterest(null)}
@@ -488,13 +489,17 @@ function DiscoverCard({ item, mutual }: { item: PublicProfile; mutual?: MutualIn
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   // شرائح نصية سادة من غير إطار — النشط بنفسجي بس.
   // flexShrink 0 + lineHeight 22: الشريحة متتضغطش والنص العربي ميتقصش
-  filterChip: { paddingHorizontal: 4, paddingVertical: 8, flexShrink: 0 },
+  filterChip: { paddingHorizontal: 4, paddingVertical: 8, flexShrink: 0, minHeight: 44, justifyContent: 'center' },
   filterChipActive: {},
   filterText: {
     color: colors.muted,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.medium,
-    lineHeight: 22,
+    // صندوق سطر أوسع + حشو رأسي: حروف العربي (نقط فوق/تحت) كانت
+    // بتتقص وباين نص الشريحة على موبايل Alex رغم lineHeight 22
+    lineHeight: 28,
+    paddingVertical: 2,
+    includeFontPadding: false,
     flexShrink: 0,
   },
   searchBar: {

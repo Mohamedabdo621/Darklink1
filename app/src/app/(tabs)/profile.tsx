@@ -1,5 +1,6 @@
 import React, { useCallback, useState, useMemo } from 'react';
-import { I18nManager, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { isAppRTL } from '../../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -58,9 +59,7 @@ export default function ProfileTab() {
     if (!inviteCode) return;
     await Share.share({
       message:
-        'DARKLINK — انضم عن طريقي!\n' +
-        `كود الدعوة: ${inviteCode}\n` +
-        `الرابط: ${inviteLink}`,
+        t('misc.inviteShare', { code: inviteCode, link: inviteLink }),
     });
   };
 
@@ -76,7 +75,7 @@ export default function ProfileTab() {
     const items: AppDialogButton[] = [
       { text: t('profile.editProfile'), onPress: () => router.push('/edit-profile') },
       { text: t('referral.title'), onPress: copyInviteCode },
-      { text: 'مشاركة البوستر', onPress: sharePoster },
+      { text: t('misc.sharePoster'), onPress: sharePoster },
       { text: t('visitors.title'), onPress: () => router.push('/profile-visitors') },
     ];
     if (profile?.is_admin) {
@@ -170,7 +169,7 @@ export default function ProfileTab() {
               <Text style={styles.followNum}>
                 {myPostsCount === null ? '—' : myPostsCount >= 20 ? '20+' : myPostsCount}
               </Text>
-              <Text style={styles.followLabel}>منشورات</Text>
+              <Text style={styles.followLabel}>{t('misc.posts')}</Text>
             </View>
             <TouchableOpacity
               style={styles.followStat}
@@ -183,7 +182,7 @@ export default function ProfileTab() {
               <Text style={styles.followNum}>
                 {followersCount !== null ? followersCount : '—'}
               </Text>
-              <Text style={styles.followLabel}>المتابعون</Text>
+              <Text style={styles.followLabel}>{t('misc.followers')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.followStat}
@@ -196,18 +195,16 @@ export default function ProfileTab() {
               <Text style={styles.followNum}>
                 {followingCount !== null ? followingCount : '—'}
               </Text>
-              <Text style={styles.followLabel}>متابعة</Text>
+              <Text style={styles.followLabel}>{t('misc.following')}</Text>
             </TouchableOpacity>
             </View>
           </View>
         </View>
-        <View style={{ marginTop: spacing.md, paddingHorizontal: spacing.md }}>
-          {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
-          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
-            @{profile.anonymous_alias}
-            {profile.public_code ? ` · ${profile.public_code}` : ''}
-          </Text>
-        </View>
+        {profile.bio ? (
+          <View style={{ marginTop: spacing.md, paddingHorizontal: spacing.md }}>
+            <Text style={styles.bio}>{profile.bio}</Text>
+          </View>
+        ) : null}
         <View style={styles.identityBtns}>
           <TouchableOpacity
             style={[styles.identityBtn, styles.identityBtnMain]}
@@ -218,7 +215,7 @@ export default function ProfileTab() {
           </TouchableOpacity>
           <TouchableOpacity style={styles.identityBtn} onPress={shareInvite}>
             <Text style={[styles.identityBtnText, { color: colors.text }]}>
-              مشاركة البروفايل
+              {t('misc.shareProfile')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -341,7 +338,7 @@ function InfoRow({
             fontFamily: mono ? 'monospace' : undefined,
             flexShrink: 1,
             // قيمة الصف في آخره: يمين في الإنجليزي، شمال في العربي
-            textAlign: I18nManager.isRTL ? 'left' : 'right',
+            textAlign: isAppRTL() ? 'left' : 'right',
           }}>
           {value}
         </Text>

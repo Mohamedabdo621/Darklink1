@@ -12,6 +12,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 import { WebShell } from '../components/WebShell';
 import UpdateScreen from '../components/UpdateScreen';
 import i18n, { initI18n } from '../i18n';
+import { isAppRTL } from '../lib/direction';
 import { AuthProvider } from '../contexts/AuthContext';
 import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
 import { setNavReady, setupNotificationHandler } from '../services/push';
@@ -22,7 +23,7 @@ function ThemedRoot() {
   const { resolved } = useTheme();
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
-  /** مفتاح إعادة بناء شجرة التنقل: تغيير اللغة بيقلب I18nManager.isRTL
+  /** مفتاح إعادة بناء شجرة التنقل: تغيير اللغة بيقلب الاتجاه
    *  (عن طريق applyDirection في setLanguage) لكن ريأكت نيتف مبيعيدش
    *  تخطيط الشاشات الحالية — تغيير المفتاح ده بيعيد بناء الـ Stack
    *  فورًا من غير إعادة تشغيل، ومن غير ما يلمس AuthProvider/ThemeProvider
@@ -80,7 +81,8 @@ function ThemedRoot() {
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: 'transparent' },
-            animation: 'slide_from_right',
+            // التنقل للأمام بينعكس مع اللغة: من الشمال في العربي
+            animation: isAppRTL() ? 'slide_from_left' : 'slide_from_right',
             gestureEnabled: true,
           }}
         />

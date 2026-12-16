@@ -1,12 +1,12 @@
 import React, { useMemo } from 'react';
 import {
-  I18nManager,
   Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Paths } from 'expo-file-system';
 import { appAlert, appPrompt } from '../lib/dialog';
@@ -35,7 +35,7 @@ import {
   verifyPin,
 } from '../lib/applock';
 import { loadDataSaver, setDataSaver } from '../lib/dataSaver';
-import { setLanguage } from '../i18n';
+import { reloadForDirection, setLanguage } from '../i18n';
 import { supabase } from '../lib/supabase';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import {
@@ -62,13 +62,13 @@ import { fonts, spacing } from '../theme';
  *  الإشعارات في التطبيق (lib/types.ts: NotificationType). */
 const NOTIF_PREFS_KEY = 'darklink:notif-prefs';
 const NOTIF_TYPES: { key: NotificationType; label: string; desc: string }[] = [
-  { key: 'new_message', label: 'رسائل جديدة', desc: 'لما حد يبعتلك رسالة' },
-  { key: 'voice_note', label: 'رسائل صوتية', desc: 'فويس نوت جديد' },
-  { key: 'post_like', label: 'إعجابات المنشورات', desc: 'لما حد يعجبه منشورك' },
-  { key: 'post_comment', label: 'تعليقات المنشورات', desc: 'لما حد يعلّق على منشورك' },
-  { key: 'account', label: 'الحساب', desc: 'إشعارات تخص حسابك' },
-  { key: 'security', label: 'الأمان', desc: 'تنبيهات أمان مهمة' },
-  { key: 'app_update', label: 'تحديثات التطبيق', desc: 'لما ينزل تحديث جديد' },
+  { key: 'new_message', label: 'misc.notifNewMessage', desc: 'misc.notifNewMessageDesc' },
+  { key: 'voice_note', label: 'misc.notifVoice', desc: 'misc.notifVoiceDesc' },
+  { key: 'post_like', label: 'misc.notifPostLike', desc: 'misc.notifPostLikeDesc' },
+  { key: 'post_comment', label: 'misc.notifPostComment', desc: 'misc.notifPostCommentDesc' },
+  { key: 'account', label: 'misc.notifAccount', desc: 'misc.notifAccountDesc' },
+  { key: 'security', label: 'misc.notifSecurity', desc: 'misc.notifSecurityDesc' },
+  { key: 'app_update', label: 'misc.notifAppUpdate', desc: 'misc.notifAppUpdateDesc' },
 ];
 
 /** مفتاح اسم صوت الإشعار في locales حسب رقمه (settings.notifSound<id>). */
@@ -77,13 +77,13 @@ const soundLabelKey = (id: number) => `settings.notifSound${id}`;
 const WALLPAPER_OPTIONS: { key: ChatWallpaper; label: string }[] = [
   // اختيار واحد بس — حسب الثيم (افتراضي). الفاتحة/الغامقة/بدون خلفية
   // اتشالوا بطلب Alex (2026-11-28): الثيم الافتراضي بس.
-  { key: 'default', label: 'حسب الثيم (افتراضي)' },
+  { key: 'default', label: 'misc.wallpaperDefault' },
 ];
 
 const FONT_OPTIONS: { key: FontSize; label: string }[] = [
-  { key: 'small', label: 'صغير' },
-  { key: 'medium', label: 'متوسط' },
-  { key: 'large', label: 'كبير' },
+  { key: 'small', label: 'misc.fontSmall' },
+  { key: 'medium', label: 'misc.fontMedium' },
+  { key: 'large', label: 'misc.fontLarge' },
 ];
 
 function fmtBytes(n: number | null): string {
@@ -115,7 +115,7 @@ export default function Settings() {
   // اهتزاز خفيف عند وصول إشعار — مفتاح محلي للجهاز (افتراضي شغال).
   // الصوت شغال دايمًا من غير مفتاح (قرار Alex).
   const [vibrateOn, setVibrateOn] = React.useState(true);
-  // صوت الإشعار المختار — الافتراضي #1 «هادئ».
+  // صوت الإشعار المختار — الافتراضي #7 «بلبل».
   const [soundFile, setSoundFile] = React.useState(
     DEFAULT_NOTIFICATION_SOUND,
   );
@@ -219,7 +219,7 @@ export default function Settings() {
       // مجلد الكاش نفسه مش متاح
     }
     setClearingCache(false);
-    setCacheMsg(`تم مسح الكاش — اتحرر ${fmtBytes(freed)}`);
+    setCacheMsg(t('misc.cacheCleared', { size: fmtBytes(freed) }));
     await refreshStorage();
   };
 
@@ -397,9 +397,11 @@ export default function Settings() {
 
   const changeLanguage = async (lang: Language) => {
     if (!profile) return;
-    await setLanguage(lang);
+    // الانعكاس لحظي: حفظ اللغة + قاعدة البيانات الأول، وبعدين
+    // إعادة تحميل فورية لو الاتجاه اتقلب — بلا رسالة «أعد التشغيل».
+    const flips = await setLanguage(lang);
     await supabase.from('profiles').update({ language: lang }).eq('id', profile.id);
-    appAlert(t('settings.language'), t('settings.restartNeeded'));
+    if (flips) await reloadForDirection();
   };
 
   const doLogout = () => {
@@ -467,7 +469,7 @@ export default function Settings() {
                 {profile.public_code ?? ''}
               </Text>
             </View>
-            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} color={colors.faint} />
+            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={20} color={colors.faint} />
           </TouchableOpacity>
         ) : null}
         <Text style={styles.section}>{t('settings.account')}</Text>
@@ -481,10 +483,10 @@ export default function Settings() {
                 <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                   {t('editProfile.title')}
                 </Text>
-                <Text style={styles.rowDesc}>الاسم والصورة والبايو</Text>
+                <Text style={styles.rowDesc}>{t('misc.profileRowDesc')}</Text>
               </View>
             </View>
-            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
+            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.row}
@@ -495,7 +497,7 @@ export default function Settings() {
                 {t('settings.changePassword')}
               </Text>
             </View>
-            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
+            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.row}
@@ -506,7 +508,7 @@ export default function Settings() {
                 {t('settings.trustCenter')}
               </Text>
             </View>
-            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
+            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
           <TouchableOpacity style={styles.row} onPress={() => router.push('/support')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
@@ -515,7 +517,7 @@ export default function Settings() {
                 {t('settings.support')}
               </Text>
             </View>
-            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
+            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
           <TouchableOpacity style={styles.row} onPress={() => router.push('/legal')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
@@ -524,10 +526,10 @@ export default function Settings() {
                 <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                   {t('settings.legal')}
                 </Text>
-                <Text style={styles.rowDesc}>قواعد الاستخدام وسياسة الخصوصية</Text>
+                <Text style={styles.rowDesc}>{t('misc.legalRowDesc')}</Text>
               </View>
             </View>
-            <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
+            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
         </GlowCard>
 
@@ -566,7 +568,7 @@ export default function Settings() {
         <View style={styles.sectionRow}>
           <GlassIconChip name="text-outline" size={14} />
           <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
-            حجم الخط
+            {t('misc.fontSize')}
           </Text>
         </View>
         <GlowCard>
@@ -576,7 +578,7 @@ export default function Settings() {
               onPress={() => void setFontSize(f.key)}
               style={styles.row}>
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                {f.label}
+                {t(f.label)}
               </Text>
               {fontSize === f.key ? <Ionicons name="checkmark" size={20} color={colors.accent} /> : null}
             </TouchableOpacity>
@@ -586,7 +588,7 @@ export default function Settings() {
         <View style={styles.sectionRow}>
           <GlassIconChip name="image-outline" size={14} />
           <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
-            خلفية الشات
+            {t('misc.chatWallpaper')}
           </Text>
         </View>
         {/* خلفية الشات: سطح هادي (GlowCard) والصورة المصغرة فوقه */}
@@ -599,7 +601,7 @@ export default function Settings() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
                 <View style={[styles.wpThumb, { backgroundColor: colors.primary }]} />
                 <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                  {w.label}
+                  {t(w.label)}
                 </Text>
               </View>
               {wallpaper === w.key ? (
@@ -639,15 +641,15 @@ export default function Settings() {
         <View style={styles.sectionRow}>
           <GlassIconChip name="notifications-outline" size={14} />
           <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
-            تفضيلات الإشعارات
+            {t('misc.notifPrefs')}
           </Text>
         </View>
         <GlowCard>
           {NOTIF_TYPES.map((n) => (
             <View key={n.key} style={styles.toggleWrap}>
               <ToggleRow
-                title={n.label}
-                desc={n.desc}
+                title={t(n.label)}
+                desc={t(n.desc)}
                 value={notifPrefs[n.key]}
                 onChange={(v) => void onToggleNotif(n.key, v)}
               />
@@ -713,34 +715,32 @@ export default function Settings() {
         <View style={styles.sectionRow}>
           <GlassIconChip name="folder-outline" size={14} />
           <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
-            التخزين
+            {t('misc.storage')}
           </Text>
         </View>
         <GlowCard>
           <View style={styles.row}>
             <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-              ملفات مؤقتة (كاش)
+              {t('misc.cacheFiles')}
             </Text>
             <Text style={{ color: colors.muted, fontSize: fonts.sizes.md }}>
-              {Platform.OS === 'web' ? 'المتصفح بيديره' : fmtBytes(cacheBytes)}
+              {Platform.OS === 'web' ? t('misc.browserManages') : fmtBytes(cacheBytes)}
             </Text>
           </View>
           <View style={styles.row}>
             <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-              بيانات محلية (إعدادات + جلسة)
+              {t('misc.localData')}
             </Text>
             <Text style={{ color: colors.muted, fontSize: fonts.sizes.md }}>
               {fmtBytes(localBytes)}
             </Text>
           </View>
           <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 19 }}>
-            مسح الكاش بيمسح بس الملفات المؤقتة (وسائط منزّلة وملفات شغل
-            مؤقتة) — مش بيمسح المسودات ولا الرسايل اللي مستنية النت ولا
-            جلسة الدخول ولا أي إعداد.
+            {t('misc.clearCacheNote')}
           </Text>
           <View style={{ height: spacing.md }} />
           <NeonButton
-            title={clearingCache ? '...' : 'مسح الكاش'}
+            title={clearingCache ? '...' : t('misc.clearCache')}
             variant="ghost"
             disabled={Platform.OS === 'web' || clearingCache}
             onPress={() => void onClearCache()}

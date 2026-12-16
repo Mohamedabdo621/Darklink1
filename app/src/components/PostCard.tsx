@@ -183,7 +183,7 @@ export default function PostCard({
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [liked, setLiked] = useState(post.liked_by_me);
   const [likes, setLikes] = useState(post.likes_count);
   // إعادة النشر بقت بتعليق بس — مفيش تبديل محلي للعدّاد هنا؛
@@ -571,8 +571,8 @@ export default function PostCard({
   const isLongBody = (post.body?.length ?? 0) > BODY_TRUNCATE_CHARS;
   const shownBody =
     !expanded && isLongBody ? post.body.slice(0, BODY_TRUNCATE_CHARS) : post.body;
-  const showMoreLabel = i18n.language?.startsWith('ar') ? 'عرض المزيد' : 'Show more';
-  const showLessLabel = i18n.language?.startsWith('ar') ? 'عرض أقل' : 'Show less';
+  const showMoreLabel = t('misc.showMore');
+  const showLessLabel = t('misc.showLess');
 
   // عدد اللايكات بيفتح قايمة اللي عجبهم البوست (شاشة /likers بتاعة فريق تاني —
   // دفع بمسار نصي عشان ميتطلبش وجود الملف وقت الترجمة)
@@ -609,14 +609,14 @@ export default function PostCard({
               </TouchableOpacity>
               {post.follows_me ? (
                 <View style={styles.followsYouBadge}>
-                  <Text style={styles.followsYouText}>يتابعك</Text>
+                  <Text style={styles.followsYouText}>{t('misc.followsYou')}</Text>
                 </View>
               ) : null}
             </View>
             <Text style={styles.time}>
               {timeAgo(t, post.created_at)}
               {post.edited ? ` • ${t('timeline.edited')}` : ''}
-              {post.is_pinned ? ' • مثبت' : ''}
+              {post.is_pinned ? t('misc.pinnedPost') : ''}
             </Text>
           </View>
           {post.author_id !== currentUserId ? (

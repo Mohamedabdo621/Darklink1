@@ -137,7 +137,7 @@ export default function Admin() {
     { key: 'tickets', label: t('admin.tickets'), icon: 'chatbox-ellipses-outline' },
     { key: 'postReports', label: t('admin.postReports'), icon: 'document-text-outline' },
     { key: 'ai', label: 'Darklink AI', icon: 'sparkles-outline' },
-    { key: 'errors', label: 'سجل الأخطاء', icon: 'bug-outline' },
+    { key: 'errors', label: t('misc.adminErrors'), icon: 'bug-outline' },
     { key: 'actions', label: t('admin.actions'), icon: 'list-outline' },
   ];
 
@@ -212,7 +212,7 @@ export default function Admin() {
               <View key={u.id} style={styles.card}>
                 <Text style={{ color: colors.text, fontWeight: '700' }}>
                   {u.shown_name}{' '}
-                  {u.is_suspended ? ' · موقوف' : ''}
+                  {u.is_suspended ? t('misc.adminSuspended') : ''}
                 </Text>
                 <Text style={styles.meta}>
                   {u.email}
@@ -521,30 +521,30 @@ export default function Admin() {
                 <View style={styles.statGrid}>
                   <GlowCard style={styles.stat}>
                     <Text style={styles.statNum}>{aiStats.total_messages}</Text>
-                    <Text style={styles.statLabel}>إجمالي الردود</Text>
+                    <Text style={styles.statLabel}>{t('misc.adminTotalReplies')}</Text>
                   </GlowCard>
                   <GlowCard style={styles.stat}>
                     <Text style={styles.statNum}>{aiStats.today_messages}</Text>
-                    <Text style={styles.statLabel}>ردود النهاردة</Text>
+                    <Text style={styles.statLabel}>{t('misc.adminRepliesToday')}</Text>
                   </GlowCard>
                   <GlowCard style={styles.stat}>
                     <Text style={styles.statNum}>{aiStats.users_count}</Text>
-                    <Text style={styles.statLabel}>مستخدمين</Text>
+                    <Text style={styles.statLabel}>{t('misc.adminUsers')}</Text>
                   </GlowCard>
                   <GlowCard style={styles.stat}>
                     <Text style={styles.statNum}>{aiStats.conversations_count}</Text>
-                    <Text style={styles.statLabel}>محادثات</Text>
+                    <Text style={styles.statLabel}>{t('misc.adminChats')}</Text>
                   </GlowCard>
                   <GlowCard style={styles.stat}>
                     <Text style={styles.statNum}>{aiStats.errors_today}</Text>
-                    <Text style={styles.statLabel}>أخطاء النهاردة</Text>
+                    <Text style={styles.statLabel}>{t('misc.adminErrorsToday')}</Text>
                   </GlowCard>
                 </View>
                 {aiStats.providers_today.map((p) => (
                   <View key={p.provider} style={styles.card}>
                     <Text style={{ color: colors.text, fontWeight: '700' }}>{p.provider}</Text>
                     <Text style={styles.meta}>
-                      {p.requests} طلب • {p.tokens} توكن (النهاردة)
+                      {t('misc.adminUsageToday', { requests: p.requests, tokens: p.tokens })}
                     </Text>
                   </View>
                 ))}
@@ -554,9 +554,9 @@ export default function Admin() {
             )}
 
             {/* إعدادات — أسماء المزودات والنماذج تظهر هنا فقط (للأدمن) */}
-            <Text style={styles.sectionSubTitle}>الإعدادات</Text>
+            <Text style={styles.sectionSubTitle}>{t('misc.adminSettings')}</Text>
             <View style={[styles.card, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
-              <Text style={{ color: colors.text, fontWeight: '700' }}>تفعيل Darklink AI</Text>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>{t('misc.adminEnableAi')}</Text>
               <Switch
                 trackColor={{ false: colors.surfaceLight, true: colors.primary }}
                 thumbColor={colors.white}
@@ -570,15 +570,15 @@ export default function Admin() {
               />
             </View>
             {[
-              { key: 'ai_provider_order', label: 'ترتيب المزودات (مفصولة بفاصلة)' },
-              { key: 'ai_daily_limit_per_user', label: 'الحد اليومي لكل مستخدم (رسالة)', numeric: true },
-              { key: 'ai_model_gemini', label: 'نموذج Gemini' },
-              { key: 'ai_model_groq', label: 'نموذج Groq' },
-              { key: 'ai_max_input_chars', label: 'أقصى طول للرسالة (حرف)', numeric: true },
-              { key: 'ai_max_output_tokens', label: 'أقصى طول للرد (توكن)', numeric: true },
+              { key: 'ai_provider_order', label: 'misc.adminProviderOrder' },
+              { key: 'ai_daily_limit_per_user', label: 'misc.adminDailyLimit', numeric: true },
+              { key: 'ai_model_gemini', label: 'misc.adminGeminiModel' },
+              { key: 'ai_model_groq', label: 'misc.adminGroqModel' },
+              { key: 'ai_max_input_chars', label: 'misc.adminMaxInput', numeric: true },
+              { key: 'ai_max_output_tokens', label: 'misc.adminMaxOutput', numeric: true },
             ].map((f) => (
               <View key={f.key} style={{ marginBottom: spacing.md }}>
-                <Text style={styles.cfgLabel}>{f.label}</Text>
+                <Text style={styles.cfgLabel}>{t(f.label)}</Text>
                 <View style={{ flexDirection: 'row', gap: spacing.sm }}>
                   <TextInput
                     style={[styles.input, { flex: 1 }]}
@@ -598,7 +598,7 @@ export default function Admin() {
               </View>
             ))}
             <View style={{ marginBottom: spacing.md }}>
-              <Text style={styles.cfgLabel}>تعليمات الشخصية (System Prompt)</Text>
+              <Text style={styles.cfgLabel}>{t('misc.adminSystemPrompt')}</Text>
               <TextInput
                 style={[styles.input, { minHeight: 110, textAlignVertical: 'top' }]}
                 value={config.ai_system_prompt ?? ''}
@@ -618,25 +618,25 @@ export default function Admin() {
             </View>
 
             {/* قاعدة المعرفة */}
-            <Text style={styles.sectionSubTitle}>قاعدة المعرفة ({aiKb.length} موضوع)</Text>
+            <Text style={styles.sectionSubTitle}>{t('misc.adminKbTitle', { count: aiKb.length })}</Text>
             <View style={{ gap: spacing.sm, marginBottom: spacing.md }}>
               <TextInput
                 style={styles.input}
-                placeholder="الموضوع (مثال: التسجيل)"
+                placeholder={t('misc.adminKbTopicPh')}
                 placeholderTextColor={colors.faint}
                 value={aiKbForm.topic}
                 onChangeText={(v) => setAiKbForm((f) => ({ ...f, topic: v }))}
               />
               <TextInput
                 style={styles.input}
-                placeholder="السؤال"
+                placeholder={t('misc.adminKbQuestionPh')}
                 placeholderTextColor={colors.faint}
                 value={aiKbForm.question}
                 onChangeText={(v) => setAiKbForm((f) => ({ ...f, question: v }))}
               />
               <TextInput
                 style={[styles.input, { minHeight: 90, textAlignVertical: 'top' }]}
-                placeholder="الإجابة"
+                placeholder={t('misc.adminKbAnswerPh')}
                 placeholderTextColor={colors.faint}
                 value={aiKbForm.answer}
                 onChangeText={(v) => setAiKbForm((f) => ({ ...f, answer: v }))}
@@ -644,7 +644,7 @@ export default function Admin() {
               />
               <TextInput
                 style={styles.input}
-                placeholder="كلمات مفتاحية (مفصولة بمسافات)"
+                placeholder={t('misc.adminKbKeywordsPh')}
                 placeholderTextColor={colors.faint}
                 value={aiKbForm.keywords}
                 onChangeText={(v) => setAiKbForm((f) => ({ ...f, keywords: v }))}
@@ -653,7 +653,7 @@ export default function Admin() {
                 <TouchableOpacity
                   onPress={() => setAiKbForm((f) => ({ ...f, lang: 'ar' }))}
                   style={[styles.chip, aiKbForm.lang === 'ar' && styles.chipActive]}>
-                  <Text style={{ color: aiKbForm.lang === 'ar' ? colors.text : colors.muted, fontWeight: '700' }}>عربي</Text>
+                  <Text style={{ color: aiKbForm.lang === 'ar' ? colors.text : colors.muted, fontWeight: '700' }}>{t('misc.adminArabic')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => setAiKbForm((f) => ({ ...f, lang: 'en' }))}
@@ -661,7 +661,7 @@ export default function Admin() {
                   <Text style={{ color: aiKbForm.lang === 'en' ? colors.text : colors.muted, fontWeight: '700' }}>English</Text>
                 </TouchableOpacity>
                 <View style={{ flex: 1 }} />
-                <Text style={{ color: colors.text }}>مفعّل</Text>
+                <Text style={{ color: colors.text }}>{t('misc.adminEnabled')}</Text>
                 <Switch
                   trackColor={{ false: colors.surfaceLight, true: colors.primary }}
                   thumbColor={colors.white}
@@ -670,10 +670,10 @@ export default function Admin() {
                 />
               </View>
               <NeonButton
-                title={aiKbForm.id ? 'حفظ التعديل' : 'إضافة موضوع'}
+                title={aiKbForm.id ? t('misc.adminSaveEdit') : t('misc.adminAddTopic')}
                 onPress={async () => {
                   if (!aiKbForm.topic.trim() || !aiKbForm.answer.trim()) {
-                    appAlert(t('common.error'), 'الموضوع والإجابة مطلوبين');
+                    appAlert(t('common.error'), t('misc.adminTopicAnswerRequired'));
                     return;
                   }
                   const ok = await upsertAdminAiKb({
@@ -704,7 +704,7 @@ export default function Admin() {
             {aiKb.map((row) => (
               <View key={row.id} style={styles.card}>
                 <Text style={{ color: colors.text, fontWeight: '700' }}>
-                  {row.topic} • {row.lang} {row.is_active ? '' : '(متوقف)'}
+                  {row.topic} • {row.lang} {row.is_active ? '' : t('misc.adminStopped')}
                 </Text>
                 <Text style={styles.meta} numberOfLines={2}>
                   {row.question}
@@ -728,7 +728,7 @@ export default function Admin() {
                   <TouchableOpacity
                     style={[styles.smallBtn, { backgroundColor: colors.danger }]}
                     onPress={() =>
-                      appAlert('حذف الموضوع؟', row.topic, [
+                      appAlert(t('misc.adminDeleteTopic'), row.topic, [
                         { text: t('common.cancel'), style: 'cancel' },
                         {
                           text: t('common.delete'),
@@ -753,7 +753,7 @@ export default function Admin() {
               <Text style={styles.empty}>…</Text>
             ) : errors.length === 0 ? (
               <Text style={styles.empty}>
-                لا توجد أخطاء مسجلة — أو جدول error_logs لسه متعملش
+                {t('misc.adminNoErrors')}
               </Text>
             ) : null}
             {errors.map((e) => (

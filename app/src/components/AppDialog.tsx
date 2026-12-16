@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useSyncExternalStore, useMemo } from 'react';
 import {
-  I18nManager,
   Modal,
   Platform,
   Pressable,
@@ -11,6 +10,7 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Animated, { FadeIn, SlideInDown, ZoomIn } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
@@ -76,7 +76,7 @@ export default function AppDialog() {
 
   return (
     <Modal transparent visible animationType="fade" onRequestClose={dismiss}>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       <Pressable
         style={[styles.backdrop, isSheet && styles.backdropSheet]}
         onPress={dismiss}>
@@ -284,7 +284,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 2,
     paddingVertical: 11,
     marginTop: spacing.md,
-    textAlign: I18nManager.isRTL ? 'right' : 'left',
+    textAlign: isAppRTL() ? 'right' : 'left',
   },
   rowBtns: {
     flexDirection: 'row',

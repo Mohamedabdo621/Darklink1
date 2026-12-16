@@ -1,6 +1,7 @@
 import React from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
+import i18n from '../i18n';
 import { fonts, spacing, type ThemeColors } from '../theme';
 
 // فشل تحميل chunk بعد تحديث (نسخة قديمة متخزنة في المتصفح طلبت ملف
@@ -57,9 +58,9 @@ class ErrorBoundaryInner extends React.Component<Props & { colors: ThemeColors }
       return (
         <View style={styles.wrap}>
           <ScrollView contentContainerStyle={styles.scroll}>
-            <Text style={styles.title}>حصل خطأ في التطبيق</Text>
+            <Text style={styles.title}>{i18n.t('misc.appErrorTitle')}</Text>
             <Text style={styles.hint}>
-              خد سكرين شوت للصفحة دي وابعتها — هتساعدنا نصلّح المشكلة بسرعة
+              {i18n.t('misc.appErrorBody')}
             </Text>
             <Text selectable style={styles.err}>
               {e.name}: {e.message}

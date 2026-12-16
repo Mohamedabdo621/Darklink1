@@ -31,10 +31,10 @@ Terms of Use
 1. Abuse, impersonation and harassment are prohibited; use block and report.`;
 
 export default function Legal() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const ar = true; // تُعرض النصوص حسب لغة الواجهة عند النشر — حاليًا العربية افتراضيًا
+  const ar = i18n.language?.startsWith('ar');
   return (
     <Screen title={t('settings.legal')}>
       <ScrollView showsVerticalScrollIndicator={false}>

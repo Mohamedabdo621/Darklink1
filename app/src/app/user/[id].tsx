@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
-import { I18nManager, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { isAppRTL } from '../../lib/direction';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { appAlert, appPrompt } from '../../lib/dialog';
@@ -139,7 +140,7 @@ export default function UserProfile() {
   const shareProfile = async () => {
     if (!user.public_code) return;
     await Share.share({
-      message: `DARKLINK — كود الدعوة: ${user.public_code}\nالرابط: https://darklinkeg.vercel.app/r/${user.public_code}`,
+      message: t('misc.inviteShareOther', { code: user.public_code, link: `https://darklinkeg.vercel.app/r/${user.public_code}` }),
     });
   };
   const onTopMenu = () => {
@@ -203,8 +204,8 @@ export default function UserProfile() {
         {/* الشريط العلوي زي الملف العادي: @اسم المستخدم + ⋮ (والرجوع لأنها شاشة داخلية) */}
         <View style={styles.topBar}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 1 }}>
-            <TouchableOpacity onPress={() => router.back()} hitSlop={8} style={styles.menuButton} accessibilityLabel="back">
-              <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
+            <TouchableOpacity onPress={() => router.back()} hitSlop={8} style={styles.menuButton} accessibilityLabel={t('misc.a11yBack')}>
+              <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
             </TouchableOpacity>
             <Text style={styles.topUsername} numberOfLines={1}>
               @{user.username ?? user.shown_name}
@@ -241,38 +242,34 @@ export default function UserProfile() {
               <Text style={styles.name} numberOfLines={1}>{user.shown_name}</Text>
               {user.follows_me ? (
                 <View style={styles.followsYouBadge}>
-                  <Text style={styles.followsYouText}>يتابعك</Text>
+                  <Text style={styles.followsYouText}>{t('misc.followsYou')}</Text>
                 </View>
               ) : null}
             </View>
             <View style={styles.statsRow}>
             <View style={styles.followStat}>
               <Text style={styles.followNum}>{postsLoaded ? posts.length : '—'}</Text>
-              <Text style={styles.followLabel}>منشورات</Text>
+              <Text style={styles.followLabel}>{t('misc.posts')}</Text>
             </View>
             <TouchableOpacity
               style={styles.followStat}
               onPress={() => router.push({ pathname: '/follow-list', params: { userId: user.id, type: 'followers' } })}>
               <Text style={styles.followNum}>{user.followers_count !== undefined ? user.followers_count : '—'}</Text>
-              <Text style={styles.followLabel}>المتابعون</Text>
+              <Text style={styles.followLabel}>{t('misc.followers')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.followStat}
               onPress={() => router.push({ pathname: '/follow-list', params: { userId: user.id, type: 'following' } })}>
               <Text style={styles.followNum}>{user.following_count !== undefined ? user.following_count : '—'}</Text>
-              <Text style={styles.followLabel}>متابعة</Text>
+              <Text style={styles.followLabel}>{t('misc.following')}</Text>
             </TouchableOpacity>
             </View>
           </View>
         </View>
 
-        {/* بايو وكود زي العادي (الاسم جنب الصورة فوق) */}
+        {/* بايو زي العادي (الاسم جنب الصورة فوق) */}
         <View style={{ marginTop: spacing.md, paddingHorizontal: spacing.md }}>
           {user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
-          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 }}>
-            @{user.username ?? user.shown_name}
-            {user.public_code ? ` · ${user.public_code}` : ''}
-          </Text>
           {seenText ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: spacing.sm }}>
               {isOnline ? (
@@ -300,7 +297,7 @@ export default function UserProfile() {
                 <Text style={[styles.identityBtnText, { color: colors.onPrimary }]}>{t('home.editProfile')}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.identityBtn} onPress={shareProfile}>
-                <Text style={[styles.identityBtnText, { color: colors.text }]}>مشاركة البروفايل</Text>
+                <Text style={[styles.identityBtnText, { color: colors.text }]}>{t('misc.shareProfile')}</Text>
               </TouchableOpacity>
             </>
           ) : (
@@ -310,7 +307,7 @@ export default function UserProfile() {
                 onPress={onFollow}
                 accessibilityState={{ selected: !!following }}>
                 <Text style={[styles.identityBtnText, { color: following ? colors.primaryBright : colors.onPrimary }]}>
-                  {following ? 'يتابَع' : 'متابعة'}
+                  {following ? t('misc.followed') : t('misc.following')}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.identityBtn} onPress={startChat}>

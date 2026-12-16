@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   Animated,
-  I18nManager,
   Image,
   Modal,
   Pressable,
@@ -13,6 +12,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -376,10 +376,10 @@ export default function StoryViewer() {
       appAlert(t('common.error'), t('common.error'));
       return;
     }
-    const sent = await sendTextMessage(convId, activeIdentityId, `رد على قصتك: ${body}`, null, current.id);
+    const sent = await sendTextMessage(convId, activeIdentityId, t('misc.storyReplyPrefix', { body }), null, current.id);
     if (sent) {
       setCommentText('');
-      appAlert(t('common.success'), 'تم إرسال الرد برسالة خاصة');
+      appAlert(t('common.success'), t('misc.storyReplySent'));
     } else {
       appAlert(t('common.error'), t('common.error'));
     }
@@ -499,7 +499,7 @@ export default function StoryViewer() {
       />
 
       {/* شريط التفاعل: قلب + تعليق (مشاهد) أو إحصائيات (مالك) */}
-      <KeyboardAvoidingView
+      <KeyboardAvoidingView automaticOffset
         behavior="padding"
         style={styles.bottomBarWrap}
         onLayout={(e) => {
@@ -546,7 +546,7 @@ export default function StoryViewer() {
                   maxLength={500}
                 />
                 <TouchableOpacity onPress={() => void onSendComment()} hitSlop={6}>
-                  <Ionicons name="send" size={20} color={colors.white} style={{ transform: [{ scaleX: I18nManager.isRTL ? -1 : 1 }] }} />
+                  <Ionicons name="send" size={20} color={colors.white} style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }} />
                 </TouchableOpacity>
               </View>
               <View style={styles.barBtn}>
@@ -568,7 +568,7 @@ export default function StoryViewer() {
                 onPress={() => void onReplyDM()}
                 hitSlop={6}>
                 <Ionicons name="chatbubble-ellipses-outline" size={22} color={colors.white} />
-                <Text style={styles.barBtnText}>رد</Text>
+                <Text style={styles.barBtnText}>{t('misc.reply')}</Text>
               </TouchableOpacity>
             </>
           )}
@@ -776,7 +776,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flex: 1,
     color: colors.white,
     fontSize: fonts.sizes.md,
-    textAlign: I18nManager.isRTL ? 'right' : 'left',
+    textAlign: isAppRTL() ? 'right' : 'left',
   },
   sheetBackdrop: {
     flex: 1,

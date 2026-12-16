@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Animated, FlatList, I18nManager, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, Animated, FlatList, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { isAppRTL } from '../../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
@@ -14,6 +15,7 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { LinearGradient } from 'expo-linear-gradient';
+import { BlurView } from 'expo-blur';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
@@ -84,15 +86,30 @@ const REC_CANCEL_DX = 60;
 const REC_LOCK_DY = -60;
 /** ضغطة أقصر من كده بتفتح واجهة التسجيل بالنقرة (مش إرسال ولا إلغاء — زي واتساب) */
 const REC_TAP_MS = 200;
-/** سفر دائرة الفويس: مقاومة وحدود صارمة جوه الشاشة (المعاينة المعتمدة) */
-const REC_TRAVEL_RATIO = 0.45;
+/** سفر دائرة الفويس: مقاومة خفيفة (الميك يتبع الإصبع عن قرب زي واتساب)
+ *  وحدود صارمة جوه الشاشة */
+const REC_TRAVEL_RATIO = 0.7;
 const REC_TRAVEL_MAX = 110;
-const REC_AXIS_LOCK_PX = 12;
-const REC_AXIS_RELEASE_PX = 14;
+/** المحور بيثبت بعد سحب واضح، وبيتفك بالرجوع قرب البداية (أقل من حد
+ *  التثبيت — هيستيريسيس) فيقدر يغير الاتجاه في نفس الضغطة. قبل التثبيت
+ *  الميك بيتحرك على المحور الغالب من أول بكسل، فمفيش قفزة. */
+const REC_AXIS_LOCK_PX = 10;
+const REC_AXIS_RELEASE_PX = 8;
 /** مصفوفة تفاعلات فارغة ثابتة — عشان الـ prop ما يتغيرش مع كل ريندر */
 const EMPTY_REACTIONS: { emoji: string; count: number; mine: boolean }[] = [];
 /** تدرج الفقاعة المرسلة (المعاينة المعتمدة): بنفسجي هادي */
 const SENT_GRADIENT = ['#a855f7', '#7c3aed'] as const;
+/** قياس الفقاعة الحقيقي على الشاشة لحظة الضغطة المطولة — منه بتترسم
+ *  النسخة البارزة في مكانها (زي واتساب) */
+type BubbleRect = { x: number; y: number; width: number; height: number };
+/** سياق عرض الفقاعة — عشان النسخة البارزة تبقى مطابقة للأصلية */
+type BubbleExtras = {
+  mine: boolean;
+  story?: Story | null;
+  replyName?: string;
+  replySnippet?: string;
+  replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | null;
+};
 
 /** معاينة روابط: أول رابط في نص الرسالة — العنوان بيتجلب بمهلة 3 ثواني
  *  وبيفشل بصمت (مفيش حظر CORS/شبكة يبطّأ الشات)؛ العناوين بتتخزّن
@@ -202,7 +219,7 @@ export default function ChatScreen({
   /** ديسكتوب (مضمّن): الشات اتحلّ لشات تاني — الأب يبدّل المحدد */
   onConversationResolved?: (id: string) => void;
 } = {}) {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const insets = useSafeAreaInsets();
   // ارتفاع الشاشة على الويب: الشات ليه سكرول داخلي ثابت فبيحتاج
   // ارتفاع صريح = ارتفاع النافذة — من غيره (بعد ما الصفحة بقت
@@ -261,8 +278,10 @@ export default function ChatScreen({
     Record<string, { emoji: string; count: number; mine: boolean }[]>
   >({});
   const [actionMsg, setActionMsg] = useState<Message | null>(null);
-  /** موضع ضغطة الفقاعة المطولة — منتقي التفاعل بيظهر فوق الفقاعة نفسها */
-  const [actionPos, setActionPos] = useState<{ x: number; y: number } | null>(null);
+  /** قياس الفقاعة المضغوطة مطولًا وسياقها — المجموعة البارزة
+   *  (تفاعلات فوق + فقاعة كاملة بساعتها + قائمة تحت) بتترسم منه */
+  const [actionRect, setActionRect] = useState<BubbleRect | null>(null);
+  const [actionExtras, setActionExtras] = useState<BubbleExtras | null>(null);
   /** الرسايل المثبتة في المحادثة دي (أحدث 5) — بتتجاب عند الفتح +
    *  بتتحدّث متفائلًا عند التثبيت/إلغاء التثبيت؛ الريلتايم بيحدّث
    *  messages فالبار المشتق بيوصله التغيير من الطرف التاني برضه */
@@ -305,10 +324,13 @@ export default function ChatScreen({
     ...RecordingPresets.HIGH_QUALITY,
     isMeteringEnabled: true,
   });
-  const recState = useAudioRecorderState(recorder, 500);
+  /** مدة المسجل الأخيرة — مكوّن المؤقت/الموجة المعزول (RecTimerWave) هو
+   *  اللي بيسمع حالة المسجل وبيكتبها هنا، فالشاشة كلها ما يعادش رسمها
+   *  كل 500ms أثناء التسجيل/السحب */
+  const recDurationRef = useRef(0);
   const [phase, setPhase] = useState<'idle' | 'recording' | 'tap'>('idle');
   /** اتجاه الواجهة الحالي — الإلغاء بالسحب بيتعكس معاه (شوف isCancelDx) */
-  const isRTL = I18nManager.isRTL;
+  const isRTL = isAppRTL();
   /** السحب وصل حد الإلغاء؟ يمين في العربي (المايك شمال) وشمال في الإنجليزي */
   const isCancelDx = (dx: number) =>
     isRTL ? dx >= REC_CANCEL_DX : dx <= -REC_CANCEL_DX;
@@ -341,27 +363,14 @@ export default function ChatScreen({
       transform: [{ scale: 1 + Math.min(1, adx / 60) * 0.3 }],
     };
   });
-  /** محور حركة الفويس المثبت: يا أفقي يا عمودي، مفيش زاوية قطرية؛
-   *  الرجوع قرب البداية بيفكه فيقدر يغير الاتجاه في نفس الضغطة */
-  const recAxisRef = useRef<'x' | 'y' | null>(null);
-  const effectiveRecDrag = (rawDx: number, rawDy: number) => {
-    const cancelMag = isRTL ? rawDx : -rawDx;
-    const upMag = -rawDy;
-    if (recAxisRef.current === 'x' && cancelMag < REC_AXIS_RELEASE_PX) recAxisRef.current = null;
-    if (recAxisRef.current === 'y' && upMag < REC_AXIS_RELEASE_PX) recAxisRef.current = null;
-    if (!recAxisRef.current && Math.max(cancelMag, upMag) > REC_AXIS_LOCK_PX) {
-      recAxisRef.current = cancelMag >= upMag ? 'x' : 'y';
-    }
-    if (recAxisRef.current === 'x') {
-      const mag = Math.max(0, Math.min(REC_TRAVEL_MAX / REC_TRAVEL_RATIO, cancelMag));
-      return { dx: isRTL ? mag : -mag, dy: 0 };
-    }
-    if (recAxisRef.current === 'y') {
-      const mag = Math.max(0, Math.min(REC_TRAVEL_MAX / REC_TRAVEL_RATIO, upMag));
-      return { dx: 0, dy: -mag };
-    }
-    return { dx: 0, dy: 0 };
-  };
+  /** محور حركة الفويس المثبت (0 = حر، 1 = أفقي إلغاء، 2 = عمودي قفل):
+   *  يا أفقي يا عمودي، مفيش زاوية قطرية؛ الرجوع قرب البداية بيفكه
+   *  فيقدر يغير الاتجاه في نفس الضغطة. SharedValue عشان حسابه يمشي
+   *  على خيط الواجهة جوه worklet الإيماءة من غير ما يعدي على JS. */
+  const recAxisSV = useSharedValue(0);
+  /** منطقة السحب الحالية على خيط الواجهة — runOnJS بيتنادى بس لما
+   *  المنطقة تتغير فعلًا (عبور عتبة إلغاء/قفل) */
+  const recZoneSV = useSharedValue<'none' | 'cancel' | 'lock'>('none');
   /** دائرة الفويس المفصولة بتسافر مع الإصبع بمقاومة وبحدود صارمة */
   const micTravelStyle = useAnimatedStyle(() => {
     const dx = recDragSV.value.dx;
@@ -377,19 +386,26 @@ export default function ChatScreen({
       ],
     };
   });
-  /** عمود القفل فوق الدائرة: بيتمدد مع السحب لفوق والقفل جواه */
+  /** عمود القفل فوق الدائرة: ارتفاع ثابت وبيتمدد بـ transform بس
+   *  (scaleY من تحت لفوق) — تحريك height كان بيفرض حساب layout
+   *  كل إطار سحب وبيقطّع الحركة */
   const lockColumnStyle = useAnimatedStyle(() => {
     const up = Math.max(0, -recDragSV.value.dy);
     const progress = Math.min(1, up / -REC_LOCK_DY);
     return {
-      height: 46 + progress * 58,
       opacity: up > 4 ? Math.min(1, 0.35 + progress) : 0.55,
+      transform: [{ scaleY: (46 + progress * 58) / 104 }],
     };
   });
-  /** تصفير السحب (بعد الإرسال/الإلغاء/القفل/الإفلات) */
+  /** تصفير السحب (بعد الإرسال/الإلغاء/القفل/الإفلات) — الميك بيرجع
+   *  مكانه بـ spring ناعم مش نترة فورية */
   const resetRecDrag = () => {
-    recAxisRef.current = null;
-    recDragSV.value = { dx: 0, dy: 0 };
+    recAxisSV.value = 0;
+    recZoneSV.value = 'none';
+    recDragSV.value = withSpring(
+      { dx: 0, dy: 0 },
+      { damping: 18, stiffness: 260, mass: 0.6 },
+    );
     recZoneRef.current = 'none';
     setRecZone('none');
   };
@@ -397,13 +413,8 @@ export default function ChatScreen({
    *  اترفع بسرعة قبل ما التجهيز يخلص (فكانت بتسيب التسجيل شغال في الخلفية) */
   const recSessionRef = useRef(0);
   const recPressAtRef = useRef(0);
-  /** موضع الإصبع لحظة الضغط — منه بيتحسب السحب (pageX/pageY) */
-  const recStartPosRef = useRef({ x: 0, y: 0 });
   /** واجهة النقرة: إيقاف مؤقت / استئناف */
   const [recPaused, setRecPaused] = useState(false);
-  /** المدة المعروضة في مؤقت التسجيل — وقت الضغطة أثناء التجهيز،
-   *  ومدة المسجل بعد ما يبدأ (بتتزامن في effect تحت) */
-  const [recDisplayMs, setRecDisplayMs] = useState(0);
   /** الإصبع ضاغط على المايك دلوقتي — الزرار بيكبر طول الضغطة */
   const [micPressed, setMicPressed] = useState(false);
   /** ضغطة سريعة (<200ms) والتسجيل لسه بيجهز — لما record() يبدأ يفتح واجهة النقرة */
@@ -588,12 +599,12 @@ export default function ChatScreen({
     void ensureRecPrepared().catch(() => {});
     // تسجيل أقل من ثانية بيتلغي بدل ما يتبعت (كان بيوصل 0:00/0:01) —
     // تلميح خفيف بدل حوار منبثق
-    if (recState.durationMillis < 1000) {
+    if (recDurationRef.current < 1000) {
       setShortRecHint(true);
       setTimeout(() => setShortRecHint(false), 2500);
       return;
     }
-    const dur = Math.max(1, Math.round(recState.durationMillis / 1000));
+    const dur = Math.max(1, Math.round(recDurationRef.current / 1000));
     // موجة حقيقية من عينات الـ metering (500ms): طبّع dB (-60..0)
     // لـ 0..1 واضغط لـ ≤40 عمود — لو مفيش عينات (مثلًا ويب) null
     // والفقاعة بترجع للموجة الاصطناعية
@@ -659,63 +670,29 @@ export default function ChatScreen({
     }
   };
 
-  /** مدة التسجيل الحالية بصيغة m:ss */
-  const recSeconds = () => {
-    const s = Math.floor(recDisplayMs / 1000);
-    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  };
-
-  /** مزامنة المؤقت المعروض: أثناء تجهيز أول ضغطة (مدة المسجل لسه صفر)
-   *  بيمشي من لحظة الضغطة، وبعدها بيمشي مع مدة المسجل */
-  useEffect(() => {
-    if (phase === 'recording' && recState.durationMillis === 0 && recPressAtRef.current) {
-      setRecDisplayMs(Date.now() - recPressAtRef.current);
-    } else if (recState.durationMillis > 0) {
-      setRecDisplayMs((prev) =>
-        Math.abs(prev - recState.durationMillis) > 600 ? recState.durationMillis : prev,
-      );
-    }
-  }, [phase, recState.durationMillis]);
-  /** عداد سلس كل 100ms أثناء التسجيل/القفل (مدة المسجل بتزامن عند انحراف كبير بس) */
-  useEffect(() => {
-    if ((phase !== 'recording' && phase !== 'tap') || recPaused) return;
-    const id = setInterval(() => setRecDisplayMs((prev) => prev + 100), 100);
-    return () => clearInterval(id);
-  }, [phase, recPaused]);
-
-  /** عينات الموجة الصوتية الحقيقية: metering بيتحدث كل 500ms أثناء
-   *  التسجيل (dB، عادة -60..0) — بنجمّعها في ref (مش state عشان
-   *  كل عينة ما تعيدش رسم الشاشة)، وبتتطبّع وتتضغط لـ ≤40 عند الإرسال */
+  /** عينات الموجة الصوتية الحقيقية: مكوّن RecTimerWave المعزول بيجمّع
+   *  عينات الـ metering هنا في ref، وبتتطبّع وتتضغط لـ ≤40 عند الإرسال */
   const recWaveRef = useRef<number[]>([]);
-  useEffect(() => {
-    if (phase !== 'recording' && phase !== 'tap') return;
-    if (recPaused) return;
-    const m = recState.metering;
-    if (m === undefined || m === null) return;
-    recWaveRef.current.push(m);
-  }, [phase, recPaused, recState.metering]);
 
   /** أيقونة الإرسال (طيارة ورق) بتتعكس في العربي زي واتساب */
   const sendFlip: { transform: [{ scaleX: number }] } = {
     transform: [{ scaleX: i18n.language === 'ar' ? -1 : 1 }],
   };
 
-  /** إيماءة التسجيل (نفس نظام PanResponder بس بخواص responder مباشرة على
-   *  الزر — فالـ handlers بتوعها event handlers عادية: مسموح فيها قراءة
-   *  الـ refs وDate.now. ضغطة مطولة بتبدأ، والزرار بيكبر ×1.4 من أول
-   *  لحظة الضغط ويفضل كبير طول الضغطة، والشريط بيمشي مع الإصبع لحظيًا،
-   *  والإفلات بعد أي سحب واضح لليسار بيلغي (من غير هدف معين) وبعد أي
+  /** إيماءة التسجيل: Gesture Handler Pan بـ worklet على خيط الواجهة —
+   *  حركة الميك بتتكتب في SharedValues مباشرة من غير ما تعدي على خيط
+   *  JS المشغول بالمؤقت/الموجة (ده كان سبب التعليق ورا الإصبع).
+   *  runOnJS بيتنادى بس عند البدء/الإفلات/عبور عتبة إلغاء أو قفل.
+   *  ضغطة مطولة بتبدأ، والإفلات بعد سحب واضح لجهة الإلغاء بيلغي وبعد
    *  سحب واضح لفوق بيقفل، والإفلات العادي بيبعت. ضغطة سريعة (أقل من
-   *  200ms) بتفتح واجهة التسجيل بالنقرة والتسجيل بيكمل فيها. شغالة على
-   *  الموبايل والويب. */
-  const recGrant = (e: GestureResponderEvent) => {
+   *  200ms) بتفتح واجهة التسجيل بالنقرة والتسجيل بيكمل فيها. */
+  const recGrant = () => {
     // جلسة جديدة: أي سلسلة تجهيز قديمة لسه شغالة بتتوقف
     recSessionRef.current += 1;
     // eslint-disable-next-line react-hooks/purity -- معالج إيماءة (مش ريندر): وقت الضغطة
     recPressAtRef.current = Date.now();
-    recStartPosRef.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+    recDurationRef.current = 0;
     recTapPendingRef.current = false;
-    recAxisRef.current = null;
     // الزرار بيكبر من أول لحظة الضغط — قبل ما التجهيز يخلص
     setMicPressed(true);
     // شريط التسجيل بيظهر فورًا مع الضغطة (قبل التجهيز ما يخلص) —
@@ -730,24 +707,10 @@ export default function ChatScreen({
     resetRecDrag();
     void startRecording();
   };
-  const recMove = (e: GestureResponderEvent) => {
-    const rawDx = e.nativeEvent.pageX - recStartPosRef.current.x;
-    const rawDy = e.nativeEvent.pageY - recStartPosRef.current.y;
-    // حركة محور واحد بس: يا يمين للإلغاء يا فوق للقفل، مفيش قطر؛
-    // الرجوع قرب البداية بيفك المحور فيقدر يغير الاتجاه
-    const { dx, dy } = effectiveRecDrag(rawDx, rawDy);
-    // SharedValue بس — مفيش setState هنا، فالشاشة كلها مبتتعدش رسمها
-    // مع كل حركة إصبع؛ الأيقونات بتتحدث من الـ SharedValue مباشرة
-    recDragSV.value = { dx, dy };
-    updateRecZone(dx, dy);
-  };
-  const recRelease = (e: GestureResponderEvent) => {
+  const recRelease = (dx: number, dy: number) => {
     setMicPressed(false);
     // eslint-disable-next-line react-hooks/purity -- معالج إيماءة (مش ريندر): مدة الضغطة
     const pressMs = Date.now() - recPressAtRef.current;
-    const rawDx = e.nativeEvent.pageX - recStartPosRef.current.x;
-    const rawDy = e.nativeEvent.pageY - recStartPosRef.current.y;
-    const { dx, dy } = effectiveRecDrag(rawDx, rawDy);
     // ضغطة سريعة (أقل من 200ms): مش إرسال ولا إلغاء — التسجيل بيكمل في
     // واجهة النقرة. من غير ما تلغي جلسة البدء عشان لو التسجيل لسه بيجهز
     // يكمل ويفتح الواجهة لما يبدأ.
@@ -789,12 +752,86 @@ export default function ChatScreen({
       void cancelRecording();
       return;
     }
-    if (recorder.isRecording && recState.durationMillis >= 1000) {
+    if (recorder.isRecording && recDurationRef.current >= 1000) {
       void stopAndSendRecording();
       return;
     }
     void cancelRecording();
   };
+  /** أحدث نسخ من المعالجات — الإيماءة ثابتة (useMemo) وبتندههم من
+   *  خلال refs، فتغيّر حالة الشاشة أثناء الضغطة ما يعيدش بناء الإيماءة
+   *  ولا يقطع اللمسة الشغالة */
+  /* eslint-disable react-hooks/refs -- نمط أحدث-معالج في ref + كتابات
+     SharedValue جوه worklets الإيماءة: مش وصول refs أثناء الرندر */
+  const recHandlersRef = useRef({ grant: recGrant, release: recRelease, terminate: recTerminate, zone: updateRecZone });
+  recHandlersRef.current = { grant: recGrant, release: recRelease, terminate: recTerminate, zone: updateRecZone };
+  // دوال JS ثابتة بيناديها الـ worklet بـ runOnJS (مش closures جواه —
+  // دي كانت هتتجمّد على نسخة قديمة من الـ ref)
+  const callRecGrant = useCallback(() => recHandlersRef.current.grant(), []);
+  const callRecRelease = useCallback((dx: number, dy: number) => recHandlersRef.current.release(dx, dy), []);
+  const callRecTerminate = useCallback(() => recHandlersRef.current.terminate(), []);
+  const callRecZone = useCallback((dx: number, dy: number) => recHandlersRef.current.zone(dx, dy), []);
+  const recPan = useMemo(
+    () =>
+      Gesture.Pan()
+        // تبدأ من أول لمسة (ضغطة مطولة/نقرة سريعة) مش بعد حركة،
+        // وتكمل حتى لو الإصبع خرج بره حدود الزرار أثناء السحب
+        .minDistance(0)
+        .shouldCancelWhenOutside(false)
+        .onBegin(() => {
+          recAxisSV.value = 0;
+          recZoneSV.value = 'none';
+          recDragSV.value = { dx: 0, dy: 0 };
+          runOnJS(callRecGrant)();
+        })
+        .onUpdate((e) => {
+          // محور واحد بس: يا جهة الإلغاء يا فوق، مفيش قطر. قبل تثبيت
+          // المحور الميك بيتحرك على المحور الغالب من أول بكسل (بلا
+          // قفزة)، والرجوع قرب البداية بيفك المحور لتغيير الاتجاه.
+          const cancelMag = isRTL ? e.translationX : -e.translationX;
+          const upMag = -e.translationY;
+          let axis = recAxisSV.value;
+          if (axis === 1 && cancelMag < REC_AXIS_RELEASE_PX) axis = 0;
+          if (axis === 2 && upMag < REC_AXIS_RELEASE_PX) axis = 0;
+          if (axis === 0 && Math.max(cancelMag, upMag) > REC_AXIS_LOCK_PX) {
+            axis = cancelMag >= upMag ? 1 : 2;
+          }
+          recAxisSV.value = axis;
+          const maxRaw = REC_TRAVEL_MAX / REC_TRAVEL_RATIO;
+          let dx = 0;
+          let dy = 0;
+          if (axis === 1 || (axis === 0 && cancelMag >= upMag)) {
+            const mag = Math.max(0, Math.min(maxRaw, cancelMag));
+            dx = isRTL ? mag : -mag;
+          } else {
+            const mag = Math.max(0, Math.min(maxRaw, upMag));
+            dy = -mag;
+          }
+          recDragSV.value = { dx, dy };
+          const zone: 'none' | 'cancel' | 'lock' =
+            (isRTL ? dx >= REC_CANCEL_DX : dx <= -REC_CANCEL_DX)
+              ? 'cancel'
+              : dy <= REC_LOCK_DY
+                ? 'lock'
+                : 'none';
+          if (zone !== recZoneSV.value) {
+            recZoneSV.value = zone;
+            runOnJS(callRecZone)(dx, dy);
+          }
+        })
+        .onEnd((e, success) => {
+          if (!success) {
+            runOnJS(callRecTerminate)();
+            return;
+          }
+          // نفس حساب المحور عند الإفلات — من آخر سحب مكتوب فعلًا
+          const { dx, dy } = recDragSV.value;
+          runOnJS(callRecRelease)(dx, dy);
+        }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- إيماءة ثابتة عمدًا: المعالجات من refs والقيم المشتركة SharedValues
+    [],
+  );
+  /* eslint-enable react-hooks/refs */
   const listRef = useRef<FlatList<Message | OutboxItem>>(null);
 
   /** معاينات الستوريهات الأصلية لردود الستوري:
@@ -1188,11 +1225,15 @@ export default function ChatScreen({
     [t],
   );
 
-  const onLongPress = useCallback((m: Message, pos?: { x: number; y: number }) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    setActionPos(pos ?? null);
-    setActionMsg(m);
-  }, []);
+  const onLongPress = useCallback(
+    (m: Message, rect?: BubbleRect, extras?: BubbleExtras) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      setActionRect(rect ?? null);
+      setActionExtras(extras ?? null);
+      setActionMsg(m);
+    },
+    [],
+  );
 
   /** فاصل التاريخ: "اليوم" أو التاريخ — يظهر فوق أول رسالة في اليوم */
   const dayKey = useCallback((iso: string) => {
@@ -1717,9 +1758,8 @@ export default function ChatScreen({
       t('common.send'),
       async (reason) => {
         if (!reason?.trim()) return;
-        if (await reportUser(me.id, m.sender_id, reason.trim(), m.id, content)) {
-          appAlert('', t('userProfile.reportSent'), undefined, 'checkmark-circle-outline');
-        }
+        // بلا رسالة تأكيد بعد الإجراء (قرار Alex) — الإجراء بيبان من نفسه
+        await reportUser(me.id, m.sender_id, reason.trim(), m.id, content);
       },
     );
   };
@@ -1742,7 +1782,6 @@ export default function ChatScreen({
     if (blockedByMe) {
       if (await unblockUser(me.id, otherId)) {
         setBlockedByMe(false);
-        appAlert('', t('chat.unblocked'), undefined, 'checkmark-circle-outline');
       }
       return;
     }
@@ -1754,7 +1793,6 @@ export default function ChatScreen({
         onPress: async () => {
           if (await blockUser(me.id, otherId)) {
             setBlockedByMe(true);
-            appAlert(t('userProfile.blocked'));
           }
         },
       },
@@ -1770,9 +1808,7 @@ export default function ChatScreen({
       t('common.send'),
       async (reason) => {
         if (!reason?.trim()) return;
-        if (await reportUser(me.id, otherId, reason.trim())) {
-          appAlert('', t('userProfile.reportSent'), undefined, 'checkmark-circle-outline');
-        }
+        await reportUser(me.id, otherId, reason.trim());
       },
     );
   };
@@ -1829,7 +1865,7 @@ export default function ChatScreen({
         <TouchableOpacity
           hitSlop={10}
           style={styles.headerIconBtn}
-          accessibilityLabel="search"
+          accessibilityLabel={t('misc.a11ySearch')}
           onPress={() => setSearchOpen((v) => !v)}>
           <Ionicons name="search-outline" size={22} color={colors.muted} />
         </TouchableOpacity>
@@ -1896,7 +1932,7 @@ export default function ChatScreen({
               setSearchQuery('');
             }}
             hitSlop={8}
-            accessibilityLabel="close-search">
+            accessibilityLabel={t('misc.a11yCloseSearch')}>
             <Ionicons name="close" size={20} color={colors.muted} />
           </TouchableOpacity>
         </View>
@@ -1926,7 +1962,7 @@ export default function ChatScreen({
         </View>
       ) : null}
 
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       {/* الرسائل */}
       <FlatList
         ref={listRef}
@@ -1937,11 +1973,7 @@ export default function ChatScreen({
         scrollEnabled={phase !== 'recording'}
         keyExtractor={(m) => ('localId' in m ? m.localId : m.id)}
         contentContainerStyle={{ padding: spacing.md }}
-        ListHeaderComponent={
-          typing ? (
-            <TypingBubble />
-          ) : undefined
-        }
+        ListHeaderComponent={<TypingBubble visible={typing} />}
         renderItem={renderItem}
         onScrollToIndexFailed={({ index }) => {
           // من غير getItemLayout النطّ ممكن يفشل للرسايل البعيدة —
@@ -1997,14 +2029,20 @@ export default function ChatScreen({
           <View style={styles.attachHandle} />
           <View style={styles.tapWaveRow}>
             {recPaused ? <View style={styles.recDotPaused} /> : <PulseDot />}
-            <Text style={styles.recTimer}>{recSeconds()}</Text>
-            <RecWaveform metering={recState.metering} paused={recPaused} />
+            <RecTimerWave
+              recorder={recorder}
+              paused={recPaused}
+              pressAtRef={recPressAtRef}
+              durationRef={recDurationRef}
+              waveRef={recWaveRef}
+              timerStyle={styles.recTimer}
+            />
           </View>
           <View style={styles.tapControls}>
             <TouchableOpacity
               onPress={() => void cancelRecording()}
               style={styles.tapTrashBtn}
-              accessibilityLabel="delete-recording">
+              accessibilityLabel={t('misc.a11yDeleteRecording')}>
               <Ionicons name="trash-outline" size={25} color={colors.danger} />
             </TouchableOpacity>
             <TouchableOpacity onPress={toggleRecPause} style={styles.tapPausePill}>
@@ -2020,7 +2058,7 @@ export default function ChatScreen({
             <TouchableOpacity
               onPress={() => void stopAndSendRecording()}
               style={styles.tapSendBtn}
-              accessibilityLabel="send-recording">
+              accessibilityLabel={t('misc.a11ySendRecording')}>
               <Ionicons name="send" size={22} color={colors.onPrimary} style={sendFlip} />
             </TouchableOpacity>
           </View>
@@ -2075,8 +2113,14 @@ export default function ChatScreen({
               {phase === 'recording' ? (
                 <View style={styles.recIndicator}>
                   <PulseDot />
-                  <Text style={styles.recTimer}>{recSeconds()}</Text>
-                  <RecWaveform metering={recState.metering} paused={false} />
+                  <RecTimerWave
+                    recorder={recorder}
+                    paused={false}
+                    pressAtRef={recPressAtRef}
+                    durationRef={recDurationRef}
+                    waveRef={recWaveRef}
+                    timerStyle={styles.recTimer}
+                  />
                   <Text
                     style={[
                       styles.recHint,
@@ -2099,7 +2143,7 @@ export default function ChatScreen({
                       setAttachOpen((v) => !v);
                     }}
                     style={styles.camBtn}
-                    accessibilityLabel="attach">
+                    accessibilityLabel={t('misc.a11yAttach')}>
                     <Ionicons name="camera-outline" size={21} color={colors.onPrimary} />
                   </TouchableOpacity>
                   <TextInput
@@ -2119,23 +2163,16 @@ export default function ChatScreen({
             {/* الدائرة المفصولة بره الكبسولة: ميك عادي والحقل فاضي،
                 وتتبدل زر إرسال في نفس المكان أول ما فيه كلام (زي واتساب) */}
             {editing ? (
-              <TouchableOpacity onPress={saveEdit} style={styles.separatedCircle} accessibilityLabel="save-edit">
+              <TouchableOpacity onPress={saveEdit} style={styles.separatedCircle} accessibilityLabel={t('misc.a11ySaveEdit')}>
                 <Ionicons name="checkmark" size={22} color={colors.onPrimary} />
               </TouchableOpacity>
             ) : text.trim() ? (
-              <TouchableOpacity onPress={onSendText} style={styles.separatedCircle} accessibilityLabel="send">
+              <TouchableOpacity onPress={onSendText} style={styles.separatedCircle} accessibilityLabel={t('misc.a11ySend')}>
                 <Ionicons name="send" size={20} color={colors.onPrimary} style={sendFlip} />
               </TouchableOpacity>
             ) : (
-              <View
-                onStartShouldSetResponder={() => true}
-                onMoveShouldSetResponder={() => true}
-                onResponderTerminationRequest={() => false}
-                onResponderGrant={recGrant}
-                onResponderMove={recMove}
-                onResponderRelease={recRelease}
-                onResponderTerminate={recTerminate}
-                style={styles.separatedHit}>
+              <GestureDetector gesture={recPan}>
+              <View style={styles.separatedHit}>
                 {phase === 'recording' ? (
                   <Reanimated.View pointerEvents="none" style={[styles.recLockColumn, lockColumnStyle]}>
                     <Ionicons
@@ -2155,6 +2192,7 @@ export default function ChatScreen({
                   <Ionicons name="mic-outline" size={25} color={colors.onPrimary} />
                 </Reanimated.View>
               </View>
+              </GestureDetector>
             )}
           </Reanimated.View>
         </>
@@ -2176,7 +2214,7 @@ export default function ChatScreen({
               <TouchableOpacity
                 style={styles.attachOption}
                 onPress={() => void onAttach('images')}
-                accessibilityLabel="gallery">
+                accessibilityLabel={t('misc.a11yGallery')}>
                 <View style={styles.attachOptionIcon}>
                   <Ionicons name="images-outline" size={26} color={colors.primaryBright} />
                 </View>
@@ -2185,7 +2223,7 @@ export default function ChatScreen({
               <TouchableOpacity
                 style={styles.attachOption}
                 onPress={() => void onCamera()}
-                accessibilityLabel="camera">
+                accessibilityLabel={t('misc.a11yCamera')}>
                 <View style={styles.attachOptionIcon}>
                   <Ionicons name="camera-outline" size={26} color={colors.primaryBright} />
                 </View>
@@ -2194,7 +2232,7 @@ export default function ChatScreen({
               <TouchableOpacity
                 style={styles.attachOption}
                 onPress={() => void onAttach('videos')}
-                accessibilityLabel="video">
+                accessibilityLabel={t('misc.a11yVideo')}>
                 <View style={styles.attachOptionIcon}>
                   <Ionicons name="videocam-outline" size={26} color={colors.primaryBright} />
                 </View>
@@ -2205,127 +2243,192 @@ export default function ChatScreen({
         </Pressable>
       </Modal>
 
-      {/* ورقة إجراءات الرسالة: تفاعلات + رد + حذف/إبلاغ */}
+      {/* الضغطة المطولة زي واتساب (المعاينة المعتمدة): الخلفية
+          مموّهة/معتمة، الفقاعة بارزة كاملة بساعتها في مكانها،
+          شريط التفاعلات فوقها وقائمة الإجراءات تحتها بفجوة مريحة
+          لا تغطي الساعة، والمجموعة كلها تتزحزح جوه الشاشة.
+          بلا أي رسالة تأكيد بعد أي إجراء. */}
       <Modal
         transparent
         visible={!!actionMsg}
         animationType="fade"
         onRequestClose={() => setActionMsg(null)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setActionMsg(null)}>
-          {actionMsg && !actionMsg.is_deleted && actionPos ? (
-            <Pressable
-              style={[
-                styles.reactionPicker,
-                {
-                  top: Math.max(insets.top + 8, Math.min(actionPos.y - 84, winH - 240)),
-                  left: Math.max(12, Math.min(actionPos.x - 140, winW - 292)),
-                },
-              ]}
-              onPress={() => {}}>
-              {REACTION_EMOJIS.map((e) => {
-                const active =
-                  reactions[actionMsg.id]?.find((r) => r.mine)?.emoji === e;
-                return (
-                  <TouchableOpacity
-                    key={e}
-                    style={[styles.emojiBtn, active && styles.emojiBtnActive]}
-                    onPress={() => {
-                      onReact(actionMsg, e);
-                      setActionMsg(null);
-                    }}>
-                    <Text style={{ fontSize: 26 }}>{e}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </Pressable>
-          ) : null}
-          <Pressable style={styles.sheet} onPress={() => {}}>
-            {actionMsg && !actionMsg.is_deleted && !actionPos ? (
-              <View style={styles.emojiRow}>
-                {REACTION_EMOJIS.map((e) => {
-                  const active =
-                    reactions[actionMsg.id]?.find((r) => r.mine)?.emoji === e;
-                  return (
+        <Pressable style={styles.liftBackdrop} onPress={() => setActionMsg(null)}>
+          <BlurView
+            intensity={36}
+            tint={resolved === 'light' ? 'light' : 'dark'}
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+          />
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.liftDim]} />
+          {actionMsg ? (() => {
+            const mine = actionExtras?.mine ?? isMyIdentityId(actionMsg.sender_id);
+            const showPicker = !actionMsg.is_deleted;
+            const rowCount =
+              (actionMsg.is_deleted ? 0 : 2) + // رد + تثبيت
+              (isMyIdentityId(actionMsg.sender_id) &&
+              actionMsg.type === 'text' &&
+              !actionMsg.is_deleted
+                ? 1
+                : 0) + // تعديل
+              (actionMsg.is_deleted ? 0 : 1) + // حذف
+              (!isMyIdentityId(actionMsg.sender_id) ? 1 : 0) + // إبلاغ
+              1; // إلغاء
+            const pickerH = showPicker ? 62 : 0;
+            const menuH = rowCount * 48 + 14;
+            const gap = 14;
+            const margin = 16;
+            const bubbleW = Math.min(actionRect?.width ?? 280, winW - margin * 2);
+            const bubbleH = actionRect?.height ?? 64;
+            const availH = winH - insets.top - insets.bottom - margin * 2;
+            const maxBubbleH = Math.max(
+              80,
+              availH - (showPicker ? pickerH + gap : 0) - gap - menuH,
+            );
+            // تكبير بسيط 1.04 زي المعاينة، ولو الفقاعة طويلة أوي
+            // بتتصغّر على قد المساحة عشان المجموعة تفضل كاملة جوه الشاشة
+            const scaleF = Math.min(1.04, maxBubbleH / Math.max(1, bubbleH));
+            const effW = bubbleW * scaleF;
+            const effH = bubbleH * scaleF;
+            const groupH = (showPicker ? pickerH + gap : 0) + effH + gap + menuH;
+            const groupW = Math.min(
+              winW - margin * 2,
+              Math.max(showPicker ? 276 : 0, 256, effW),
+            );
+            const anchorLeft = actionRect
+              ? mine
+                ? actionRect.x + actionRect.width - groupW
+                : actionRect.x
+              : (winW - groupW) / 2;
+            const left = Math.max(margin, Math.min(anchorLeft, winW - margin - groupW));
+            const desiredTop = actionRect
+              ? actionRect.y - (showPicker ? pickerH + gap : 0)
+              : (winH - groupH) / 2;
+            const top = Math.max(
+              insets.top + margin,
+              Math.min(desiredTop, winH - insets.bottom - margin - groupH),
+            );
+            const align = mine ? 'flex-end' : 'flex-start';
+            return (
+              <Pressable
+                onPress={() => {}}
+                style={[styles.liftGroup, { top, left, width: groupW, alignItems: align }]}>
+                {showPicker ? (
+                  <View style={styles.reactionPicker}>
+                    {REACTION_EMOJIS.map((e) => {
+                      const active =
+                        reactions[actionMsg.id]?.find((r) => r.mine)?.emoji === e;
+                      return (
+                        <TouchableOpacity
+                          key={e}
+                          style={[styles.emojiBtn, active && styles.emojiBtnActive]}
+                          onPress={() => {
+                            onReact(actionMsg, e);
+                            setActionMsg(null);
+                          }}>
+                          <Text style={{ fontSize: 26 }}>{e}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                ) : null}
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.liftBubbleWrap,
+                    { width: effW, height: effH },
+                  ]}>
+                  <View style={{ width: bubbleW, transform: [{ scale: scaleF }] }}>
+                    <MessageBubble
+                      m={actionMsg}
+                      mine={mine}
+                      myId={activeIdentityId}
+                      story={actionExtras?.story}
+                      replyName={actionExtras?.replyName}
+                      replySnippet={actionExtras?.replySnippet}
+                      replyIcon={actionExtras?.replyIcon ?? null}
+                      reactions={reactions[actionMsg.id] ?? EMPTY_REACTIONS}
+                      onReactPress={() => {}}
+                      onMediaPress={() => {}}
+                      onLongPress={() => {}}
+                      dataSaver={dataSaver}
+                      forceLoad={!!loadedIds[actionMsg.id]}
+                      onLoadMedia={() => {}}
+                    />
+                  </View>
+                </View>
+                <View style={styles.actionMenu}>
+                  {!actionMsg.is_deleted ? (
                     <TouchableOpacity
-                      key={e}
-                      style={[styles.emojiBtn, active && styles.emojiBtnActive]}
+                      style={styles.actionRow}
                       onPress={() => {
-                        onReact(actionMsg, e);
+                        startReply(actionMsg);
                         setActionMsg(null);
                       }}>
-                      <Text style={{ fontSize: 26 }}>{e}</Text>
+                      <Ionicons name="return-up-back-outline" size={21} color={colors.primaryBright} />
+                      <Text style={styles.sheetRowText}>{t('chat.reply')}</Text>
                     </TouchableOpacity>
-                  );
-                })}
-              </View>
-            ) : null}
-            {actionMsg && !actionMsg.is_deleted ? (
-              <TouchableOpacity
-                style={styles.sheetRow}
-                onPress={() => {
-                  startReply(actionMsg);
-                  setActionMsg(null);
-                }}>
-                <Ionicons name="return-up-back-outline" size={21} color={colors.primaryBright} />
-                <Text style={styles.sheetRowText}>{t('chat.reply')}</Text>
-              </TouchableOpacity>
-            ) : null}
-            {actionMsg && !actionMsg.is_deleted ? (
-              <TouchableOpacity
-                style={styles.sheetRow}
-                onPress={() => {
-                  void togglePin(actionMsg);
-                  setActionMsg(null);
-                }}>
-                <Ionicons name="pin-outline" size={21} color={colors.primaryBright} />
-                <Text style={styles.sheetRowText}>
-                  {actionMsg.is_pinned ? t('chat.unpinMessage') : t('chat.pinMessage')}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-            {actionMsg &&
-            isMyIdentityId(actionMsg.sender_id) &&
-            actionMsg.type === 'text' &&
-            !actionMsg.is_deleted ? (
-              <TouchableOpacity
-                style={styles.sheetRow}
-                onPress={() => {
-                  setActionMsg(null);
-                  startEdit(actionMsg);
-                }}>
-                <Ionicons name="pencil-outline" size={21} color={colors.primaryBright} />
-                <Text style={styles.sheetRowText}>{t('chat.editMessage')}</Text>
-              </TouchableOpacity>
-            ) : null}
-            {actionMsg && !actionMsg.is_deleted ? (
-              <TouchableOpacity
-                style={styles.sheetRow}
-                onPress={() => {
-                  setActionMsg(null);
-                  setDeleteMsg(actionMsg);
-                }}>
-                <Ionicons name="trash-outline" size={21} color={colors.danger} />
-                <Text style={[styles.sheetRowText, { color: colors.danger }]}>
-                  {t('chat.deleteMessage')}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-            {actionMsg && !isMyIdentityId(actionMsg.sender_id) ? (
-              <TouchableOpacity
-                style={styles.sheetRow}
-                onPress={() => sheetReport(actionMsg)}>
-                <Ionicons name="flag-outline" size={21} color={colors.primaryBright} />
-                <Text style={styles.sheetRowText}>{t('chat.reportMessage')}</Text>
-              </TouchableOpacity>
-            ) : null}
-            <TouchableOpacity
-              style={styles.sheetRow}
-              onPress={() => setActionMsg(null)}>
-              <Text style={[styles.sheetRowText, { color: colors.muted }]}>
-                {t('common.cancel')}
-              </Text>
-            </TouchableOpacity>
-          </Pressable>
+                  ) : null}
+                  {!actionMsg.is_deleted ? (
+                    <TouchableOpacity
+                      style={styles.actionRow}
+                      onPress={() => {
+                        void togglePin(actionMsg);
+                        setActionMsg(null);
+                      }}>
+                      <Ionicons name="pin-outline" size={21} color={colors.primaryBright} />
+                      <Text style={styles.sheetRowText}>
+                        {actionMsg.is_pinned ? t('chat.unpinMessage') : t('chat.pinMessage')}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {isMyIdentityId(actionMsg.sender_id) &&
+                  actionMsg.type === 'text' &&
+                  !actionMsg.is_deleted ? (
+                    <TouchableOpacity
+                      style={styles.actionRow}
+                      onPress={() => {
+                        setActionMsg(null);
+                        startEdit(actionMsg);
+                      }}>
+                      <Ionicons name="pencil-outline" size={21} color={colors.primaryBright} />
+                      <Text style={styles.sheetRowText}>{t('chat.editMessage')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {!actionMsg.is_deleted ? (
+                    <TouchableOpacity
+                      style={styles.actionRow}
+                      onPress={() => {
+                        setActionMsg(null);
+                        setDeleteMsg(actionMsg);
+                      }}>
+                      <Ionicons name="trash-outline" size={21} color={colors.danger} />
+                      <Text style={[styles.sheetRowText, { color: colors.danger }]}>
+                        {t('chat.deleteMessage')}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {!isMyIdentityId(actionMsg.sender_id) ? (
+                    <TouchableOpacity
+                      style={styles.actionRow}
+                      onPress={() => sheetReport(actionMsg)}>
+                      <Ionicons name="flag-outline" size={21} color={colors.danger} />
+                      <Text style={[styles.sheetRowText, { color: colors.danger }]}>
+                        {t('chat.reportMessage')}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <TouchableOpacity
+                    style={styles.actionRow}
+                    onPress={() => setActionMsg(null)}>
+                    <Text style={[styles.sheetRowText, { color: colors.muted }]}>
+                      {t('common.cancel')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </Pressable>
+            );
+          })() : null}
         </Pressable>
       </Modal>
 
@@ -2478,53 +2581,142 @@ export default function ChatScreen({
 }
 
 /** نقطة حمرا بتنبض أثناء التسجيل (ستايل واتساب) */
-/** فقاعة مؤشر الكتابة: ٣ نقط متحركة (Animated) — بتظهر بحالة typing
- *  الموجودة أصلًا وبتختفي أول ما الرسالة توصل (المعاينة المعتمدة). */
-function TypingBubble() {
+/** فقاعة مؤشر الكتابة كما المعاينة المعتمدة: ٣ نقط بموجة ناعمة
+ *  (دورة 1.2s، كل نقطة بعد اللي قبلها 150ms) في فقاعة بنفس شكل
+ *  فقاعات الطرف، تدخل بحركة خفيفة وتختفي عند وصول الرسالة أو
+ *  بعد سكوت الإشارة. تقليل الحركة: نقط ثابتة وظهور/اختفاء فوري. */
+function TypingBubble({ visible }: { visible: boolean }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const [mounted, setMounted] = useState(visible);
+  const [prevVisible, setPrevVisible] = useState(visible);
+  // الظهور بيتركّب فورًا مع تغيّر الإشارة (تعديل حالة أثناء الرندر —
+  // النمط المعتمد بدل setState جوه effect)
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) setMounted(true);
+    else if (reduceMotion) setMounted(false);
+  }
+  const [enter] = useState(() => new Animated.Value(visible ? 1 : 0));
   const [dots] = useState(() => [
     new Animated.Value(0),
     new Animated.Value(0),
     new Animated.Value(0),
   ]);
   useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((v) => {
+        if (alive) setReduceMotion(v);
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      setReduceMotion,
+    );
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, []);
+  useEffect(() => {
+    if (visible) {
+      if (reduceMotion) {
+        enter.setValue(1);
+      } else {
+        Animated.spring(enter, {
+          toValue: 1,
+          friction: 7,
+          tension: 140,
+          useNativeDriver: true,
+        }).start();
+      }
+    } else if (mounted) {
+      if (reduceMotion) {
+        enter.setValue(0);
+      } else {
+        Animated.timing(enter, {
+          toValue: 0,
+          duration: 180,
+          useNativeDriver: true,
+        }).start(({ finished }) => {
+          if (finished) setMounted(false);
+        });
+      }
+    }
+  }, [visible, reduceMotion, mounted, enter]);
+  useEffect(() => {
+    if (!mounted || reduceMotion) return;
     const loops = dots.map((v, i) =>
       Animated.loop(
         Animated.sequence([
-          Animated.delay(i * 200),
-          Animated.timing(v, { toValue: 1, duration: 300, useNativeDriver: true }),
-          Animated.timing(v, { toValue: 0, duration: 300, useNativeDriver: true }),
-          Animated.delay(600 - i * 200),
+          Animated.delay(i * 150),
+          Animated.timing(v, { toValue: 1, duration: 360, useNativeDriver: true }),
+          Animated.timing(v, { toValue: 0, duration: 360, useNativeDriver: true }),
+          Animated.delay(480 - i * 150),
         ]),
       ),
     );
     loops.forEach((l) => l.start());
     return () => loops.forEach((l) => l.stop());
-  }, [dots]);
+  }, [dots, mounted, reduceMotion]);
+  if (!mounted) return null;
   return (
     <View style={styles.typingRow}>
-      <View style={styles.typingBubble}>
+      <Animated.View
+        style={[
+          styles.typingBubble,
+          {
+            opacity: enter,
+            transformOrigin: isAppRTL() ? 'bottom right' : 'bottom left',
+            transform: [
+              {
+                scale: enter.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0.7, 1],
+                }),
+              },
+              {
+                translateY: enter.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [6, 0],
+                }),
+              },
+            ],
+          },
+        ]}>
         {dots.map((v, i) => (
           <Animated.View
             key={i}
             style={[
               styles.typingDot,
-              {
-                opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }),
-                transform: [
-                  {
-                    translateY: v.interpolate({
+              reduceMotion
+                ? { opacity: 0.7 }
+                : {
+                    opacity: v.interpolate({
                       inputRange: [0, 1],
-                      outputRange: [0, -3],
+                      outputRange: [0.45, 1],
                     }),
+                    transform: [
+                      {
+                        translateY: v.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [0, -4],
+                        }),
+                      },
+                      {
+                        scale: v.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [0.85, 1.08],
+                        }),
+                      },
+                    ],
                   },
-                ],
-              },
             ]}
           />
         ))}
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -2560,6 +2752,69 @@ function PulseDot() {
         opacity,
       }}
     />
+  );
+}
+
+/** المؤقت والموجة معزولين في مكوّن صغير: هو اللي بيسمع حالة المسجل
+ *  (كل 500ms) وبيعدّ كل 100ms، فالشاشة كلها ما يعادش رسمها أثناء
+ *  التسجيل/سحب الفويس — إعادة الرسم المتكررة كانت بتزاحم حركة الميك.
+ *  بيكتب مدة المسجل في durationRef (منطق الإرسال بيقراها منه زي ما
+ *  كان بيقراها من حالة المسجل) وبيجمّع عينات الموجة في waveRef. */
+function RecTimerWave({
+  recorder,
+  paused,
+  pressAtRef,
+  durationRef,
+  waveRef,
+  timerStyle,
+}: {
+  recorder: ReturnType<typeof useAudioRecorder>;
+  paused: boolean;
+  pressAtRef: React.RefObject<number>;
+  durationRef: React.RefObject<number>;
+  waveRef: React.RefObject<number[]>;
+  timerStyle: StyleProp<TextStyle>;
+}) {
+  const recState = useAudioRecorderState(recorder, 500);
+  /** المدة المعروضة — بتبدأ من آخر مدة معروفة عشان الانتقال بين
+   *  واجهة السحب وواجهة القفل ما يصفّرش المؤقت لحظة */
+  // eslint-disable-next-line react-hooks/refs -- قيمة ابتدائية بس من آخر مدة معروفة
+  const [displayMs, setDisplayMs] = useState(() => durationRef.current);
+  useEffect(() => {
+    durationRef.current = recState.durationMillis;
+  }, [durationRef, recState.durationMillis]);
+  /** مزامنة المؤقت المعروض: أثناء تجهيز أول ضغطة (مدة المسجل لسه صفر)
+   *  بيمشي من لحظة الضغطة، وبعدها بيمشي مع مدة المسجل */
+  useEffect(() => {
+    if (recState.durationMillis === 0 && pressAtRef.current) {
+      setDisplayMs(Date.now() - pressAtRef.current);
+    } else if (recState.durationMillis > 0) {
+      setDisplayMs((prev) =>
+        Math.abs(prev - recState.durationMillis) > 600 ? recState.durationMillis : prev,
+      );
+    }
+  }, [pressAtRef, recState.durationMillis]);
+  /** عداد سلس كل 100ms (مدة المسجل بتزامن عند انحراف كبير بس) */
+  useEffect(() => {
+    if (paused) return;
+    const id = setInterval(() => setDisplayMs((prev) => prev + 100), 100);
+    return () => clearInterval(id);
+  }, [paused]);
+  /** عينات الموجة الحقيقية (metering كل 500ms، dB عادة -60..0) في ref */
+  useEffect(() => {
+    if (paused) return;
+    const m = recState.metering;
+    if (m === undefined || m === null) return;
+    waveRef.current.push(m);
+  }, [paused, recState.metering, waveRef]);
+  const s = Math.floor(displayMs / 1000);
+  return (
+    <>
+      <Text style={timerStyle}>
+        {`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`}
+      </Text>
+      <RecWaveform metering={recState.metering} paused={paused} />
+    </>
   );
 }
 
@@ -2667,7 +2922,7 @@ const MessageBubble = React.memo(function MessageBubble({
   reactions: { emoji: string; count: number; mine: boolean }[];
   onReactPress: (m: Message, emoji: string) => void;
   onMediaPress: (url: string, kind: 'image' | 'video') => void;
-  onLongPress: (m: Message, pos?: { x: number; y: number }) => void;
+  onLongPress: (m: Message, rect?: BubbleRect, extras?: BubbleExtras) => void;
   /** الضغطة على اقتباس الرد — بتنطّ للرسالة الأصلية (زي واتساب) */
   onQuotePress?: (replyToId: string) => void;
   /** متظللة بعد النطّ ليها من اقتباس (وميض ذهبي مؤقت) */
@@ -2683,6 +2938,19 @@ const MessageBubble = React.memo(function MessageBubble({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
+  /** مرجع الفقاعة لقياسها الحقيقي لحظة الضغطة المطولة */
+  const bubbleRef = useRef<any>(null);
+  const handleLongPress = () => {
+    const extras: BubbleExtras = { mine, story, replyName, replySnippet, replyIcon };
+    const node = bubbleRef.current;
+    if (node && typeof node.measureInWindow === 'function') {
+      node.measureInWindow((x: number, y: number, width: number, height: number) =>
+        onLongPress(m, { x, y, width, height }, extras),
+      );
+    } else {
+      onLongPress(m, undefined, extras);
+    }
+  };
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   /** رابط صورة غلاف الفيديو — null للفيديوهات القديمة (من غير غلاف)
    *  وللفيديوهات المشفرة (مفيش غلاف عادي أصلًا) */
@@ -2780,7 +3048,7 @@ const MessageBubble = React.memo(function MessageBubble({
         style={[styles.quote, mine ? styles.quoteMine : styles.quoteOther]}
         activeOpacity={0.7}
         onPress={() => m.reply_to_id && onQuotePress?.(m.reply_to_id)}
-        onLongPress={() => onLongPress(m)}>
+        onLongPress={handleLongPress}>
         <Text
           style={[styles.quoteName, mine && { color: colors.onPrimary }]}
           numberOfLines={1}>
@@ -2808,7 +3076,7 @@ const MessageBubble = React.memo(function MessageBubble({
   const storyExpired = story?.expired ?? false;
   const onStoryPress = () => {
     if (!story || storyExpired) {
-      appAlert('القصة دي انتهت', 'الستوري دي خلصت مدتها أو اتمسحت');
+      appAlert(t('misc.storyExpiredTitle'), t('misc.storyExpiredBody'));
       return;
     }
     router.push({
@@ -2823,16 +3091,16 @@ const MessageBubble = React.memo(function MessageBubble({
           style={[styles.storyStrip, mine ? styles.quoteMine : styles.quoteOther]}
           activeOpacity={0.7}
           onPress={onStoryPress}
-          onLongPress={() => onLongPress(m)}>
+          onLongPress={handleLongPress}>
           <Ionicons name="time-outline" size={16} color={colors.muted} />
-          <Text style={styles.storyStripExpired}>القصة دي انتهت</Text>
+          <Text style={styles.storyStripExpired}>{t('misc.storyExpiredTitle')}</Text>
         </TouchableOpacity>
       ) : (
         <TouchableOpacity
           style={[styles.storyStrip, mine ? styles.quoteMine : styles.quoteOther]}
           activeOpacity={0.7}
           onPress={onStoryPress}
-          onLongPress={() => onLongPress(m)}>
+          onLongPress={handleLongPress}>
           {story.type === 'image' ? (
             storyThumbUrl ? (
               <Image source={{ uri: storyThumbUrl }} style={styles.storyThumb} resizeMode="cover" />
@@ -2848,7 +3116,7 @@ const MessageBubble = React.memo(function MessageBubble({
           )}
           <View style={{ flex: 1 }}>
             <Text style={[styles.storyStripLabel, mine && { color: colors.onPrimary }]}>
-            رد على قصة
+            {t('misc.replyToStory')}
           </Text>
             {story.type === 'text' && story.body ? (
               <Text
@@ -2954,8 +3222,8 @@ const MessageBubble = React.memo(function MessageBubble({
   );
   if (emojiOnly) {
     return (
-      <TouchableOpacity onLongPress={(e) => onLongPress(m, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY })} activeOpacity={0.85}>
-        <View>
+      <TouchableOpacity onLongPress={handleLongPress} activeOpacity={0.85}>
+        <View ref={bubbleRef}>
           <View style={[styles.emojiOnlyWrap, mine ? styles.emojiOnlyMine : styles.emojiOnlyOther]}>
           <Text
             style={{
@@ -2991,8 +3259,8 @@ const MessageBubble = React.memo(function MessageBubble({
    *  والوقت حبّة فوقه. شريط الاقتباس فوق الوسيط زي ما هو. */
   if (isMedia) {
     return (
-      <TouchableOpacity onLongPress={(e) => onLongPress(m, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY })} activeOpacity={0.85}>
-        <View>
+      <TouchableOpacity onLongPress={handleLongPress} activeOpacity={0.85}>
+        <View ref={bubbleRef}>
           <View
             style={[
               highlighted ? styles.mediaHighlight : undefined,
@@ -3068,8 +3336,8 @@ const MessageBubble = React.memo(function MessageBubble({
     );
   }
   return (
-    <TouchableOpacity onLongPress={(e) => onLongPress(m, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY })} activeOpacity={0.85}>
-      <View>
+    <TouchableOpacity onLongPress={handleLongPress} activeOpacity={0.85}>
+      <View ref={bubbleRef}>
         {mine ? (
           <LinearGradient
             colors={SENT_GRADIENT}
@@ -3170,7 +3438,7 @@ const PendingBubble = React.memo(function PendingBubble({ item }: { item: Outbox
 const makeStyles = (colors: ThemeColors) => {
   // اتجاه الواجهة وقت إنشاء الستايلات — بيتعاد حسابه مع كل ريندر
   // (وبتتغير اللغة بيعيد تحميل الشجرة كلها فالقيمة بتتحدث)
-  const rtl = I18nManager.isRTL;
+  const rtl = isAppRTL();
   return StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   /** الترويسة: شريط هادي سادة بلا إطار ولا زجاج (ترتيب معتمد) */
@@ -3254,7 +3522,7 @@ const makeStyles = (colors: ThemeColors) => {
   e2eeSheetClose: {
     position: 'absolute',
     top: spacing.sm,
-    right: spacing.sm,
+    end: spacing.sm,
     padding: spacing.xs,
   },
   e2eeVault: {
@@ -3391,17 +3659,59 @@ const makeStyles = (colors: ThemeColors) => {
     paddingVertical: spacing.sm,
     marginBottom: spacing.xs,
   },
-  /** منتقي التفاعل: كبسولة صلبة فوق الفقاعة نفسها */
-  reactionPicker: {
-    position: 'absolute',
-    width: 280,
+  /** خلفية الضغطة المطولة: تمويه + تعتيم فوق الشات كله */
+  liftBackdrop: {
+    flex: 1,
+    ...(Platform.OS === 'web'
+      ? ({ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 } as unknown as ViewStyle)
+      : null),
+  },
+  liftDim: { backgroundColor: 'rgba(3,0,8,0.45)' },
+  /** مجموعة البروز: تفاعلات + فقاعة + قائمة بفجوات 14 (المعاينة) */
+  liftGroup: { position: 'absolute', gap: 14 },
+  liftBubbleWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.35,
+    shadowRadius: 18,
+    elevation: 10,
+  },
+  /** قائمة إجراءات صلبة تحت الفقاعة (المعاينة: عرض 256، صف 48) */
+  actionMenu: {
+    width: 256,
+    backgroundColor: colors.sheet,
+    borderRadius: 20,
+    padding: 7,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.3,
+    shadowRadius: 18,
+    elevation: 10,
+  },
+  actionRow: {
+    height: 48,
     flexDirection: 'row',
-    justifyContent: 'space-around',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: 14,
+  },
+  /** منتقي التفاعل: كبسولة صلبة فوق الفقاعة نفسها (المعاينة) */
+  reactionPicker: {
+    width: 276,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: colors.sheet,
     borderRadius: radius.full,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    zIndex: 2,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.3,
+    shadowRadius: 16,
+    elevation: 10,
   },
   emojiBtn: {
     width: 48,
@@ -3514,17 +3824,17 @@ const makeStyles = (colors: ThemeColors) => {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    height: 40,
     backgroundColor: colors.surfaceLight,
-    borderRadius: 20,
-    borderBottomStartRadius: 7,
+    borderRadius: 21,
+    borderBottomStartRadius: 6,
     paddingHorizontal: 16,
-    paddingVertical: 14,
   },
   typingDot: {
-    width: 7,
-    height: 7,
+    width: 8,
+    height: 8,
     borderRadius: 4,
-    backgroundColor: colors.muted,
+    backgroundColor: colors.text,
   },
   /** المستلمة: سطح هادي من الثيم وذيل مدوّر ناعم — بلا إطار ولا توهج */
   bubbleOther: {
@@ -3824,6 +4134,9 @@ const makeStyles = (colors: ThemeColors) => {
     alignSelf: 'center',
     marginBottom: 8,
     width: 44,
+    // ارتفاع ثابت أقصى — التمدد بـ scaleY من تحت (lockColumnStyle)
+    height: 104,
+    transformOrigin: 'bottom',
     borderRadius: 22,
     backgroundColor: colors.sheet,
     alignItems: 'center',

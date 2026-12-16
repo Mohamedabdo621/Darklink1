@@ -1,5 +1,6 @@
 import React, { useCallback, useState, useMemo } from 'react';
-import { I18nManager, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { isAppRTL } from '../../lib/direction';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { NaturalImage } from '../../components/NaturalImage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -129,7 +130,7 @@ export default function PostDetail() {
         setEditingComment(null);
         load();
       } else {
-        appAlert(t('common.error'), 'تعذّر تعديل التعليق — حاول تاني');
+        appAlert(t('common.error'), t('misc.commentEditFailed'));
       }
       return;
     }
@@ -141,7 +142,7 @@ export default function PostDetail() {
         setReplyTo(null);
         load();
       } else {
-        appAlert(t('common.error'), 'تعذّر إرسال الرد — حاول تاني');
+        appAlert(t('common.error'), t('misc.replySendFailed'));
       }
       return;
     }
@@ -184,7 +185,7 @@ export default function PostDetail() {
             <Text style={styles.name}>{c.shown_name}</Text>
             <Text style={styles.time}>
               {new Date(c.created_at).toLocaleString()}
-              {c.edited_at ? ' • تم التعديل' : ''}
+              {c.edited_at ? t('misc.edited') : ''}
             </Text>
           </View>
           <Text style={[styles.body, { paddingHorizontal: 0 }]}>{c.body}</Text>
@@ -192,11 +193,11 @@ export default function PostDetail() {
       </View>
       <View style={styles.commentActions}>
         <TouchableOpacity onPress={() => startReply(c)} hitSlop={6}>
-          <Text style={styles.actionText}>رد</Text>
+          <Text style={styles.actionText}>{t('misc.reply')}</Text>
         </TouchableOpacity>
         {(c.is_mine ?? isMyIdentityId(c.user_id)) ? (
           <TouchableOpacity onPress={() => startEdit(c)} hitSlop={6}>
-            <Text style={styles.actionText}>تعديل</Text>
+            <Text style={styles.actionText}>{t('common.edit')}</Text>
           </TouchableOpacity>
         ) : null}
       </View>
@@ -215,12 +216,12 @@ export default function PostDetail() {
     <Screen edgeToEdge>
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
-          <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
+          <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
-        <Text style={styles.topTitle}>منشور</Text>
+        <Text style={styles.topTitle}>{t('misc.postTitle')}</Text>
         <View style={{ width: 24 }} />
       </View>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
         {!loaded ? (
           <View>
@@ -323,8 +324,8 @@ export default function PostDetail() {
             <View style={styles.composerMode}>
               <Text style={styles.composerModeText} numberOfLines={1}>
                 {editingComment
-                  ? 'تعديل تعليق'
-                  : `رد على ${replyTo?.shown_name ?? ''}`}
+                  ? t('misc.editComment')
+                  : t('misc.replyToName', { name: replyTo?.shown_name ?? '' })}
               </Text>
               <TouchableOpacity onPress={cancelComposerMode} hitSlop={8}>
                 <Ionicons name="close-circle-outline" size={20} color={colors.muted} />
@@ -354,7 +355,7 @@ export default function PostDetail() {
               disabled={busy || body.trim().length < 1}
               hitSlop={8}
               style={{ opacity: busy || body.trim().length < 1 ? 0.4 : 1 }}>
-              <Ionicons name="send" size={22} color={colors.primaryBright} style={{ transform: [{ scaleX: I18nManager.isRTL ? -1 : 1 }] }} />
+              <Ionicons name="send" size={22} color={colors.primaryBright} style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }} />
             </TouchableOpacity>
           </View>
         </View>

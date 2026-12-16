@@ -55,7 +55,7 @@ ${res.raw}` : t(res.errorKey));
 
   return (
     <Screen>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, paddingTop: spacing.xxl }}>
+      <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1, paddingTop: spacing.xxl }}>
         <View style={{ flex: 1 }} />
         <View style={{ alignItems: 'center', marginBottom: spacing.xl }}>
           <Logo size={30} />

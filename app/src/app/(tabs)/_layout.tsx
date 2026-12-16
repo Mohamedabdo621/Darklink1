@@ -2,7 +2,6 @@ import React, { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
-  I18nManager,
   Platform,
   Pressable,
   StyleSheet,
@@ -10,6 +9,7 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
+import { isAppRTL } from '../../lib/direction';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect, usePathname } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
@@ -46,15 +46,15 @@ const TABS = [
 
 const TabButton = forwardRef<
   any,
-  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number }
->(function TabButton({ icon, iconFocused, label, badge, isFocused, ...props }, ref) {
+  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number; active: boolean }
+>(function TabButton({ icon, iconFocused, label, badge, active, isFocused: _isFocused, ...props }, ref) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <Pressable
       ref={ref}
       {...props}
-      accessibilityState={{ selected: !!isFocused }}
+      accessibilityState={{ selected: active }}
       onPress={(e) => {
         Haptics.selectionAsync().catch(() => {});
         props.onPress?.(e);
@@ -66,9 +66,9 @@ const TabButton = forwardRef<
       ]}>
       <View style={styles.iconWrap}>
         <Ionicons
-          name={(isFocused ? iconFocused : icon) as never}
+          name={(active ? iconFocused : icon) as never}
           size={22}
-          color={isFocused ? colors.tabActiveFg : colors.muted}
+          color={active ? colors.tabActiveFg : colors.muted}
         />
         {badge != null && badge > 0 ? (
           <View style={styles.badge}>
@@ -79,8 +79,8 @@ const TabButton = forwardRef<
       <Text
         style={[
           styles.label,
-          isFocused ? styles.labelActive : null,
-          { color: isFocused ? colors.tabActiveFg : colors.muted },
+          active ? styles.labelActive : null,
+          { color: active ? colors.tabActiveFg : colors.muted },
         ]}>
         {label}
       </Text>
@@ -102,9 +102,12 @@ export default function TabsLayout() {
   // مسافة أمان سفلية على الموبايل — الشريط كان قاعد على حافة الشاشة
   // وبيتداخل مع شريط إيماءات أندرويد.
   const insets = useSafeAreaInsets();
+  // هامش سفلي عايم واضح (المعاينة المعتمدة: 16 على الأقل) — حتى لو
+  // inset الإيماءات صفر على موبايل Alex، الشريط ميلزقش تحت.
+  const bottomMargin = Math.max(16, spacing.sm + (Platform.OS === 'web' ? 0 : insets.bottom));
   const styles = useMemo(
-    () => makeStyles(colors, Platform.OS === 'web' ? 0 : insets.bottom),
-    [colors, insets.bottom],
+    () => makeStyles(colors, bottomMargin),
+    [colors, bottomMargin],
   );
   // الشريط بيختفي مع التمرير لتحت ويرجع مع الطلوع (زي Nova):
   // الشاشات بتبلّغ موضعها في lib/tabBarScroll، وهنا الحركة بس.
@@ -146,30 +149,31 @@ export default function TabsLayout() {
       Animated.timing(capsuleOpacity, {
         toValue: 0,
         duration: 180,
-        useNativeDriver: true,
+        useNativeDriver: false,
       }).start();
       return;
     }
-    const slotLeft = I18nManager.isRTL
+    const slotLeft = isAppRTL()
       ? barWidth - (activeTabIndex + 1) * tabWidth
       : activeTabIndex * tabWidth;
     const x = slotLeft + (tabWidth - capsuleWidth) / 2;
     if (!capsulePlaced.current) {
       // أول موضع بيتحط فورًا من غير انزلاق من الصفر
       capsuleX.setValue(x);
+      capsuleOpacity.setValue(1);
       capsulePlaced.current = true;
     } else {
       Animated.timing(capsuleX, {
         toValue: x,
         duration: 340,
         easing: Easing.bezier(0.3, 0.9, 0.3, 1.05),
-        useNativeDriver: true,
+        useNativeDriver: false,
       }).start();
     }
     Animated.timing(capsuleOpacity, {
       toValue: 1,
       duration: 180,
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start();
   }, [activeTabIndex, barWidth, tabWidth, capsuleWidth, capsuleX, capsuleOpacity]);
   // الويب: الصفحة نفسها بتسكرول في كل التبويبات (بما فيها
@@ -218,14 +222,14 @@ export default function TabsLayout() {
         }}>
         <Text
           style={{ color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold, textAlign: 'center' }}>
-          تعذّر تحميل ملفك
+          {t('misc.profileLoadFailed')}
         </Text>
         <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, textAlign: 'center', lineHeight: 20 }}>
-          اتأكد من النت وحاول تاني
+          {t('misc.checkNetRetry')}
         </Text>
-        <NeonButton title="حاول تاني" onPress={() => void refreshProfile()} />
+        <NeonButton title={t('common.retry')} onPress={() => void refreshProfile()} />
         <Pressable onPress={() => void signOut()} style={{ paddingVertical: 12 }}>
-          <Text style={{ color: colors.faint, fontSize: fonts.sizes.sm }}>تسجيل خروج</Text>
+          <Text style={{ color: colors.faint, fontSize: fonts.sizes.sm }}>{t('misc.logout')}</Text>
         </Pressable>
       </View>
     );
@@ -247,19 +251,18 @@ export default function TabsLayout() {
         <TabSlot />
         {isDesktopWeb ? null : (
           <Animated.View
-            pointerEvents={tabBarHidden ? 'none' : 'auto'}
             style={{
               height: tabBarAnim.interpolate({
                 inputRange: [0, 1],
                 // 56 ارتفاع الشريط + هامشه السفلي (spacing.sm + أمان)
-                outputRange: [0, 56 + spacing.sm + (Platform.OS === 'web' ? 0 : insets.bottom)],
+                outputRange: [0, 56 + bottomMargin],
               }),
               opacity: tabBarAnim,
               transform: [
                 {
                   translateY: tabBarAnim.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [80 + insets.bottom, 0],
+                    outputRange: [56 + bottomMargin + 24, 0],
                   }),
                 },
               ],
@@ -289,13 +292,14 @@ export default function TabsLayout() {
                 ]}
               />
             ) : null}
-            {TABS.map((tab) => (
+            {TABS.map((tab, tabIndex) => (
               <TabTrigger
                 key={tab.name}
                 name={tab.name}
                 href={tab.href}
                 asChild>
                 <TabButton
+                  active={tabIndex === activeTabIndex}
                   icon={tab.icon}
                   iconFocused={tab.iconFocused}
                   label={t(tab.labelKey)}
@@ -311,12 +315,12 @@ export default function TabsLayout() {
   );
 }
 
-const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
+const makeStyles = (colors: ThemeColors, bottomMargin = 16) => StyleSheet.create({
   /** شريط مستدير عايم هادي — زي المعاينة المعتمدة */
   bar: {
     flexDirection: 'row',
-    // اتجاه ثابت LTR للشريط نفسه — الرئيسية في أقصى الشمال دايمًا
-    // (TABS أصلًا مرتبة كده: home, timeline, discover, chats, profile)
+    // الشريط بينعكس مع اللغة: الرئيسية يمين في العربي وشمال في
+    // الإنجليزي (ترتيب TABS منطقي، والانعكاس من اتجاه الواجهة)
     backgroundColor: colors.tabBar,
     shadowColor: '#17141F',
     shadowOffset: { width: 0, height: 6 },
@@ -329,7 +333,7 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
     marginHorizontal: spacing.md,
     // على الموبايل: الشريط بيعوم فوق شريط إيماءات أندرويد بمسافة
     // الأمان السفلية؛ على الويب الـ inset صفر وبيفضل زي ما هو.
-    marginBottom: spacing.sm + bottomInset,
+    marginBottom: bottomMargin,
     height: 56,
     paddingBottom: 4,
     paddingTop: 4,
@@ -342,7 +346,7 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
           position: 'fixed',
           left: spacing.md,
           right: spacing.md,
-          bottom: spacing.sm,
+          bottom: 16,
           marginHorizontal: 0,
           marginBottom: 0,
           zIndex: 10,
@@ -368,7 +372,7 @@ const makeStyles = (colors: ThemeColors, bottomInset = 0) => StyleSheet.create({
   badge: {
     position: 'absolute',
     top: -6,
-    right: -10,
+    end: -10,
     minWidth: 17,
     height: 17,
     borderRadius: 9,

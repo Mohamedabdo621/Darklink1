@@ -1,14 +1,15 @@
 import React, { useCallback, useState, useMemo } from 'react';
 import {
-  I18nManager,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useTranslation } from 'react-i18next';
 import { Screen, Skeleton } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { IntentionalPressable } from '../components/IntentionalPressable';
@@ -29,6 +30,7 @@ interface LikerRow {
 
 /** قائمة اللي عجبهم بوست أو قصة — بتتفتح من عدّاد الإعجابات */
 export default function Likers() {
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { type, id } = useLocalSearchParams<{ type: 'post' | 'story'; id: string }>();
@@ -71,9 +73,9 @@ export default function Likers() {
     <Screen>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
+          <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
-        <Text style={styles.title}>{isStory ? 'إعجابات القصة' : 'الإعجابات'}</Text>
+        <Text style={styles.title}>{isStory ? t('misc.storyLikes') : t('misc.likes')}</Text>
         <View style={{ width: 22 }} />
       </View>
 
@@ -89,7 +91,7 @@ export default function Likers() {
       ) : rows.length === 0 ? (
         <View style={styles.emptyWrap}>
           <Ionicons name="heart-outline" size={36} color={colors.faint} />
-          <Text style={styles.empty}>لا يوجد إعجابات بعد</Text>
+          <Text style={styles.empty}>{t('misc.noLikesYet')}</Text>
         </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false}>
@@ -109,7 +111,7 @@ export default function Likers() {
                   <Text style={styles.sub}>@{r.profile.username}</Text>
                 ) : null}
               </View>
-              <Ionicons name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
+              <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
             </IntentionalPressable>
           ))}
         </ScrollView>

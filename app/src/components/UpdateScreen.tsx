@@ -5,6 +5,7 @@
 //   الرابط اللي في app_config. (صفحة المتجر لسه مش موجودة لحد ما
 //   يتقدَّم التطبيق للنشر — الزرار هيفتح صفحة غير موجودة لحد ساعتها.)
 import React, { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { GlowCard, NeonButton, Screen } from './ui';
@@ -19,6 +20,7 @@ export default function UpdateScreen({
   info: UpdateInfo;
   onDismiss: () => void;
 }) {
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const forced = info.status === 'forced';
@@ -30,8 +32,8 @@ export default function UpdateScreen({
   };
 
   const actionLabel =
-    info.channel === 'play' ? 'حدّث من Google Play' : 'نزّل التحديث (APK)';
-  const title = forced ? 'تحديث إجباري' : 'تحديث جديد متاح';
+    info.channel === 'play' ? t('misc.updateFromPlay') : t('misc.downloadUpdate');
+  const title = forced ? t('misc.forcedUpdate') : t('misc.newUpdateAvailable');
 
   const body = (
     <GlowCard>
@@ -40,8 +42,8 @@ export default function UpdateScreen({
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.version}>
-            النسخة الجديدة: {info.latest}
-            {info.installed ? ` • المثبتة: ${info.installed}` : ''}
+            {t('misc.newVersion', { version: info.latest })}
+            {info.installed ? t('misc.installedVersion', { version: info.installed }) : ''}
           </Text>
         </View>
       </View>
@@ -50,7 +52,7 @@ export default function UpdateScreen({
       ) : null}
       {forced ? (
         <Text style={styles.forcedNote}>
-          لازم تحدّث عشان تكمّل استخدام التطبيق — النسخة دي مبقتش مدعومة.
+          {t('misc.forcedUpdateBody')}
         </Text>
       ) : null}
       <View style={{ height: spacing.md }} />
@@ -60,7 +62,7 @@ export default function UpdateScreen({
       ) : null}
       {!forced ? (
         <TouchableOpacity onPress={onDismiss} style={styles.dismissBtn}>
-          <Text style={styles.dismissText}>مش دلوقتي</Text>
+          <Text style={styles.dismissText}>{t('misc.notNow')}</Text>
         </TouchableOpacity>
       ) : null}
     </GlowCard>

@@ -22,7 +22,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
-  I18nManager,
   Image,
   Linking,
   Platform,
@@ -34,6 +33,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated from 'react-native-reanimated';
@@ -209,9 +209,8 @@ export default function AiChat() {
       blockquote: {
         backgroundColor: colors.glass,
         // شريط الاقتباس في بداية السطر: شمال في الإنجليزي، يمين في العربي
-        ...(I18nManager.isRTL
-          ? { borderRightColor: colors.primary, borderRightWidth: 3 }
-          : { borderLeftColor: colors.primary, borderLeftWidth: 3 }),
+        borderStartColor: colors.primary,
+        borderStartWidth: 3,
       },
       bullet_list: { color: colors.text },
       ordered_list: { color: colors.text },
@@ -443,7 +442,7 @@ export default function AiChat() {
 
   return (
     <Screen style={Platform.OS === 'web' ? { height: winH } : undefined}>
-      <KeyboardAvoidingView
+      <KeyboardAvoidingView automaticOffset
         style={{ flex: 1 }}
         behavior="padding">
         {/* تحميل مسبق: thinking وerror بيتركبوا بس لما يُحتاجوا (أثناء
@@ -456,7 +455,7 @@ export default function AiChat() {
         {/* الهيدر — زر رجوع دايمًا موجود */}
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.back()} style={styles.headerBtn} hitSlop={8}>
-            <Ionicons name={I18nManager.isRTL ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
+            <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
             <Image source={NOVA_GIFS.idle} style={styles.headerAvatar} />
@@ -590,7 +589,7 @@ export default function AiChat() {
                 disabled={!input.trim() || sending}
                 style={{ opacity: !input.trim() || sending ? 0.45 : 1 }}>
                 <View style={[styles.sendBtn, { backgroundColor: colors.primary }]}>
-                  <Ionicons name="send" size={18} color={colors.onPrimary} style={{ transform: [{ scaleX: I18nManager.isRTL ? -1 : 1 }] }} />
+                  <Ionicons name="send" size={18} color={colors.onPrimary} style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }} />
                 </View>
               </TouchableOpacity>
             </View>
@@ -689,7 +688,7 @@ const makeStyles = (colors: ThemeColors) =>
       paddingVertical: spacing.sm,
     },
     userText: { color: colors.onPrimary, fontSize: fonts.sizes.md, lineHeight: 22 },
-    userTime: { color: colors.onPrimary, opacity: 0.75, fontSize: fonts.sizes.xs, marginTop: 4, textAlign: I18nManager.isRTL ? 'left' : 'right' },
+    userTime: { color: colors.onPrimary, opacity: 0.75, fontSize: fonts.sizes.xs, marginTop: 4, textAlign: isAppRTL() ? 'left' : 'right' },
     aiMiniAvatar: { width: 30, height: 30, marginEnd: spacing.sm },
     thinkingGif: { width: 56, height: 56 },
     /** رد الذكاء: نص عادي بلا فقاعة */

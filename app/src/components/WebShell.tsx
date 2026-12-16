@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  I18nManager,
   Platform,
   Pressable,
   StyleSheet,
@@ -10,6 +9,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { router, usePathname } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
@@ -249,7 +249,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
               {profile?.public_code ?? ''}
             </Text>
           </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+          <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.muted} />
         </SidebarButton>
       </View>
       {/* منطقة المحتوى: عرض أقصى 1100px ومتمركزة */}
@@ -274,8 +274,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.sheet,
     paddingVertical: spacing.lg,
     paddingHorizontal: spacing.md,
-    // اتجاه ثابت LTR للشريط نفسه — بيخليه على الشمال دايمًا
-    direction: 'ltr',
+    // الشريط بينعكس مع اللغة زي باقي الواجهة: يمين في العربي
+    // وشمال في الإنجليزي (اتجاه المستند من applyDirection)
     // zIndex صريح فوق خلفيات الشاشات: خلفية Screen وخلفيات التبويبات
     // position:fixed وبتغطي الشاشة كلها، وRNW بيدي كل View ز-index 0
     // فالأخوات بتترسم بترتيب الـ DOM — والخلفية (جوّه فرع المحتوى)
@@ -306,7 +306,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   navLabel: {
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.medium,
-    textAlign: 'left',
+    textAlign: 'auto',
   },
   moreLabel: {
     color: colors.faint,
@@ -330,20 +330,20 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     color: colors.text,
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
-    textAlign: 'left',
+    textAlign: 'auto',
   },
   miniCode: {
     color: colors.muted,
     fontSize: fonts.sizes.xs,
-    textAlign: 'left',
+    textAlign: 'auto',
     marginTop: 2,
   },
   content: {
     flex: 1,
     minWidth: 0,
     alignItems: 'center',
-    // اتجاه المحتوى بيتبع لغة التطبيق (عربي = RTL) — الشريط بس اللي LTR ثابت
-    direction: I18nManager.isRTL ? 'rtl' : 'ltr',
+    // اتجاه المحتوى بيتبع لغة التطبيق (عربي = RTL)
+    direction: isAppRTL() ? 'rtl' : 'ltr',
   },
   contentInner: {
     flex: 1,

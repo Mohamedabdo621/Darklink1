@@ -2,7 +2,6 @@ import React, { useCallback, useRef, useState, useMemo } from 'react';
 import {
   Dimensions,
   FlatList,
-  I18nManager,
   Platform,
   ScrollView,
   StyleSheet,
@@ -10,12 +9,13 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Logo, NeonButton, Screen } from '../components/ui';
-import { setLanguage } from '../i18n';
+import { reloadForDirection, setLanguage } from '../i18n';
 import type { Language } from '../lib/types';
 import { useIsDesktopWeb } from '../lib/useWebLayout';
 import { fonts, radius, spacing } from '../theme';
@@ -64,7 +64,10 @@ export default function Onboarding() {
   ];
 
   const pickLanguage = async (lang: Language) => {
-    await setLanguage(lang);
+    // قلب الاتجاه = إعادة تحميل فورية، والأونبوردنج لسه مخلصش
+    // فبيرجع لنفس الشاشة بالاتجاه الجديد.
+    const flips = await setLanguage(lang);
+    if (flips) await reloadForDirection();
   };
 
   const finish = async () => {
@@ -346,7 +349,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   webHeroTitleDesktop: {
     fontSize: 44,
     lineHeight: 54,
-    textAlign: I18nManager.isRTL ? 'right' : 'left',
+    textAlign: isAppRTL() ? 'right' : 'left',
   },
   webHeroSubtitle: {
     color: colors.muted,
@@ -359,7 +362,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: 18,
     lineHeight: 28,
     maxWidth: 520,
-    textAlign: I18nManager.isRTL ? 'right' : 'left',
+    textAlign: isAppRTL() ? 'right' : 'left',
   },
   /** اللوحة البصرية في عمود الهيرو التاني (ديسكتوب بس) */
   webHeroVisual: {

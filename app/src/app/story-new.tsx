@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { I18nManager, Image, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Image, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -93,7 +94,7 @@ export default function StoryNew() {
       const cropped = await cropToAspect(asset.uri, asset.width, asset.height, screenAspect);
       setImageUri(cropped.uri);
     } catch {
-      appAlert(t('common.error'), 'تعذّر قصّ الصورة — جرّب صورة أخرى');
+      appAlert(t('common.error'), t('misc.storyCropFailed'));
     }
   };
 
@@ -125,13 +126,13 @@ export default function StoryNew() {
             <Ionicons name="close" size={20} color={colors.white} />
           </TouchableOpacity>
         </View>
-        <KeyboardAvoidingView behavior="padding" style={styles.editorBottomWrap}>
+        <KeyboardAvoidingView automaticOffset behavior="padding" style={styles.editorBottomWrap}>
         <View style={[styles.editorBottom, { paddingBottom: insets.bottom + spacing.md }]}>
           {/* تعليق قصة الصورة: من غير أي صندوق أو إطار — بس خط المؤشر | زي واتساب */}
           <TextInput
             value={caption}
             onChangeText={(v) => setCaption(v.slice(0, 200))}
-            placeholder="اكتب تعليقًا على القصة…"
+            placeholder={t('misc.storyCaptionPlaceholder')}
             placeholderTextColor="rgba(255,255,255,0.6)"
             style={styles.editorCaption}
             multiline
@@ -154,7 +155,7 @@ export default function StoryNew() {
         <View style={{ width: 22 }} />
       </View>
 
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       {/* نص القصة في الوسط بلا إطار */}
       <View style={styles.textStage}>
         <TextInput
@@ -236,7 +237,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     lineHeight: 23,
     minHeight: 48,
     textAlignVertical: 'top',
-    textAlign: I18nManager.isRTL ? 'right' : 'left',
+    textAlign: isAppRTL() ? 'right' : 'left',
     textShadowColor: 'rgba(0,0,0,0.85)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 4,

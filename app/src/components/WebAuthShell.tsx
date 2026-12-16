@@ -120,7 +120,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: 34,
     fontWeight: fonts.weights.black,
     lineHeight: 42,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   heroSubtitle: {
     color: colors.muted,

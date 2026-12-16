@@ -1,12 +1,29 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Image, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AccessibilityInfo,
+  Animated,
+  Image,
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { CameraType, CameraView, useCameraPermissions } from 'expo-camera';
+import {
+  CameraType,
+  CameraView,
+  FlashMode,
+  useCameraPermissions,
+  type CameraMountError,
+} from 'expo-camera';
 import { File } from 'expo-file-system';
+import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { NeonButton } from '../components/ui';
-import { GlassIconButton } from '../components/GlassIconButton';
 import { appAlert } from '../lib/dialog';
 import {
   deleteChatFile,
@@ -20,10 +37,17 @@ import { fonts, spacing } from '../theme';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 
+const FLASH_CYCLE: FlashMode[] = ['off', 'auto', 'on'];
+
 /** كاميرا جوّه التطبيق — بتفتح كاميرا الهاتف نفسها (مش معرض الصور)،
  *  والصورة بتتاخد لملف مؤقت في التطبيق بس وبتتمسح بعد الإرسال —
  *  مبتتحفظش في الاستوديو/المعرض خالص. شغالة على الويب (getUserMedia)
- *  وعلى التطبيق الأصلي. */
+ *  وعلى التطبيق الأصلي.
+ *
+ *  التبديل أمامي/خلفي بيحصل ورا حركة قلب وغطاء هادي يخفي زمن إعادة
+ *  ربط الجلسة، مع حارس ضد الضغط المتكرر وتصفير ready أثناء التبديل —
+ *  فلا تجميد باين ولا تراكم طلبات. وأي فشل بدء بيبان بتنبيه عربي
+ *  وزر إعادة محاولة بدل السواد الصامت (onMountError). */
 export default function CameraScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -37,40 +61,214 @@ export default function CameraScreen() {
   const cameraRef = useRef<CameraView>(null);
   const [facing, setFacing] = useState<CameraType>('back');
   const [ready, setReady] = useState(false);
+  const [flipping, setFlipping] = useState(false);
+  const [flash, setFlash] = useState<FlashMode>('off');
+  const [mountError, setMountError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [photoSource, setPhotoSource] = useState<'camera' | 'gallery'>('camera');
   const [busy, setBusy] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [focusPoint, setFocusPoint] = useState<{ x: number; y: number } | null>(null);
+
+  const flippingRef = useRef(false);
+  const flipTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTapRef = useRef(0);
+  const spinTargetRef = useRef(0);
+  const [flipScale] = useState(() => new Animated.Value(1));
+  const [coverOpacity] = useState(() => new Animated.Value(0));
+  const [spinAnim] = useState(() => new Animated.Value(0));
+  const [focusAnim] = useState(() => new Animated.Value(0));
 
   const conversationId = params.conversationId ?? '';
   const senderId = params.senderId ?? '';
   const replyToId = params.replyToId ? params.replyToId : null;
 
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((v) => {
+        if (alive) setReducedMotion(v);
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReducedMotion);
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (flipTimeoutRef.current) clearTimeout(flipTimeoutRef.current);
+    },
+    [],
+  );
+
+  // لو الجلسة ما فتحتش خالص (لا ready ولا خطأ) منسيبش سواد صامت —
+  // بعد مهلة كافية بنعرض نفس تنبيه الخطأ وإعادة المحاولة.
+  useEffect(() => {
+    if (!permission?.granted || ready || photoUri || mountError) return;
+    const id = setTimeout(() => setMountError('timeout'), 6000);
+    return () => clearTimeout(id);
+  }, [permission?.granted, ready, photoUri, mountError, retryKey, facing]);
+
+  const endFlipCover = useCallback(() => {
+    if (flipTimeoutRef.current) {
+      clearTimeout(flipTimeoutRef.current);
+      flipTimeoutRef.current = null;
+    }
+    flippingRef.current = false;
+    setFlipping(false);
+    Animated.timing(coverOpacity, {
+      toValue: 0,
+      duration: reducedMotion ? 0 : 260,
+      useNativeDriver: true,
+    }).start();
+  }, [coverOpacity, reducedMotion]);
+
+  const onCameraReady = useCallback(() => {
+    setReady(true);
+    endFlipCover();
+  }, [endFlipCover]);
+
+  const onMountError = useCallback(
+    (event: CameraMountError) => {
+      setReady(false);
+      setMountError(event?.message ?? 'mount-error');
+      endFlipCover();
+    },
+    [endFlipCover],
+  );
+
+  const retryMount = useCallback(() => {
+    setMountError(null);
+    setReady(false);
+    setRetryKey((k) => k + 1);
+  }, []);
+
+  /** تبديل أمامي/خلفي: قلب ناعم + غطاء يخفي إعادة الربط، مرة واحدة
+   *  في المرة (الحارس يمنع التراكم)، وready بيتصفّر لحد ما الجلسة
+   *  الجديدة تفتح فعلاً. */
+  const flipCamera = useCallback(() => {
+    if (flippingRef.current || mountError || photoUri) return;
+    flippingRef.current = true;
+    setFlipping(true);
+    setReady(false);
+    Haptics.selectionAsync().catch(() => {});
+    spinTargetRef.current += 180;
+    Animated.timing(spinAnim, {
+      toValue: spinTargetRef.current,
+      duration: reducedMotion ? 0 : 450,
+      useNativeDriver: true,
+    }).start();
+    const half = reducedMotion ? 0 : 200;
+    Animated.parallel([
+      Animated.timing(flipScale, {
+        toValue: 0.02,
+        duration: half,
+        useNativeDriver: true,
+      }),
+      Animated.timing(coverOpacity, {
+        toValue: 1,
+        duration: half,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      setFacing((f) => (f === 'back' ? 'front' : 'back'));
+      Animated.timing(flipScale, {
+        toValue: 1,
+        duration: half,
+        useNativeDriver: true,
+      }).start();
+      // أمان: لو ready اتأخر عن كده، الغطاء يتشال والحارس يتفك —
+      // ومهلة السواد فوق هتعرض تنبيه الخطأ لو الجلسة ما فتحتش.
+      flipTimeoutRef.current = setTimeout(endFlipCover, 4000);
+    });
+  }, [coverOpacity, endFlipCover, flipScale, mountError, photoUri, reducedMotion, spinAnim]);
+
+  /** دوسة على المعاينة = حلقة تركيز بصرية، دوستين = تبديل الكاميرا. */
+  const onPreviewPress = useCallback(
+    (x: number, y: number) => {
+      const now = Date.now();
+      if (now - lastTapRef.current < 300) {
+        lastTapRef.current = 0;
+        flipCamera();
+        return;
+      }
+      lastTapRef.current = now;
+      setFocusPoint({ x, y });
+      focusAnim.setValue(0);
+      Animated.sequence([
+        Animated.timing(focusAnim, {
+          toValue: 1,
+          duration: reducedMotion ? 0 : 180,
+          useNativeDriver: true,
+        }),
+        Animated.delay(320),
+        Animated.timing(focusAnim, {
+          toValue: 0,
+          duration: reducedMotion ? 0 : 220,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    },
+    [flipCamera, focusAnim, reducedMotion],
+  );
+
+  const cycleFlash = useCallback(() => {
+    Haptics.selectionAsync().catch(() => {});
+    setFlash((f) => FLASH_CYCLE[(FLASH_CYCLE.indexOf(f) + 1) % FLASH_CYCLE.length]);
+  }, []);
+
   const takePhoto = useCallback(async () => {
-    if (!cameraRef.current || !ready) return;
+    if (!cameraRef.current || !ready || flippingRef.current) return;
     try {
       const photo = await cameraRef.current.takePictureAsync({
         quality: 0.8,
         skipProcessing: true,
       });
-      if (photo?.uri) setPhotoUri(photo.uri);
+      if (photo?.uri) {
+        setPhotoSource('camera');
+        setPhotoUri(photo.uri);
+      }
     } catch {
       appAlert(t('common.error'), t('camera.captureFailed'));
     }
   }, [ready, t]);
 
+  /** المعرض من شاشة الكاميرا: اختيار صورة موجودة ومراجعتها وإرسالها
+   *  بنفس مسار صورة الكاميرا (من غير ما نمسح ملف المستخدم بعد الإرسال). */
+  const pickFromGallery = useCallback(async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return;
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.85,
+    });
+    if (res.canceled || !res.assets[0]) return;
+    setPhotoSource('gallery');
+    setPhotoUri(res.assets[0].uri);
+  }, []);
+
   const sendPhoto = useCallback(async () => {
     if (!photoUri || !conversationId || !senderId || busy) return;
     setBusy(true);
     try {
+      const extMatch = /\.(\w+)(?:\?.*)?$/.exec(photoUri);
+      const ext = (extMatch?.[1] ?? 'jpg').toLowerCase();
+      const contentType =
+        ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
       const path = await uploadChatFile(
         'chat-media',
         conversationId,
         senderId,
         photoUri,
-        'jpg',
-        'image/jpeg',
+        ext === 'jpeg' ? 'jpg' : ext,
+        contentType,
       );
       if (!path) {
-        appAlert(t('common.error'), 'تعذّر رفع الصورة — اتأكد من النت وحاول تاني');
+        appAlert(t('common.error'), t('misc.photoUploadFailed'));
         return;
       }
       const msg = await sendMediaMessage(
@@ -88,12 +286,13 @@ export default function CameraScreen() {
         appAlert(
           t('common.error'),
           rateLimitMessage(getLastChatSendError()) ??
-            'تعذّر إرسال الصورة — اتأكد من النت وحاول تاني',
+            t('misc.photoSendFailed'),
         );
         return;
       }
-      // امسح الملف المؤقت من الهاتف بعد ما اتبعت — ميفضلش أي أثر
-      if (photoUri.startsWith('file://')) {
+      // امسح الملف المؤقت من الهاتف بعد ما اتبعت — ميفضلش أي أثر.
+      // صورة المعرض ملف المستخدم نفسه، ما تتمسحش.
+      if (photoSource === 'camera' && photoUri.startsWith('file://')) {
         try {
           new File(photoUri).delete();
         } catch {
@@ -102,11 +301,11 @@ export default function CameraScreen() {
       }
       router.back();
     } catch {
-      appAlert(t('common.error'), 'تعذّر إرسال الصورة — اتأكد من النت وحاول تاني');
+      appAlert(t('common.error'), t('misc.photoSendFailed'));
     } finally {
       setBusy(false);
     }
-  }, [photoUri, conversationId, senderId, replyToId, busy, t]);
+  }, [photoUri, photoSource, conversationId, senderId, replyToId, busy, t]);
 
   // ---- الإذن ----
   if (!permission) {
@@ -133,7 +332,9 @@ export default function CameraScreen() {
     );
   }
 
-  // ---- معاينة الصورة بعد الالتقاط ----
+  // ---- مراجعة الصورة بعد الالتقاط/الاختيار ----
+  // بلا تعليق اختياري: مسار إرسال الوسائط ما بيدعمش تعليق (body
+  // الرسالة المشفرة هو غلاف مفتاح الملف)، فمش هنخترع بيانات.
   if (photoUri) {
     return (
       <View style={styles.black}>
@@ -141,9 +342,10 @@ export default function CameraScreen() {
         <View style={styles.previewBar}>
           <TouchableOpacity
             onPress={() => setPhotoUri(null)}
-            style={styles.previewBtn}
-            disabled={busy}>
-            <Ionicons name="refresh-outline" size={22} color={colors.white} />
+            style={styles.retakeBtn}
+            disabled={busy}
+            hitSlop={8}>
+            <Ionicons name="refresh-outline" size={20} color={colors.white} />
             <Text style={styles.previewBtnText}>{t('camera.retake')}</Text>
           </TouchableOpacity>
           <NeonButton title={t('camera.send')} onPress={() => void sendPhoto()} loading={busy} />
@@ -152,34 +354,139 @@ export default function CameraScreen() {
     );
   }
 
+  const flashLabel =
+    flash === 'off'
+      ? t('camera.flashOff')
+      : flash === 'auto'
+        ? t('camera.flashAuto')
+        : t('camera.flashOn');
+  const spinRotate = spinAnim.interpolate({
+    inputRange: [0, 360],
+    outputRange: ['0deg', '360deg'],
+  });
+
   // ---- المعاينة الحية ----
   return (
     <View style={styles.black}>
-      <CameraView
-        ref={cameraRef}
-        style={styles.camera}
-        facing={facing}
-        onCameraReady={() => setReady(true)}
-      />
-      <View style={styles.topBar}>
-        <GlassIconButton name="close" size={24} circular onPress={() => router.back()} />
-        <GlassIconButton
-          name="camera-reverse-outline"
-          size={24}
-          circular
-          onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
+      <Animated.View style={[styles.cameraWrap, { transform: [{ scaleX: flipScale }] }]}>
+        <CameraView
+          key={retryKey}
+          ref={cameraRef}
+          style={styles.camera}
+          facing={facing}
+          flash={flash}
+          onCameraReady={onCameraReady}
+          onMountError={onMountError}
         />
+      </Animated.View>
+      {/* غطاء القلب: يخفي تجميد/سواد إعادة ربط الجلسة أثناء التبديل */}
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.flipCover, { opacity: coverOpacity }]}
+      />
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={(e) => onPreviewPress(e.nativeEvent.locationX, e.nativeEvent.locationY)}
+      />
+      {focusPoint ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.focusRing,
+            {
+              left: focusPoint.x - 37,
+              top: focusPoint.y - 37,
+              opacity: focusAnim,
+              transform: [
+                {
+                  scale: focusAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [1.3, 1],
+                  }),
+                },
+              ],
+            },
+          ]}
+        />
+      ) : null}
+
+      <View style={styles.topBar}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.glassBtn}
+          hitSlop={8}
+          accessibilityLabel={t('common.cancel')}>
+          <Ionicons name="close" size={24} color={colors.white} />
+        </TouchableOpacity>
+        <View style={styles.who}>
+          <Text style={styles.whoText}>
+            {facing === 'back' ? t('camera.backCamera') : t('camera.frontCamera')}
+          </Text>
+        </View>
+        <TouchableOpacity
+          onPress={cycleFlash}
+          style={[styles.glassBtn, flash !== 'off' && styles.glassBtnLit]}
+          hitSlop={8}
+          accessibilityLabel={flashLabel}>
+          <Ionicons
+            name={flash === 'off' ? 'flash-off-outline' : 'flash-outline'}
+            size={23}
+            color={colors.white}
+          />
+          <Text style={styles.flashBadge}>{flashLabel}</Text>
+        </TouchableOpacity>
       </View>
+
+      <Text style={styles.hint} pointerEvents="none">
+        {t('camera.doubleTapFlip')}
+      </Text>
+
       <View style={styles.bottomBar}>
+        <View style={styles.side}>
+          <TouchableOpacity
+            onPress={() => void pickFromGallery()}
+            style={styles.galleryBtn}
+            hitSlop={8}
+            accessibilityLabel={t('camera.gallery')}>
+            <Ionicons name="images-outline" size={23} color={colors.white} />
+          </TouchableOpacity>
+          <Text style={styles.sideLabel}>{t('camera.gallery')}</Text>
+        </View>
         <TouchableOpacity
           onPress={() => void takePhoto()}
-          disabled={!ready}
-          style={[styles.shutter, !ready && { opacity: 0.5 }]}
-          hitSlop={12}>
+          disabled={!ready || flipping}
+          style={[styles.shutter, (!ready || flipping) && { opacity: 0.5 }]}
+          hitSlop={12}
+          accessibilityLabel={t('camera.tapToCapture')}>
           <View style={styles.shutterInner} />
         </TouchableOpacity>
-        <Text style={styles.hint}>{t('camera.tapToCapture')}</Text>
+        <View style={styles.side}>
+          <TouchableOpacity
+            onPress={flipCamera}
+            disabled={flipping}
+            style={styles.glassBtn}
+            hitSlop={8}
+            accessibilityLabel={facing === 'back' ? t('camera.front') : t('camera.back')}>
+            <Animated.View style={{ transform: [{ rotate: spinRotate }] }}>
+              <Ionicons name="camera-reverse-outline" size={24} color={colors.white} />
+            </Animated.View>
+          </TouchableOpacity>
+          <Text style={styles.sideLabel}>
+            {facing === 'back' ? t('camera.front') : t('camera.back')}
+          </Text>
+        </View>
       </View>
+
+      {mountError ? (
+        <View style={styles.errorOverlay}>
+          <Ionicons name="alert-circle-outline" size={56} color={colors.muted} />
+          <Text style={styles.errorTitle}>{t('camera.mountError')}</Text>
+          <NeonButton title={t('camera.retry')} onPress={retryMount} />
+          <TouchableOpacity onPress={() => router.back()} style={{ marginTop: spacing.lg }}>
+            <Text style={{ color: colors.muted }}>{t('common.cancel')}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -187,40 +494,118 @@ export default function CameraScreen() {
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     black: { flex: 1, backgroundColor: '#000000' },
+    cameraWrap: { flex: 1 },
     camera: { flex: 1 },
+    flipCover: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: 'rgba(18,10,38,0.94)',
+    },
+    focusRing: {
+      position: 'absolute',
+      width: 74,
+      height: 74,
+      borderRadius: 14,
+      borderWidth: 1.5,
+      borderColor: colors.primaryBright,
+    },
     topBar: {
       position: 'absolute',
       top: spacing.xl,
       left: spacing.lg,
       right: spacing.lg,
       flexDirection: 'row',
+      alignItems: 'center',
       justifyContent: 'space-between',
+    },
+    who: { alignItems: 'center' },
+    whoText: {
+      color: 'rgba(255,255,255,0.92)',
+      fontSize: fonts.sizes.sm,
+      fontWeight: '700',
+      textShadowColor: 'rgba(0,0,0,0.6)',
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 8,
+    },
+    glassBtn: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.16)',
+      backgroundColor: 'rgba(11,11,18,0.42)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    glassBtnLit: {
+      backgroundColor: 'rgba(124,58,237,0.55)',
+      borderColor: 'rgba(196,181,253,0.6)',
+    },
+    flashBadge: {
+      position: 'absolute',
+      bottom: -16,
+      fontSize: 10,
+      fontWeight: '700',
+      color: colors.primaryBright,
+    },
+    hint: {
+      position: 'absolute',
+      bottom: 132,
+      left: 0,
+      right: 0,
+      textAlign: 'center',
+      fontSize: fonts.sizes.sm,
+      color: 'rgba(255,255,255,0.75)',
+      textShadowColor: 'rgba(0,0,0,0.8)',
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 8,
     },
     bottomBar: {
       position: 'absolute',
       bottom: spacing.xxl,
-      left: 0,
-      right: 0,
+      left: spacing.xl,
+      right: spacing.xl,
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      justifyContent: 'space-between',
+    },
+    side: { width: 64, alignItems: 'center', gap: 7 },
+    sideLabel: {
+      fontSize: 11,
+      color: 'rgba(255,255,255,0.8)',
+      textShadowColor: 'rgba(0,0,0,0.7)',
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 6,
+    },
+    galleryBtn: {
+      width: 46,
+      height: 46,
+      borderRadius: 13,
+      borderWidth: 1.5,
+      borderColor: 'rgba(255,255,255,0.55)',
+      backgroundColor: 'rgba(26,22,38,0.6)',
       alignItems: 'center',
-      gap: spacing.sm,
+      justifyContent: 'center',
     },
     shutter: {
-      width: 76,
-      height: 76,
-      borderRadius: 38,
+      width: 78,
+      height: 78,
+      borderRadius: 39,
       borderWidth: 4,
       borderColor: colors.white,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: 'rgba(255,255,255,0.15)',
+      backgroundColor: 'transparent',
     },
     shutterInner: {
-      width: 58,
-      height: 58,
-      borderRadius: 29,
+      width: 60,
+      height: 60,
+      borderRadius: 30,
       backgroundColor: colors.white,
     },
-    hint: { color: 'rgba(255,255,255,0.75)', fontSize: fonts.sizes.sm },
     preview: { flex: 1, backgroundColor: '#000000' },
     previewBar: {
       flexDirection: 'row',
@@ -230,8 +615,37 @@ const makeStyles = (colors: ThemeColors) =>
       padding: spacing.lg,
       paddingBottom: spacing.xxl,
     },
-    previewBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    retakeBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      backgroundColor: 'rgba(255,255,255,0.1)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.16)',
+      borderRadius: 999,
+      paddingHorizontal: 18,
+      paddingVertical: 12,
+    },
     previewBtnText: { color: colors.white, fontWeight: '700' },
+    errorOverlay: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: 'rgba(6,6,11,0.92)',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.md,
+      padding: spacing.xl,
+    },
+    errorTitle: {
+      color: colors.white,
+      fontSize: fonts.sizes.md,
+      fontWeight: fonts.weights.bold,
+      textAlign: 'center',
+      lineHeight: 26,
+    },
     permission: {
       flex: 1,
       backgroundColor: colors.bg,

@@ -50,6 +50,13 @@ module.exports = {
     plugins: [
       'expo-router',
       [
+        'expo-camera',
+        {
+          cameraPermission: 'DARKLINK needs camera access so you can take photos to share in chats.',
+          microphonePermission: 'DARKLINK needs microphone access only while you record a voice note.',
+        },
+      ],
+      [
         'expo-image-picker',
         {
           cameraPermission: 'DARKLINK needs camera access so you can take photos and videos to share.',
