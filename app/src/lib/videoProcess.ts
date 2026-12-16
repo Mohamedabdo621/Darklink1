@@ -3,6 +3,8 @@ import { File, Paths } from 'expo-file-system';
 import { copyAsync } from 'expo-file-system/legacy';
 import type { MediaToolkit as MediaToolkitType } from 'react-native-media-toolkit';
 import { logError } from '../services/errorLog';
+import { holdVideoPreviews, releaseVideoPreviews } from './videoPreviewHold';
+import { trimMp4Bytes } from './mp4StreamTrim';
 
 /**
  * قص + ضغط فيديو على الجهاز قبل الرفع (ريلز/ستوري/شات).
@@ -26,6 +28,9 @@ export const MIN_REEL_SEC = 15;
 export const MIN_STORY_SEC = 10;
 /** سقف حجم الرفع — ستوري ٦٠ ثانية عند ~١٫٤ Mbps ≈ ١١ ميجا، والسقف ١٢ ميجا */
 export const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
+/** سقف البديل المستقل (نسخ عينات بلا ضغط) — جودة أصلية فحجم أكبر،
+ *  بس النشر ينجح بدل ما يفشل خالص لو محرك العتاد وقع */
+export const MAX_FALLBACK_BYTES = 50 * 1024 * 1024;
 const TARGET_BITRATE = 1_400_000;
 const LOW_BITRATE = 800_000;
 const MAX_LONG_SIDE = 1280; // 720p عمودي = 720×1280
@@ -149,13 +154,42 @@ interface Processed {
   bytes: number;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * خطأ مفكك/ذاكرة عتادية — زي اللي وقع على موبايل Alex مع فيديو
+ * HEVC من إنستجرام: ERROR_CODE_DECODER_INIT_FAILED وNO_MEMORY من
+ * مفكك Qualcomm، لأن المعاينات كانت ماسكة المفككات. ده النوع
+ * الوحيد اللي إعادة المحاولة بعد تحرير المعاينات والانتظار ممكن
+ * تصلحه؛ باقي الأخطاء إعادة محاولتها تضييع وقت.
+ */
+function isDecoderMemoryError(error: unknown): boolean {
+  const text =
+    error instanceof Error
+      ? `${error.name}: ${error.message} ${String((error as { cause?: unknown }).cause ?? '')}`
+      : String(error);
+  return /NO_MEMORY|DECODER_INIT|decoder|0xfffffff4|codec.{0,24}(init|fail)|init.{0,24}codec/i.test(
+    text,
+  );
+}
+
 /**
  * ينسخ المصدر لملف كاش file:// أولاً (روابط المعرض content:// وph://
  * المحرك الأصلي ما بيفتحهاش بثبات على أندرويد)، ثم يقص ويضغط في
  * مرور واحد. لو الناتج عدى السقف يعيد بجودة أقل مرة واحدة. لو
- * المرور الواحد فشل أصلًا: بديل احتياطي — قص بس (passthrough سريع)،
- * لو المقصوص تحت ١٢ ميجا بيترفع زي ما هو، ولو أعلى بيتضغط بجودة
- * أقل. مفيش رفع خام فوق السقف أبدًا. كل فشل بيتسجّل كآخر خطأ.
+ * المرور الواحد فشل أصلًا: بديل احتياطي — قص بس، لو المقصوص تحت
+ * ١٢ ميجا بيترفع زي ما هو، ولو أعلى بيتضغط بجودة أقل. مفيش رفع
+ * خام فوق السقف أبدًا. كل فشل بيتسجّل كآخر خطأ.
+ *
+ * قبل أي ترميز: تحرير مفككات المعاينات كلها (مصدرها بيبقى null
+ * وبتعرض صورة ثابتة) + انتظار قصير لتفكيكها على الجهاز، لأن
+ * المعاينات الماسكة مفكك HEVC كانت بتخلي المحرك يقع بـ NO_MEMORY.
+ * ولو وقع بخطأ مفكك/ذاكرة رغم كده: انتظار أطول وإعادة محاولة
+ * واحدة للضغط، ونفس الحكاية للقص الاحتياطي — البديل من نفس
+ * المكتبة وبيحتاج نفس المفكك فمن غير التحرير كان بيقع معاه.
+ * المعاينات بترجع تشتغل أول ما التجهيز يخلص (نجاح أو فشل).
  */
 export async function processVideo(
   uri: string,
@@ -164,6 +198,7 @@ export async function processVideo(
   width: number,
   height: number,
   onStage?: (s: ProcessStage) => void,
+  sourceDurationSec?: number,
 ): Promise<Processed> {
   const startMs = Math.round(startSec * 1000);
   const endMs = Math.round(endSec * 1000);
@@ -171,11 +206,15 @@ export async function processVideo(
   let copiedUri: string | null = null;
   let stage: ProcessStage = 'copy';
   const intermediates: string[] = [];
+  // حرر مفككات المعاينات من أول لحظة — النسخ نفسه بيديها وقت تتفك
+  holdVideoPreviews();
   try {
     onStage?.('copy');
     copiedUri = `${Paths.cache.uri}video-src-${Date.now()}.${sourceExt(uri)}`;
     await copyAsync({ from: uri, to: copiedUri });
     const toolkit = loadToolkit();
+    // مهلة تفكيك المفككات على الجهاز قبل ما المحرك يطلب مفككه
+    await sleep(450);
 
     const finish = (outUri: string, bytes: number, durationMs: number): Processed => {
       onStage?.('done');
@@ -186,11 +225,11 @@ export async function processVideo(
       };
     };
 
-    // المرور الواحد: قص + ضغط مع بعض
-    stage = 'compress';
-    onStage?.('compress');
-    try {
-      let out = await toolkit.compressVideo(copiedUri, {
+    // المرور الواحد: قص + ضغط مع بعض (وجودة أقل لو عدى السقف)
+    const attemptCompress = async (): Promise<Processed> => {
+      stage = 'compress';
+      onStage?.('compress');
+      let out = await toolkit.compressVideo(copiedUri as string, {
         startTime: startMs,
         endTime: endMs,
         bitrate: TARGET_BITRATE,
@@ -200,7 +239,7 @@ export async function processVideo(
       let bytes = out.size || fileSize(outUri);
       if (bytes > MAX_UPLOAD_BYTES) {
         intermediates.push(outUri);
-        out = await toolkit.compressVideo(copiedUri, {
+        out = await toolkit.compressVideo(copiedUri as string, {
           startTime: startMs,
           endTime: endMs,
           bitrate: LOW_BITRATE,
@@ -211,12 +250,13 @@ export async function processVideo(
       }
       if (bytes <= 0 || bytes > MAX_UPLOAD_BYTES) throw new Error('video_too_large');
       return finish(outUri, bytes, out.duration);
-    } catch (compressError) {
-      recordLastVideoError(compressError, 'compress');
-      // بديل احتياطي: قص بس — لو تحت السقف بيترفع، وإلا جودة أقل
+    };
+
+    // بديل احتياطي: قص بس — لو تحت السقف بيترفع، وإلا جودة أقل
+    const attemptTrimFallback = async (): Promise<Processed> => {
       stage = 'trim';
       onStage?.('trim');
-      const trimmed = await toolkit.trimVideo(copiedUri, {
+      const trimmed = await toolkit.trimVideo(copiedUri as string, {
         startTime: startMs,
         endTime: endMs,
       });
@@ -243,12 +283,78 @@ export async function processVideo(
         throw new Error('video_too_large');
       }
       return finish(lowUri, lowBytes, low.duration);
+    };
+
+    try {
+      return await attemptCompress();
+    } catch (compressError) {
+      recordLastVideoError(compressError, 'compress');
+      if (isDecoderMemoryError(compressError)) {
+        // المفكك لسه ما اتحررش بالكامل — استنى أطول وحاول مرة كمان
+        await sleep(900);
+        try {
+          return await attemptCompress();
+        } catch (retryError) {
+          recordLastVideoError(retryError, 'compress');
+        }
+      }
     }
+    let lastError: unknown = null;
+    try {
+      return await attemptTrimFallback();
+    } catch (trimError) {
+      recordLastVideoError(trimError, stage);
+      lastError = trimError;
+      if (isDecoderMemoryError(trimError)) {
+        await sleep(900);
+        try {
+          return await attemptTrimFallback();
+        } catch (retryError) {
+          recordLastVideoError(retryError, stage);
+          lastError = retryError;
+        }
+      }
+    }
+    // بديل مستقل تماماً عن مفكك العتاد: قص MP4/MOV بنسخ العينات
+    // بـ TypeScript — بيشتغل حتى لو كل محاولات المحرك وقعت
+    try {
+      stage = 'trim';
+      onStage?.('trim');
+      const sourceBytes = await new File(copiedUri as string).bytes();
+      const outBytes = trimMp4Bytes(sourceBytes, startSec, endSec);
+      if (outBytes.length > MAX_FALLBACK_BYTES) throw new Error('video_too_large');
+      const outUri = `${Paths.cache.uri}video-stream-${Date.now()}.mp4`;
+      const writer = new File(outUri).writableStream().getWriter();
+      await writer.write(outBytes as unknown as Uint8Array<ArrayBufferLike>);
+      await writer.close();
+      return finish(outUri, outBytes.length, clipSec * 1000);
+    } catch (streamError) {
+      recordLastVideoError(streamError, 'trim');
+      lastError = streamError;
+    }
+    // آخر حل: النافذة هي الفيديو كله والشكل مش MP4 — ارفع الأصلي
+    // زي ما هو لو حجمه معقول، النشر ينجح بدل الفشل
+    const sourceBytesSize = fileSize(copiedUri as string);
+    if (
+      sourceDurationSec &&
+      startSec <= 0.5 &&
+      endSec >= sourceDurationSec - 0.5 &&
+      /\.(mp4|mov)$/i.test(copiedUri as string) &&
+      sourceBytesSize > 0 &&
+      sourceBytesSize <= MAX_FALLBACK_BYTES
+    ) {
+      const outUri = `${Paths.cache.uri}video-orig-${Date.now()}.${sourceExt(copiedUri as string)}`;
+      await copyAsync({ from: copiedUri as string, to: outUri });
+      return finish(outUri, sourceBytesSize, clipSec * 1000);
+    }
+    throw lastError instanceof Error ? lastError : new Error('video_process_failed');
   } catch (e) {
     recordLastVideoError(e, stage);
     throw e instanceof Error ? e : new Error('video_process_failed');
   } finally {
     deleteQuiet(copiedUri);
     for (const u of intermediates) deleteQuiet(u);
+    // التجهيز خلص — المعاينات ترجع تشتغل زي ما كانت
+    releaseVideoPreviews();
   }
 }

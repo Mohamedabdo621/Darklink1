@@ -177,7 +177,7 @@ export default function CreateMedia() {
           <View style={[styles.preview, { height: previewH }]}>
             {selected && localUri ? (
               isVideo ? (
-                <PreviewVideo uri={localUri} style={StyleSheet.absoluteFill} />
+                <PreviewVideo uri={localUri} posterUri={selected.uri} style={StyleSheet.absoluteFill} />
               ) : (
                 <Image source={{ uri: localUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
               )

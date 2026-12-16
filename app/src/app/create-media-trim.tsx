@@ -169,6 +169,7 @@ export default function CreateMediaTrim() {
         width,
         height,
         (s) => setBusy(s === 'done' ? 'upload' : s),
+        duration,
       );
       phase = 'upload';
       setBusy('upload');
@@ -222,6 +223,7 @@ export default function CreateMediaTrim() {
                 uri={localUri}
                 start={trimRange.start}
                 end={trimRange.end}
+                posterUri={thumbs.find(Boolean) ?? null}
                 style={StyleSheet.absoluteFill}
               />
             ) : (

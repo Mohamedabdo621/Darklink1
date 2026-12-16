@@ -181,7 +181,7 @@ export function ChatVideoPicker({
           <>
             <View style={[styles.preview, { height: previewH }]}>
               {uri ? (
-                <PreviewVideo uri={uri} style={StyleSheet.absoluteFill} />
+                <PreviewVideo uri={uri} posterUri={selected?.uri ?? null} style={StyleSheet.absoluteFill} />
               ) : (
                 <ActivityIndicator color={colors.primaryBright} />
               )}
@@ -226,7 +226,7 @@ export function ChatVideoPicker({
           <View style={{ flex: 1 }}>
             <View style={[styles.preview, { height: previewH }]}>
               {uri ? (
-                <PreviewVideo uri={uri} start={range.start} end={range.end} style={StyleSheet.absoluteFill} />
+                <PreviewVideo uri={uri} start={range.start} end={range.end} posterUri={selected?.uri ?? thumbs.find(Boolean) ?? null} style={StyleSheet.absoluteFill} />
               ) : null}
             </View>
             <TrimBar

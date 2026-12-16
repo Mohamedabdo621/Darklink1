@@ -34,6 +34,7 @@ import {
   type ChatVideoSelection,
 } from '../../components/ChatVideoPicker';
 import { processVideo } from '../../lib/videoProcess';
+import { useVideoPreviewsHeld } from '../../lib/videoPreviewHold';
 import { logError } from '../../services/errorLog';
 import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
@@ -235,11 +236,15 @@ function isEmojiOnly(text: string): boolean {
 
 /** معاينة فيديو قبل الإرسال: تشغيل صامت متكرر جوه بطاقة المعاينة */
 function PreviewVideo({ uri, style }: { uri: string; style: StyleProp<ViewStyle> }) {
-  const player = useVideoPlayer(uri, (pl) => {
+  // أثناء تجهيز الفيديو نفسه المصدر null فالمفكك يتحرر للمحرك،
+  // والفقاعة بتعرض النسبة فوق خلفية غامقة لحد ما يخلص
+  const held = useVideoPreviewsHeld();
+  const player = useVideoPlayer(held ? null : uri, (pl) => {
     pl.loop = true;
     pl.muted = true;
-    pl.play();
+    if (!held) pl.play();
   });
+  if (held) return <View style={[style, { backgroundColor: '#000' }]} />;
   return <VideoView player={player} style={style} contentFit="cover" nativeControls={false} />;
 }
 

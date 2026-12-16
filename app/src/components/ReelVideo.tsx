@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { frameRatioFor, mediaRatioCache } from './NaturalImage';
 import { formatClock } from '../lib/videoProcess';
 import { useTheme } from '../contexts/ThemeContext';
+import { useVideoPreviewsHeld } from '../lib/videoPreviewHold';
 
 /**
  * ريلز في التغذية: تشغيل تلقائي صامت لما يظهر على الشاشة ويقف لما
@@ -31,7 +32,9 @@ export function ReelVideo({ url }: { url: string }) {
   const [measured, setMeasured] = useState<{ url: string; ratio: number } | undefined>(undefined);
   const ratio = measured?.url === url ? measured.ratio : mediaRatioCache.get(url);
 
-  const player = useVideoPlayer(url, (p) => {
+  // أثناء تجهيز فيديو للنشر المصدر null فالمفكك يتحرر للمحرك
+  const held = useVideoPreviewsHeld();
+  const player = useVideoPlayer(held ? null : url, (p) => {
     p.loop = true;
     p.muted = true;
     p.timeUpdateEventInterval = 0.25;
@@ -61,12 +64,12 @@ export function ReelVideo({ url }: { url: string }) {
     try {
       // eslint-disable-next-line react-hooks/immutability
       player.muted = muted;
-      if (visible && focused) player.play();
+      if (visible && focused && !held) player.play();
       else player.pause();
     } catch {
       // المشغل اتفك — تجاهل
     }
-  }, [player, visible, focused, muted]);
+  }, [player, visible, focused, muted, held]);
 
   const applySize = (size: { width: number; height: number } | undefined) => {
     if (size && size.width > 0 && size.height > 0) {
@@ -94,12 +97,14 @@ export function ReelVideo({ url }: { url: string }) {
 
   return (
     <View ref={wrapRef} style={{ width: '100%', aspectRatio: frameRatioFor(ratio), backgroundColor: '#000' }}>
-      <VideoView
-        player={player}
-        style={StyleSheet.absoluteFill}
-        contentFit="contain"
-        nativeControls={false}
-      />
+      {held ? null : (
+        <VideoView
+          player={player}
+          style={StyleSheet.absoluteFill}
+          contentFit="contain"
+          nativeControls={false}
+        />
+      )}
       <View style={styles.badge} pointerEvents="none">
         <Ionicons name="play" size={11} color={colors.white} />
         <Text style={styles.badgeText}>{t('reels.reel')}</Text>

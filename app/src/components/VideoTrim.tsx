@@ -21,6 +21,7 @@ import type { ThemeColors } from '../theme';
 import { spacing } from '../theme';
 import { isAppRTL } from '../lib/direction';
 import { formatClock } from '../lib/videoProcess';
+import { useVideoPreviewsHeld } from '../lib/videoPreviewHold';
 
 /**
  * معاينة فيديو بصوت مكررة — في المعرض فوق أثناء الاختيار (الصوت
@@ -33,22 +34,29 @@ export function PreviewVideo({
   start = 0,
   end,
   style,
+  posterUri,
 }: {
   uri: string;
   start?: number;
   end?: number;
   style: StyleProp<ViewStyle>;
+  /** صورة ثابتة بتظهر أثناء تحرير المفكك لتجهيز فيديو للنشر */
+  posterUri?: string | null;
 }) {
   const { i18n } = useTranslation();
   const ar = i18n.language?.startsWith('ar');
   const [muted, setMuted] = useState(false);
   const [playing, setPlaying] = useState(true);
   const [focused, setFocused] = useState(true);
-  const player = useVideoPlayer(uri, (p) => {
+  // أثناء تجهيز فيديو للنشر المصدر بيبقى null فالمفكك العتادي
+  // بيتحرر لمحرك القص/الضغط (وإلا NO_MEMORY مع HEVC)، وبيتعرض
+  // poster ثابت بدل المعاينة لحد ما التجهيز يخلص
+  const held = useVideoPreviewsHeld();
+  const player = useVideoPlayer(held ? null : uri, (p) => {
     p.loop = true;
     p.muted = false;
     p.volume = 1;
-    p.play();
+    if (!held) p.play();
   });
   useFocusEffect(
     useCallback(() => {
@@ -65,7 +73,9 @@ export function PreviewVideo({
     try {
       // eslint-disable-next-line react-hooks/immutability
       player.muted = muted;
-      if (playing && focused) {
+      if (held) {
+        player.pause();
+      } else if (playing && focused) {
         if (!muted) {
           // الصوت يطلع حتى لو مفتاح الصامت شغال (iOS)
           setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
@@ -77,15 +87,16 @@ export function PreviewVideo({
     } catch {
       // المشغل اتفك — تجاهل
     }
-  }, [player, muted, playing, focused]);
+  }, [player, muted, playing, focused, held]);
   useEffect(() => {
+    if (held) return;
     try {
       // eslint-disable-next-line react-hooks/immutability
       player.currentTime = start;
     } catch {
       // المشغل لسه بيجهز — حدث الوقت هيظبطه
     }
-  }, [player, start, uri]);
+  }, [player, start, uri, held]);
   useEventListener(player, 'timeUpdate', ({ currentTime }) => {
     if (end !== undefined && currentTime >= end) {
       try {
@@ -97,13 +108,24 @@ export function PreviewVideo({
     }
   });
   return (
-    <View style={style}>
-      <VideoView
-        player={player}
-        style={StyleSheet.absoluteFill}
-        contentFit="cover"
-        nativeControls={false}
-      />
+    <View style={[style, { backgroundColor: '#000' }]}>
+      {held ? (
+        // المفكك محرر لمحرك التجهيز — صورة ثابتة بدل الـ VideoView
+        posterUri ? (
+          <Image
+            source={{ uri: posterUri }}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+          />
+        ) : null
+      ) : (
+        <VideoView
+          player={player}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          nativeControls={false}
+        />
+      )}
       <Pressable
         style={StyleSheet.absoluteFill}
         onPress={() => setPlaying((v) => !v)}

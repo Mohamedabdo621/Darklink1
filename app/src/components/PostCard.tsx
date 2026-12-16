@@ -29,6 +29,7 @@ import { ReelVideo } from './ReelVideo';
 import { SharePostSheet } from './SharePostSheet';
 import { appAlert, appPrompt } from '../lib/dialog';
 import { loadDataSaver } from '../lib/dataSaver';
+import { useVideoPreviewsHeld } from '../lib/videoPreviewHold';
 import { supabase } from '../lib/supabase';
 import type { Post } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
@@ -131,7 +132,9 @@ function NaturalVideo({
   onNaturalRatio?: (ratio: number) => void;
 }) {
   const { colors } = useTheme();
-  const player = useVideoPlayer(url);
+  // أثناء تجهيز فيديو للنشر المصدر null فالمفكك يتحرر للمحرك
+  const held = useVideoPreviewsHeld();
+  const player = useVideoPlayer(held ? null : url);
   const [measured, setMeasured] = useState<
     { url: string; ratio: number } | undefined
   >(undefined);
@@ -153,6 +156,18 @@ function NaturalVideo({
     // onNaturalRatio من الكاروسيل ثابتة بالتصميم (setState) — مش تبعية
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url]);
+  if (held) {
+    return (
+      <View
+        style={{
+          width: '100%',
+          aspectRatio: frameRatio ?? frameRatioFor(naturalRatio),
+          borderRadius: 0,
+          backgroundColor: colors.surfaceLight,
+        }}
+      />
+    );
+  }
   return (
     <VideoView
       player={player}
