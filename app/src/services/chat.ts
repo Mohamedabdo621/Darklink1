@@ -536,6 +536,33 @@ export function rateLimitMessage(err: string | null): string | null {
   return i18n.t('misc.sendingTooFastBody');
 }
 
+/** حظر مؤكد بس: الخادم بيرمي exception نصها 'blocked' بالظبط لما
+ *  يكون فيه حظر فعلي. أي خطأ تاني (شبكة/RLS/جلسة) مش حظر ومينفعش
+ *  يتعرض للمستخدم على إنه حظر. */
+export function isConfirmedBlockError(err: string | null): boolean {
+  return err?.trim() === 'blocked';
+}
+
+/** سبب فشل الإرسال بصياغة مفهومة للمستخدم — الحظر بس لو مؤكد من
+ *  الخادم، وغيره السبب الحقيقي (شبكة/جلسة/غير مسموح/نص الخطأ). */
+export function chatSendErrorMessage(err: string | null): string {
+  const rl = rateLimitMessage(err);
+  if (rl) return rl;
+  if (isE2EEError(err)) return i18n.t('chat.e2eeSendFailed');
+  if (isConfirmedBlockError(err)) return i18n.t('chat.blockedNotice');
+  if (!err) return i18n.t('chat.sendFailedGeneric');
+  if (/network|fetch|timeout|timed out|connection/i.test(err)) {
+    return i18n.t('chat.sendFailed');
+  }
+  if (/not_authenticated|not authenticated|jwt|session|auth/i.test(err)) {
+    return i18n.t('chat.sendFailedSession');
+  }
+  if (/row-level security|not_participant|not_request|permission/i.test(err)) {
+    return i18n.t('chat.sendFailedNotAllowed');
+  }
+  return i18n.t('chat.sendFailedReason', { reason: err.trim().slice(0, 160) });
+}
+
 export async function sendTextMessage(
   conversationId: string,
   senderId: string,
@@ -590,6 +617,8 @@ export async function uploadChatFile(
   },
 ): Promise<string | null> {
   const path = `${conversationId}/${senderId}/${Date.now()}.${ext}`;
+  // خطأ محاولة سابقة ما يتفسّرش على إنه سبب فشل الرفع ده
+  clearChatSendError();
   try {
     // الصور بس بتتضغط (أطول ضلع 1080 @ 80%) — الفيديو والصوت بيترفعوا زي ما هم.
     const uploadUri =
@@ -624,10 +653,12 @@ export async function uploadChatFile(
         : await uploadMedia(bucket, path, uploadBytes, uploadType);
     if (!stored) {
       pendingMediaKeys.delete(`b2/${path}`);
+      lastSendError = 'network:upload_failed';
       return null;
     }
     return stored;
-  } catch {
+  } catch (e) {
+    lastSendError = `network:${e instanceof Error ? e.message : 'upload_failed'}`;
     return null;
   }
 }

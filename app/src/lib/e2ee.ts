@@ -207,10 +207,12 @@ export async function isTeamIdentity(identityId: string): Promise<boolean> {
   if (!identityId) return false;
   if (teamCache.has(identityId)) return teamCache.get(identityId) ?? false;
   try {
-    const { data } = await supabase.rpc('is_team_identity', { p_id: identityId });
-    const v = data === true;
-    teamCache.set(identityId, v);
-    return v;
+    const { data, error } = await supabase.rpc('is_team_identity', { p_id: identityId });
+    // فشل الجلب ما يتخزنش في الكاش: false مؤقتة من خطأ شبكة كانت
+    // بتفضل لاصقة طول عمر التطبيق وبتعامل حساب الفريق كأنه مش فريق.
+    if (error || typeof data !== 'boolean') return false;
+    teamCache.set(identityId, data);
+    return data;
   } catch {
     return false;
   }
@@ -226,10 +228,13 @@ export async function getConversationPeer(
   const cached = conversationPeerCache.get(conversationId);
   if (cached !== undefined) return cached;
   try {
-    const { data } = await supabase.rpc('conversation_peer_identity', {
+    const { data, error } = await supabase.rpc('conversation_peer_identity', {
       p_conversation: conversationId,
     });
     const peer = (data as string | null) ?? null;
+    // الفشل (خطأ أو null) ما يتخزنش: null مخزّنة كانت بتسمم المحادثة
+    // طول عمر التطبيق وكل إرسال بعدها يفشل كأنه مفيش طرف تاني.
+    if (error || !peer) return null;
     conversationPeerCache.set(conversationId, peer);
     return peer;
   } catch {
