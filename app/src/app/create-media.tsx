@@ -33,6 +33,7 @@ import {
   type VideoDestination,
 } from '../lib/videoProcess';
 import { createPost } from '../services/timeline';
+import { logError } from '../services/errorLog';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, uploadMedia } from '../lib/mediaStorage';
@@ -182,6 +183,8 @@ export default function CreateMedia() {
 
   const publish = async () => {
     if (!selected || !localUri || !me || busy) return;
+    // مرحلة التجهيز (قص/ضغط) منفصلة عن مرحلة الرفع في رسالة الخطأ
+    let phase: 'prepare' | 'upload' = isVideo ? 'prepare' : 'upload';
     try {
       if (!isVideo) {
         setBusy('upload');
@@ -204,6 +207,7 @@ export default function CreateMedia() {
         selected.height,
         (s) => setBusy(s === 'done' ? 'upload' : s),
       );
+      phase = 'upload';
       setBusy('upload');
       if (dest === 'story') {
         const ok = await createStory(processed.uri, 'video', processed.durationSec);
@@ -221,9 +225,13 @@ export default function CreateMedia() {
         if (!res.ok) throw new Error('post_failed');
       }
       router.back();
-    } catch {
+    } catch (e) {
       setBusy(null);
-      appAlert(t('common.error'), t('reels.failed'));
+      void logError(e, `createMedia/${phase}`);
+      appAlert(
+        t('common.error'),
+        t(phase === 'upload' ? 'reels.uploadFailed' : 'reels.failed'),
+      );
     }
   };
 
@@ -398,7 +406,7 @@ export default function CreateMedia() {
             {busy ? (
               <Text style={styles.stage}>
                 {t(
-                  busy === 'trim'
+                  busy === 'trim' || busy === 'copy'
                     ? 'reels.trimming'
                     : busy === 'compress'
                       ? 'reels.compressing'

@@ -1,5 +1,7 @@
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
+import { copyAsync } from 'expo-file-system/legacy';
 import { compress, trim } from 'react-native-video-trim';
+import { logError } from '../services/errorLog';
 
 /**
  * قص + ضغط فيديو على الجهاز قبل الرفع (ريلز/ستوري).
@@ -66,11 +68,38 @@ function fileSize(uri: string): number {
   }
 }
 
-export type ProcessStage = 'trim' | 'compress' | 'done';
+export type ProcessStage = 'copy' | 'trim' | 'compress' | 'done';
+
+/** أبعاد ضغط تحفظ نسبة العرض/الارتفاع، بلا تكبير، وأرقام زوجية للترميز. */
+function scaledDims(width: number, height: number, maxLongSide: number): { width: number; height: number } {
+  const w = Math.max(2, width || 720);
+  const h = Math.max(2, height || 1280);
+  const scale = Math.min(1, maxLongSide / Math.max(w, h));
+  const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+  return { width: even(w * scale), height: even(h * scale) };
+}
+
+function sourceExt(uri: string): string {
+  const m = uri.split('?')[0].match(/\.(mp4|mov|mkv|webm|3gp|avi)$/i);
+  return m ? m[1].toLowerCase() : 'mp4';
+}
+
+function deleteQuiet(uri: string | null): void {
+  if (!uri) return;
+  try {
+    const f = new File(uri);
+    if (f.exists) f.delete();
+  } catch {
+    // ملف كاش مؤقت — فشل حذفه مش مشكلة
+  }
+}
 
 /**
- * يقص [start,end] ثم يضغط 720p. لو الناتج عدى السقف يعيد الضغط
- * بمعدل أقل مرة واحدة، ولو لسه عالي يرمي خطأ (مفيش رفع خام صامت).
+ * ينسخ المصدر لملف كاش file:// أولاً (روابط المعرض content:// وph://
+ * مكتبة القص الأصلية ما بتفتحهاش بثبات على أندرويد)، ثم يقص
+ * [start,end] ويضغط بنسبة أبعاد محفوظة. لو الناتج عدى السقف يعيد
+ * الضغط بمعدل أقل مرة واحدة، ولو لسه عالي يرمي خطأ (مفيش رفع خام).
+ * كل مرحلة بتسجّل خطأها بـ logError مع اسم المرحلة قبل ما ترميه.
  */
 export async function processVideo(
   uri: string,
@@ -80,39 +109,51 @@ export async function processVideo(
   height: number,
   onStage?: (s: ProcessStage) => void,
 ): Promise<{ uri: string; durationSec: number; bytes: number }> {
-  onStage?.('trim');
-  const trimmed = await trim(uri, {
-    startTime: Math.round(startSec * 1000),
-    endTime: Math.round(endSec * 1000),
-  });
-  const trimmedUri = trimmed.outputPath.startsWith('file://')
-    ? trimmed.outputPath
-    : `file://${trimmed.outputPath}`;
-  onStage?.('compress');
-  const portrait = height >= width;
-  const dims = portrait
-    ? { width: 720, height: MAX_LONG_SIDE }
-    : { width: MAX_LONG_SIDE, height: 720 };
-  let out = await compress(trimmedUri, {
-    bitrate: TARGET_BITRATE,
-    ...dims,
-    frameRate: 30,
-    outputExt: 'mp4',
-  });
-  let outUri = out.outputPath.startsWith('file://') ? out.outputPath : `file://${out.outputPath}`;
-  let bytes = fileSize(outUri);
-  if (bytes > MAX_UPLOAD_BYTES) {
-    out = await compress(trimmedUri, {
-      bitrate: 800_000,
-      width: portrait ? 540 : 960,
-      height: portrait ? 960 : 540,
+  let stage: ProcessStage = 'copy';
+  let copiedUri: string | null = null;
+  let trimmedUri: string | null = null;
+  try {
+    onStage?.('copy');
+    copiedUri = `${Paths.cache.uri}video-src-${Date.now()}.${sourceExt(uri)}`;
+    await copyAsync({ from: uri, to: copiedUri });
+    stage = 'trim';
+    onStage?.('trim');
+    const trimmed = await trim(copiedUri, {
+      startTime: Math.round(startSec * 1000),
+      endTime: Math.round(endSec * 1000),
+    });
+    trimmedUri = trimmed.outputPath.startsWith('file://')
+      ? trimmed.outputPath
+      : `file://${trimmed.outputPath}`;
+    stage = 'compress';
+    onStage?.('compress');
+    let out = await compress(trimmedUri, {
+      bitrate: TARGET_BITRATE,
+      ...scaledDims(width, height, MAX_LONG_SIDE),
       frameRate: 30,
       outputExt: 'mp4',
     });
-    outUri = out.outputPath.startsWith('file://') ? out.outputPath : `file://${out.outputPath}`;
-    bytes = fileSize(outUri);
+    let outUri = out.outputPath.startsWith('file://') ? out.outputPath : `file://${out.outputPath}`;
+    let bytes = fileSize(outUri);
+    if (bytes > MAX_UPLOAD_BYTES) {
+      deleteQuiet(outUri);
+      out = await compress(trimmedUri, {
+        bitrate: 800_000,
+        ...scaledDims(width, height, 960),
+        frameRate: 30,
+        outputExt: 'mp4',
+      });
+      outUri = out.outputPath.startsWith('file://') ? out.outputPath : `file://${out.outputPath}`;
+      bytes = fileSize(outUri);
+    }
+    if (bytes > MAX_UPLOAD_BYTES) throw new Error('video_too_large');
+    onStage?.('done');
+    return { uri: outUri, durationSec: Math.round(endSec - startSec), bytes };
+  } catch (e) {
+    void logError(e, `videoProcess/${stage}`);
+    throw e instanceof Error ? e : new Error(`video_${stage}_failed`);
+  } finally {
+    deleteQuiet(copiedUri);
+    deleteQuiet(trimmedUri);
   }
-  if (bytes > MAX_UPLOAD_BYTES) throw new Error('video_too_large');
-  onStage?.('done');
-  return { uri: outUri, durationSec: Math.round(endSec - startSec), bytes };
 }

@@ -34,6 +34,7 @@ import {
   type ChatVideoSelection,
 } from '../../components/ChatVideoPicker';
 import { processVideo } from '../../lib/videoProcess';
+import { logError } from '../../services/errorLog';
 import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
@@ -53,7 +54,9 @@ import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
 import { loadDataSaver } from '../../lib/dataSaver';
 import { useComposerBottomMargin } from '../../lib/composerKeyboardMargin';
 import {
+  chatSendErrorMessage,
   decryptMessageRows,
+  deleteChatFile,
   decryptedMediaUri,
   editMessage,
   fetchHiddenMessageIds,
@@ -596,7 +599,15 @@ export default function ChatScreen({
    *  فالضغطة مش بتستناه كل مرة (كان جزء من تأخير بدء التسجيل) */
   const recPermRef = useRef<boolean | null>(null);
 
-  const failSend = () => appAlert(t('common.error'), t('chat.blockedNotice'));
+  /** فشل إرسال: «يوجد حظر» بس لو مؤكد (أنا حاظر الطرف، أو الخادم
+   *  رد 'blocked' صراحة) — غير كده السبب الحقيقي بصياغة مفهومة. */
+  const failSend = () =>
+    appAlert(
+      t('common.error'),
+      blockedByMe
+        ? t('chat.blockedNotice')
+        : chatSendErrorMessage(getLastChatSendError()),
+    );
 
   /** فشل إرسال مع رسالة حد السرعة لو هي السبب (20 رسالة/دقيقة أو 300/
    *  يوم — trigger على الخادم) بدل رسالة "خطأ" عامة لا بتقول حاجة. */
@@ -727,22 +738,52 @@ export default function ChatScreen({
       'm4a',
       'audio/mp4',
     );
-    if (path) {
-      const m = await sendVoiceMessage(
-        targetId,
-        activeIdentityId,
-        path,
-        dur,
-        replyId,
-        waveform ?? null,
-        viewOnce,
-      );
-      if (m) {
-        setMessages((prev) => [attachReply(m), ...prev]);
-        setReplyTo(null);
-      } else failSendRateAware();
-    }
+    const m = path
+      ? await sendVoiceMessage(
+          targetId,
+          activeIdentityId,
+          path,
+          dur,
+          replyId,
+          waveform ?? null,
+          viewOnce,
+        )
+      : null;
     setSending(false);
+    if (m) {
+      setMessages((prev) => [attachReply(m), ...prev]);
+      setReplyTo(null);
+      return;
+    }
+    // الرفع نجح والإدخال فشل — امسح الملف اليتيم من التخزين،
+    // والملف المحلي لسه موجود لإعادة المحاولة من الطابور.
+    if (path) void deleteChatFile('voice-notes', path);
+    if (viewOnce) {
+      // مرة واحدة مبتتخزنش في الطابور — السبب الحقيقي يتعرض
+      failSendRateAware();
+      return;
+    }
+    if (isE2EEError(getLastChatSendError())) {
+      // فشل تشفير: إعادة المحاولة التلقائية مش هتصلّح مفتاح ناقص
+      appAlert('', t('chat.e2eeSendFailed'), undefined, 'lock-closed-outline');
+      return;
+    }
+    // فشل رغم الاتصال: الفويس يروح الطابور ويعيد تلقائيًا بتراجع
+    // (زي النص بالظبط) بدل ما يضيع بتنبيه خطأ.
+    const rl = rateLimitMessage(getLastChatSendError());
+    if (rl) appAlert('', rl, undefined, 'hourglass-outline');
+    const item = await enqueueOutbox({
+      conversationId: targetId,
+      senderId: activeIdentityId,
+      type: 'voice',
+      localUri: uri,
+      bucket: 'voice-notes',
+      durationSec: dur,
+      waveform: waveform ?? null,
+      replyToId: replyId,
+    });
+    setPending((prev) => [item, ...prev]);
+    setReplyTo(null);
   };
 
   /** إيقاف التسجيل وإرسال الفويس فورًا (من غير معاينة) — بيوقف حتى لو
@@ -1874,6 +1915,7 @@ export default function ChatScreen({
     async (item: UploadingVideo) => {
       const { sel } = item;
       const targetId = conversationId;
+      let phase: 'prepare' | 'upload' = 'prepare';
       try {
         patchUpload(item.uploadId, { stage: 'processing', progress: 0 });
         const processed = await processVideo(
@@ -1900,6 +1942,7 @@ export default function ChatScreen({
           setUploadingVideos((prev) => prev.filter((x) => x.uploadId !== item.uploadId));
           return;
         }
+        phase = 'upload';
         patchUpload(item.uploadId, { stage: 'uploading', progress: 0 });
         const path = await uploadChatFile(
           'chat-media',
@@ -1952,8 +1995,9 @@ export default function ChatScreen({
           prev.some((x) => x.id === m.id) ? prev : [attachReply(m), ...prev],
         );
         setUploadingVideos((prev) => prev.filter((x) => x.uploadId !== item.uploadId));
-      } catch {
+      } catch (e) {
         if (uploadCancelRef.current.has(item.uploadId)) return;
+        void logError(e, `chatVideo/${phase}`);
         patchUpload(item.uploadId, { stage: 'failed' });
       }
     },
