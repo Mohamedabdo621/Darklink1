@@ -25,6 +25,7 @@ import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { useUnreadChatsTotal } from '../../lib/useUnreadChatsTotal';
+import { useFollowRequestsCount } from '../../lib/useFollowRequestsCount';
 import {
   reportTabBarScroll,
   showTabBar,
@@ -107,6 +108,8 @@ export default function TabsLayout() {
   // شارة عدد الرسايل غير المقروءة على تبويب المحادثات — بتظهر وانت في
   // أي تبويب تاني، وبتختفي لما مفيش رسايل متقريتش.
   const unreadChats = useUnreadChatsTotal();
+  // شارة طلبات المتابعة على تبويب البروفايل — نفس عدّاد البروفايل
+  const followRequests = useFollowRequestsCount();
   // على الديسكتوب الشريط الجانبي (WebShell) بيحل محل شريط التبويبات
   // السفلي — فالشريط السفلي بيختفي على الويب العريض بس.
   const isDesktopWeb = useIsDesktopWeb();
@@ -405,7 +408,13 @@ export default function TabsLayout() {
                   icon={tab.icon}
                   iconFocused={tab.iconFocused}
                   label={t(tab.labelKey)}
-                  badge={tab.name === 'chats' ? unreadChats : 0}
+                  badge={
+                    tab.name === 'chats'
+                      ? unreadChats
+                      : tab.name === 'profile'
+                        ? followRequests
+                        : 0
+                  }
                 />
               </TabTrigger>
             ))}

@@ -9,6 +9,7 @@ import { Avatar } from '../components/Avatar';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { avatarSignedUrl } from '../services/profile';
+import { refreshFollowRequestsCount } from '../lib/useFollowRequestsCount';
 import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -68,6 +69,8 @@ export default function FollowRequests() {
       return;
     }
     setRows((prev) => prev.filter((r) => r.user_id !== requesterId));
+    // الشارات (التبويب/⋮/الصف) تنقص على طول
+    void refreshFollowRequestsCount();
   };
 
   return (

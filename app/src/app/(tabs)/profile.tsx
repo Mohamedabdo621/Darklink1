@@ -21,6 +21,7 @@ import { fetchMyLevel, type MyLevel } from '../../services/levels';
 import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
+import { useFollowRequestsCount } from '../../lib/useFollowRequestsCount';
 import { fonts, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -30,6 +31,7 @@ export default function ProfileTab() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile, activeIdentityId } = useAuth();
+  const followRequestsCount = useFollowRequestsCount();
   const [avatar, setAvatar] = useState<string | null>(null);
   const [myPosts, setMyPosts] = useState<Post[]>([]);
   /** عدّادات المتابعة — بتيجي من get_public_profile (null لحد ما الهجرة تتطبق) */
@@ -52,39 +54,25 @@ export default function ProfileTab() {
     });
   };
 
-  /** مشاركة البوستر: نص جاهز فيه الكود والرابط (نفس محتوى البوستر).
-   *  تصدير البوستر كصورة فعلية محتاج react-native-view-shot — مش
-   *  مثبّتة، فمفيش تثبيت جديد هنا؛ المشاركة النصية هي المتاحة دلوقتي. */
-  const sharePoster = async () => {
-    if (!inviteCode) return;
-    await Share.share({
-      message:
-        t('misc.inviteShare', { code: inviteCode, link: inviteLink }),
-    });
-  };
-
-  const copyInviteCode = async () => {
-    if (!inviteCode) return;
-    await Clipboard.setStringAsync(inviteCode);
-    appAlert('', t('referral.copied'), undefined, 'checkmark-circle-outline');
-  };
-
-  /** قائمة ⋮ العلوية — نفس نمط قائمة ••• بتاعة البوست (appAlert):
-   *  تعديل الملف + لوحة الإدارة (للأدمن بس) + الإعدادات. */
+  /** قائمة ⋮ العلوية — الشكل زي ما هو (appAlert)، المحتوى بس اتغيّر
+   *  بطلب Alex: طلبات المتابعة بعدّادها + مين زار + لوحة الإدارة
+   *  (للأدمن بس) + الإعدادات. بلا تعديل/ادعُ/بوستر (موجودين بره)
+   *  وبلا صف إلغاء — بتقفل بلمس بره أو سحب لتحت. */
   const onTopMenu = () => {
     const items: AppDialogButton[] = [
-      { text: t('profile.editProfile'), onPress: () => router.push('/edit-profile') },
-      { text: t('referral.title'), onPress: copyInviteCode },
-      { text: t('misc.sharePoster'), onPress: sharePoster },
+      {
+        text:
+          followRequestsCount > 0
+            ? `${t('privacy.followRequests')} (${followRequestsCount})`
+            : t('privacy.followRequests'),
+        onPress: () => router.push('/follow-requests'),
+      },
       { text: t('visitors.title'), onPress: () => router.push('/profile-visitors') },
     ];
     if (profile?.is_admin) {
       items.push({ text: t('admin.title'), onPress: () => router.push('/admin') });
     }
-    items.push(
-      { text: t('profile.settings'), onPress: () => router.push('/settings') },
-      { text: t('common.cancel'), style: 'cancel' },
-    );
+    items.push({ text: t('profile.settings'), onPress: () => router.push('/settings') });
     appAlert(t('profile.options'), undefined, items);
   };
 
@@ -140,6 +128,13 @@ export default function ProfileTab() {
           </Text>
           <TouchableOpacity onPress={onTopMenu} hitSlop={2} style={styles.menuButton}>
             <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
+            {followRequestsCount > 0 ? (
+              <View style={styles.menuBadge}>
+                <Text style={styles.menuBadgeText}>
+                  {followRequestsCount > 99 ? '99+' : followRequestsCount}
+                </Text>
+              </View>
+            ) : null}
           </TouchableOpacity>
         </View>
         {/* الهوية: صورة، وجنبها الاسم وتحته الأرقام موزعة بلا خطوط */}
@@ -221,6 +216,31 @@ export default function ProfileTab() {
             </Text>
           </TouchableOpacity>
         </View>
+
+        {/* طلبات المتابعة بره ومتشافة بعدّادها — بتظهر بس لما في طلبات */}
+        {followRequestsCount > 0 ? (
+          <TouchableOpacity
+            style={styles.requestsRow}
+            onPress={() => router.push('/follow-requests')}>
+            <Ionicons name="person-add-outline" size={22} color={colors.primaryBright} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.requestsTitle}>{t('privacy.followRequests')}</Text>
+              <Text style={styles.requestsDesc}>
+                {t('privacy.peopleWantToFollowYou', { count: followRequestsCount })}
+              </Text>
+            </View>
+            <View style={styles.requestsBadge}>
+              <Text style={styles.menuBadgeText}>
+                {followRequestsCount > 99 ? '99+' : followRequestsCount}
+              </Text>
+            </View>
+            <Ionicons
+              name={isAppRTL() ? 'chevron-back' : 'chevron-forward'}
+              size={18}
+              color={colors.faint}
+            />
+          </TouchableOpacity>
+        ) : null}
 
         {/* شريط المستوى والنقاط — هنا بدل الرئيسية (نفس البيانات) */}
         {myLevel ? (
@@ -471,6 +491,44 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 16,
   },
   menuButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
+  menuBadge: {
+    position: 'absolute',
+    top: 2,
+    end: 2,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: colors.primary,
+    borderWidth: 1.5,
+    borderColor: colors.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuBadgeText: { color: colors.onPrimary, fontSize: 10, fontWeight: fonts.weights.bold },
+  requestsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    marginTop: 14,
+    marginHorizontal: spacing.md,
+    backgroundColor: 'rgba(124, 58, 237, 0.10)',
+    borderRadius: 18,
+    paddingVertical: 14,
+    paddingHorizontal: 17,
+    minHeight: 56,
+  },
+  requestsTitle: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
+  requestsDesc: { color: colors.muted, fontSize: fonts.sizes.xs + 1, marginTop: 2 },
+  requestsBadge: {
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    paddingHorizontal: 6,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   visitorsChip: {
     flexDirection: 'row',
     alignItems: 'center',

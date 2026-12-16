@@ -1,6 +1,8 @@
 import React, { useEffect, useState, useSyncExternalStore, useMemo } from 'react';
 import {
+  Animated as RNAnimated,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
@@ -37,10 +39,52 @@ export default function AppDialog() {
   const { t } = useTranslation();
   const dialog = useSyncExternalStore(subscribeDialog, getDialog);
   const [pv, setPv] = useState<{ id: number; v: string }>({ id: 0, v: '' });
+  // سحب الورقة لتحت للإغلاق (زي باقي أوراق التطبيق): بتتبع
+  // الإصبع، والإفلات بعد مسافة/سرعة بيقفلها وهي نازلة،
+  // والسحب الصغير بيرجعها مكانها بنابض.
+  const [sheetY] = useState(() => new RNAnimated.Value(0));
+  const [sheetPan] = useState(() =>
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_e, g) =>
+        g.dy > 8 && Math.abs(g.dy) > Math.abs(g.dx) * 1.5,
+      onPanResponderMove: (_e, g) => {
+        sheetY.setValue(Math.max(0, g.dy));
+      },
+      onPanResponderRelease: (_e, g) => {
+        if (g.dy > 70 || g.vy > 0.6) {
+          RNAnimated.timing(sheetY, {
+            toValue: 480,
+            duration: 200,
+            useNativeDriver: true,
+          }).start(() => {
+            sheetY.setValue(0);
+            closeDialog();
+          });
+        } else {
+          RNAnimated.spring(sheetY, {
+            toValue: 0,
+            useNativeDriver: true,
+            bounciness: 0,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        RNAnimated.spring(sheetY, {
+          toValue: 0,
+          useNativeDriver: true,
+          bounciness: 0,
+        }).start();
+      },
+    }),
+  );
 
   useEffect(() => {
     setDialogOkLabel(t('common.ok'));
   }, [t]);
+
+  useEffect(() => {
+    if (dialog) sheetY.setValue(0);
+  }, [dialog, sheetY]);
 
   if (!dialog) return null;
 
@@ -70,8 +114,9 @@ export default function AppDialog() {
       ]
     : buttons;
   const hasCancel = buttons.some((b) => b.style === 'cancel');
+  // الورقة بتقفل بلمس بره حتى من غير صف إلغاء (قاعدة Alex للأوراق)
   const dismiss = () => {
-    if (hasCancel || !buttons.length) closeDialog();
+    if (isSheet || hasCancel || !buttons.length) closeDialog();
   };
 
   return (
@@ -84,6 +129,9 @@ export default function AppDialog() {
           entering={FadeIn.duration(140)}
           style={[styles.center, isSheet && styles.centerSheet]}>
           <Pressable onPress={() => {}}>
+            <RNAnimated.View
+              {...(isSheet ? sheetPan.panHandlers : {})}
+              style={isSheet ? { transform: [{ translateY: sheetY }] } : undefined}>
             <Animated.View
               entering={isSheet ? SlideInDown.duration(220) : ZoomIn.duration(180)}
               style={[styles.card, isSheet && styles.sheetCard]}>
@@ -193,6 +241,7 @@ export default function AppDialog() {
                 ))
               )}
             </Animated.View>
+            </RNAnimated.View>
           </Pressable>
         </Animated.View>
       </Pressable>
