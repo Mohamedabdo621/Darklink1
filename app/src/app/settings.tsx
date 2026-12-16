@@ -141,6 +141,7 @@ export default function Settings() {
   const [e2eeDevices, setE2eeDevices] = React.useState<
     (E2EEDeviceRow & { isCurrent: boolean })[]
   >([]);
+  const [showOldDevices, setShowOldDevices] = React.useState(false);
 
   const refreshE2eeDevices = async () => {
     if (!profile?.id) return;
@@ -847,6 +848,12 @@ export default function Settings() {
           </Text>
         </View>
         <GlowCard>
+          <Text style={[styles.rowDesc, { marginBottom: spacing.sm }]}>
+            {t('settings.e2eeIntro')}
+          </Text>
+          <Text style={[styles.section, { marginTop: spacing.sm }]}>
+            {t('settings.e2eePhoneChange')}
+          </Text>
           <TouchableOpacity style={styles.row} onPress={onCreateKeyBackup}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
               <GlassIconChip name="key-outline" size={14} />
@@ -874,33 +881,62 @@ export default function Settings() {
           <Text style={[styles.section, { marginTop: spacing.md }]}>
             {t('settings.e2eeDevices')}
           </Text>
-          {e2eeDevices.map((d) => (
-            <View key={d.device_id} style={styles.row}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                  {d.label ?? d.device_id.slice(0, 8)}
-                  {d.isCurrent ? ` · ${t('settings.e2eeThisDevice')}` : ''}
-                </Text>
-                <Text style={styles.rowDesc}>
-                  {new Date(d.created_at).toLocaleDateString()}
-                  {d.revoked_at ? ` · ${t('settings.e2eeRevoked')}` : ''}
-                </Text>
-              </View>
-              {!d.isCurrent && !d.revoked_at ? (
-                <TouchableOpacity
-                  onPress={() => {
-                    if (!profile?.id) return;
-                    void revokeDevice(profile.id, d.device_id)
-                      .then(refreshE2eeDevices)
-                      .catch(() => appAlert(t('common.error'), ''));
-                  }}>
-                  <Text style={{ color: colors.danger, fontWeight: '700' }}>
-                    {t('settings.e2eeRevoke')}
+          {e2eeDevices
+            .filter((d) => !d.revoked_at || showOldDevices)
+            .map((d) => (
+              <View key={d.device_id} style={styles.row}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                    {d.isCurrent
+                      ? t('settings.e2eeThisDevice')
+                      : (d.label ?? d.device_id.slice(0, 8))}
                   </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          ))}
+                  <Text style={styles.rowDesc}>
+                    {new Date(d.created_at).toLocaleDateString()}
+                    {d.revoked_at ? ` · ${t('settings.e2eeRevoked')}` : ''}
+                  </Text>
+                </View>
+                {!d.isCurrent && !d.revoked_at ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      if (!profile?.id) return;
+                      appAlert(t('settings.e2eeRevoke'), t('settings.e2eeRemoveConfirm'), [
+                        { text: t('common.cancel'), style: 'cancel' },
+                        {
+                          text: t('settings.e2eeRevoke'),
+                          style: 'destructive',
+                          onPress: () => {
+                            void revokeDevice(profile.id, d.device_id)
+                              .then(refreshE2eeDevices)
+                              .catch(() => appAlert(t('common.error'), ''));
+                          },
+                        },
+                      ]);
+                    }}>
+                    <Text style={{ color: colors.danger, fontWeight: '700' }}>
+                      {t('settings.e2eeRevoke')}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            ))}
+          {e2eeDevices.some((d) => d.revoked_at) ? (
+            <TouchableOpacity
+              style={styles.row}
+              onPress={() => setShowOldDevices((v) => !v)}>
+              <Text style={{ color: colors.accent, fontSize: fonts.sizes.md }}>
+                {t('settings.e2eeOldDevices')}
+              </Text>
+              <Ionicons
+                name={showOldDevices ? 'chevron-up' : 'chevron-down'}
+                size={18}
+                color={colors.faint}
+              />
+            </TouchableOpacity>
+          ) : null}
+          <Text style={[styles.rowDesc, { marginTop: spacing.sm }]}>
+            {t('settings.e2eeUnknownDevice')}
+          </Text>
         </GlowCard>
 
         <View style={styles.sectionRow}>
