@@ -375,7 +375,10 @@ export default function ComposePost() {
           onError={onVoiceError}
         />
       ) : null}
-      <KeyboardAwareScrollView showsVerticalScrollIndicator={false}>
+      <KeyboardAwareScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}>
         {/* إلغاء يمين ونشر كبسولة يسار — بينوّر مع النص أو المرفق */}
         <View style={styles.topBar}>
           <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
@@ -439,38 +442,6 @@ export default function ComposePost() {
             <Text style={styles.counter}>{body.length}/{POST_BODY_LIMIT}</Text>
           ) : null}
 
-          {imageUris.length === 1 ? (
-            <View style={styles.attachWrap}>
-              <Image source={{ uri: imageUris[0] }} style={styles.preview} />
-              <TouchableOpacity
-                style={styles.attachDelete}
-                onPress={() => setImageUris([])}
-                hitSlop={6}
-                accessibilityLabel={t('timeline.removePhoto')}>
-                <Ionicons name="close" size={16} color={colors.white} />
-              </TouchableOpacity>
-            </View>
-          ) : null}
-          {imageUris.length > 1 ? (
-            <View style={styles.thumbsRow}>
-              {imageUris.map((uri, i) => (
-                <View key={`${uri}-${i}`} style={styles.thumbWrap}>
-                  <Image source={{ uri }} style={styles.thumb} />
-                  <TouchableOpacity
-                    style={styles.thumbX}
-                    onPress={() =>
-                      setImageUris(imageUris.filter((_, j) => j !== i))
-                    }
-                    accessibilityLabel={t('timeline.removePhoto')}>
-                    <Ionicons name="close" size={13} color={colors.white} />
-                  </TouchableOpacity>
-                  <Text style={styles.thumbCount}>
-                    {i + 1}/{imageUris.length}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
           {mediaUri && mediaType === 'voice' ? (
             <View style={styles.voiceRow}>
               <Ionicons name="mic-outline" size={22} color={colors.primaryBright} />
@@ -563,8 +534,12 @@ export default function ComposePost() {
             (مفيش كاميرا ولا إيموجي في الشاشة دي فمش بنخترعهم) */}
         <View style={styles.toolsRow}>
           <TouchableOpacity style={styles.tool} onPress={() => void pickPhotos()}>
-            <View style={styles.toolCircle}>
-              <Ionicons name="image-outline" size={22} color={colors.primaryBright} />
+            <View style={[styles.toolCircle, imageUris.length > 0 && styles.toolCircleOn]}>
+              <Ionicons
+                name="image-outline"
+                size={22}
+                color={imageUris.length > 0 ? colors.onPrimary : colors.primaryBright}
+              />
             </View>
             <Text style={styles.toolLabel}>
               {t('timeline.photo')}
@@ -587,14 +562,6 @@ export default function ComposePost() {
                 : t('timeline.voice')}
             </Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.tool}
-            onPress={() => router.push({ pathname: '/create-media', params: { destination: 'reel' } })}>
-            <View style={styles.toolCircle}>
-              <Ionicons name="play-circle-outline" size={22} color={colors.primaryBright} />
-            </View>
-            <Text style={styles.toolLabel}>{t('reels.addReel')}</Text>
-          </TouchableOpacity>
           <TouchableOpacity style={styles.tool} onPress={() => setPollOn((v) => !v)}>
             <View style={[styles.toolCircle, pollOn && styles.toolCircleOn]}>
               <Ionicons
@@ -606,13 +573,51 @@ export default function ComposePost() {
             <Text style={styles.toolLabel}>{t('timeline.addPoll')}</Text>
           </TouchableOpacity>
         </View>
-        <View style={{ height: spacing.xxl }} />
+        {imageUris.length === 1 ? (
+          <View style={styles.attachWrap}>
+            <Image
+              source={{ uri: imageUris[0] }}
+              style={styles.preview}
+              resizeMode="contain"
+            />
+            <TouchableOpacity
+              style={styles.attachDelete}
+              onPress={() => setImageUris([])}
+              hitSlop={6}
+              accessibilityLabel={t('timeline.removePhoto')}>
+              <Ionicons name="close" size={18} color={colors.white} />
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        {imageUris.length > 1 ? (
+          <View style={styles.thumbsRow}>
+            {imageUris.map((uri, i) => (
+              <View key={`${uri}-${i}`} style={styles.thumbWrap}>
+                <Image source={{ uri }} style={styles.thumb} resizeMode="cover" />
+                <TouchableOpacity
+                  style={styles.thumbX}
+                  onPress={() =>
+                    setImageUris(imageUris.filter((_, j) => j !== i))
+                  }
+                  accessibilityLabel={t('timeline.removePhoto')}>
+                  <Ionicons name="close" size={13} color={colors.white} />
+                </TouchableOpacity>
+                <Text style={styles.thumbCount}>
+                  {i + 1}/{imageUris.length}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {imageUris.length === 0 ? <View style={{ height: spacing.xxl }} /> : null}
       </KeyboardAwareScrollView>
     </Screen>
   );
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
+  scroll: { flex: 1 },
+  scrollContent: { flexGrow: 1 },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -692,39 +697,44 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   quoteMeta: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: spacing.sm },
   quoteDeleted: { color: colors.danger, fontSize: fonts.sizes.md, fontWeight: '700' },
-  /** معاينة المرفق بحواف دائرية وزر حذف دائري على الزاوية */
+  /** معاينة الصورة تحت الأدوات: بتملأ المساحة الفاضية كلها لحد آخر
+   *  الشاشة، والصورة كاملة جواها بلا قص (contain) زي ما اعتمد Alex. */
   attachWrap: {
     position: 'relative',
-    borderRadius: 18,
+    flex: 1,
+    minHeight: 260,
+    borderRadius: 24,
     overflow: 'hidden',
-    marginTop: spacing.sm,
+    marginBottom: spacing.lg,
+    backgroundColor: colors.surface,
   },
   preview: {
     width: '100%',
-    height: 220,
-    backgroundColor: colors.surfaceLight,
+    height: '100%',
   },
   attachDelete: {
     position: 'absolute',
     top: 10,
     end: 10,
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: 'rgba(10, 8, 18, 0.65)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   thumbsRow: {
+    flex: 1,
     flexDirection: 'row',
     flexWrap: 'wrap',
+    alignContent: 'flex-start',
     gap: spacing.sm,
-    marginTop: spacing.md,
+    marginBottom: spacing.lg,
   },
-  thumbWrap: { width: 104, height: 104, position: 'relative' },
+  thumbWrap: { width: '31.5%', aspectRatio: 1, position: 'relative' },
   thumb: {
-    width: 104,
-    height: 104,
+    width: '100%',
+    height: '100%',
     borderRadius: 18,
     backgroundColor: colors.surfaceLight,
   },
