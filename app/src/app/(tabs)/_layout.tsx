@@ -178,9 +178,16 @@ export default function TabsLayout() {
   const carouselLocked = useTabSwipeLocked();
   const tabWidth = barWidth / TABS.length;
   const capsuleWidth = Math.max(0, Math.min(tabWidth - 6, 84));
+  // الكبسولة مربوطة بحافة البداية المنطقية (start: 0 تحت) وبتتحرك
+  // ناحية النهاية بعدد الخانات: في العربي البداية يمين والحركة
+  // شمال (translateX سالب)، وفي الإنجليزي البداية شمال والحركة
+  // يمين (موجب). ممنوع left هنا: React Native بيبدّل left/right
+  // في RTL (swapLeftAndRightInRTL) فالكبسولة كانت بتتثبّت على
+  // اليمين وتتزاح يمين كمان — انعكاس مزدوج بيوقفها تحت
+  // «الرئيسية» مهما كان التبويب المفتوح (لقطة Alex 2026-12-16).
   const slotX = (i: number) => {
-    const slotLeft = rtl ? barWidth - (i + 1) * tabWidth : i * tabWidth;
-    return slotLeft + (tabWidth - capsuleWidth) / 2;
+    const fromStart = i * tabWidth + (tabWidth - capsuleWidth) / 2;
+    return rtl ? -fromStart : fromStart;
   };
   const capsuleX =
     barWidth > 0
@@ -470,7 +477,8 @@ const makeStyles = (colors: ThemeColors, bottomMargin = 16) => StyleSheet.create
   capsule: {
     position: 'absolute',
     top: 5,
-    left: 0,
+    // حافة البداية المنطقية — مش left (بيتبدّل في RTL، شوف slotX)
+    start: 0,
     height: 46,
     borderRadius: radius.full,
     backgroundColor: colors.tabActiveBg,
