@@ -13,6 +13,10 @@ import { useTheme } from '../contexts/ThemeContext';
  * ريلز في التغذية: تشغيل تلقائي صامت لما يظهر على الشاشة ويقف لما
  * يخرج منها، شارة «ريلز»، كتم/صوت، شريط تقدم وعدّاد. الدوسة على
  * الفيديو نفسه بتتولاها البطاقة (ملء شاشة في media-viewer).
+ *
+ * الفيديو كامل بلا قصّ (قرار Alex 2026-12-16): الإطار على النسبة
+ * الطبيعية مهما طال (9:16 يبان كله من أوله لآخره)، والمحتوى
+ * contain دايمًا فحتى قبل قياس النسبة مفيش أي جزء بيتقصّ.
  */
 export function ReelVideo({ url }: { url: string }) {
   const { colors } = useTheme();
@@ -23,11 +27,14 @@ export function ReelVideo({ url }: { url: string }) {
   const [focused, setFocused] = useState(true);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [ratio, setRatio] = useState<number | undefined>(() => mediaRatioCache.get(url));
+  // النسبة مربوطة بالرابط عشان إعادة الاستخدام برابط جديد متورّثش نسبة اللي قبله
+  const [measured, setMeasured] = useState<{ url: string; ratio: number } | undefined>(undefined);
+  const ratio = measured?.url === url ? measured.ratio : mediaRatioCache.get(url);
 
   const player = useVideoPlayer(url, (p) => {
     p.loop = true;
     p.muted = true;
+    p.timeUpdateEventInterval = 0.25;
   });
 
   useFocusEffect(
@@ -61,13 +68,21 @@ export function ReelVideo({ url }: { url: string }) {
     }
   }, [player, visible, focused, muted]);
 
-  useEventListener(player, 'videoTrackChange', ({ videoTrack }) => {
-    const size = videoTrack?.size;
+  const applySize = (size: { width: number; height: number } | undefined) => {
     if (size && size.width > 0 && size.height > 0) {
       const r = size.width / size.height;
       mediaRatioCache.set(url, r);
-      setRatio(r);
+      setMeasured({ url, ratio: r });
     }
+  };
+  useEventListener(player, 'videoTrackChange', ({ videoTrack }) => {
+    applySize(videoTrack?.size);
+  });
+  // sourceLoad بييجي مع بيانات المصدر (المدة + التراكات) حتى لو
+  // videoTrackChange ما ضربش — منه النسبة والمدة على طول
+  useEventListener(player, 'sourceLoad', ({ duration: d, availableVideoTracks }) => {
+    if (d > 0) setDuration(d);
+    applySize(availableVideoTracks[0]?.size);
   });
   useEventListener(player, 'timeUpdate', ({ currentTime }) => {
     const d = player.duration || 0;
@@ -82,7 +97,7 @@ export function ReelVideo({ url }: { url: string }) {
       <VideoView
         player={player}
         style={StyleSheet.absoluteFill}
-        contentFit="cover"
+        contentFit="contain"
         nativeControls={false}
       />
       <View style={styles.badge} pointerEvents="none">
