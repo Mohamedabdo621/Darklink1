@@ -661,7 +661,12 @@ function EditProfileForm({ profile }: { profile: Profile }) {
             }}
           />
           <ToggleRow
-            title={L('privacy.readReceipts', 'إيصالات القراءة', 'Read receipts')}
+            title={L('privacy.readReceipts', 'علامات القراءة', 'Read marks')}
+            desc={L(
+              'privacy.readReceiptsDesc',
+              'لو شغّلتها، اللي بتكلمه هيعرف إنك قريت رسالته، وإنت كمان هتعرف لما يقرأ رسايلك',
+              'When on, the person you chat with knows you read their message, and you know when they read yours',
+            )}
             value={readReceipts}
             onChange={(v) => {
               const prev = readReceipts;
@@ -669,6 +674,28 @@ function EditProfileForm({ profile }: { profile: Profile }) {
               void updatePrivacy({ read_receipts: v }, () => setReadReceipts(prev));
             }}
           />
+          <View style={styles.readMarksExample}>
+            <View style={styles.readMarksBubble}>
+              <Text style={styles.readMarksBubbleText}>
+                {L('privacy.readReceiptsExample', 'تمام يا معلم', 'Got it')}
+              </Text>
+              <Ionicons
+                name={readReceipts ? 'checkmark-done' : 'checkmark'}
+                size={17}
+                color={colors.onPrimary}
+                style={styles.readMarksTick}
+              />
+            </View>
+            <Text style={styles.readMarksNote}>
+              {readReceipts
+                ? L('privacy.readReceiptsOnNote', 'علامتين يعني الرسالة اتقرت', 'Two marks mean the message was read')
+                : L(
+                    'privacy.readReceiptsOffNote',
+                    'علامة واحدة يعني الرسالة وصلت، ومحدش هيعرف إنها اتقرت',
+                    'One mark means it was delivered, and no one will know it was read',
+                  )}
+            </Text>
+          </View>
           <ToggleRow
             title={L('privacy.profileVisitors', 'زوار البروفايل', 'Profile visitors')}
             value={showVisitors}
@@ -917,6 +944,31 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.glass,
   },
   segChipActive: { backgroundColor: colors.primary },
+  readMarksExample: {
+    backgroundColor: colors.glass,
+    borderRadius: 20,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  readMarksBubble: {
+    alignSelf: 'flex-end',
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 6,
+    backgroundColor: colors.primary,
+    borderRadius: 18,
+    borderEndEndRadius: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  readMarksBubbleText: { color: colors.onPrimary, fontSize: fonts.sizes.md },
+  readMarksTick: { marginBottom: -2 },
+  readMarksNote: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    lineHeight: 20,
+    marginTop: spacing.sm,
+  },
   linkRow: {
     flexDirection: 'row',
     alignItems: 'center',
