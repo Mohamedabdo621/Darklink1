@@ -37,15 +37,6 @@ import {
 import { loadDataSaver, setDataSaver } from '../lib/dataSaver';
 import { reloadForDirection, setLanguage } from '../i18n';
 import { supabase } from '../lib/supabase';
-import {
-  createKeyBackup,
-  ensureMyDevice,
-  generateRecoveryCode,
-  listMyDevices,
-  restoreKeyBackup,
-  revokeDevice,
-  type E2EEDeviceRow,
-} from '../lib/e2ee';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import {
   DEFAULT_NOTIFICATION_SOUND,
@@ -138,87 +129,6 @@ export default function Settings() {
   const [localBytes, setLocalBytes] = React.useState<number | null>(null);
   const [clearingCache, setClearingCache] = React.useState(false);
   const [cacheMsg, setCacheMsg] = React.useState('');
-  const [e2eeDevices, setE2eeDevices] = React.useState<
-    (E2EEDeviceRow & { isCurrent: boolean })[]
-  >([]);
-  const [showOldDevices, setShowOldDevices] = React.useState(false);
-
-  const refreshE2eeDevices = async () => {
-    if (!profile?.id) return;
-    try {
-      await ensureMyDevice(profile.id);
-      setE2eeDevices(await listMyDevices(profile.id));
-    } catch {
-      setE2eeDevices([]);
-    }
-  };
-
-  React.useEffect(() => {
-    // جلب أجهزة التشفير عند فتح الإعدادات
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void refreshE2eeDevices();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile?.id]);
-
-  const onCreateKeyBackup = () => {
-    if (!profile?.id) return;
-    appPrompt(
-      t('settings.e2eeBackupPassTitle'),
-      t('settings.e2eeBackupPassBody'),
-      t('common.confirm'),
-      (value) => {
-        const pass = value.trim();
-        void (async () => {
-          try {
-            if (pass && pass.length < 12) {
-              appAlert('', t('settings.e2eePassTooShort'));
-              return;
-            }
-            const code = pass ? null : generateRecoveryCode();
-            await createKeyBackup(profile.id, pass || (code as string));
-            await refreshE2eeDevices();
-            if (code) {
-              appAlert(
-                t('settings.e2eeRecoveryCodeTitle'),
-                `${t('settings.e2eeRecoveryCodeBody')}\n${code}`,
-              );
-            } else {
-              appAlert('', t('settings.e2eeBackupDone'));
-            }
-          } catch {
-            appAlert(t('common.error'), t('settings.e2eeRestoreFailed'));
-          }
-        })();
-      },
-      { secure: true },
-    );
-  };
-
-  const onRestoreKeyBackup = () => {
-    if (!profile?.id) return;
-    appPrompt(
-      t('settings.e2eeRestoreTitle'),
-      t('settings.e2eeRestoreBody'),
-      t('common.confirm'),
-      (value) => {
-        void (async () => {
-          try {
-            const ok = await restoreKeyBackup(profile.id, value.trim());
-            if (ok) {
-              await refreshE2eeDevices();
-              appAlert('', t('settings.e2eeRestoreDone'));
-            } else {
-              appAlert('', t('settings.e2eeRestoreFailed'));
-            }
-          } catch {
-            appAlert('', t('settings.e2eeRestoreFailed'));
-          }
-        })();
-      },
-      { secure: true },
-    );
-  };
-
   const refreshStorage = async () => {
     try {
       const keys = await AsyncStorage.getAllKeys();
@@ -841,102 +751,24 @@ export default function Settings() {
           ) : null}
         </GlowCard>
 
-        <View style={styles.sectionRow}>
-          <GlassIconChip name="lock-closed-outline" size={14} />
-          <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
-            {t('settings.e2eeSection')}
-          </Text>
-        </View>
+        {/* حماية رسائلك: سطر واحد بيدخل على صفحتها (قرار Alex
+            2026-12-16) — الكارت الكبير المفرود اتشال من الإعدادات. */}
+        <View style={{ height: spacing.lg }} />
         <GlowCard>
-          <Text style={[styles.rowDesc, { marginBottom: spacing.sm }]}>
-            {t('settings.e2eeIntro')}
-          </Text>
-          <Text style={[styles.section, { marginTop: spacing.sm }]}>
-            {t('settings.e2eePhoneChange')}
-          </Text>
-          <TouchableOpacity style={styles.row} onPress={onCreateKeyBackup}>
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => router.push('/message-protection')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
-              <GlassIconChip name="key-outline" size={14} />
+              <GlassIconChip name="shield-checkmark-outline" size={14} />
               <View style={{ flex: 1 }}>
                 <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                  {t('settings.e2eeBackup')}
+                  {t('settings.e2eeSection')}
                 </Text>
-                <Text style={styles.rowDesc}>{t('settings.e2eeBackupDesc')}</Text>
+                <Text style={styles.rowDesc}>{t('settings.e2eeRowDesc')}</Text>
               </View>
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={onRestoreKeyBackup}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
-              <GlassIconChip name="refresh-outline" size={14} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                  {t('settings.e2eeRestore')}
-                </Text>
-                <Text style={styles.rowDesc}>{t('settings.e2eeRestoreDesc')}</Text>
-              </View>
-            </View>
-            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
-          </TouchableOpacity>
-          <Text style={[styles.section, { marginTop: spacing.md }]}>
-            {t('settings.e2eeDevices')}
-          </Text>
-          {e2eeDevices
-            .filter((d) => !d.revoked_at || showOldDevices)
-            .map((d) => (
-              <View key={d.device_id} style={styles.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                    {d.isCurrent
-                      ? t('settings.e2eeThisDevice')
-                      : (d.label ?? d.device_id.slice(0, 8))}
-                  </Text>
-                  <Text style={styles.rowDesc}>
-                    {new Date(d.created_at).toLocaleDateString()}
-                    {d.revoked_at ? ` · ${t('settings.e2eeRevoked')}` : ''}
-                  </Text>
-                </View>
-                {!d.isCurrent && !d.revoked_at ? (
-                  <TouchableOpacity
-                    onPress={() => {
-                      if (!profile?.id) return;
-                      appAlert(t('settings.e2eeRevoke'), t('settings.e2eeRemoveConfirm'), [
-                        { text: t('common.cancel'), style: 'cancel' },
-                        {
-                          text: t('settings.e2eeRevoke'),
-                          style: 'destructive',
-                          onPress: () => {
-                            void revokeDevice(profile.id, d.device_id)
-                              .then(refreshE2eeDevices)
-                              .catch(() => appAlert(t('common.error'), ''));
-                          },
-                        },
-                      ]);
-                    }}>
-                    <Text style={{ color: colors.danger, fontWeight: '700' }}>
-                      {t('settings.e2eeRevoke')}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-            ))}
-          {e2eeDevices.some((d) => d.revoked_at) ? (
-            <TouchableOpacity
-              style={styles.row}
-              onPress={() => setShowOldDevices((v) => !v)}>
-              <Text style={{ color: colors.accent, fontSize: fonts.sizes.md }}>
-                {t('settings.e2eeOldDevices')}
-              </Text>
-              <Ionicons
-                name={showOldDevices ? 'chevron-up' : 'chevron-down'}
-                size={18}
-                color={colors.faint}
-              />
-            </TouchableOpacity>
-          ) : null}
-          <Text style={[styles.rowDesc, { marginTop: spacing.sm }]}>
-            {t('settings.e2eeUnknownDevice')}
-          </Text>
         </GlowCard>
 
         <View style={styles.sectionRow}>
