@@ -12,6 +12,7 @@ import {
   uploadMediaWithProgress,
 } from '../lib/mediaStorage';
 import type { Conversation, Message, MessageType, ReplyPreview, Story } from '../lib/types';
+import { isRawEnvelope } from '../lib/e2eeCore';
 import {
   decryptEnvelope,
   decryptMediaBytes,
@@ -55,6 +56,12 @@ async function resolveSendEncryption(
   return true;
 }
 
+/** حارس الظرف الخام لأسطح العرض (فقاعة/اقتباس/معاينة قائمة):
+ *  أي جسم شكله ظرف تشفير مبيتعرضش كنص أبدًا. */
+export function isRawEnvelopeBody(body: string | null | undefined): boolean {
+  return isRawEnvelope(body);
+}
+
 export function isE2EEError(err: string | null): boolean {
   return !!err && err.startsWith('e2ee:');
 }
@@ -66,12 +73,38 @@ export async function decryptMessageRow(
   m: Message,
   myIdentityId?: string | null,
 ): Promise<Message> {
-  if (m.is_deleted || (m.enc_version ?? 0) < 1 || !m.body || !myIdentityId) {
+  const rawEnvelope = isRawEnvelope(m.body);
+  const encrypted = (m.enc_version ?? 0) >= 1 || rawEnvelope;
+  if (m.is_deleted || !encrypted || !m.body) {
+    // حتى لو enc_version ضايع/صفر: ظرف خام في رسالة نصية مبيعدّيش
+    if (rawEnvelope && m.type === 'text' && !m.is_deleted) {
+      return { ...m, body: null, wasEncrypted: true, decryptFailed: true };
+    }
     return m;
+  }
+  if (!myIdentityId) {
+    // مفيش هوية نفك بيها: النص يختفي ورا حالة فشل واضحة،
+    // والظرف الخام مبيظهرش أبدًا.
+    return {
+      ...m,
+      body: m.type === 'text' ? null : m.body,
+      wasEncrypted: true,
+      decryptFailed: true,
+    };
   }
   const peerId = m.sender_id === myIdentityId ? undefined : m.sender_id;
   const plain = await decryptEnvelope(m.body, myIdentityId, m.conversation_id, peerId);
-  if (plain === null) return { ...m, wasEncrypted: true, decryptFailed: true };
+  if (plain === null) {
+    // نصية: الجسم بيتصفّر عشان مفيش سطح عرض يقدر يسرّب الظرف.
+    // وسائط/فويس: الجسم ظرف مفتاح الملف وبيفضل داخليًا لمحاولة
+    // فك الوسائط، وهو أصلًا مبيتعرضش كنص.
+    return {
+      ...m,
+      body: m.type === 'text' ? null : m.body,
+      wasEncrypted: true,
+      decryptFailed: true,
+    };
+  }
   if (m.type === 'text') {
     return { ...m, body: plain, wasEncrypted: true };
   }
@@ -83,7 +116,8 @@ export async function decryptMessageRow(
     }
     return {
       ...m,
-      body: null,
+      // التعليق كان جوه الظرف — بيرجع نص عادي للعرض تحت الوسيط
+      body: typeof parsed.cap === 'string' && parsed.cap ? parsed.cap : null,
       mediaKey: { k: parsed.k, n: parsed.n },
       wasEncrypted: true,
     };
@@ -97,7 +131,7 @@ export async function decryptMessageRows(
   msgs: Message[],
   myIdentityId?: string | null,
 ): Promise<Message[]> {
-  if (!myIdentityId) return msgs;
+  // حتى من غير هوية: الحارس بيشتغل (ظرف خام مبيعدّيش للعرض)
   return Promise.all(msgs.map((m) => decryptMessageRow(m, myIdentityId)));
 }
 
@@ -310,15 +344,23 @@ export async function toggleReaction(
   return !error;
 }
 
-export async function fetchLastMessage(conversationId: string): Promise<Message | null> {
+export async function fetchLastMessage(
+  conversationId: string,
+  myIdentityId?: string | null,
+): Promise<Message | null> {
   const { data } = await supabase
     .from('messages')
     .select('*')
     .eq('conversation_id', conversationId)
     .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as Message) ?? null;
+    .limit(10);
+  const rows = (data ?? []) as Message[];
+  // حذفتها للجميع وأنا المرسل: ما تظهرش عندي خالص — المعاينة
+  // بتعدّيها للي قبلها. الطرف التاني بيشوف «رسالة محذوفة».
+  return (
+    rows.find((m) => !(m.is_deleted && myIdentityId && m.sender_id === myIdentityId)) ??
+    null
+  );
 }
 
 /** غير المقروء عندي: رسايل الطرف التاني بعد آخر قراءة ليّ
@@ -418,7 +460,12 @@ export async function fetchMessages(
     );
     throw error;
   }
-  const msgs = await decryptMessageRows((data ?? []) as Message[], myIdentityId);
+  const decrypted = await decryptMessageRows((data ?? []) as Message[], myIdentityId);
+  // حذفتها للجميع وأنا المرسل: تختفي من عندي خالص (المستلم
+  // بيشوف «رسالة محذوفة» مكانه).
+  const msgs = decrypted.filter(
+    (m) => !(m.is_deleted && myIdentityId && m.sender_id === myIdentityId),
+  );
   const previews = await fetchReplyPreviews(
     msgs.map((m) => m.reply_to_id).filter(Boolean) as string[],
     myIdentityId,
@@ -449,7 +496,10 @@ export async function fetchMessagesBefore(
     );
     throw error;
   }
-  const msgs = await decryptMessageRows((data ?? []) as Message[], myIdentityId);
+  const decrypted = await decryptMessageRows((data ?? []) as Message[], myIdentityId);
+  const msgs = decrypted.filter(
+    (m) => !(m.is_deleted && myIdentityId && m.sender_id === myIdentityId),
+  );
   const previews = await fetchReplyPreviews(
     msgs.map((m) => m.reply_to_id).filter(Boolean) as string[],
     myIdentityId,
@@ -501,7 +551,12 @@ async function insertMessage(
     return null;
   }
   lastSendError = null;
-  return data;
+  if (!data) return null;
+  // فك مركزي هنا — نقطة الرجوع الوحيدة لكل إرسال (نص/وسائط/
+  // فويس): اللي بيرجع للشاشة نص مقروء (الظرف ملفوف لأجهزتي
+  // أنا كمان) أو حالة فشل واضحة، عمره ما يرجع ظرف خام يظهر
+  // في الفقاعة لحد ما الريلتايم يلحقه.
+  return decryptMessageRow(data, senderId);
 }
 
 /** حد سرعة الرسايل على السيرفر (trigger على messages): أكتر من 20 رسالة
@@ -684,17 +739,27 @@ export async function sendMediaMessage(
   thumbnailPath?: string | null,
   /** مرة واحدة: المستلم بيفتحها مرة وبعدها بتتمسح خادميًا ومن التخزين */
   viewOnce?: boolean,
+  /** تعليق اختياري — مشفر جوه ظرف مفتاح الوسائط، أو نص عادي
+   *  في محادثة الفريق غير المشفرة بالتصميم */
+  caption?: string | null,
 ) {
+  const trimmedCaption = caption?.trim() ? caption.trim().slice(0, 500) : null;
   // E2EE: لو الملف اترفع مشفر، مفتاحه المعلّق بيتحط جوه body الرسالة
   // المشفرة (enc_version=1)؛ وإلا الرسالة نص عادي (enc_version=0).
   const mediaKey = consumePendingMediaKey(mediaPath);
   if (thumbnailPath) consumePendingMediaKey(thumbnailPath);
-  let body: string | null = null;
+  let body: string | null = trimmedCaption;
   let encVersion = 0;
   if (mediaKey) {
     const peerId = await getConversationPeer(conversationId, senderId);
     const env = peerId
-      ? await encryptForPeer(senderId, peerId, JSON.stringify(mediaKey))
+      ? await encryptForPeer(
+          senderId,
+          peerId,
+          JSON.stringify(
+            trimmedCaption ? { ...mediaKey, cap: trimmedCaption } : mediaKey,
+          ),
+        )
           .then((r) => r.body)
           .catch((e) => {
             lastSendError =
@@ -845,9 +910,31 @@ export async function deleteViewOnceStorage(result: {
 export async function softDeleteMessage(messageId: string): Promise<boolean> {
   const { error } = await supabase
     .from('messages')
-    .update({ is_deleted: true, body: null, media_path: null })
+    .update({ is_deleted: true, body: null, media_path: null, thumbnail_path: null })
     .eq('id', messageId);
   return !error;
+}
+
+/**
+ * حذف للجميع (نص/صورة/فيديو/فويس بنفس القاعدة): الصف بيبقى
+ * is_deleted فالطرف التاني يشوف «رسالة محذوفة»، والمرسل بتختفي
+ * من عنده خالص (الشاشة بتشيلها وبتخفيها عنه دائمًا). ملف
+ * التخزين نفسه بيتمسح فعليًا (الوسيط + الغلاف) فمفيش رابط
+ * يقدر يجيبه تاني — اللي اتحمّل/اتفك على جهاز المستلم قبل
+ * الحذف بره سيطرتنا ومبيتمسحش من عنده.
+ */
+export async function deleteMessageForEveryone(m: Message): Promise<boolean> {
+  const mediaPath = m.media_path;
+  const thumbnailPath = m.thumbnail_path ?? null;
+  const ok = await softDeleteMessage(m.id);
+  if (!ok) return false;
+  await Promise.all([
+    mediaPath
+      ? deleteChatFile(m.type === 'voice' ? 'voice-notes' : 'chat-media', mediaPath)
+      : Promise.resolve(),
+    thumbnailPath ? deleteChatFile('chat-media', thumbnailPath) : Promise.resolve(),
+  ]);
+  return true;
 }
 
 /** "الحذف لدي" — إخفاء رسالة عندي بس (الطرف التاني بيشوفها عادي).

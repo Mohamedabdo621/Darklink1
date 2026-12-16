@@ -3,7 +3,12 @@ import { registerSignedUrlClearer } from '../lib/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
-import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
+import {
+  deleteMedia,
+  resolveMediaUrl,
+  uploadMedia,
+  uploadMediaWithProgress,
+} from '../lib/mediaStorage';
 import type { FollowRequest, FollowUser, Post, PostComment } from '../lib/types';
 
 export type TimelineFilter = 'all' | 'friends' | 'saved' | 'mine' | 'tag' | 'foryou';
@@ -71,6 +76,8 @@ export async function createPost(
   repostOf?: string | null,
   /** مجلد الوسائط — معرّف الكاتب */
   folderId?: string,
+  /** نسبة رفع الوسائط 0..1 — لو اتبعتت الرفع بيبقى بـ XHR مع تقدم حي */
+  onUploadProgress?: (ratio: number) => void,
 ): Promise<{ ok: boolean; id?: string; reason?: string }> {
   const { data: session } = await supabase.auth.getSession();
   const uid = session.session?.user.id;
@@ -93,7 +100,11 @@ export async function createPost(
         mediaType === 'video' ? 'video/mp4' : mediaType === 'voice' ? 'audio/mp4' : 'image/jpeg';
       // رفع جديد → B2 (بيرجع المسار ببادئة b2/) — الملفات القديمة
       // بتفضل في Supabase وبتشتغل زي ما هي.
-      const stored = await uploadMedia('post-media', rawPath, bytes, contentType);
+      const stored = onUploadProgress
+        ? await uploadMediaWithProgress('post-media', rawPath, bytes, contentType, {
+            onProgress: onUploadProgress,
+          })
+        : await uploadMedia('post-media', rawPath, bytes, contentType);
       if (!stored) return { ok: false, reason: 'upload_failed' };
       mediaPath = stored;
     } catch {

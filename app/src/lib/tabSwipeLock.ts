@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { makeMutable } from 'react-native-reanimated';
 
 // DARKLINK — قفل مشترك لسحب التبويبات
@@ -33,9 +34,28 @@ let rowSwipeActive = false;
 // تعدّي قبل ما القفل يتحدّث (سباق كان بيحرّك الصفحة رغم القفل).
 export const tabSwipeLockedShared = makeMutable(false);
 
+const lockListeners = new Set<() => void>();
+
 export function setTabSwipeLocked(locked: boolean) {
+  if (rowSwipeActive === locked) return;
   rowSwipeActive = locked;
   tabSwipeLockedShared.value = locked;
+  lockListeners.forEach((fn) => fn());
+}
+
+/** نسخة React من القفل — pager التبويبات بيقراها عشان يوقف
+ *  سحبه الناتيف طول ما كاروسيل صور ماسك السحبة الأفقية. */
+export function useTabSwipeLocked(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      lockListeners.add(onChange);
+      return () => {
+        lockListeners.delete(onChange);
+      };
+    },
+    () => rowSwipeActive,
+    () => false,
+  );
 }
 
 export function isTabSwipeLocked() {

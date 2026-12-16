@@ -130,7 +130,9 @@ export default function ProfileTab() {
     <TabSwipe current="profile">
       {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ الهوية وباقي المحتوى بهوامشه */}
       <Screen edgeToEdge>
-      <TabBarScrollView showsVerticalScrollIndicator={false}>
+      <TabBarScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 96 }}>
         {/* الشريط العلوي: اسم المستخدم + قائمة ⋮ (الدعوة والبوستر والزوار جواها) */}
         <View style={styles.topBar}>
           <Text style={styles.topUsername} numberOfLines={1}>

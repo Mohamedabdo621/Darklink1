@@ -209,6 +209,7 @@ export default function StoryNew() {
 
   return (
     <Screen>
+      <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
           <Ionicons name="close" size={24} color={colors.text} />
@@ -217,7 +218,6 @@ export default function StoryNew() {
         <View style={{ width: 22 }} />
       </View>
 
-      <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       {/* نص القصة في الوسط بلا إطار */}
       <View style={styles.textStage}>
         <TextInput

@@ -28,6 +28,7 @@ import type { Message, PublicProfile } from '../../lib/types';
 import {
   fetchConversations,
   fetchLastMessage,
+  isRawEnvelopeBody,
   fetchUnreadCount,
   getOrCreateConversation,
   hideConversation,
@@ -201,7 +202,7 @@ export default function Chats() {
       if (!m) return '';
       if (m.is_deleted) return t('chats.deleted');
       // الرسالة المشفرة معاينتها نص عام — الظرف مبيظهرش في القايمة.
-      if ((m.enc_version ?? 0) >= 1 && m.type === 'text') {
+      if (((m.enc_version ?? 0) >= 1 || isRawEnvelopeBody(m.body)) && m.type === 'text') {
         return t('chats.encryptedMessage');
       }
       switch (m.type) {
@@ -224,7 +225,8 @@ export default function Chats() {
       m: Awaited<ReturnType<typeof fetchLastMessage>>,
     ): ChatRow['previewIcon'] => {
       if (!m || m.is_deleted) return null;
-      if ((m.enc_version ?? 0) >= 1 && m.type === 'text') return 'lock-closed-outline';
+      if (((m.enc_version ?? 0) >= 1 || isRawEnvelopeBody(m.body)) && m.type === 'text')
+        return 'lock-closed-outline';
       switch (m.type) {
         case 'voice':
           return 'mic-outline';
@@ -315,7 +317,7 @@ export default function Chats() {
           [other, last, unread] = await withTimeout(
             Promise.all([
               fetchPublicProfile(otherId),
-              fetchLastMessage(mine.id),
+              fetchLastMessage(mine.id, activeIdentityId),
               fetchUnreadCount(mine.id, activeIdentityId),
             ]),
             ROW_FETCH_TIMEOUT_MS,
@@ -778,11 +780,10 @@ export default function Chats() {
         onScroll={(e) => reportTabBarScroll(e.nativeEvent.contentOffset.y)}
         data={filtered}
         keyExtractor={(r) => chatRowKey(r)}
-        // مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
-        // المحتوى، ومن غيرها آخر الصفوف بتقعد تحته. على الديسكتوب
-        // الشريط السفلي مخفي أصلًا فمفيش حاجة تحتها.
+        // مساحة سفلية: الشريط عايم فوق المحتوى، ومن غيرها آخر
+        // الصفوف بتقعد تحته. على الديسكتوب الشريط مخفي أصلًا.
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingBottom: isDesktopWeb ? 0 : Platform.OS === 'web' ? 86 : 0 }}
+        contentContainerStyle={{ paddingBottom: isDesktopWeb ? 0 : 96 }}
         ListEmptyComponent={
           rows === null ? (
             <SkeletonList rows={6} />

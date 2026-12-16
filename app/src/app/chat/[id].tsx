@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { AccessibilityInfo, Animated, FlatList, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState, useMemo, type ComponentRef } from 'react';
+import { AccessibilityInfo, Animated, BackHandler, FlatList, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,7 +19,7 @@ import { File, Paths } from 'expo-file-system';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
-import { BlurView } from 'expo-blur';
+import { BlurTargetView, BlurView } from 'expo-blur';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
@@ -69,6 +69,7 @@ import {
   isE2EEError,
   getLastChatSendError,
   hideMessageForMe,
+  isRawEnvelopeBody,
   markConversationRead,
   deleteViewOnceStorage,
   markViewOnceViewed,
@@ -78,7 +79,7 @@ import {
   sendMediaMessage,
   sendTextMessage,
   sendVoiceMessage,
-  softDeleteMessage,
+  deleteMessageForEveryone,
   toggleConversationFlag,
   toggleReaction,
   uploadChatFile,
@@ -117,6 +118,8 @@ const REC_AXIS_RELEASE_PX = 8;
 const EMPTY_REACTIONS: { emoji: string; count: number; mine: boolean }[] = [];
 /** تدرج الفقاعة المرسلة (المعاينة المعتمدة): بنفسجي هادي */
 const SENT_GRADIENT = ['#a855f7', '#7c3aed'] as const;
+/** كلامنا (نص رسائلنا) أبيض واضح صريح — بلا شفافية ولا لون ثيم */
+const MINE_TEXT = '#ffffff';
 /** قياس الفقاعة الحقيقي على الشاشة لحظة الضغطة المطولة — منه بتترسم
  *  النسخة البارزة في مكانها (زي واتساب) */
 type BubbleRect = { x: number; y: number; width: number; height: number };
@@ -147,7 +150,15 @@ function domainOf(url: string): string {
   }
 }
 
-function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
+function LinkPreview({
+  url,
+  mine,
+  onLongPress,
+}: {
+  url: string;
+  mine: boolean;
+  onLongPress?: () => void;
+}) {
   const { colors } = useTheme();
   const [title, setTitle] = useState<string | null>(() => linkTitleCache.get(url) ?? null);
   const [tried, setTried] = useState(linkTitleCache.has(url));
@@ -180,6 +191,7 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
   return (
     <TouchableOpacity
       activeOpacity={0.85}
+      onLongPress={onLongPress}
       onPress={() => Linking.openURL(url).catch(() => {})}
       style={{
         marginTop: 6,
@@ -191,7 +203,7 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
       }}>
       <Text
         style={{
-          color: mine ? colors.onPrimary : colors.primaryBright,
+          color: mine ? MINE_TEXT : colors.primaryBright,
           fontSize: fonts.sizes.sm,
           fontWeight: '700',
         }}
@@ -200,7 +212,7 @@ function LinkPreview({ url, mine }: { url: string; mine: boolean }) {
       </Text>
       <Text
         style={{
-          color: mine ? colors.onPrimary : colors.text,
+          color: mine ? MINE_TEXT : colors.text,
           fontSize: fonts.sizes.sm,
         }}
         numberOfLines={2}>
@@ -422,6 +434,32 @@ export default function ChatScreen({
    *  (تفاعلات فوق + فقاعة كاملة بساعتها + قائمة تحت) بتترسم منه */
   const [actionRect, setActionRect] = useState<BubbleRect | null>(null);
   const [actionExtras, setActionExtras] = useState<BubbleExtras | null>(null);
+  /** هدف البلور: محتوى الشات نفسه (BlurTargetView) — طبقة الضغطة
+   *  المطولة بتبلوره بـ dimezis على أندرويد */
+  const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
+  /** دخول/خروج ناعم لطبقة الضغطة المطولة (شفافية بس) */
+  const [liftAnim] = useState(() => new Animated.Value(0));
+  const closeAction = () => {
+    Animated.timing(liftAnim, {
+      toValue: 0,
+      duration: 140,
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) setActionMsg(null);
+    });
+  };
+  // زر الرجوع يقفل طبقة الضغطة المطولة الأول (كانت Modal وبتعمل
+  // كده لوحدها؛ دلوقتي طبقة فوق المحتوى عشان البلور يشتغل)
+  useEffect(() => {
+    if (!actionMsg) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeAction();
+      return true;
+    });
+    return () => sub.remove();
+    // closeAction بتتعرّف كل رندر وبتقرا liftAnim الثابت بس
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actionMsg]);
   /** الرسايل المثبتة في المحادثة دي (أحدث 5) — بتتجاب عند الفتح +
    *  بتتحدّث متفائلًا عند التثبيت/إلغاء التثبيت؛ الريلتايم بيحدّث
    *  messages فالبار المشتق بيوصله التغيير من الطرف التاني برضه */
@@ -626,7 +664,10 @@ export default function ChatScreen({
         id: replyTo.id,
         sender_id: replyTo.sender_id,
         type: replyTo.type,
-        body: replyTo.body,
+        body:
+          replyTo.decryptFailed || isRawEnvelopeBody(replyTo.body)
+            ? null
+            : replyTo.body,
         is_deleted: replyTo.is_deleted,
       },
     };
@@ -751,7 +792,11 @@ export default function ChatScreen({
       : null;
     setSending(false);
     if (m) {
-      setMessages((prev) => [attachReply(m), ...prev]);
+      setMessages((prev) =>
+        prev.some((x) => x.id === m.id)
+          ? prev.map((x) => (x.id === m.id ? attachReply(m) : x))
+          : [attachReply(m), ...prev],
+      );
       setReplyTo(null);
       return;
     }
@@ -1077,7 +1122,11 @@ export default function ChatScreen({
       .order('created_at', { ascending: false })
       .limit(5);
     if (data) {
-      setPinnedList(await decryptMessageRows(data as Message[], activeIdentityId));
+      const pinned = await decryptMessageRows(data as Message[], activeIdentityId);
+      // حذفتها للجميع وأنا المرسل: ما تظهرش عندي حتى في المثبتة
+      setPinnedList(
+        pinned.filter((m) => !(m.is_deleted && m.sender_id === activeIdentityId)),
+      );
     }
   }, [conversationId, activeIdentityId]);
 
@@ -1359,19 +1408,46 @@ export default function ChatScreen({
         },
         (payload) => {
           const row = (payload.new ?? payload.old) as Message;
+          if (!row?.id) return;
+          if (payload.eventType === 'DELETE') {
+            setMessages((prev) => prev.filter((m) => m.id !== row.id));
+            setPinnedList((prev) => prev.filter((m) => m.id !== row.id));
+            return;
+          }
           // E2EE: الرسالة الواصلة لحظيًا بتتفك قبل العرض (والقديمة
           // النص العادي بتعدّي زي ما هي) — وإلا الظرف المشفر كان
           // هيظهر في الفقاعة.
           void decryptMessageRows([row], activeIdentityId).then(([dec]) => {
-            const r = dec ?? row;
+            if (!dec) return;
+            const r = dec;
+            // حذفتها للجميع وأنا المرسل: تختفي من عندي خالص.
+            // المستلم بيوصله نفس التحديث وبيشوف «رسالة محذوفة».
+            if (r.is_deleted && isMyIdentityId(r.sender_id)) {
+              setMessages((prev) => prev.filter((m) => m.id !== r.id));
+              setPinnedList((prev) => prev.filter((m) => m.id !== r.id));
+              return;
+            }
             setMessages((prev) => {
               if (payload.eventType === 'INSERT') {
                 // رسالة خفيتها لنفسي ("الحذف لدي") ما ترجعش تظهر من الاشتراك
                 if (hiddenIdsRef.current.has(r.id)) return prev;
-                if (prev.some((m) => m.id === r.id)) return prev;
+                // موجودة أصلًا (رجوع الإرسال سبق الريلتايم أو
+                // العكس): الاستبدال بالنسخة المفكوكة، مش التجاهل —
+                // التجاهل كان بيسيب النسخة الأولى (ظرف خام) معروضة.
+                if (prev.some((m) => m.id === r.id)) {
+                  return prev.map((m) =>
+                    m.id === r.id
+                      ? { ...m, ...r, reply_preview: r.reply_preview ?? m.reply_preview }
+                      : m,
+                  );
+                }
                 return [r, ...prev];
               }
-              return prev.map((m) => (m.id === r.id ? r : m));
+              return prev.map((m) =>
+                m.id === r.id
+                  ? { ...m, ...r, reply_preview: r.reply_preview ?? m.reply_preview }
+                  : m,
+              );
             });
             if (payload.eventType === 'INSERT') {
               loadStoryInfo([r]);
@@ -1460,7 +1536,8 @@ export default function ChatScreen({
     (m: ReplyPreview | Message): string => {
       if (m.is_deleted) return t('chats.deleted');
       // اقتباس من رسالة فكها فشل: الظرف المشفر مبيظهرش.
-      if ((m as Message).decryptFailed) return t('chat.decryptFailed');
+      if ((m as Message).decryptFailed || isRawEnvelopeBody(m.body))
+        return t('chat.decryptFailed');
       switch (m.type) {
         case 'voice':
           return t('chats.voiceNote');
@@ -1758,8 +1835,14 @@ export default function ChatScreen({
       setActionRect(rect ?? null);
       setActionExtras(extras ?? null);
       setActionMsg(m);
+      liftAnim.setValue(0);
+      Animated.timing(liftAnim, {
+        toValue: 1,
+        duration: 180,
+        useNativeDriver: true,
+      }).start();
     },
-    [],
+    [liftAnim],
   );
 
   /** فاصل التاريخ: "اليوم" أو التاريخ — يظهر فوق أول رسالة في اليوم */
@@ -1881,6 +1964,7 @@ export default function ChatScreen({
           m.type === 'text' &&
           !m.is_deleted &&
           !m.decryptFailed &&
+          !isRawEnvelopeBody(m.body) &&
           (m.body ?? '').toLowerCase().includes(q),
       )
       .sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -1992,7 +2076,9 @@ export default function ChatScreen({
         );
         if (!m) throw new Error('send_failed');
         setMessages((prev) =>
-          prev.some((x) => x.id === m.id) ? prev : [attachReply(m), ...prev],
+          prev.some((x) => x.id === m.id)
+          ? prev.map((x) => (x.id === m.id ? attachReply(m) : x))
+          : [attachReply(m), ...prev],
         );
         setUploadingVideos((prev) => prev.filter((x) => x.uploadId !== item.uploadId));
       } catch (e) {
@@ -2297,7 +2383,9 @@ export default function ChatScreen({
     setReplyTo(null);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setMessages((prev) =>
-      prev.some((x) => x.id === m.id) ? prev : [attachReply(m), ...prev],
+      prev.some((x) => x.id === m.id)
+          ? prev.map((x) => (x.id === m.id ? attachReply(m) : x))
+          : [attachReply(m), ...prev],
     );
   };
 
@@ -2308,7 +2396,8 @@ export default function ChatScreen({
 
   /** بدء تحرير رسالة نصية خاصة بي (خلال 15 دقيقة من الإرسال) */
   const startEdit = (m: Message) => {
-    if (m.type !== 'text' || m.is_deleted) return;
+    if (m.type !== 'text' || m.is_deleted || m.decryptFailed || isRawEnvelopeBody(m.body))
+      return;
     const ageMs = Date.now() - new Date(m.created_at).getTime();
     if (ageMs > 15 * 60 * 1000) {
       appAlert(t('common.error'), t('chat.editExpired'));
@@ -2416,7 +2505,11 @@ export default function ChatScreen({
         viewOnce,
       );
       if (m) {
-        setMessages((prev) => [attachReply(m), ...prev]);
+        setMessages((prev) =>
+        prev.some((x) => x.id === m.id)
+          ? prev.map((x) => (x.id === m.id ? attachReply(m) : x))
+          : [attachReply(m), ...prev],
+      );
         setReplyTo(null);
         setSending(false);
         return true;
@@ -2489,12 +2582,15 @@ export default function ChatScreen({
   const sheetDelete = async (m: Message) => {
     setActionMsg(null);
     setDeleteMsg(null);
-    if (await softDeleteMessage(m.id)) {
-      setMessages((prev) =>
-        prev.map((x) =>
-          x.id === m.id ? { ...x, is_deleted: true, body: null, media_path: null } : x,
-        ),
-      );
+    if (await deleteMessageForEveryone(m)) {
+      // حذف للجميع: الطرف التاني يشوف «رسالة محذوفة» (الصف
+      // بيبقى is_deleted)، وأنا المرسل ما أشوفهاش عندي خالص —
+      // بتتشال من القائمة والمثبتة فورًا، وبتتخفى عني دائمًا
+      // (hidden_messages) فمترجعش مع أي تحميل جاي.
+      hiddenIdsRef.current.add(m.id);
+      void hideMessageForMe(m.id, me.id);
+      setMessages((prev) => prev.filter((x) => x.id !== m.id));
+      setPinnedList((prev) => prev.filter((x) => x.id !== m.id));
     }
   };
 
@@ -2614,6 +2710,14 @@ export default function ChatScreen({
 
   return (
     <View style={[styles.root, Platform.OS === 'web' && { height: winH }]}>
+      {/* محتوى الشات كله هدف بلور الضغطة المطولة — الطبقة برّه
+          الهدف وفوقه، فالبلور بياخد الشات الحقيقي وراها */}
+      <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
+      {/* KAV بملء الشاشة من أولها (هيدر + رسايل + بوكس الكتابة):
+          automaticOffset بيقيس موضعه الحقيقي، والدفع = ارتفاع
+          الكيبورد الفعلي من النظام — فالبوكس بيقعد فوق الكيبورد
+          على أي جهاز/كيبورد، بلا أي رقم ثابت لجهاز معين. */}
+      <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       {/* الترويسة — هيدر خفيف: رجوع + صورة واسم وحالة + ⋯ واحدة هادية
           (البحث والإرفاق جوه قائمة ⋯؛ لا اتصال ولا فيديو — الميزة
           مش موجودة في DARKLINK)؛ مسافة الأمان الحقيقية بتاعة الجهاز */}
@@ -2756,7 +2860,7 @@ export default function ChatScreen({
                 style={styles.pinnedChip}>
                 <Text numberOfLines={1} style={styles.pinnedChipText}>
                   {m.type === 'text' && m.body
-                    ? m.decryptFailed
+                    ? m.decryptFailed || isRawEnvelopeBody(m.body)
                       ? t('chat.decryptFailed')
                       : m.body
                     : m.type}
@@ -2777,9 +2881,9 @@ export default function ChatScreen({
         </TouchableOpacity>
       ) : null}
 
-      <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       {/* الرسائل */}
       <FlatList
+        style={{ flex: 1 }}
         ref={listRef}
         data={listData}
         inverted
@@ -2985,19 +3089,38 @@ export default function ChatScreen({
                 accessibilityLabel={t('chat.viewOnceClose')}>
                 <Ionicons name="close" size={20} color="#ffffff" />
               </TouchableOpacity>
+              {/* شريط إرسال بنفس لغة الشيتات: سطح صلب هادي،
+                  مرة واحدة حبّة موسومة، وإرسال بنفسجي صلب */}
               <View style={styles.photoPreviewBar}>
                 <View style={{ flex: 1 }} />
                 <TouchableOpacity
                   onPress={() => setPhotoViewOnce((v) => !v)}
                   hitSlop={6}
+                  style={[
+                    styles.photoPreviewOnce,
+                    photoViewOnce && styles.photoPreviewOnceOn,
+                  ]}
                   accessibilityLabel={t('chat.viewOnce')}
                   accessibilityState={{ selected: photoViewOnce }}>
-                  <OnceIcon size={40} active={photoViewOnce} />
+                  <OnceIcon size={26} active={photoViewOnce} />
+                  <Text
+                    style={[
+                      styles.photoPreviewOnceText,
+                      photoViewOnce && styles.photoPreviewOnceTextOn,
+                    ]}>
+                    {t('chat.viewOnce')}
+                  </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => void sendPendingPhoto()}
                   style={styles.photoPreviewSend}
                   accessibilityLabel={t('misc.a11ySend')}>
+                  <Ionicons
+                    name="paper-plane"
+                    size={17}
+                    color="#ffffff"
+                    style={{ transform: [{ scaleX: isRTL ? -1 : 1 }] }}
+                  />
                   <Text style={styles.photoPreviewSendText}>{t('common.send')}</Text>
                 </TouchableOpacity>
               </View>
@@ -3111,6 +3234,7 @@ export default function ChatScreen({
         </>
       )}
       </KeyboardAvoidingView>
+      </BlurTargetView>
 
       {/* قائمة المرفقات فوق الشات (زي واتساب): بتتفتح بالضغط على
           الكاميرا في الكبسولة، وبتتقفل بالضغط بره أو على الكاميرا تاني.
@@ -3166,19 +3290,21 @@ export default function ChatScreen({
         onSend={sendChatVideo}
       />
 
-      {/* الضغطة المطولة زي واتساب (المعاينة المعتمدة): الخلفية
-          مموّهة/معتمة، الفقاعة بارزة كاملة بساعتها في مكانها،
-          شريط التفاعلات فوقها وقائمة الإجراءات تحتها بفجوة مريحة
-          لا تغطي الساعة، والمجموعة كلها تتزحزح جوه الشاشة.
-          بلا أي رسالة تأكيد بعد أي إجراء. */}
-      <Modal
-        transparent
-        visible={!!actionMsg}
-        animationType="fade"
-        onRequestClose={() => setActionMsg(null)}>
-        <Pressable style={styles.liftBackdrop} onPress={() => setActionMsg(null)}>
+      {/* الضغطة المطولة: بلور خفيف سلس فوق الشات الحقيقي
+          (BlurTargetView + dimezis على أندرويد — طبقة فوق
+          المحتوى مش Modal، لأن بلور نافذة منفصلة ما بيشوفش
+          اللي وراه)، الفقاعة بارزة بساعتها، التفاعلات فوقها
+          وقائمة أصغر تحتها محاذاة يمين. دخول/خروج شفافية
+          ناعمة، وبلا أي رسالة تأكيد بعد أي إجراء. */}
+      {actionMsg ? (
+        <Animated.View
+          style={[styles.liftBackdrop, { opacity: liftAnim }]}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={closeAction}>
           <BlurView
-            intensity={36}
+            intensity={20}
+            blurReductionFactor={6}
+            blurMethod="dimezisBlurView"
+            blurTarget={blurTargetRef}
             tint={resolved === 'light' ? 'light' : 'dark'}
             pointerEvents="none"
             style={StyleSheet.absoluteFill}
@@ -3198,9 +3324,9 @@ export default function ChatScreen({
               (actionMsg.is_deleted ? 0 : 1) + // حذف
               (!isMyIdentityId(actionMsg.sender_id) ? 1 : 0) + // إبلاغ
               1; // إلغاء
-            const pickerH = showPicker ? 62 : 0;
-            const menuH = rowCount * 48 + 14;
-            const gap = 14;
+            const pickerH = showPicker ? 54 : 0;
+            const menuH = rowCount * 44 + 10;
+            const gap = 10;
             const margin = 16;
             const bubbleW = Math.min(actionRect?.width ?? 280, winW - margin * 2);
             const bubbleH = actionRect?.height ?? 64;
@@ -3217,7 +3343,7 @@ export default function ChatScreen({
             const groupH = (showPicker ? pickerH + gap : 0) + effH + gap + menuH;
             const groupW = Math.min(
               winW - margin * 2,
-              Math.max(showPicker ? 276 : 0, 256, effW),
+              Math.max(showPicker ? 244 : 0, 208, effW),
             );
             const anchorLeft = actionRect
               ? mine
@@ -3232,13 +3358,16 @@ export default function ChatScreen({
               insets.top + margin,
               Math.min(desiredTop, winH - insets.bottom - margin - groupH),
             );
-            const align = mine ? 'flex-end' : 'flex-start';
+            const bubbleAlign = mine ? 'flex-end' : 'flex-start';
+            // القائمة والتفاعلات محاذاة يمين الشاشة دايمًا تحت
+            // الرسالة (في العربي flex-start هي اليمين)
+            const menuAlign = isRTL ? 'flex-start' : 'flex-end';
             return (
               <Pressable
                 onPress={() => {}}
-                style={[styles.liftGroup, { top, left, width: groupW, alignItems: align }]}>
+                style={[styles.liftGroup, { top, left, width: groupW }]}>
                 {showPicker ? (
-                  <View style={styles.reactionPicker}>
+                  <View style={[styles.reactionPicker, { alignSelf: menuAlign }]}>
                     {REACTION_EMOJIS.map((e) => {
                       const active =
                         reactions[actionMsg.id]?.find((r) => r.mine)?.emoji === e;
@@ -3248,9 +3377,9 @@ export default function ChatScreen({
                           style={[styles.emojiBtn, active && styles.emojiBtnActive]}
                           onPress={() => {
                             onReact(actionMsg, e);
-                            setActionMsg(null);
+                            closeAction();
                           }}>
-                          <Text style={{ fontSize: 26 }}>{e}</Text>
+                          <Text style={{ fontSize: 22 }}>{e}</Text>
                         </TouchableOpacity>
                       );
                     })}
@@ -3260,7 +3389,7 @@ export default function ChatScreen({
                   pointerEvents="none"
                   style={[
                     styles.liftBubbleWrap,
-                    { width: effW, height: effH },
+                    { width: effW, height: effH, alignSelf: bubbleAlign },
                   ]}>
                   <View style={{ width: bubbleW, transform: [{ scale: scaleF }] }}>
                     <MessageBubble
@@ -3291,16 +3420,19 @@ export default function ChatScreen({
                     />
                   </View>
                 </View>
-                <View style={styles.actionMenu}>
+                <View style={[styles.actionMenu, { alignSelf: menuAlign }]}>
                   {!actionMsg.is_deleted ? (
                     <TouchableOpacity
                       style={styles.actionRow}
                       onPress={() => {
+                        closeAction();
+                        // startReply بيقرا inputRef جوه setTimeout
+                        // (حدث مش رندر) — تحذير المترجم هنا إيجابي كاذب
+                        // eslint-disable-next-line react-hooks/refs
                         startReply(actionMsg);
-                        setActionMsg(null);
                       }}>
-                      <Ionicons name="return-up-back-outline" size={21} color={colors.primaryBright} />
-                      <Text style={styles.sheetRowText}>{t('chat.reply')}</Text>
+                      <Ionicons name="return-up-back-outline" size={19} color={colors.primaryBright} />
+                      <Text style={styles.actionRowText}>{t('chat.reply')}</Text>
                     </TouchableOpacity>
                   ) : null}
                   {!actionMsg.is_deleted && !actionMsg.view_once ? (
@@ -3308,10 +3440,10 @@ export default function ChatScreen({
                       style={styles.actionRow}
                       onPress={() => {
                         void togglePin(actionMsg);
-                        setActionMsg(null);
+                        closeAction();
                       }}>
-                      <Ionicons name="pin-outline" size={21} color={colors.primaryBright} />
-                      <Text style={styles.sheetRowText}>
+                      <Ionicons name="pin-outline" size={19} color={colors.primaryBright} />
+                      <Text style={styles.actionRowText}>
                         {actionMsg.is_pinned ? t('chat.unpinMessage') : t('chat.pinMessage')}
                       </Text>
                     </TouchableOpacity>
@@ -3325,8 +3457,8 @@ export default function ChatScreen({
                         setActionMsg(null);
                         startEdit(actionMsg);
                       }}>
-                      <Ionicons name="pencil-outline" size={21} color={colors.primaryBright} />
-                      <Text style={styles.sheetRowText}>{t('chat.editMessage')}</Text>
+                      <Ionicons name="pencil-outline" size={19} color={colors.primaryBright} />
+                      <Text style={styles.actionRowText}>{t('chat.editMessage')}</Text>
                     </TouchableOpacity>
                   ) : null}
                   {!actionMsg.is_deleted ? (
@@ -3336,8 +3468,8 @@ export default function ChatScreen({
                         setActionMsg(null);
                         setDeleteMsg(actionMsg);
                       }}>
-                      <Ionicons name="trash-outline" size={21} color={colors.danger} />
-                      <Text style={[styles.sheetRowText, { color: colors.danger }]}>
+                      <Ionicons name="trash-outline" size={19} color={colors.danger} />
+                      <Text style={[styles.actionRowText, { color: colors.danger }]}>
                         {t('chat.deleteMessage')}
                       </Text>
                     </TouchableOpacity>
@@ -3346,16 +3478,16 @@ export default function ChatScreen({
                     <TouchableOpacity
                       style={styles.actionRow}
                       onPress={() => sheetReport(actionMsg)}>
-                      <Ionicons name="flag-outline" size={21} color={colors.danger} />
-                      <Text style={[styles.sheetRowText, { color: colors.danger }]}>
+                      <Ionicons name="flag-outline" size={19} color={colors.danger} />
+                      <Text style={[styles.actionRowText, { color: colors.danger }]}>
                         {t('chat.reportMessage')}
                       </Text>
                     </TouchableOpacity>
                   ) : null}
                   <TouchableOpacity
                     style={styles.actionRow}
-                    onPress={() => setActionMsg(null)}>
-                    <Text style={[styles.sheetRowText, { color: colors.muted }]}>
+                    onPress={closeAction}>
+                    <Text style={[styles.actionRowText, { color: colors.muted }]}>
                       {t('common.cancel')}
                     </Text>
                   </TouchableOpacity>
@@ -3364,10 +3496,12 @@ export default function ChatScreen({
             );
           })() : null}
         </Pressable>
-      </Modal>
+        </Animated.View>
+      ) : null}
 
       {/* اختيار نوع الحذف: "لدي" (بتختفي عندي بس) أو "لدي الجميع"
-          (بتمسح من الطرفين) — رسايل غيري ملهاش إلا "لدي" */}
+          (الطرف التاني يشوف «رسالة محذوفة» وأنا ما أشوفهاش خالص)
+          — رسايل غيري ملهاش إلا "لدي" */}
       <Modal
         transparent
         visible={!!deleteMsg}
@@ -3913,6 +4047,7 @@ function ViewOnceVoicePlayer({
   avatarUri,
   avatarName,
   onFinished,
+  onLongPress,
 }: {
   uri: string;
   durationSec: number | null;
@@ -3921,6 +4056,7 @@ function ViewOnceVoicePlayer({
   avatarUri?: string | null;
   avatarName?: string;
   onFinished: () => void;
+  onLongPress?: () => void;
 }) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -4015,7 +4151,7 @@ function ViewOnceVoicePlayer({
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 }}>
           <Text
             style={{
-              color: mine ? colors.onPrimary : colors.muted,
+              color: mine ? MINE_TEXT : colors.muted,
               fontSize: 12,
               fontVariant: ['tabular-nums'],
             }}>
@@ -4024,7 +4160,7 @@ function ViewOnceVoicePlayer({
           <OnceIcon size={17} active onPurple={mine} />
           <Text
             style={{
-              color: mine ? colors.onPrimary : colors.muted,
+              color: mine ? MINE_TEXT : colors.muted,
               fontSize: 11.5,
             }}>
             {t('chat.viewOnce')}
@@ -4032,6 +4168,7 @@ function ViewOnceVoicePlayer({
         </View>
       </View>
       <TouchableOpacity
+        onLongPress={onLongPress}
         onPress={() => {
           const player = playerRef.current;
           if (!player) return;
@@ -4235,14 +4372,15 @@ const MessageBubble = React.memo(function MessageBubble({
   /** تعليق الوسائط: نموذج الرسالة الحالي مفيهوش حقل تعليق — body
    *  للوسائط المشفرة ظرف مفتاح الملف، فممنوع يتعرض. التعليق بيظهر
    *  بس لو جه نص عادي فعلاً في body لرسالة غير مشفرة. */
-  const mediaCaption =
-    isMedia &&
-    (m.enc_version ?? 0) < 1 &&
-    !m.wasEncrypted &&
+  // التعليق: نص عادي بعد الفك (كان جوه الظرف المشفر) أو body
+  // محادثة فريق — الظرف الخام نفسه مبيتعرضش أبدًا كتعليق.
+  const captionText =
+    (m.type === 'image' || m.type === 'video') &&
     m.body &&
-    !m.body.trim().startsWith('{')
+    !isRawEnvelopeBody(m.body)
       ? m.body
       : null;
+  const mediaCaption = isMedia ? captionText : null;
 
   /** شريط اقتباس الرد — نفسه فوق الوسائط وفوق النص (من غير فقاعة للوسائط) */
   const quoteStrip =
@@ -4253,7 +4391,7 @@ const MessageBubble = React.memo(function MessageBubble({
         onPress={() => m.reply_to_id && onQuotePress?.(m.reply_to_id)}
         onLongPress={handleLongPress}>
         <Text
-          style={[styles.quoteName, mine && { color: colors.onPrimary }]}
+          style={[styles.quoteName, mine && { color: MINE_TEXT }]}
           numberOfLines={1}>
           {replyName ?? ''}
         </Text>
@@ -4262,11 +4400,11 @@ const MessageBubble = React.memo(function MessageBubble({
             <Ionicons
               name={replyIcon}
               size={13}
-              color={mine ? colors.onPrimary : colors.muted}
+              color={mine ? MINE_TEXT : colors.muted}
             />
           ) : null}
           <Text
-            style={[styles.quoteText, { flexShrink: 1 }, mine && { color: colors.onPrimary }]}
+            style={[styles.quoteText, { flexShrink: 1 }, mine && { color: MINE_TEXT }]}
             numberOfLines={1}>
             {replySnippet ?? ''}
           </Text>
@@ -4318,12 +4456,12 @@ const MessageBubble = React.memo(function MessageBubble({
             </View>
           )}
           <View style={{ flex: 1 }}>
-            <Text style={[styles.storyStripLabel, mine && { color: colors.onPrimary }]}>
+            <Text style={[styles.storyStripLabel, mine && { color: MINE_TEXT }]}>
             {t('misc.replyToStory')}
           </Text>
             {story.type === 'text' && story.body ? (
               <Text
-              style={[styles.storyStripText, mine && { color: colors.onPrimary }]}
+              style={[styles.storyStripText, mine && { color: MINE_TEXT }]}
               numberOfLines={1}>
                 {story.body}
               </Text>
@@ -4341,6 +4479,7 @@ const MessageBubble = React.memo(function MessageBubble({
     <TouchableOpacity
       style={styles.reactionBadge}
       activeOpacity={0.8}
+      onLongPress={handleLongPress}
       onPress={() => onReactPress(m, reactions[0].emoji)}>
       <Text style={styles.reactionBadgeText}>
         {reactions.map((r) => r.emoji).join('')}
@@ -4364,9 +4503,9 @@ const MessageBubble = React.memo(function MessageBubble({
    *  والوقت وعلامتا القراءة شمال (زي صورة Alex) */
   const captionBar = mediaCaption ? (
     <View style={[styles.captionBar, mine ? styles.captionBarMine : styles.captionBarOther]}>
-      <Text style={[styles.captionText, mine && { color: colors.onPrimary }]}>{mediaCaption}</Text>
+      <Text style={[styles.captionText, mine && { color: MINE_TEXT }]}>{mediaCaption}</Text>
       <View style={styles.captionMeta}>
-        <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.8 }]}>{metaText}</Text>
+        <Text style={[styles.time, mine && { color: MINE_TEXT }]}>{metaText}</Text>
         {ticksEl}
       </View>
     </View>
@@ -4388,16 +4527,22 @@ const MessageBubble = React.memo(function MessageBubble({
           <Text style={styles.deleted}>{t('chats.deleted')}</Text>
         ) : m.type === 'text' ? (
           <>
-            {m.decryptFailed ? (
-              <Text style={[styles.msgText, { color: colors.muted }]}>
+            {m.decryptFailed || isRawEnvelopeBody(m.body) ? (
+              <Text
+                style={[
+                  styles.msgText,
+                  { color: mine ? MINE_TEXT : colors.muted },
+                ]}>
                 {t('chat.decryptFailed')}
               </Text>
             ) : (
               <>
-                <Text style={[styles.msgText, mine && { color: colors.onPrimary }]}>{m.body}</Text>
+                <Text style={[styles.msgText, mine && { color: MINE_TEXT }]}>{m.body}</Text>
                 {(() => {
                   const url = extractUrl(m.body);
-                  return url ? <LinkPreview url={url} mine={mine} /> : null;
+                  return url ? (
+                    <LinkPreview url={url} mine={mine} onLongPress={handleLongPress} />
+                  ) : null;
                 })()}
               </>
             )}
@@ -4422,14 +4567,14 @@ const MessageBubble = React.memo(function MessageBubble({
               <Text
                 style={[
                   styles.viewOnceTitle,
-                  { color: mine ? colors.onPrimary : colors.text },
+                  { color: mine ? MINE_TEXT : colors.text },
                 ]}>
                 {m.type === 'video' ? t('chat.viewOnceVideo') : t('chat.viewOncePhoto')}
               </Text>
               <Text
                 style={[
                   styles.viewOnceSub,
-                  { color: mine ? colors.onPrimary : colors.muted },
+                  { color: mine ? MINE_TEXT : colors.muted },
                 ]}>
                 {viewOnceOpened
                   ? t('chat.viewOnceOpened')
@@ -4437,6 +4582,15 @@ const MessageBubble = React.memo(function MessageBubble({
                     ? t('chat.viewOnceExpired')
                     : t('chat.viewOnce')}
               </Text>
+              {captionText ? (
+                <Text
+                  style={[
+                    styles.viewOnceSub,
+                    { color: mine ? MINE_TEXT : colors.text },
+                  ]}>
+                  {captionText}
+                </Text>
+              ) : null}
             </View>
           </TouchableOpacity>
         ) : isViewOnce && m.type === 'voice' ? (
@@ -4449,6 +4603,7 @@ const MessageBubble = React.memo(function MessageBubble({
               avatarUri={senderAvatarUri}
               avatarName={senderName}
               onFinished={() => onViewOnceVoiceFinished?.(m)}
+              onLongPress={handleLongPress}
             />
           ) : (
             <View
@@ -4511,7 +4666,7 @@ const MessageBubble = React.memo(function MessageBubble({
                   }}>
                   <Text
                     style={{
-                      color: mine ? colors.onPrimary : colors.muted,
+                      color: mine ? MINE_TEXT : colors.muted,
                       fontSize: 12,
                       fontVariant: ['tabular-nums'],
                     }}>
@@ -4520,7 +4675,7 @@ const MessageBubble = React.memo(function MessageBubble({
                   <OnceIcon size={17} active onPurple={mine} />
                   <Text
                     style={{
-                      color: mine ? colors.onPrimary : colors.muted,
+                      color: mine ? MINE_TEXT : colors.muted,
                       fontSize: 11.5,
                     }}>
                     {viewOnceOpened
@@ -4561,10 +4716,11 @@ const MessageBubble = React.memo(function MessageBubble({
             avatarUri={senderAvatarUri}
             avatarName={senderName}
             subLabel={t('chat.viewOnceVoice')}
+            onLongPress={handleLongPress}
           />
         ) : null}
         <View style={styles.metaRow}>
-          <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.75 }]}>
+          <Text style={[styles.time, mine && { color: MINE_TEXT }]}>
             {metaText}
           </Text>
           {ticksEl}
@@ -4591,6 +4747,7 @@ const MessageBubble = React.memo(function MessageBubble({
               <TouchableOpacity
                 style={styles.emojiOnlyBadge}
                 activeOpacity={0.8}
+                onLongPress={handleLongPress}
                 onPress={() => onReactPress(m, reactions[0].emoji)}>
                 <Text style={styles.reactionBadgeText}>
                   {reactions.map((r) => r.emoji).join('')}
@@ -4621,7 +4778,10 @@ const MessageBubble = React.memo(function MessageBubble({
             {quoteStrip}
             {m.type === 'image' ? (
               dataSaver && !forceLoad ? (
-                <TouchableOpacity onPress={() => onLoadMedia(m.id)} style={styles.tapToLoad}>
+                <TouchableOpacity
+                  onPress={() => onLoadMedia(m.id)}
+                  onLongPress={handleLongPress}
+                  style={styles.tapToLoad}>
                   <Ionicons name="image-outline" size={30} color={colors.muted} />
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                     <Ionicons name="download-outline" size={14} color={colors.muted} />
@@ -4634,7 +4794,9 @@ const MessageBubble = React.memo(function MessageBubble({
                 </TouchableOpacity>
               ) : mediaUrl ? (
                 <View style={mediaCaption ? styles.mediaCaptionWrap : undefined}>
-                  <TouchableOpacity onPress={() => onMediaPress(mediaUrl, 'image')}>
+                  <TouchableOpacity
+                    onPress={() => onMediaPress(mediaUrl, 'image')}
+                    onLongPress={handleLongPress}>
                     <Image
                       source={{ uri: mediaUrl }}
                       style={[styles.mediaImg, mediaCaption ? styles.mediaImgCaption : undefined]}
@@ -4657,7 +4819,9 @@ const MessageBubble = React.memo(function MessageBubble({
               )
             ) : (
               <View style={mediaCaption ? styles.mediaCaptionWrap : undefined}>
-              <TouchableOpacity onPress={() => mediaUrl && onMediaPress(mediaUrl, 'video')}>
+              <TouchableOpacity
+                onPress={() => mediaUrl && onMediaPress(mediaUrl, 'video')}
+                onLongPress={handleLongPress}>
                 <View style={[styles.mediaImg, styles.videoTile]}>
                   {thumbUrl ? (
                     <Image
@@ -4872,16 +5036,16 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
         style={[styles.bubble, styles.bubbleMine]}>
         {isMedia ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ionicons name="image-outline" size={16} color={colors.onPrimary} />
-            <Text style={[styles.msgText, { color: colors.onPrimary }]}>{label}</Text>
+            <Ionicons name="image-outline" size={16} color={MINE_TEXT} />
+            <Text style={[styles.msgText, { color: MINE_TEXT }]}>{label}</Text>
           </View>
         ) : item.type === 'voice' ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ionicons name="mic-outline" size={16} color={colors.onPrimary} />
-            <Text style={[styles.msgText, { color: colors.onPrimary }]}>{label}</Text>
+            <Ionicons name="mic-outline" size={16} color={MINE_TEXT} />
+            <Text style={[styles.msgText, { color: MINE_TEXT }]}>{label}</Text>
           </View>
         ) : (
-          <Text style={[styles.msgText, { color: colors.onPrimary }]}>{label}</Text>
+          <Text style={[styles.msgText, { color: MINE_TEXT }]}>{label}</Text>
         )}
         <View
           style={{
@@ -4892,7 +5056,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
             marginTop: 3,
           }}>
           <Ionicons name={failed ? 'alert-circle-outline' : 'time-outline'} size={11} color={colors.onPrimary} />
-          <Text style={[styles.time, { color: colors.onPrimary, opacity: 0.9, marginTop: 0 }]}>
+          <Text style={[styles.time, { color: MINE_TEXT, marginTop: 0 }]}>
             {failed ? t('chat.sendFailedRetry') : t('chat.sending')}
           </Text>
         </View>
@@ -5147,14 +5311,19 @@ const makeStyles = (colors: ThemeColors) => {
   },
   /** خلفية الضغطة المطولة: تمويه + تعتيم فوق الشات كله */
   liftBackdrop: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 20,
     ...(Platform.OS === 'web'
       ? ({ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 } as unknown as ViewStyle)
       : null),
   },
-  liftDim: { backgroundColor: 'rgba(3,0,8,0.45)' },
+  liftDim: { backgroundColor: 'rgba(3,0,8,0.28)' },
   /** مجموعة البروز: تفاعلات + فقاعة + قائمة بفجوات 14 (المعاينة) */
-  liftGroup: { position: 'absolute', gap: 14 },
+  liftGroup: { position: 'absolute', gap: 10 },
   liftBubbleWrap: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -5164,12 +5333,12 @@ const makeStyles = (colors: ThemeColors) => {
     shadowRadius: 18,
     elevation: 10,
   },
-  /** قائمة إجراءات صلبة تحت الفقاعة (المعاينة: عرض 256، صف 48) */
+  /** قائمة إجراءات أصغر تحت الفقاعة محاذاة يمين (عرض 208، صف 44) */
   actionMenu: {
-    width: 256,
+    width: 208,
     backgroundColor: colors.sheet,
-    borderRadius: 20,
-    padding: 7,
+    borderRadius: 18,
+    padding: 5,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.3,
@@ -5177,22 +5346,27 @@ const makeStyles = (colors: ThemeColors) => {
     elevation: 10,
   },
   actionRow: {
-    height: 48,
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
+  },
+  actionRowText: {
+    color: colors.text,
+    fontSize: fonts.sizes.sm,
+    textAlign: rtl ? 'right' : 'left',
   },
   /** منتقي التفاعل: كبسولة صلبة فوق الفقاعة نفسها (المعاينة) */
   reactionPicker: {
-    width: 276,
+    width: 244,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     backgroundColor: colors.sheet,
     borderRadius: radius.full,
-    paddingVertical: 7,
-    paddingHorizontal: 10,
+    paddingVertical: 5,
+    paddingHorizontal: 8,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.3,
@@ -5200,9 +5374,9 @@ const makeStyles = (colors: ThemeColors) => {
     elevation: 10,
   },
   emojiBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surfaceLight,
@@ -5730,20 +5904,49 @@ const makeStyles = (colors: ThemeColors) => {
   },
   photoPreviewBar: {
     position: 'absolute',
-    start: 0,
-    end: 0,
-    bottom: 0,
+    start: spacing.sm,
+    end: spacing.sm,
+    bottom: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    padding: 12,
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    gap: spacing.sm,
+    padding: spacing.sm,
+    backgroundColor: colors.sheet,
+    borderRadius: 20,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.28,
+    shadowRadius: 16,
+    elevation: 8,
   },
-  photoPreviewSend: {
-    height: 46,
-    paddingHorizontal: 22,
+  photoPreviewOnce: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: 'transparent',
     borderRadius: 999,
-    backgroundColor: colors.primary,
+    paddingHorizontal: 12,
+  },
+  photoPreviewOnceOn: {
+    backgroundColor: colors.tabActiveBg,
+    borderColor: colors.tabActiveBorder,
+  },
+  photoPreviewOnceText: {
+    color: colors.text,
+    fontSize: fonts.sizes.sm,
+    fontWeight: fonts.weights.bold,
+  },
+  photoPreviewOnceTextOn: { color: colors.tabActiveFg },
+  photoPreviewSend: {
+    height: 44,
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 20,
+    borderRadius: 999,
+    backgroundColor: colors.primaryCalm,
     alignItems: 'center',
     justifyContent: 'center',
   },

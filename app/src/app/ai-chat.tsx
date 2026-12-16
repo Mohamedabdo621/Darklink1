@@ -522,6 +522,7 @@ export default function AiChat() {
           </View>
         ) : messages.length === 0 ? (
           <ScrollView
+            style={{ flex: 1 }}
             contentContainerStyle={styles.welcomeWrap}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled">
@@ -538,6 +539,7 @@ export default function AiChat() {
           </ScrollView>
         ) : (
           <FlatList
+            style={{ flex: 1 }}
             ref={flatRef}
             data={listData}
             keyExtractor={(m) => m.id}

@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   Image,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -15,37 +14,24 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as MediaLibrary from 'expo-media-library/legacy';
-import * as VideoThumbnails from 'expo-video-thumbnails';
-import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
-import { appAlert } from '../lib/dialog';
-import { compressImage } from '../lib/compressImage';
 import {
   MAX_SOURCE_SEC,
-  clampTrim,
   formatClock,
-  maxClipSec,
   minClipSec,
-  processVideo,
-  type ProcessStage,
   type VideoDestination,
 } from '../lib/videoProcess';
-import { createPost } from '../services/timeline';
-import { logError } from '../services/errorLog';
-import { supabase } from '../lib/supabase';
-import { readLocalFileBytes } from '../lib/localFile';
-import { deleteMedia, uploadMedia } from '../lib/mediaStorage';
-import { PreviewVideo, TrimBar } from '../components/VideoTrim';
+import { PreviewVideo } from '../components/VideoTrim';
 
 type Asset = MediaLibrary.Asset;
 
 /**
- * إنشاء ريلز/ستوري زي إنستقرام: معاينة كبيرة فوق + شبكة معرض تحت،
- * الضغطة تكبّر العنصر في المعاينة، و«التالي» للقص بمقبضين رفيعين
- * على حافتي النافذة من بره. حدود Alex: مصدر لحد ٣٠ دقيقة،
- * ريلز ١٥–٣٠ ثانية، ستوري ١٠–٦٠ ثانية.
+ * نشر — الصفحة الأولى: اختيار الفيديو (أو الصورة) من المعرض.
+ * معاينة كبيرة فوق + شبكة تحت، والضغطة تكبّر العنصر في المعاينة،
+ * و«التالي» يفتح الصفحة التانية (قص/نشر). حدود Alex: مصدر لحد
+ * ٣٠ دقيقة، ريلز ١٥–٣٠ ثانية، ستوري ١٠–٦٠ ثانية.
  */
 export default function CreateMedia() {
   const { colors } = useTheme();
@@ -57,7 +43,6 @@ export default function CreateMedia() {
   const insets = useSafeAreaInsets();
   const { width: winW } = useWindowDimensions();
   const params = useLocalSearchParams<{ destination?: string; audience?: string }>();
-  const { profile: me, activeIdentityId } = useAuth();
   const [dest, setDest] = useState<VideoDestination>(
     params.destination === 'story' ? 'story' : 'reel',
   );
@@ -70,11 +55,6 @@ export default function CreateMedia() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [selected, setSelected] = useState<Asset | null>(null);
   const [localUri, setLocalUri] = useState<string | null>(null);
-  const [step, setStep] = useState<'gallery' | 'trim'>('gallery');
-  const [trimRange, setTrimRange] = useState({ start: 0, end: 0 });
-  const [caption, setCaption] = useState('');
-  const [busy, setBusy] = useState<ProcessStage | 'upload' | null>(null);
-  const [thumbs, setThumbs] = useState<string[]>([]);
   const [denied, setDenied] = useState(false);
 
   useEffect(() => {
@@ -122,117 +102,25 @@ export default function CreateMedia() {
   const duration = selected?.duration ?? 0;
   const tooLong = isVideo && duration > MAX_SOURCE_SEC;
   const tooShort = isVideo && duration < minClipSec(dest);
-  const canNext = !!selected && !!localUri && !tooLong && !tooShort && !busy;
+  const canNext = !!selected && !!localUri && !tooLong && !tooShort;
   // صورة في وجهة ريلز بتتنشر منشوراً عادياً (الريلز فيديو بس) —
-  // الزر والتلميح لازم يقولوا كده بصراحة قبل النشر
+  // التلميح لازم يقول كده بصراحة قبل النشر
   const photoAsPost = dest === 'reel' && !!selected && !isVideo;
 
-  const openTrim = useCallback(() => {
-    if (!selected || !localUri) return;
-    if (!isVideo) {
-      setStep('trim');
-      return;
-    }
-    setTrimRange(clampTrim(0, Math.min(duration, maxClipSec(dest)), duration, dest));
-    setStep('trim');
-    // شريط إطارات القص — ١٠ لقطات موزعة على مدة المصدر
-    setThumbs([]);
-    const times = Array.from({ length: 10 }, (_, i) =>
-      Math.max(0, Math.floor(((duration * 1000) / 10) * i)),
-    );
-    Promise.all(
-      times.map((time) =>
-        VideoThumbnails.getThumbnailAsync(localUri, { time, quality: 0.4 })
-          .then((r) => r.uri)
-          .catch(() => ''),
-      ),
-    ).then(setThumbs);
-  }, [selected, localUri, isVideo, duration, dest]);
-
-  /** إنشاء ستوري صورة/فيديو مع الجمهور المختار عند الإنشاء نفسه */
-  const createStory = async (
-    localUri: string,
-    kind: 'image' | 'video',
-    durationSec?: number,
-  ): Promise<boolean> => {
-    if (!me) return false;
-    const bytes = await readLocalFileBytes(localUri);
-    const stored = await uploadMedia(
-      'stories',
-      `${me.id}/${Date.now()}.${kind === 'image' ? 'jpg' : 'mp4'}`,
-      bytes,
-      kind === 'image' ? 'image/jpeg' : 'video/mp4',
-    );
-    if (!stored) return false;
-    const { error } = await supabase.from('stories').insert({
-      user_id: me.id,
-      type: kind,
-      media_path: stored,
-      caption: caption.trim() ? caption.trim() : null,
-      ...(kind === 'video' ? { duration_sec: durationSec ?? null } : {}),
-      audience,
-      shown_name: null,
-      author_avatar_url: null,
+  const openTrim = () => {
+    if (!selected || !localUri || !canNext) return;
+    router.push({
+      pathname: '/create-media-trim',
+      params: {
+        uri: localUri,
+        mediaType: isVideo ? 'video' : 'photo',
+        duration: String(duration),
+        width: String(selected.width),
+        height: String(selected.height),
+        destination: dest,
+        audience,
+      },
     });
-    if (error) {
-      await deleteMedia('stories', stored);
-      return false;
-    }
-    return true;
-  };
-
-  const publish = async () => {
-    if (!selected || !localUri || !me || busy) return;
-    // مرحلة التجهيز (قص/ضغط) منفصلة عن مرحلة الرفع في رسالة الخطأ
-    let phase: 'prepare' | 'upload' = isVideo ? 'prepare' : 'upload';
-    try {
-      if (!isVideo) {
-        setBusy('upload');
-        if (dest === 'story') {
-          const uri = await compressImage(localUri, { maxSide: 1080, quality: 0.8 });
-          const ok = await createStory(uri, 'image');
-          if (!ok) throw new Error('story_failed');
-        } else {
-          const res = await createPost(caption.trim(), localUri, 'image', null, null, null, activeIdentityId);
-          if (!res.ok) throw new Error('post_failed');
-        }
-        router.back();
-        return;
-      }
-      const processed = await processVideo(
-        localUri,
-        trimRange.start,
-        trimRange.end,
-        selected.width,
-        selected.height,
-        (s) => setBusy(s === 'done' ? 'upload' : s),
-      );
-      phase = 'upload';
-      setBusy('upload');
-      if (dest === 'story') {
-        const ok = await createStory(processed.uri, 'video', processed.durationSec);
-        if (!ok) throw new Error('story_failed');
-      } else {
-        const res = await createPost(
-          caption.trim(),
-          processed.uri,
-          'video',
-          processed.durationSec,
-          null,
-          null,
-          activeIdentityId,
-        );
-        if (!res.ok) throw new Error('post_failed');
-      }
-      router.back();
-    } catch (e) {
-      setBusy(null);
-      void logError(e, `createMedia/${phase}`);
-      appAlert(
-        t('common.error'),
-        t(phase === 'upload' ? 'reels.uploadFailed' : 'reels.failed'),
-      );
-    }
   };
 
   const cell = Math.floor((winW - 3) / 4);
@@ -241,19 +129,13 @@ export default function CreateMedia() {
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <TouchableOpacity
-          hitSlop={10}
-          onPress={() => (step === 'trim' ? setStep('gallery') : router.back())}>
-          <Ionicons name={step === 'trim' ? 'arrow-forward' : 'close'} size={24} color={colors.text} />
+        <TouchableOpacity hitSlop={10} onPress={() => router.back()}>
+          <Ionicons name="close" size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>{t('reels.create')}</Text>
-        {step === 'gallery' ? (
-          <TouchableOpacity hitSlop={10} disabled={!canNext} onPress={openTrim}>
-            <Text style={[styles.next, !canNext && styles.nextOff]}>{t('reels.next')}</Text>
-          </TouchableOpacity>
-        ) : (
-          <View style={{ width: 48 }} />
-        )}
+        <TouchableOpacity hitSlop={10} disabled={!canNext} onPress={openTrim}>
+          <Text style={[styles.next, !canNext && styles.nextOff]}>{t('reels.next')}</Text>
+        </TouchableOpacity>
       </View>
 
       {/* اختيار الوجهة */}
@@ -262,12 +144,7 @@ export default function CreateMedia() {
           <TouchableOpacity
             key={d}
             style={[styles.destChip, dest === d && styles.destChipOn]}
-            onPress={() => {
-              setDest(d);
-              if (isVideo && step === 'trim') {
-                setTrimRange((r) => clampTrim(r.start, r.end, duration, d));
-              }
-            }}>
+            onPress={() => setDest(d)}>
             <Text style={[styles.destText, dest === d && styles.destTextOn]}>
               {t(d === 'reel' ? 'reels.reel' : 'reels.story')}
             </Text>
@@ -295,7 +172,7 @@ export default function CreateMedia() {
 
       {denied ? (
         <Text style={styles.empty}>{t('reels.galleryPermission')}</Text>
-      ) : step === 'gallery' ? (
+      ) : (
         <>
           <View style={[styles.preview, { height: previewH }]}>
             {selected && localUri ? (
@@ -350,72 +227,6 @@ export default function CreateMedia() {
             }}
           />
         </>
-      ) : (
-        <View style={{ flex: 1 }}>
-          <View style={[styles.preview, { height: previewH }]}>
-            {selected && localUri ? (
-              isVideo ? (
-                <PreviewVideo
-                  uri={localUri}
-                  start={trimRange.start}
-                  end={trimRange.end}
-                  style={StyleSheet.absoluteFill}
-                />
-              ) : (
-                <Image source={{ uri: localUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
-              )
-            ) : null}
-          </View>
-          {isVideo ? (
-            <TrimBar
-              duration={duration}
-              range={trimRange}
-              thumbs={thumbs}
-              onChange={(r) => setTrimRange(clampTrim(r.start, r.end, duration, dest))}
-            />
-          ) : null}
-          <TextInput
-            value={caption}
-            onChangeText={(v) => setCaption(v.slice(0, 500))}
-            placeholder={t('reels.caption')}
-            placeholderTextColor={colors.faint}
-            style={styles.caption}
-            multiline
-            maxLength={500}
-          />
-          <View style={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.md }}>
-            {photoAsPost ? <Text style={styles.hint}>{t('reels.photoAsPost')}</Text> : null}
-            <TouchableOpacity
-              style={[styles.publish, !!busy && styles.publishOff]}
-              disabled={!!busy}
-              onPress={() => void publish()}>
-              {busy ? (
-                <ActivityIndicator color={colors.white} />
-              ) : (
-                <Text style={styles.publishText}>
-                  {t(
-                    photoAsPost
-                      ? 'reels.publishPost'
-                      : dest === 'reel'
-                        ? 'reels.publishReel'
-                        : 'reels.publishStory',
-                  )}
-                </Text>
-              )}
-            </TouchableOpacity>
-            {busy ? (
-              <Text style={styles.stage}>
-                {t(
-                  busy === 'trim' || busy === 'copy'
-                    ? 'reels.trimming'
-                    : busy === 'compress'
-                      ? 'reels.compressing'
-                      : 'reels.uploading',
-                )}
-              </Text>
-            ) : null}
-          </View>
-        </View>
       )}
     </View>
   );
@@ -496,66 +307,4 @@ const makeStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    trimMeta: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: spacing.sm,
-    },
-    trimDur: {
-      color: colors.white,
-      backgroundColor: colors.primary,
-      borderRadius: 999,
-      paddingHorizontal: 14,
-      paddingVertical: 5,
-      fontWeight: '700',
-      overflow: 'hidden',
-    },
-    trimRange: { color: colors.muted, fontWeight: '600' },
-    trimBar: { height: 56, marginHorizontal: 16 },
-    filmstrip: { flexDirection: 'row', height: 56, borderRadius: 8, overflow: 'hidden' },
-    filmCell: { flex: 1, height: 56 },
-    trimShade: {
-      position: 'absolute',
-      top: 0,
-      bottom: 0,
-      backgroundColor: 'rgba(0,0,0,0.62)',
-    },
-    trimWindow: {
-      position: 'absolute',
-      top: 0,
-      bottom: 0,
-      borderTopWidth: 3,
-      borderBottomWidth: 3,
-      borderColor: colors.accent,
-    },
-    trimHandle: {
-      position: 'absolute',
-      top: 0,
-      bottom: 0,
-      width: 16,
-      backgroundColor: colors.accent,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    trimGrip: { width: 3, height: 22, borderRadius: 2, backgroundColor: colors.white },
-    caption: {
-      color: colors.text,
-      fontSize: fonts.sizes.md,
-      paddingHorizontal: spacing.md,
-      paddingTop: spacing.md,
-      minHeight: 52,
-      textAlignVertical: 'top',
-      outlineWidth: 0,
-      outlineStyle: 'none' as 'solid',
-    },
-    publish: {
-      backgroundColor: colors.primary,
-      borderRadius: 999,
-      paddingVertical: 14,
-      alignItems: 'center',
-    },
-    publishOff: { opacity: 0.6 },
-    publishText: { color: colors.white, fontWeight: '700', fontSize: fonts.sizes.md },
-    stage: { color: colors.muted, textAlign: 'center', marginTop: spacing.sm },
   });

@@ -29,6 +29,9 @@ module.exports = {
         'android.permission.POST_NOTIFICATIONS',
       ],
       predictiveBackGestureEnabled: false,
+      // الكيبورد بيغيّر مقاس النافذة (مش pan) — مع automaticOffset
+      // الدفع بيتحسب من ارتفاع الكيبورد الفعلي على كل جهاز
+      softwareKeyboardLayoutMode: 'resize',
       googleServicesFile,
     },
     experiments: {

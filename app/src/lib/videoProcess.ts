@@ -1,14 +1,20 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
 import { copyAsync } from 'expo-file-system/legacy';
-import { compress, trim } from 'react-native-video-trim';
+import type { MediaToolkit as MediaToolkitType } from 'react-native-media-toolkit';
 import { logError } from '../services/errorLog';
 
 /**
- * قص + ضغط فيديو على الجهاز قبل الرفع (ريلز/ستوري).
- * المكتبة: react-native-video-trim (MIT، Expo-compatible، New Architecture)
- * — قص وضغط headless في مكتبة واحدة، وFFmpegKit الأصلي متقاعد وباينرياته
- * اتشالت فمش خيار. Native module: يحتاج بناء جديد (prebuild) ومبيشتغلش
- * في Expo Go.
+ * قص + ضغط فيديو على الجهاز قبل الرفع (ريلز/ستوري/شات).
+ * المحرك: react-native-media-toolkit (MIT، مجاني) — Media3 Transformer
+ * على أندرويد وAVFoundation على iOS، أي ترميز عتاد الجهاز نفسه،
+ * بلا FFmpeg. القص والضغط في مرور ترميز واحد: compressVideo بتاخد
+ * startTime/endTime مع bitrate/width فبتقص وتضغط في نفس التمريرة.
+ * (react-native-compressor اتستبعد: مفيهوش قص، فكان هيحتاج مكتبة
+ * قص تانية ومرورين.) Native module (Nitro): يحتاج بناء جديد
+ * (prebuild/dev build) ومبيشتغلش في Expo Go ولا الويب — عشان كده
+ * التحميل كسول جوه الدالة، فاستيراد الشاشات مبيوقعش التطبيق،
+ * والفشل بيتسجّل وبيترمي كخطأ عادي.
  *
  * حدود Alex النهائية: المصدر لحد ٣٠ دقيقة، ريلز ١٥–٣٠ ثانية،
  * ستوري ١٠–٦٠ ثانية (الستوري بتتمسح بعد ٢٤ ساعة).
@@ -21,7 +27,9 @@ export const MIN_STORY_SEC = 10;
 /** سقف حجم الرفع — ستوري ٦٠ ثانية عند ~١٫٤ Mbps ≈ ١١ ميجا، والسقف ١٢ ميجا */
 export const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 const TARGET_BITRATE = 1_400_000;
+const LOW_BITRATE = 800_000;
 const MAX_LONG_SIDE = 1280; // 720p عمودي = 720×1280
+const LOW_LONG_SIDE = 960;
 
 export type VideoDestination = 'reel' | 'story' | 'chat';
 /** فيديو الشات: قص لحد ٦٠ ثانية (سقف الرفع ١٢ ميجا) */
@@ -68,15 +76,42 @@ function fileSize(uri: string): number {
   }
 }
 
-export type ProcessStage = 'copy' | 'trim' | 'compress' | 'done';
+export type ProcessStage = 'copy' | 'trim' | 'compress' | 'upload' | 'done';
 
-/** أبعاد ضغط تحفظ نسبة العرض/الارتفاع، بلا تكبير، وأرقام زوجية للترميز. */
-function scaledDims(width: number, height: number, maxLongSide: number): { width: number; height: number } {
+/** آخر خطأ فيديو على الجهاز — للتشخيص من غير ما نفتح سجل الخادم. */
+const LAST_ERROR_KEY = 'darklink.video.lastError';
+export interface LastVideoError {
+  stage: ProcessStage;
+  message: string;
+  at: string;
+}
+
+export async function getLastVideoError(): Promise<LastVideoError | null> {
+  try {
+    const raw = await AsyncStorage.getItem(LAST_ERROR_KEY);
+    return raw ? (JSON.parse(raw) as LastVideoError) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** يسجّل آخر خطأ محليًا + في error_logs — عمره ما يرمي. */
+export function recordLastVideoError(error: unknown, stage: ProcessStage): void {
+  const message =
+    error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  void AsyncStorage.setItem(
+    LAST_ERROR_KEY,
+    JSON.stringify({ stage, message: message.slice(0, 500), at: new Date().toISOString() }),
+  ).catch(() => {});
+  void logError(error, `videoProcess/${stage}`);
+}
+
+/** عرض الإخراج بعد تصغير أطول ضلع — المكتبة بتاخد max width وبتحفظ النسبة. */
+function scaledWidth(width: number, height: number, maxLongSide: number): number {
   const w = Math.max(2, width || 720);
   const h = Math.max(2, height || 1280);
   const scale = Math.min(1, maxLongSide / Math.max(w, h));
-  const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
-  return { width: even(w * scale), height: even(h * scale) };
+  return Math.max(2, Math.round((w * scale) / 2) * 2);
 }
 
 function sourceExt(uri: string): string {
@@ -94,12 +129,33 @@ function deleteQuiet(uri: string | null): void {
   }
 }
 
+function asFileUri(uri: string): string {
+  return uri.includes('://') ? uri : `file://${uri}`;
+}
+
+/** تحميل كسول: إنشاء الـ HybridObject بيحصل عند استيراد المكتبة،
+ *  فلو اتستوردت فوق هتوقع الويب/Expo Go بمجرد فتح أي شاشة فيديو. */
+function loadToolkit(): typeof MediaToolkitType {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const mod = require('react-native-media-toolkit') as {
+    MediaToolkit: typeof MediaToolkitType;
+  };
+  return mod.MediaToolkit;
+}
+
+interface Processed {
+  uri: string;
+  durationSec: number;
+  bytes: number;
+}
+
 /**
  * ينسخ المصدر لملف كاش file:// أولاً (روابط المعرض content:// وph://
- * مكتبة القص الأصلية ما بتفتحهاش بثبات على أندرويد)، ثم يقص
- * [start,end] ويضغط بنسبة أبعاد محفوظة. لو الناتج عدى السقف يعيد
- * الضغط بمعدل أقل مرة واحدة، ولو لسه عالي يرمي خطأ (مفيش رفع خام).
- * كل مرحلة بتسجّل خطأها بـ logError مع اسم المرحلة قبل ما ترميه.
+ * المحرك الأصلي ما بيفتحهاش بثبات على أندرويد)، ثم يقص ويضغط في
+ * مرور واحد. لو الناتج عدى السقف يعيد بجودة أقل مرة واحدة. لو
+ * المرور الواحد فشل أصلًا: بديل احتياطي — قص بس (passthrough سريع)،
+ * لو المقصوص تحت ١٢ ميجا بيترفع زي ما هو، ولو أعلى بيتضغط بجودة
+ * أقل. مفيش رفع خام فوق السقف أبدًا. كل فشل بيتسجّل كآخر خطأ.
  */
 export async function processVideo(
   uri: string,
@@ -108,52 +164,91 @@ export async function processVideo(
   width: number,
   height: number,
   onStage?: (s: ProcessStage) => void,
-): Promise<{ uri: string; durationSec: number; bytes: number }> {
-  let stage: ProcessStage = 'copy';
+): Promise<Processed> {
+  const startMs = Math.round(startSec * 1000);
+  const endMs = Math.round(endSec * 1000);
+  const clipSec = Math.round(endSec - startSec);
   let copiedUri: string | null = null;
-  let trimmedUri: string | null = null;
+  let stage: ProcessStage = 'copy';
+  const intermediates: string[] = [];
   try {
     onStage?.('copy');
     copiedUri = `${Paths.cache.uri}video-src-${Date.now()}.${sourceExt(uri)}`;
     await copyAsync({ from: uri, to: copiedUri });
-    stage = 'trim';
-    onStage?.('trim');
-    const trimmed = await trim(copiedUri, {
-      startTime: Math.round(startSec * 1000),
-      endTime: Math.round(endSec * 1000),
-    });
-    trimmedUri = trimmed.outputPath.startsWith('file://')
-      ? trimmed.outputPath
-      : `file://${trimmed.outputPath}`;
+    const toolkit = loadToolkit();
+
+    const finish = (outUri: string, bytes: number, durationMs: number): Processed => {
+      onStage?.('done');
+      return {
+        uri: outUri,
+        durationSec: durationMs > 0 ? Math.round(durationMs / 1000) : clipSec,
+        bytes,
+      };
+    };
+
+    // المرور الواحد: قص + ضغط مع بعض
     stage = 'compress';
     onStage?.('compress');
-    let out = await compress(trimmedUri, {
-      bitrate: TARGET_BITRATE,
-      ...scaledDims(width, height, MAX_LONG_SIDE),
-      frameRate: 30,
-      outputExt: 'mp4',
-    });
-    let outUri = out.outputPath.startsWith('file://') ? out.outputPath : `file://${out.outputPath}`;
-    let bytes = fileSize(outUri);
-    if (bytes > MAX_UPLOAD_BYTES) {
-      deleteQuiet(outUri);
-      out = await compress(trimmedUri, {
-        bitrate: 800_000,
-        ...scaledDims(width, height, 960),
-        frameRate: 30,
-        outputExt: 'mp4',
+    try {
+      let out = await toolkit.compressVideo(copiedUri, {
+        startTime: startMs,
+        endTime: endMs,
+        bitrate: TARGET_BITRATE,
+        width: scaledWidth(width, height, MAX_LONG_SIDE),
       });
-      outUri = out.outputPath.startsWith('file://') ? out.outputPath : `file://${out.outputPath}`;
-      bytes = fileSize(outUri);
+      let outUri = asFileUri(out.uri);
+      let bytes = out.size || fileSize(outUri);
+      if (bytes > MAX_UPLOAD_BYTES) {
+        intermediates.push(outUri);
+        out = await toolkit.compressVideo(copiedUri, {
+          startTime: startMs,
+          endTime: endMs,
+          bitrate: LOW_BITRATE,
+          width: scaledWidth(width, height, LOW_LONG_SIDE),
+        });
+        outUri = asFileUri(out.uri);
+        bytes = out.size || fileSize(outUri);
+      }
+      if (bytes <= 0 || bytes > MAX_UPLOAD_BYTES) throw new Error('video_too_large');
+      return finish(outUri, bytes, out.duration);
+    } catch (compressError) {
+      recordLastVideoError(compressError, 'compress');
+      // بديل احتياطي: قص بس — لو تحت السقف بيترفع، وإلا جودة أقل
+      stage = 'trim';
+      onStage?.('trim');
+      const trimmed = await toolkit.trimVideo(copiedUri, {
+        startTime: startMs,
+        endTime: endMs,
+      });
+      const trimmedUri = asFileUri(trimmed.uri);
+      const trimmedBytes = trimmed.size || fileSize(trimmedUri);
+      if (
+        trimmedBytes > 0 &&
+        trimmedBytes <= MAX_UPLOAD_BYTES &&
+        /\.mp4$/i.test(trimmedUri.split('?')[0])
+      ) {
+        return finish(trimmedUri, trimmedBytes, trimmed.duration);
+      }
+      intermediates.push(trimmedUri);
+      stage = 'compress';
+      onStage?.('compress');
+      const low = await toolkit.compressVideo(trimmedUri, {
+        bitrate: LOW_BITRATE,
+        width: scaledWidth(width, height, LOW_LONG_SIDE),
+      });
+      const lowUri = asFileUri(low.uri);
+      const lowBytes = low.size || fileSize(lowUri);
+      if (lowBytes <= 0 || lowBytes > MAX_UPLOAD_BYTES) {
+        intermediates.push(lowUri);
+        throw new Error('video_too_large');
+      }
+      return finish(lowUri, lowBytes, low.duration);
     }
-    if (bytes > MAX_UPLOAD_BYTES) throw new Error('video_too_large');
-    onStage?.('done');
-    return { uri: outUri, durationSec: Math.round(endSec - startSec), bytes };
   } catch (e) {
-    void logError(e, `videoProcess/${stage}`);
-    throw e instanceof Error ? e : new Error(`video_${stage}_failed`);
+    recordLastVideoError(e, stage);
+    throw e instanceof Error ? e : new Error('video_process_failed');
   } finally {
     deleteQuiet(copiedUri);
-    deleteQuiet(trimmedUri);
+    for (const u of intermediates) deleteQuiet(u);
   }
 }

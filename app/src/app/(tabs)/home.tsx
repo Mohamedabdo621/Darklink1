@@ -12,6 +12,7 @@ import { Avatar } from '../../components/Avatar';
 import { IntentionalPressable } from '../../components/IntentionalPressable';
 import { StoryRing } from '../../components/StoryRing';
 import PostCard from '../../components/PostCard';
+import CreateSheet from '../../components/CreateSheet';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
@@ -61,6 +62,7 @@ export default function Home() {
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
   /** أول تحميل اكتمل؟ — قبلها مفيش أي رقم/حالة بتتعرض: هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
    *  ظاهرة لحد ما الجديد ييجي (مفيش وميض هياكل مع كل رجوع للصفحة). */
   const [firstLoaded, setFirstLoaded] = useState(false);
@@ -396,7 +398,7 @@ export default function Home() {
               مطلقاً مهما اختلف عرض الجنبين. أيقونة المجتمع اتشالت
               من الهيدر بطلب Alex (الشاشة نفسها باقية) */}
           <TouchableOpacity
-            onPress={() => router.push('/compose-post')}
+            onPress={() => setCreateOpen(true)}
             style={styles.bell}
             hitSlop={2}
             accessibilityLabel={t('misc.a11yCompose')}>
@@ -541,9 +543,9 @@ export default function Home() {
             )}
             {feedBusy && feedLoaded ? <SkeletonPost /> : null}
           </View>
-        {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
-            المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
-        <View style={{ height: 84 }} />
+        {/* مساحة سفلية: الشريط عايم فوق المحتوى، ومن غيرها آخر
+            العناصر بتقعد تحته. */}
+        <View style={{ height: 96 }} />
       </HomeScroll>
       {/* Nova عايمة في الرئيسية فقط — أصغر وأنزل قرب التابات،
           وبتختفي مع التمرير لتحت وترجع مع الطلوع */}
@@ -591,6 +593,7 @@ export default function Home() {
         </Animated.View>
       </Animated.View>
     </Screen>
+      <CreateSheet visible={createOpen} onClose={() => setCreateOpen(false)} />
     </TabSwipe>
   );
 }

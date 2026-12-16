@@ -214,6 +214,7 @@ export default function PostDetail() {
 
   return (
     <Screen edgeToEdge>
+      <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
           <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
@@ -221,7 +222,6 @@ export default function PostDetail() {
         <Text style={styles.topTitle}>{t('misc.postTitle')}</Text>
         <View style={{ width: 24 }} />
       </View>
-      <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
         {!loaded ? (
           <View>

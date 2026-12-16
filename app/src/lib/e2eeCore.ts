@@ -147,9 +147,34 @@ export function decryptTextV2(
 
 export function envelopeVersion(body: string | null | undefined): 0 | 1 | 2 {
   if (!body) return 0;
-  if (body.startsWith('{"v":2,')) return 2;
-  if (body.startsWith('{"v":1,"n":"')) return 1;
-  return 0;
+  // التحقق بالبنية نفسها مش بالبادئة الحرفية: ترتيب مفاتيح/
+  // مسافات مختلفة (ظرف جاي من نسخة تانية) لازم يتعرف، ونص
+  // مستخدم بيبدأ بـ {"v":2, بالصدفة ميتخفيش كأنه ظرف.
+  const trimmed = body.trim();
+  if (!trimmed.startsWith('{')) return 0;
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      v?: unknown;
+      n?: unknown;
+      c?: unknown;
+      spk?: unknown;
+      keys?: unknown;
+    };
+    if (typeof parsed.n !== 'string' || typeof parsed.c !== 'string') return 0;
+    if (parsed.v === 2 && typeof parsed.spk === 'string' && Array.isArray(parsed.keys)) {
+      return 2;
+    }
+    if (parsed.v === 1) return 1;
+    return 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** هل النص ده ظرف تشفير خام؟ حارس العرض: الظرف الخام مبيظهرش
+ *  للمستخدم أبدًا — يا يتفك يا يتعرض كرسالة مش قادرة تتقرا. */
+export function isRawEnvelope(body: string | null | undefined): boolean {
+  return envelopeVersion(body) !== 0;
 }
 
 // ---------------- النسخة الاحتياطية المشفرة للمفاتيح ----------------

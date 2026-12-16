@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Redirect, usePathname } from 'expo-router';
+import { Redirect, router, usePathname } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
 import type { TabTriggerSlotProps } from 'expo-router/ui';
 import { Ionicons } from '@expo/vector-icons';
@@ -31,9 +31,17 @@ import {
   useTabBarHidden,
 } from '../../lib/tabBarScroll';
 import type { ThemeColors } from '../../theme';
+import TabPager, { type TabPagerHandle } from '../../components/TabPager';
+import { TabPagerProvider } from '../../lib/tabPager';
+import { useTabSwipeLocked } from '../../lib/tabSwipeLock';
+import Home from './home';
+import Chats from './chats';
+import Discover from './discover';
+import ProfileTab from './profile';
 // شريط تبويبات سفلي عايم هادي بأيقونات خط رفيع (ليل هادي/فاتح هادي)
-// (مبني على Tabs المدمج في expo-router/ui — بديل material-top-tabs الذي كان
-// يفشل عند التسجيل: Couldn't register the navigator)
+// التنقّل على الناتيف بـ pager ناتيف (react-native-pager-view)
+// بيتبع الإصبع والكبسولة مربوطة بموضع الصفحات؛ المسارات لسه
+// expo-router/ui Tabs (الويب والمجتمع بيترسموا بـ TabSlot).
 // أربع خانات فقط (معتمد 2026-12-15): الرئيسية (التايم لاين) ·
 // المحادثات · البحث · البروفايل. شاشة المجتمع (timeline) مخفية من
 // الشريط فقط ولسه موجودة وقابلة للوصول من الرئيسية — لا حذف.
@@ -46,8 +54,8 @@ const TABS = [
 
 const TabButton = forwardRef<
   any,
-  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number; active: boolean }
->(function TabButton({ icon, iconFocused, label, badge, active, isFocused: _isFocused, ...props }, ref) {
+  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number; active: boolean; onTabPress?: () => void }
+>(function TabButton({ icon, iconFocused, label, badge, active, onTabPress, isFocused: _isFocused, ...props }, ref) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -57,6 +65,9 @@ const TabButton = forwardRef<
       accessibilityState={{ selected: active }}
       onPress={(e) => {
         Haptics.selectionAsync().catch(() => {});
+        // الـ pager يتحرك الأول (انزلاق ناتيف)، وبعدين التنقّل
+        // بالمسار يثبّت الحالة — الاتنين لنفس الهدف فمفيش قفزة.
+        onTabPress?.();
         props.onPress?.(e);
       }}
       style={({ pressed }) => [
@@ -109,19 +120,17 @@ export default function TabsLayout() {
     () => makeStyles(colors, bottomMargin),
     [colors, bottomMargin],
   );
-  // الشريط بيختفي مع التمرير لتحت ويرجع مع الطلوع (زي Nova):
-  // الشاشات بتبلّغ موضعها في lib/tabBarScroll، وهنا الحركة بس.
-  // الغلاف بيتحرك لتحت وارتفاعه بيصغر بنفس التوقيت، فالمحتوى
-  // بيتمدّد بنعومة من غير قفزة. على الويب الشريط fixed أصلًا،
-  // فالانزلاق لوحده بيطلّعه بره الشاشة.
+  // الشريط عايم فوق المحتوى (absolute) وبيختفي مع التمرير لتحت
+  // ويرجع مع الطلوع (زي Nova): الحركة انزلاق + شفافية بس،
+  // من غير أي تغيير في ارتفاع الحاوية — المحتوى ثابت المقاس
+  // فمفيش نطة ارتفاع ولا إعادة تخطيط للصفحات وهي بتتسحب.
   const tabBarHidden = useTabBarHidden();
   const [tabBarAnim] = useState(() => new Animated.Value(1));
   useEffect(() => {
     Animated.timing(tabBarAnim, {
       toValue: tabBarHidden ? 0 : 1,
       duration: 220,
-      // ارتفاع الغلاف خاصية تخطيط — المحرك JS للحركة كلها
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start();
   }, [tabBarHidden, tabBarAnim]);
   // تبديل التبويب بيظهر الشريط دايمًا — شاشة لسه مبلّغتش (محادثات/
@@ -131,51 +140,111 @@ export default function TabsLayout() {
   useEffect(() => {
     showTabBar();
   }, [pathname]);
-  // كبسولة التبويب النشط المنزلقة (زي المعاينة المعتمدة): بنفسجي
-  // شفاف خلف الأيقونة والتسمية، تنزلق بين المواضع في 340ms.
-  // الموضع بيتحسب من عرض الشريط المقاس فعليًا واتجاه الواجهة:
-  // في العربي أول تبويب (الرئيسية) على اليمين، وفي الإنجليزي شمال.
+  // كبسولة التبويب النشط مربوطة بموضع الصفحات نفسه: pageProgress
+  // تقدّم منطقي مستمر (0..3) بييجي من onPageScroll بتاع الـ pager
+  // لحظة بلحظة، فالكبسولة بتمشي مع إصبعك بالظبط — في العربي
+  // أول تبويب (الرئيسية) على اليمين فالكبسولة بتتحرك شمال مع
+  // تقدّم الصفحات، وفي الإنجليزي العكس. على الويب (مفيش pager)
+  // نفس القيمة بتتحرك بأنيميشن عند تبديل التبويب.
   // شاشة مش في الشريط (المجتمع) = مفيش كبسولة.
   const activeTabIndex = TABS.findIndex((tab) => pathname.endsWith(`/${tab.name}`));
+  const usePager = Platform.OS !== 'web' && activeTabIndex >= 0;
+  const rtl = isAppRTL();
   const [barWidth, setBarWidth] = useState(0);
-  const [capsuleX] = useState(() => new Animated.Value(0));
+  const [pageProgress] = useState(
+    () => new Animated.Value(activeTabIndex >= 0 ? activeTabIndex : 0),
+  );
   const [capsuleOpacity] = useState(() => new Animated.Value(0));
-  const capsulePlaced = useRef(false);
+  // الأيقونة/التسمية النشطة بتتبع أقرب صفحة أثناء السحب (مش بس
+  // عند الاستقرار) — بتتحدّث بس لما الأقرب يتغيّر، فمفيش ريندر
+  // مع كل حدث سحب.
+  const [visualTabIndex, setVisualTabIndex] = useState(
+    activeTabIndex >= 0 ? activeTabIndex : 0,
+  );
+  const visualRef = useRef(visualTabIndex);
+  // مزامنة النشط البصري مع المسار أثناء الرندر (نمط React
+  // المعتمد بدل setState جوه effect) — السحب بيحرّكه بعد كده
+  // من onPageProgress لحد ما المسار يستقر على صفحة جديدة.
+  const [syncedActive, setSyncedActive] = useState(activeTabIndex);
+  if (activeTabIndex >= 0 && activeTabIndex !== syncedActive) {
+    setSyncedActive(activeTabIndex);
+    setVisualTabIndex(activeTabIndex);
+  }
+  const pagerRef = useRef<TabPagerHandle>(null);
+  const currentPageRef = useRef(activeTabIndex >= 0 ? activeTabIndex : 0);
+  const carouselLocked = useTabSwipeLocked();
   const tabWidth = barWidth / TABS.length;
   const capsuleWidth = Math.max(0, Math.min(tabWidth - 6, 84));
+  const slotX = (i: number) => {
+    const slotLeft = rtl ? barWidth - (i + 1) * tabWidth : i * tabWidth;
+    return slotLeft + (tabWidth - capsuleWidth) / 2;
+  };
+  const capsuleX =
+    barWidth > 0
+      ? pageProgress.interpolate({
+          inputRange: [0, TABS.length - 1],
+          outputRange: [slotX(0), slotX(TABS.length - 1)],
+          extrapolate: 'clamp',
+        })
+      : 0;
   useEffect(() => {
-    if (barWidth <= 0) return;
-    if (activeTabIndex < 0) {
-      Animated.timing(capsuleOpacity, {
-        toValue: 0,
-        duration: 180,
-        useNativeDriver: false,
-      }).start();
-      return;
-    }
-    const slotLeft = isAppRTL()
-      ? barWidth - (activeTabIndex + 1) * tabWidth
-      : activeTabIndex * tabWidth;
-    const x = slotLeft + (tabWidth - capsuleWidth) / 2;
-    if (!capsulePlaced.current) {
-      // أول موضع بيتحط فورًا من غير انزلاق من الصفر
-      capsuleX.setValue(x);
-      capsuleOpacity.setValue(1);
-      capsulePlaced.current = true;
-    } else {
-      Animated.timing(capsuleX, {
-        toValue: x,
+    Animated.timing(capsuleOpacity, {
+      toValue: activeTabIndex >= 0 ? 1 : 0,
+      duration: 180,
+      useNativeDriver: true,
+    }).start();
+    if (activeTabIndex < 0) return;
+    visualRef.current = activeTabIndex;
+    if (!usePager) {
+      // ويب: مفيش سحب صفحات، الكبسولة تنزلق بالأنيميشن
+      Animated.timing(pageProgress, {
+        toValue: activeTabIndex,
         duration: 340,
         easing: Easing.bezier(0.3, 0.9, 0.3, 1.05),
-        useNativeDriver: false,
+        useNativeDriver: true,
       }).start();
+    } else if (currentPageRef.current !== activeTabIndex) {
+      // تنقّل خارجي لتبويب (رابط/زر من شاشة تانية) والـ pager
+      // واقف على صفحة تانية: حرّكه بنفس الانزلاق الناتيف.
+      currentPageRef.current = activeTabIndex;
+      pagerRef.current?.setPage(activeTabIndex);
     }
-    Animated.timing(capsuleOpacity, {
-      toValue: 1,
-      duration: 180,
-      useNativeDriver: false,
-    }).start();
-  }, [activeTabIndex, barWidth, tabWidth, capsuleWidth, capsuleX, capsuleOpacity]);
+  }, [activeTabIndex, usePager, pageProgress, capsuleOpacity]);
+  // رجوع الـ pager بعد شاشة المجتمع: بيتركّب من جديد على صفحة
+  // التبويب الحالي، فالكبسولة تتحط على موضعها فورًا بلا انزلاق
+  // من موضع قديم.
+  const pagerMountedRef = useRef(false);
+  useEffect(() => {
+    if (usePager && !pagerMountedRef.current && activeTabIndex >= 0) {
+      currentPageRef.current = activeTabIndex;
+      pageProgress.setValue(activeTabIndex);
+    }
+    pagerMountedRef.current = usePager;
+  }, [usePager, activeTabIndex, pageProgress]);
+  const onPageProgress = (progress: number) => {
+    pageProgress.setValue(progress);
+    const nearest = Math.round(progress);
+    if (nearest !== visualRef.current) {
+      visualRef.current = nearest;
+      setVisualTabIndex(nearest);
+    }
+  };
+  const onPageSelected = (index: number) => {
+    if (index === currentPageRef.current && pathname.endsWith(`/${TABS[index].name}`)) {
+      return;
+    }
+    currentPageRef.current = index;
+    showTabBar();
+    // navigate مش push: تبديل تبويب حقيقي ما بيكدّسش نسخ
+    router.navigate(TABS[index].href);
+  };
+  const onTabPress = (index: number) => {
+    showTabBar();
+    if (usePager && index !== currentPageRef.current) {
+      currentPageRef.current = index;
+      pagerRef.current?.setPage(index);
+    }
+  };
   // الويب: الصفحة نفسها بتسكرول في كل التبويبات (بما فيها
   // المحادثات والبحث)، فبنرصد سكرول النافذة هنا مرة واحدة.
   useEffect(() => {
@@ -248,15 +317,47 @@ export default function TabsLayout() {
     <View style={{ flex: 1, backgroundColor: 'transparent' }}>
       {/* الخلفية الهادية بتيجي من الـ root layout ورا كل حاجة. */}
       <Tabs>
-        <TabSlot />
+        {usePager ? (
+          // ناتيف: الأربع صفحات في pager واحد بيتبع الإصبع،
+          // والمسار بيتلحق بالصفحة المستقرة (onPageSelected).
+          // كاروسيل صور ماسك السحبة = سحب الـ pager واقف.
+          <TabPagerProvider>
+            <TabPager
+              ref={pagerRef}
+              initialPage={activeTabIndex}
+              rtl={rtl}
+              scrollEnabled={!carouselLocked}
+              onPageProgress={onPageProgress}
+              onPageSelected={onPageSelected}>
+              <View key="home" style={{ flex: 1 }} collapsable={false}>
+                <Home />
+              </View>
+              <View key="chats" style={{ flex: 1 }} collapsable={false}>
+                <Chats />
+              </View>
+              <View key="discover" style={{ flex: 1 }} collapsable={false}>
+                <Discover />
+              </View>
+              <View key="profile" style={{ flex: 1 }} collapsable={false}>
+                <ProfileTab />
+              </View>
+            </TabPager>
+          </TabPagerProvider>
+        ) : (
+          // ويب + شاشة المجتمع المخفية: المسار العادي زي ما كان
+          <TabSlot />
+        )}
         {isDesktopWeb ? null : (
           <Animated.View
+            pointerEvents={tabBarHidden ? 'none' : 'auto'}
             style={{
-              height: tabBarAnim.interpolate({
-                inputRange: [0, 1],
-                // 56 ارتفاع الشريط + هامشه السفلي (spacing.sm + أمان)
-                outputRange: [0, 56 + bottomMargin],
-              }),
+              // عايم فوق المحتوى: موضع مطلق ثابت المقاس،
+              // الإخفاء انزلاق لتحت بس — بلا نطة ارتفاع
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: 0,
+              zIndex: 10,
               opacity: tabBarAnim,
               transform: [
                 {
@@ -299,7 +400,8 @@ export default function TabsLayout() {
                 href={tab.href}
                 asChild>
                 <TabButton
-                  active={tabIndex === activeTabIndex}
+                  active={tabIndex === visualTabIndex}
+                  onTabPress={() => onTabPress(tabIndex)}
                   icon={tab.icon}
                   iconFocused={tab.iconFocused}
                   label={t(tab.labelKey)}

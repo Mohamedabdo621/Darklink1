@@ -26,6 +26,7 @@ import {
 } from '../lib/videoProcess';
 import { PreviewVideo, TrimBar } from './VideoTrim';
 import { OnceIcon } from './OnceIcon';
+import { isAppRTL } from '../lib/direction';
 
 export interface ChatVideoSelection {
   uri: string;
@@ -234,13 +235,21 @@ export function ChatVideoPicker({
               thumbs={thumbs}
               onChange={(r) => setRange(clampTrim(r.start, r.end, duration, 'chat'))}
             />
-            <View style={[styles.sendRow, { paddingBottom: insets.bottom + spacing.md }]}>
+            <View
+              style={[
+                styles.sendRow,
+                { marginBottom: insets.bottom + spacing.md },
+              ]}>
               <TouchableOpacity
                 onPress={() => setViewOnce((v) => !v)}
                 hitSlop={6}
+                style={[styles.oncePill, viewOnce && styles.oncePillOn]}
                 accessibilityLabel={t('chat.viewOnce')}
                 accessibilityState={{ selected: viewOnce }}>
-                <OnceIcon size={34} active={viewOnce} />
+                <OnceIcon size={26} active={viewOnce} />
+                <Text style={[styles.onceText, viewOnce && styles.onceTextOn]}>
+                  {t('chat.viewOnce')}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.send}
@@ -256,6 +265,12 @@ export function ChatVideoPicker({
                     viewOnce,
                   })
                 }>
+                <Ionicons
+                  name="paper-plane"
+                  size={17}
+                  color="#ffffff"
+                  style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }}
+                />
                 <Text style={styles.sendText}>{t('common.send')}</Text>
               </TouchableOpacity>
             </View>
@@ -337,20 +352,52 @@ const makeStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
+    // شيت إرسال هادي بنفس لغة شيتات التطبيق
     sendRow: {
       marginTop: 'auto',
+      marginHorizontal: spacing.md,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.md,
-      paddingHorizontal: spacing.md,
-      paddingTop: spacing.md,
+      gap: spacing.sm,
+      padding: spacing.sm,
+      backgroundColor: colors.sheet,
+      borderRadius: 20,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.28,
+      shadowRadius: 16,
+      elevation: 8,
     },
+    oncePill: {
+      height: 48,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      backgroundColor: colors.surfaceLight,
+      borderWidth: 1,
+      borderColor: 'transparent',
+      borderRadius: 999,
+      paddingHorizontal: 14,
+    },
+    oncePillOn: {
+      backgroundColor: colors.tabActiveBg,
+      borderColor: colors.tabActiveBorder,
+    },
+    onceText: {
+      color: colors.text,
+      fontSize: fonts.sizes.sm,
+      fontWeight: fonts.weights.bold,
+    },
+    onceTextOn: { color: colors.tabActiveFg },
     send: {
       flex: 1,
-      backgroundColor: colors.primary,
+      height: 48,
+      flexDirection: 'row',
+      gap: 8,
+      backgroundColor: colors.primaryCalm,
       borderRadius: 999,
-      paddingVertical: 14,
       alignItems: 'center',
+      justifyContent: 'center',
     },
     sendText: { color: colors.white, fontWeight: '700', fontSize: fonts.sizes.md },
   });

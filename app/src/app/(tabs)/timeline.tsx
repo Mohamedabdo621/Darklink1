@@ -194,6 +194,7 @@ export default function Timeline() {
             والزرار العايم "+" بيتحرك مع القايمة بدل ما يثبت. */}
         <TabBarScrollView
           style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: 96 }}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />

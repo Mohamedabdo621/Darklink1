@@ -316,7 +316,8 @@ export default function Discover() {
         data={items}
         keyExtractor={(item) => item.id}
         contentContainerStyle={{
-          paddingBottom: spacing.xl,
+          // الشريط عايم فوق المحتوى — آخر كارت لازم يعدّي فوقه
+          paddingBottom: 96,
         }}
         refreshing={refreshing}
         onRefresh={onRefresh}

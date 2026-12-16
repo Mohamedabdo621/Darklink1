@@ -7,7 +7,9 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
+import { View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import { useInTabPager } from '../lib/tabPager';
 import { isAppRTL } from '../lib/direction';
 import {
   closeOpenRows,
@@ -58,6 +60,9 @@ export function TabSwipe({
   current: (typeof ORDER)[number] | 'timeline';
   children: React.ReactNode;
 }) {
+  // جوه pager التبويبات السحبة للناتيف نفسه — الإيماءة دي تسكت
+  // خالص وتمرّر المحتوى زي ما هو (من غير GestureDetector).
+  const inPager = useInTabPager();
   const found = ORDER.indexOf(current as (typeof ORDER)[number]);
   const idx = found < 0 ? 0 : found;
   const rtl = isAppRTL();
@@ -209,7 +214,8 @@ export function TabSwipe({
   // تسجيل go() بمفتاح التبويب — سحبة سريعة على صف شات بتناديه عند
   // الإفلات. الكتابة أثناء الريندر مقصودة: go بتتغير مع كل ريندر
   // والتسجيل لازم يفضل طازة.
-  registerTabSwipeGo(current, go);
+  if (!inPager) registerTabSwipeGo(current, go);
+  if (inPager) return <View style={{ flex: 1 }}>{children}</View>;
   return (
     <GestureDetector gesture={pan}>
       <Animated.View style={animatedStyle}>{children}</Animated.View>

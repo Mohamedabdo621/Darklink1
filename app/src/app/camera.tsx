@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
+  ActivityIndicator,
   Animated,
   Image,
   Linking,
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -23,6 +25,11 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { isAppRTL } from '../lib/direction';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import Reanimated from 'react-native-reanimated';
+import { useComposerBottomMargin } from '../lib/composerKeyboardMargin';
 import { NeonButton } from '../components/ui';
 import { OnceIcon } from '../components/OnceIcon';
 import { appAlert } from '../lib/dialog';
@@ -51,6 +58,7 @@ const FLASH_CYCLE: FlashMode[] = ['off', 'auto', 'on'];
  *  وزر إعادة محاولة بدل السواد الصامت (onMountError). */
 export default function CameraScreen() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const params = useLocalSearchParams<{
@@ -70,6 +78,8 @@ export default function CameraScreen() {
   const [photoSource, setPhotoSource] = useState<'camera' | 'gallery'>('camera');
   /** مرة واحدة لصورة الكاميرا — نفس أيقونة ١ بتاعة المعرض في الشات */
   const [viewOnce, setViewOnce] = useState(false);
+  /** تعليق الصورة — بيتبعت مشفر جوه ظرف مفتاح الوسائط */
+  const [caption, setCaption] = useState('');
   const [busy, setBusy] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [focusPoint, setFocusPoint] = useState<{ x: number; y: number } | null>(null);
@@ -83,6 +93,7 @@ export default function CameraScreen() {
   const [spinAnim] = useState(() => new Animated.Value(0));
   const [focusAnim] = useState(() => new Animated.Value(0));
 
+  const composerMarginStyle = useComposerBottomMargin(insets.bottom + spacing.md);
   const conversationId = params.conversationId ?? '';
   const senderId = params.senderId ?? '';
   const replyToId = params.replyToId ? params.replyToId : null;
@@ -234,6 +245,7 @@ export default function CameraScreen() {
       if (photo?.uri) {
         setPhotoSource('camera');
         setViewOnce(false);
+        setCaption('');
         setPhotoUri(photo.uri);
       }
     } catch {
@@ -253,6 +265,7 @@ export default function CameraScreen() {
     if (res.canceled || !res.assets[0]) return;
     setPhotoSource('gallery');
     setViewOnce(false);
+    setCaption('');
     setPhotoUri(res.assets[0].uri);
   }, []);
 
@@ -284,6 +297,7 @@ export default function CameraScreen() {
         replyToId,
         null,
         viewOnce,
+        caption,
       );
       if (!msg) {
         // الرفع نجح بس الرسالة متحفظتش — امسح الملف من التخزين عشان
@@ -312,7 +326,7 @@ export default function CameraScreen() {
     } finally {
       setBusy(false);
     }
-  }, [photoUri, photoSource, viewOnce, conversationId, senderId, replyToId, busy, t]);
+  }, [photoUri, photoSource, viewOnce, caption, conversationId, senderId, replyToId, busy, t]);
 
   // ---- الإذن ----
   if (!permission) {
@@ -340,36 +354,90 @@ export default function CameraScreen() {
   }
 
   // ---- مراجعة الصورة بعد الالتقاط/الاختيار ----
-  // بلا تعليق اختياري: مسار إرسال الوسائط ما بيدعمش تعليق (body
-  // الرسالة المشفرة هو غلاف مفتاح الملف)، فمش هنخترع بيانات.
+  // الترتيب المعتمد: أدوات فوق، كبسولة تعليق وجنبها مرة واحدة براها تحت،
+  // إرسال دائرة بنفسجية. التعليق بيتبعت مشفر جوه ظرف المفتاح.
   if (photoUri) {
     return (
       <View style={styles.black}>
-        <Image source={{ uri: photoUri }} style={styles.preview} resizeMode="contain" />
-        <View style={styles.previewBar}>
+        {/* الصورة كاملة بلا قصّ (زي ما هتتبعت بالظبط) */}
+        <Image
+          source={{ uri: photoUri }}
+          style={StyleSheet.absoluteFill}
+          resizeMode="contain"
+        />
+        {/* أدوات فوق: إعادة التصوير + إغلاق، حبّات شيت صلبة هادية */}
+        <View style={[styles.previewTools, { marginTop: insets.top + spacing.md }]}>
           <TouchableOpacity
             onPress={() => {
               setPhotoUri(null);
               setViewOnce(false);
+              setCaption('');
             }}
-            style={styles.retakeBtn}
-            disabled={busy}
-            hitSlop={8}>
-            <Ionicons name="refresh-outline" size={20} color={colors.white} />
-            <Text style={styles.previewBtnText}>{t('camera.retake')}</Text>
-          </TouchableOpacity>
-          {/* مرة واحدة: نفس أيقونة ١ وقاعدة اللون (أبيض ليلي/أسود
-              نهاري) بتاعة معاينة صورة المعرض في الشات */}
-          <TouchableOpacity
-            onPress={() => setViewOnce((v) => !v)}
+            style={[styles.previewToolPill, busy && styles.previewOff]}
             disabled={busy}
             hitSlop={6}
-            accessibilityLabel={t('chat.viewOnce')}
-            accessibilityState={{ selected: viewOnce }}>
-            <OnceIcon size={40} active={viewOnce} />
+            accessibilityLabel={t('camera.retake')}>
+            <Ionicons name="refresh-outline" size={19} color={colors.primaryBright} />
+            <Text style={styles.previewToolText}>{t('camera.retake')}</Text>
           </TouchableOpacity>
-          <NeonButton title={t('camera.send')} onPress={() => void sendPhoto()} loading={busy} />
+          <TouchableOpacity
+            onPress={() => router.back()}
+            style={[styles.previewToolCircle, busy && styles.previewOff]}
+            disabled={busy}
+            hitSlop={6}
+            accessibilityLabel={t('common.cancel')}>
+            <Ionicons name="close" size={22} color={colors.text} />
+          </TouchableOpacity>
         </View>
+        {/* تحت: كبسولة تعليق + مرة واحدة براها جنبها + إرسال دائرة
+            بنفسجية — الكيبورد بيرفعها بارتفاعه الفعلي */}
+        <KeyboardAvoidingView
+          automaticOffset
+          behavior="padding"
+          style={styles.previewBottomWrap}>
+          <Reanimated.View
+            style={[styles.previewBottomRow, composerMarginStyle]}>
+            <View style={styles.captionCapsule}>
+              <TextInput
+                value={caption}
+                onChangeText={(v) => setCaption(v.slice(0, 500))}
+                placeholder={t('reels.caption')}
+                placeholderTextColor={colors.muted}
+                style={styles.captionInput}
+                multiline
+                maxLength={500}
+                editable={!busy}
+                cursorColor={colors.primaryBright}
+                selectionColor={colors.primaryBright}
+              />
+            </View>
+            <TouchableOpacity
+              onPress={() => setViewOnce((v) => !v)}
+              disabled={busy}
+              hitSlop={6}
+              style={[styles.previewOnceBtn, busy && styles.previewOff]}
+              accessibilityLabel={t('chat.viewOnce')}
+              accessibilityState={{ selected: viewOnce }}>
+              <OnceIcon size={38} active={viewOnce} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => void sendPhoto()}
+              disabled={busy}
+              style={[styles.previewSendCircle, busy && styles.previewOff]}
+              accessibilityLabel={t('camera.send')}>
+              {busy ? (
+                <ActivityIndicator size="small" color="#ffffff" />
+              ) : (
+                <Ionicons
+                  name="paper-plane"
+                  size={22}
+                  color="#ffffff"
+                  style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }}
+                />
+              )}
+            </TouchableOpacity>
+          </Reanimated.View>
+        </KeyboardAvoidingView>
       </View>
     );
   }
@@ -626,27 +694,104 @@ const makeStyles = (colors: ThemeColors) =>
       borderRadius: 30,
       backgroundColor: colors.white,
     },
-    preview: { flex: 1, backgroundColor: '#000000' },
-    previewBar: {
+    previewTools: {
+      position: 'absolute',
+      top: 0,
+      start: spacing.md,
+      end: spacing.md,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: spacing.lg,
-      padding: spacing.lg,
-      paddingBottom: spacing.xxl,
     },
-    retakeBtn: {
+    previewToolPill: {
+      height: 44,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 7,
-      backgroundColor: 'rgba(255,255,255,0.1)',
-      borderWidth: 1,
-      borderColor: 'rgba(255,255,255,0.16)',
+      backgroundColor: colors.sheet,
       borderRadius: 999,
-      paddingHorizontal: 18,
-      paddingVertical: 12,
+      paddingHorizontal: 16,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.25,
+      shadowRadius: 12,
+      elevation: 6,
     },
-    previewBtnText: { color: colors.white, fontWeight: '700' },
+    previewToolText: {
+      color: colors.text,
+      fontSize: fonts.sizes.sm,
+      fontWeight: fonts.weights.bold,
+    },
+    previewToolCircle: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: colors.sheet,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.25,
+      shadowRadius: 12,
+      elevation: 6,
+    },
+    previewBottomWrap: {
+      position: 'absolute',
+      start: 0,
+      end: 0,
+      bottom: 0,
+    },
+    previewBottomRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+    },
+    captionCapsule: {
+      flex: 1,
+      minHeight: 52,
+      maxHeight: 110,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      backgroundColor: colors.sheet,
+      borderRadius: 26,
+      paddingStart: 18,
+      paddingEnd: 18,
+      paddingVertical: 6,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.28,
+      shadowRadius: 16,
+      elevation: 8,
+    },
+    captionInput: {
+      flex: 1,
+      color: colors.text,
+      fontSize: fonts.sizes.md,
+      maxHeight: 96,
+      paddingVertical: 6,
+    },
+    previewOnceBtn: {
+      width: 46,
+      height: 54,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    previewSendCircle: {
+      width: 54,
+      height: 54,
+      borderRadius: 27,
+      backgroundColor: colors.primaryCalm,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.28,
+      shadowRadius: 16,
+      elevation: 8,
+    },
+    previewOff: { opacity: 0.55 },
     errorOverlay: {
       position: 'absolute',
       top: 0,

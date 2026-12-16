@@ -46,6 +46,7 @@ export default function VoiceBubble({
   avatarUri,
   avatarName,
   subLabel,
+  onLongPress,
 }: {
   messageId: string;
   mediaPath: string | null;
@@ -67,6 +68,8 @@ export default function VoiceBubble({
   avatarName?: string | null;
   /** وصف تحت الموجة جنب المدة (رسالة صوتية / مرة واحدة / تم الفتح) */
   subLabel?: string;
+  /** ضغطة طويلة على أي جزء (تشغيل/سرعة) — قائمة التفاعلات في الشات */
+  onLongPress?: () => void;
 }) {
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -228,18 +231,18 @@ export default function VoiceBubble({
           ))}
         </View>
         <View style={styles.subRow}>
-          <Text style={[styles.time, mine && { color: colors.onPrimary, opacity: 0.85 }]}>
+          <Text style={[styles.time, mine && { color: '#ffffff' }]}>
             {fmt(playback.playing || playback.currentTime > 0 ? playback.currentTime : duration)}
           </Text>
           {subLabel ? (
             <Text
-              style={[styles.subLabel, mine && { color: colors.onPrimary, opacity: 0.85 }]}
+              style={[styles.subLabel, mine && { color: '#ffffff' }]}
               numberOfLines={1}>
               {subLabel}
             </Text>
           ) : null}
-          <TouchableOpacity onPress={cycleSpeed} style={styles.speedBtn} hitSlop={6}>
-            <Text style={[styles.speedText, mine && { color: colors.onPrimary }]}>
+          <TouchableOpacity onPress={cycleSpeed} onLongPress={onLongPress} style={styles.speedBtn} hitSlop={6}>
+            <Text style={[styles.speedText, mine && { color: '#ffffff' }]}>
               {SPEEDS[speedIdx]}x
             </Text>
           </TouchableOpacity>
@@ -247,6 +250,7 @@ export default function VoiceBubble({
       </View>
       <TouchableOpacity
         onPress={toggle}
+        onLongPress={onLongPress}
         disabled={preparing}
         style={[styles.playBtn, mine && styles.playBtnMine]}>
         {preparing ? (

@@ -75,6 +75,9 @@ export interface MediaKeyPayload {
   k: string;
   /** nonce 24 بايت، base64 */
   n: string;
+  /** تعليق الصورة/الفيديو (اختياري) — جوه الظرف المشفر نفسه،
+   *  فمبيظهرش للخادم ولا بيضيع مع تشفير الوسائط */
+  cap?: string;
 }
 
 export type E2EEChatMode =
