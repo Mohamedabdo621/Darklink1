@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import { deferFocusWork } from '../../lib/deferFocusWork';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Avatar } from '../../components/Avatar';
@@ -380,12 +381,16 @@ export default function Chats() {
   }, [load]);
 
   useFocusEffect(
-    useCallback(() => {
-      load();
-      // الرقم بيتحدث حتى لو القايمة نفسها جاية من الكاش (60 ثانية):
-      // القراية حصلت من جوه الشات والكاش لسه فيه الرقم القديم.
-      void refreshUnreadCounts();
-    }, [load, refreshUnreadCounts]),
+    useCallback(
+      () =>
+        deferFocusWork(() => {
+          load();
+          // الرقم بيتحدث حتى لو القايمة نفسها جاية من الكاش (60 ثانية):
+          // القراية حصلت من جوه الشات والكاش لسه فيه الرقم القديم.
+          void refreshUnreadCounts();
+        }),
+      [load, refreshUnreadCounts],
+    ),
   );
 
   /**

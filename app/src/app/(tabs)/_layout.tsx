@@ -1,7 +1,6 @@
-import React, { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
-  Easing,
   Platform,
   Pressable,
   StyleSheet,
@@ -18,6 +17,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
+import Reanimated, {
+  Easing as ReanimatedEasing,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useAuth, getCachedProfile } from '../../contexts/AuthContext';
 import { NeonButton } from '../../components/ui';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
@@ -39,6 +45,13 @@ import Home from './home';
 import Chats from './chats';
 import Discover from './discover';
 import ProfileTab from './profile';
+// الصفحات الأربع معزولة بـ memo: تحديث الشريط (كبسولة/أيقونة نشطة/
+// شارات/إخفاء) ما يعيدش ريندر الشاشات في نص السحبة — ده كان سبب
+// التهنيج (ريندر الأربع شاشات عند عبور نص السحبة وعند الاستقرار).
+const HomePage = memo(Home);
+const ChatsPage = memo(Chats);
+const DiscoverPage = memo(Discover);
+const ProfilePage = memo(ProfileTab);
 // شريط تبويبات سفلي عايم هادي بأيقونات خط رفيع (ليل هادي/فاتح هادي)
 // التنقّل على الناتيف بـ pager ناتيف (react-native-pager-view)
 // بيتبع الإصبع والكبسولة مربوطة بموضع الصفحات؛ المسارات لسه
@@ -154,10 +167,10 @@ export default function TabsLayout() {
   const usePager = Platform.OS !== 'web' && activeTabIndex >= 0;
   const rtl = isAppRTL();
   const [barWidth, setBarWidth] = useState(0);
-  const [pageProgress] = useState(
-    () => new Animated.Value(activeTabIndex >= 0 ? activeTabIndex : 0),
-  );
-  const [capsuleOpacity] = useState(() => new Animated.Value(0));
+  // تقدّم الصفحات وشفافية الكبسولة على UI thread (Reanimated):
+  // السحب بيكتب قيمة مشتركة بس، والحركة بتترسم بره خيط JS.
+  const pageProgress = useSharedValue(activeTabIndex >= 0 ? activeTabIndex : 0);
+  const capsuleOpacity = useSharedValue(0);
   // الأيقونة/التسمية النشطة بتتبع أقرب صفحة أثناء السحب (مش بس
   // عند الاستقرار) — بتتحدّث بس لما الأقرب يتغيّر، فمفيش ريندر
   // مع كل حدث سحب.
@@ -189,30 +202,35 @@ export default function TabsLayout() {
     const fromStart = i * tabWidth + (tabWidth - capsuleWidth) / 2;
     return rtl ? -fromStart : fromStart;
   };
-  const capsuleX =
-    barWidth > 0
-      ? pageProgress.interpolate({
-          inputRange: [0, TABS.length - 1],
-          outputRange: [slotX(0), slotX(TABS.length - 1)],
-          extrapolate: 'clamp',
-        })
-      : 0;
+  const capsuleFrom = slotX(0);
+  const capsuleTo = slotX(TABS.length - 1);
+  const capsuleStyle = useAnimatedStyle(() => ({
+    opacity: capsuleOpacity.value,
+    transform: [
+      {
+        translateX: interpolate(
+          pageProgress.value,
+          [0, TABS.length - 1],
+          [capsuleFrom, capsuleTo],
+          'clamp',
+        ),
+      },
+    ],
+  }));
   useEffect(() => {
-    Animated.timing(capsuleOpacity, {
-      toValue: activeTabIndex >= 0 ? 1 : 0,
+    // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
+    capsuleOpacity.value = withTiming(activeTabIndex >= 0 ? 1 : 0, {
       duration: 180,
-      useNativeDriver: true,
-    }).start();
+    });
     if (activeTabIndex < 0) return;
     visualRef.current = activeTabIndex;
     if (!usePager) {
       // ويب: مفيش سحب صفحات، الكبسولة تنزلق بالأنيميشن
-      Animated.timing(pageProgress, {
-        toValue: activeTabIndex,
+      // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
+      pageProgress.value = withTiming(activeTabIndex, {
         duration: 340,
-        easing: Easing.bezier(0.3, 0.9, 0.3, 1.05),
-        useNativeDriver: true,
-      }).start();
+        easing: ReanimatedEasing.bezier(0.3, 0.9, 0.3, 1.05),
+      });
     } else if (currentPageRef.current !== activeTabIndex) {
       // تنقّل خارجي لتبويب (رابط/زر من شاشة تانية) والـ pager
       // واقف على صفحة تانية: حرّكه بنفس الانزلاق الناتيف.
@@ -227,34 +245,67 @@ export default function TabsLayout() {
   useEffect(() => {
     if (usePager && !pagerMountedRef.current && activeTabIndex >= 0) {
       currentPageRef.current = activeTabIndex;
-      pageProgress.setValue(activeTabIndex);
+      // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
+      pageProgress.value = activeTabIndex;
     }
     pagerMountedRef.current = usePager;
   }, [usePager, activeTabIndex, pageProgress]);
-  const onPageProgress = (progress: number) => {
-    pageProgress.setValue(progress);
-    const nearest = Math.round(progress);
-    if (nearest !== visualRef.current) {
-      visualRef.current = nearest;
-      setVisualTabIndex(nearest);
-    }
-  };
-  const onPageSelected = (index: number) => {
-    if (index === currentPageRef.current && pathname.endsWith(`/${TABS[index].name}`)) {
+  const pathnameRef = useRef(pathname);
+  const usePagerRef = useRef(usePager);
+  useEffect(() => {
+    pathnameRef.current = pathname;
+    usePagerRef.current = usePager;
+  }, [pathname, usePager]);
+  const onPageProgress = useCallback(
+    (progress: number) => {
+      // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
+      pageProgress.value = progress;
+      const nearest = Math.round(progress);
+      if (nearest !== visualRef.current) {
+        visualRef.current = nearest;
+        setVisualTabIndex(nearest);
+      }
+    },
+    [pageProgress],
+  );
+  const onPageSelected = useCallback((index: number) => {
+    if (
+      index === currentPageRef.current &&
+      pathnameRef.current.endsWith(`/${TABS[index].name}`)
+    ) {
       return;
     }
     currentPageRef.current = index;
     showTabBar();
     // navigate مش push: تبديل تبويب حقيقي ما بيكدّسش نسخ
     router.navigate(TABS[index].href);
-  };
-  const onTabPress = (index: number) => {
+  }, []);
+  const onTabPress = useCallback((index: number) => {
     showTabBar();
-    if (usePager && index !== currentPageRef.current) {
+    if (usePagerRef.current && index !== currentPageRef.current) {
       currentPageRef.current = index;
       pagerRef.current?.setPage(index);
     }
-  };
+  }, []);
+  // عناصر الصفحات ثابتة مرة واحدة: ريندر الشريط ما يبنيش الشاشات
+  // من جديد ولا يمرّر أطفال جداد للـ pager.
+  const pagerPages = useMemo(
+    () => [
+      <View key="home" style={{ flex: 1 }} collapsable={false}>
+        <HomePage />
+      </View>,
+      <View key="chats" style={{ flex: 1 }} collapsable={false}>
+        <ChatsPage />
+      </View>,
+      <View key="discover" style={{ flex: 1 }} collapsable={false}>
+        <DiscoverPage />
+      </View>,
+      <View key="profile" style={{ flex: 1 }} collapsable={false}>
+        <ProfilePage />
+      </View>,
+    ],
+    [],
+  );
   // الويب: الصفحة نفسها بتسكرول في كل التبويبات (بما فيها
   // المحادثات والبحث)، فبنرصد سكرول النافذة هنا مرة واحدة.
   useEffect(() => {
@@ -339,18 +390,7 @@ export default function TabsLayout() {
               scrollEnabled={!carouselLocked}
               onPageProgress={onPageProgress}
               onPageSelected={onPageSelected}>
-              <View key="home" style={{ flex: 1 }} collapsable={false}>
-                <Home />
-              </View>
-              <View key="chats" style={{ flex: 1 }} collapsable={false}>
-                <Chats />
-              </View>
-              <View key="discover" style={{ flex: 1 }} collapsable={false}>
-                <Discover />
-              </View>
-              <View key="profile" style={{ flex: 1 }} collapsable={false}>
-                <ProfileTab />
-              </View>
+              {pagerPages}
             </TabPager>
           </TabPagerProvider>
         ) : (
@@ -391,16 +431,9 @@ export default function TabsLayout() {
             />
             {/* كبسولة النشط المنزلقة — فوق البلور وتحت الأيقونات */}
             {barWidth > 0 ? (
-              <Animated.View
+              <Reanimated.View
                 pointerEvents="none"
-                style={[
-                  styles.capsule,
-                  {
-                    width: capsuleWidth,
-                    opacity: capsuleOpacity,
-                    transform: [{ translateX: capsuleX }],
-                  },
-                ]}
+                style={[styles.capsule, { width: capsuleWidth }, capsuleStyle]}
               />
             ) : null}
             {TABS.map((tab, tabIndex) => (

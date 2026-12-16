@@ -1,4 +1,4 @@
-import React, { forwardRef, useImperativeHandle, useRef } from 'react';
+import React, { forwardRef, memo, useImperativeHandle, useRef } from 'react';
 import { Platform } from 'react-native';
 import PagerView from 'react-native-pager-view';
 import type { TabPagerHandle, TabPagerProps } from './TabPager';
@@ -47,4 +47,4 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
   );
 });
 
-export default TabPager;
+export default memo(TabPager);

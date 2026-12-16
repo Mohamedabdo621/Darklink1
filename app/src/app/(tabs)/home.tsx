@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react'
 import { AccessibilityInfo, Animated, Easing, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ScrollViewProps, type ViewStyle } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router, useFocusEffect } from 'expo-router';
+import { deferFocusWork } from '../../lib/deferFocusWork';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { TabSwipe } from '../../components/TabSwipe';
@@ -195,10 +196,14 @@ export default function Home() {
   }, [profile]);
 
   useFocusEffect(
-    useCallback(() => {
-      load();
-      void refreshStorySeen();
-    }, [load, refreshStorySeen]),
+    useCallback(
+      () =>
+        deferFocusWork(() => {
+          load();
+          void refreshStorySeen();
+        }),
+      [load, refreshStorySeen],
+    ),
   );
 
   // فيد المجتمع على الرئيسية: هيدر خفيف ← ستوري ← منشورات فورًا

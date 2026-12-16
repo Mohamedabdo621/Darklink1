@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
+import { deferFocusWork } from '../../lib/deferFocusWork';
 import { TabSwipe } from '../../components/TabSwipe';
 import { TabBarScrollView } from '../../lib/tabBarScroll';
 import { useTranslation } from 'react-i18next';
@@ -91,9 +92,7 @@ export default function ProfileTab() {
   }, [profile]);
 
   useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [load]),
+    useCallback(() => deferFocusWork(() => void load()), [load]),
   );
   // البروفايل لسه بيتحمل — هياكل بدل صفحة فاضية (زي باقي التبويبات)
   if (!profile) {
