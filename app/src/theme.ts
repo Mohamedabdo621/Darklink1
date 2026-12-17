@@ -9,6 +9,9 @@
 import type { TextStyle, ViewStyle } from 'react-native';
 
 export type ThemeMode = 'light' | 'dark';
+/** الثيمات بالاسم (2026-12-17): ليل هادي (بنفسجي) / أزرق ملكي —
+ *  كل ثيم له نسخة غامقة وفاتحة، والوضع (غامق/فاتح) اختيار منفصل. */
+export type ThemeName = 'night' | 'royal';
 export type ResolvedMode = 'light' | 'dark';
 
 export interface ThemePalette {
@@ -63,6 +66,8 @@ export interface ThemePalette {
   glowTop: string;
   glowMid: string;
   glowBottom: string;
+  /** بوكس قسم الثيمات في الإعدادات — سطح صلب أغمق/أفتح من الخلفية بشوية */
+  themeBox: string;
 }
 
 /** الداكن: أسود سادة (#000000) + كروت رمادي غامق + نص أبيض،
@@ -110,6 +115,7 @@ export const darkColors: ThemePalette = {
   glowTop: 'transparent',
   glowMid: 'transparent',
   glowBottom: 'transparent',
+  themeBox: '#1B1728',
 };
 
 /** الفاتح: أبيض سادة (#ffffff) + كروت رمادي فاتح + نص أسود،
@@ -156,6 +162,72 @@ export const lightColors: ThemePalette = {
   glowTop: 'transparent',
   glowMid: 'transparent',
   glowBottom: 'transparent',
+  themeBox: '#FFFFFF',
+};
+
+
+/** «أزرق ملكي» غامق (2026-12-17): كحلي #070D1C + أزرق #2563EB→#38BDF8
+ *  للنشط والمهم بس — نفس توزيع ليل هادي بالظبط، اللون بس اللي بيتبدّل. */
+export const royalDarkColors: ThemePalette = {
+  ...darkColors,
+  bg: '#070D1C',
+  bgDeep: '#070D1C',
+  primary: '#2563EB',
+  primaryBright: '#38BDF8',
+  primaryCalm: '#2563EB',
+  accent: '#38BDF8',
+  magenta: '#38BDF8',
+  pink: '#93C5FD',
+  violet: '#2563EB',
+  cyan: '#38BDF8',
+  gold: '#93C5FD',
+  text: '#EEF4FF',
+  muted: '#93A5C4',
+  faint: '#64748F',
+  tabBar: 'rgba(11, 20, 44, 0.92)',
+  tabActiveBg: 'rgba(37, 99, 235, 0.24)',
+  tabActiveBorder: 'rgba(56, 189, 248, 0.28)',
+  tabActiveFg: '#38BDF8',
+  sheet: '#101A33',
+  backdrop: 'rgba(2, 6, 20, 0.62)',
+  themeBox: '#101A33',
+};
+
+/** «أزرق ملكي» فاتح: أبيض مزرق #F5F8FE + نفس الأزرق الملكي. */
+export const royalLightColors: ThemePalette = {
+  ...lightColors,
+  bg: '#F5F8FE',
+  bgDeep: '#F5F8FE',
+  surface: 'rgba(16, 26, 48, 0.05)',
+  surfaceLight: 'rgba(16, 26, 48, 0.06)',
+  glass: 'rgba(16, 26, 48, 0.045)',
+  glassStrong: 'rgba(16, 26, 48, 0.06)',
+  card: 'rgba(16, 26, 48, 0.045)',
+  primary: '#2563EB',
+  primaryBright: '#2563EB',
+  primaryCalm: '#2563EB',
+  accent: '#0284C7',
+  magenta: '#0284C7',
+  pink: '#2563EB',
+  violet: '#2563EB',
+  cyan: '#0284C7',
+  gold: '#2563EB',
+  text: '#101A30',
+  muted: '#64748F',
+  faint: '#8CA0BC',
+  tabActiveBg: 'rgba(37, 99, 235, 0.13)',
+  tabActiveBorder: 'rgba(37, 99, 235, 0.22)',
+  tabActiveFg: '#2563EB',
+  backdrop: 'rgba(16, 26, 48, 0.45)',
+  divider: 'rgba(16, 26, 48, 0.07)',
+  sheetHandle: 'rgba(16, 26, 48, 0.18)',
+  themeBox: '#FFFFFF',
+};
+
+/** لوحات الثيمات بالاسم والوضع — مصدر واحد لاختيار الألوان */
+export const themePalettes: Record<ThemeName, Record<ResolvedMode, ThemePalette>> = {
+  night: { dark: darkColors, light: lightColors },
+  royal: { dark: royalDarkColors, light: royalLightColors },
 };
 
 /** اللوحة الافتراضية (الداكنة — الأسود) — للتوافق مع أي كود لم يُهاجَر بعد */

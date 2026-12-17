@@ -19,12 +19,7 @@ import { Avatar } from '../components/Avatar';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import {
-  loadChatWallpaper,
-  saveChatWallpaper,
-  type ChatWallpaper,
-  type FontSize,
-} from '../contexts/ThemeContext';
+import type { FontSize } from '../contexts/ThemeContext';
 import {
   authenticateBiometric,
   biometricsAvailable,
@@ -53,7 +48,7 @@ import {
   unblockUser,
 } from '../services/social';
 import type { Language, NotificationType } from '../lib/types';
-import type { ThemeColors, ThemeMode } from '../theme';
+import type { ThemeColors, ThemeMode, ThemeName } from '../theme';
 import { fonts, spacing } from '../theme';
 
 /** تفضيلات الإشعارات لكل نوع — محفوظة محليًا (AsyncStorage) ومتزامنة
@@ -74,10 +69,11 @@ const NOTIF_TYPES: { key: NotificationType; label: string; desc: string }[] = [
 /** مفتاح اسم صوت الإشعار في locales حسب رقمه (settings.notifSound<id>). */
 const soundLabelKey = (id: number) => `settings.notifSound${id}`;
 
-const WALLPAPER_OPTIONS: { key: ChatWallpaper; label: string }[] = [
-  // اختيار واحد بس — حسب الثيم (افتراضي). الفاتحة/الغامقة/بدون خلفية
-  // اتشالوا بطلب Alex (2026-11-28): الثيم الافتراضي بس.
-  { key: 'default', label: 'misc.wallpaperDefault' },
+/** الثيمات بالاسم (2026-12-17) — بوكس واحد أصغر بدل قسم خلفية الشات:
+ *  صف لكل ثيم، عينة لون مصمتة والاسم وعلامة صح على المختار. */
+const THEME_OPTIONS: { key: ThemeName; label: string; swatch: string }[] = [
+  { key: 'night', label: 'settings.themeNight', swatch: '#7C3AED' },
+  { key: 'royal', label: 'settings.themeRoyal', swatch: '#2563EB' },
 ];
 
 const FONT_OPTIONS: { key: FontSize; label: string }[] = [
@@ -98,13 +94,12 @@ export default function Settings() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t, i18n } = useTranslation();
   const { signOut, profile } = useAuth();
-  const { mode, setMode, fontSize, setFontSize } = useTheme();
+  const { mode, setMode, themeName, setThemeName, fontSize, setFontSize } = useTheme();
   const [blockedList, setBlockedList] = React.useState<
     { id: string; name: string }[]
   >([]);
   const [lockOn, setLockOn] = React.useState(false);
   const [saverOn, setSaverOn] = React.useState(false);
-  const [wallpaper, setWallpaper] = React.useState<ChatWallpaper>('default');
   const [notifPrefs, setNotifPrefs] = React.useState<Record<NotificationType, boolean>>(
     () =>
       Object.fromEntries(NOTIF_TYPES.map((n) => [n.key, true])) as Record<
@@ -154,7 +149,6 @@ export default function Settings() {
     (async () => {
       setLockOn(await isLockEnabled());
       setSaverOn(await loadDataSaver());
-      setWallpaper(await loadChatWallpaper());
       setVibrateOn(await isNotificationVibrationEnabled());
       setSoundFile(await getNotificationSound());
       try {
@@ -288,10 +282,6 @@ export default function Settings() {
     }
   }, [previewStatus.playing, previewStatus.didJustFinish, previewId]);
 
-  const onPickWallpaper = async (w: ChatWallpaper) => {
-    setWallpaper(w);
-    await saveChatWallpaper(w);
-  };
 
   /** تفعيل/إيقاف قفل التطبيق — التفعيل يحتاج بصمة مسجلة أو PIN،
    *  والإيقاف يحتاج تأكيد بالبصمة أو الـ PIN الأول. */
@@ -585,30 +575,29 @@ export default function Settings() {
         </GlowCard>
 
         <View style={styles.sectionRow}>
-          <GlassIconChip name="image-outline" size={14} />
+          <GlassIconChip name="color-palette-outline" size={14} />
           <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
-            {t('misc.chatWallpaper')}
+            {t('settings.themes')}
           </Text>
         </View>
-        {/* خلفية الشات: سطح هادي (GlowCard) والصورة المصغرة فوقه */}
-        <GlowCard>
-          {WALLPAPER_OPTIONS.map((w) => (
+        {/* الثيمات: بوكس واحد مدوّر، صف لكل ثيم — الاختيار يبدّل
+            شكل التطبيق والشات كله (بدل قسم خلفية الشات القديم) */}
+        <View style={styles.themeBox}>
+          {THEME_OPTIONS.map((th, i) => (
             <TouchableOpacity
-              key={w.key}
-              onPress={() => void onPickWallpaper(w.key)}
-              style={styles.row}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-                <View style={[styles.wpThumb, { backgroundColor: colors.primary }]} />
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                  {t(w.label)}
-                </Text>
-              </View>
-              {wallpaper === w.key ? (
-                <Ionicons name="checkmark" size={20} color={colors.accent} />
+              key={th.key}
+              onPress={() => void setThemeName(th.key)}
+              style={[styles.themeRow, i > 0 && styles.themeRowDivider]}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: themeName === th.key }}>
+              <View style={[styles.themeSwatch, { backgroundColor: th.swatch }]} />
+              <Text style={styles.themeName}>{t(th.label)}</Text>
+              {themeName === th.key ? (
+                <Ionicons name="checkmark" size={26} color={colors.accent} />
               ) : null}
             </TouchableOpacity>
           ))}
-        </GlowCard>
+        </View>
 
         <View style={styles.sectionRow}>
           <GlassIconChip name="lock-closed-outline" size={14} />
@@ -854,7 +843,31 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   /** حشوة أفقية حوالين صفوف المفاتيح (ToggleRow) — بتمنع المفتاح
    *  من اللزوق في طرف الكارت والقصّ من اليمين في الثيمين. */
   toggleWrap: { paddingHorizontal: spacing.sm },
-  wpThumb: { width: 34, height: 52, borderRadius: 6 },
+  /** بوكس الثيمات الواحد — أصغر شوية من النموذج الأول */
+  themeBox: {
+    backgroundColor: colors.themeBox,
+    borderRadius: 28,
+    overflow: 'hidden',
+  },
+  themeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+    minHeight: 88,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+  },
+  themeRowDivider: {
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
+  },
+  themeSwatch: { width: 34, height: 50, borderRadius: 10 },
+  themeName: {
+    flex: 1,
+    color: colors.text,
+    fontSize: fonts.sizes.md + 1,
+    fontWeight: '600',
+  },
   accountRow: {
     flexDirection: 'row',
     alignItems: 'center',

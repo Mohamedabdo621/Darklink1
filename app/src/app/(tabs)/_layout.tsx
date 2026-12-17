@@ -20,9 +20,11 @@ import { useTranslation } from 'react-i18next';
 import Reanimated, {
   Easing as ReanimatedEasing,
   interpolate,
+  interpolateColor,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { useAuth, getCachedProfile } from '../../contexts/AuthContext';
 import { NeonButton } from '../../components/ui';
@@ -53,7 +55,7 @@ const ChatsPage = memo(Chats);
 const DiscoverPage = memo(Discover);
 const ProfilePage = memo(ProfileTab);
 // شريط تبويبات سفلي عايم هادي بأيقونات خط رفيع (ليل هادي/فاتح هادي)
-// التنقّل على الناتيف بـ pager ناتيف (react-native-pager-view)
+// التنقّل على الناتيف بـ pager مخصص بقفل اتجاه مبكر (TabPager.native)
 // بيتبع الإصبع والكبسولة مربوطة بموضع الصفحات؛ المسارات لسه
 // expo-router/ui Tabs (الويب والمجتمع بيترسموا بـ TabSlot).
 // أربع خانات فقط (معتمد 2026-12-15): الرئيسية (التايم لاين) ·
@@ -68,10 +70,36 @@ const TABS = [
 
 const TabButton = forwardRef<
   any,
-  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number; active: boolean; onTabPress?: () => void }
->(function TabButton({ icon, iconFocused, label, badge, active, onTabPress, isFocused: _isFocused, ...props }, ref) {
+  TabTriggerSlotProps & {
+    icon: string;
+    iconFocused: string;
+    label: string;
+    badge?: number;
+    active: boolean;
+    /** موضع الخانة وتقدّم الصفحات المستمر — لون الأيقونة والتسمية
+     *  بيندمجوا بالتدريج مع السحبة بلا قفزة عند نص الطريق
+     *  (نموذج darklink-capsule-smooth، قرار Alex 2026-12-17) */
+    index: number;
+    progress: SharedValue<number>;
+    onTabPress?: () => void;
+  }
+>(function TabButton({ icon, iconFocused, label, badge, active, index, progress, onTabPress, isFocused: _isFocused, ...props }, ref) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  // قرب الخانة من الصفحة المعروضة: ١ عندها و٠ عند جارتها
+  const outlineStyle = useAnimatedStyle(() => ({
+    opacity: Math.min(1, Math.abs(progress.value - index)),
+  }));
+  const filledStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(0, 1 - Math.abs(progress.value - index)),
+  }));
+  const labelStyle = useAnimatedStyle(() => ({
+    color: interpolateColor(
+      progress.value,
+      [index - 1, index, index + 1],
+      [colors.muted, colors.tabActiveFg, colors.muted],
+    ),
+  }));
   return (
     <Pressable
       ref={ref}
@@ -90,25 +118,24 @@ const TabButton = forwardRef<
         pressed ? styles.tabPressed : null,
       ]}>
       <View style={styles.iconWrap}>
-        <Ionicons
-          name={(active ? iconFocused : icon) as never}
-          size={22}
-          color={active ? colors.tabActiveFg : colors.muted}
-        />
+        {/* أيقونتين فوق بعض (خط/مليانة) وشفافيتهما بتتبدّل
+            بالتدريج مع تقدّم الصفحات — مفيش تبديل فجائي */}
+        <Reanimated.View style={outlineStyle}>
+          <Ionicons name={icon as never} size={22} color={colors.muted} />
+        </Reanimated.View>
+        <Reanimated.View style={[styles.iconFilled, filledStyle]}>
+          <Ionicons name={iconFocused as never} size={22} color={colors.tabActiveFg} />
+        </Reanimated.View>
         {badge != null && badge > 0 ? (
           <View style={styles.badge}>
             <Text style={styles.badgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
           </View>
         ) : null}
       </View>
-      <Text
-        style={[
-          styles.label,
-          active ? styles.labelActive : null,
-          { color: active ? colors.tabActiveFg : colors.muted },
-        ]}>
+      <Reanimated.Text
+        style={[styles.label, active ? styles.labelActive : null, labelStyle]}>
         {label}
-      </Text>
+      </Reanimated.Text>
     </Pressable>
   );
 });
@@ -184,7 +211,11 @@ export default function TabsLayout() {
   const [syncedActive, setSyncedActive] = useState(activeTabIndex);
   if (activeTabIndex >= 0 && activeTabIndex !== syncedActive) {
     setSyncedActive(activeTabIndex);
-    setVisualTabIndex(activeTabIndex);
+    // على الناتيف النشط البصري بيتبع تقدّم السحبة نفسه
+    // (onPageProgress) — مزامنته مع المسار فورًا كانت بتقفز
+    // بالأيقونة العريضة لهدفها قبل ما الكبسولة توصل (نطة).
+    // الويب مفيهوش سحب صفحات فبيتزامن مع المسار على طول.
+    if (Platform.OS === 'web') setVisualTabIndex(activeTabIndex);
   }
   const pagerRef = useRef<TabPagerHandle>(null);
   const currentPageRef = useRef(activeTabIndex >= 0 ? activeTabIndex : 0);
@@ -229,7 +260,8 @@ export default function TabsLayout() {
       // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
       pageProgress.value = withTiming(activeTabIndex, {
         duration: 340,
-        easing: ReanimatedEasing.bezier(0.3, 0.9, 0.3, 1.05),
+        // بلا overshoot: الكبسولة توصل مكانها وتقف، ما تعدّيهوش وترجع
+        easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
       });
     } else if (currentPageRef.current !== activeTabIndex) {
       // تنقّل خارجي لتبويب (رابط/زر من شاشة تانية) والـ pager
@@ -444,6 +476,8 @@ export default function TabsLayout() {
                 asChild>
                 <TabButton
                   active={tabIndex === visualTabIndex}
+                  index={tabIndex}
+                  progress={pageProgress}
                   onTabPress={() => onTabPress(tabIndex)}
                   icon={tab.icon}
                   iconFocused={tab.iconFocused}
@@ -518,7 +552,8 @@ const makeStyles = (colors: ThemeColors, bottomMargin = 16) => StyleSheet.create
     borderWidth: 1,
     borderColor: colors.tabActiveBorder,
   },
-  iconWrap: { position: 'relative' },
+  iconWrap: { position: 'relative', width: 22, height: 22 },
+  iconFilled: { position: 'absolute', top: 0, start: 0 },
   // شارة عدد الرسايل غير المقروءة — نص أبيض على بنفسجي التطبيق،
   // بحلقة من لون الشريط تفصلها عن الأيقونة.
   badge: {

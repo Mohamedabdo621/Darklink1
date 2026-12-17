@@ -1,3 +1,4 @@
+/* global __dirname */
 const fs = require('fs');
 const path = require('path');
 
@@ -105,17 +106,14 @@ module.exports = {
       'expo-font',
       'expo-asset',
       'expo-image',
+      // فتح فوري بلا شاشة أيقونة (2026-12-17): خلفية سادة بس، بلا صورة
       [
         'expo-splash-screen',
         {
-          backgroundColor: '#FBFAFD',
-          image: './assets/splash-icon.png',
+          backgroundColor: '#0B0B12',
           dark: {
-            image: './assets/splash-icon.png',
             backgroundColor: '#0B0B12',
           },
-          imageWidth: 200,
-          resizeMode: 'contain',
         },
       ],
     ],
@@ -123,8 +121,6 @@ module.exports = {
     slug: 'darklink',
     splash: {
       backgroundColor: '#0B0B12',
-      image: './assets/splash-icon.png',
-      resizeMode: 'contain',
     },
     userInterfaceStyle: 'dark',
     version: '1.0.0',

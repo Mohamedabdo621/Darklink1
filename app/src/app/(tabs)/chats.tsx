@@ -59,7 +59,7 @@ interface ChatRow {
   avatar: string | null;
   preview: string;
   /** أيقونة خط رفيع جنب المعاينة (صوت/صورة/فيديو/مشفرة) — بديل الإيموجي */
-  previewIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | 'lock-closed-outline' | null;
+  previewIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | 'lock-closed-outline' | 'document-text-outline' | null;
   time: string;
   /** آخر نشاط للترتيب (ISO) — لصف جديد: آخر نشاط للزوج في أي نطاق */
   sortTime: string;
@@ -213,6 +213,8 @@ export default function Chats() {
           return t('chats.photo');
         case 'video':
           return t('chats.video');
+        case 'post':
+          return t('chats.sharedPost');
         default:
           return m.body ?? '';
       }
@@ -235,6 +237,8 @@ export default function Chats() {
           return 'image-outline';
         case 'video':
           return 'videocam-outline';
+        case 'post':
+          return 'document-text-outline';
         default:
           return null;
       }

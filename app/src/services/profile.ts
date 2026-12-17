@@ -162,6 +162,10 @@ export async function uploadAvatar(userId: string, localUri: string): Promise<st
   // الأفاتار القديم زي upsert.
   const stored = await uploadMedia('avatars', path, bytes, 'image/jpeg');
   if (!stored) return null;
+  // نفس المسار بيُكتب فوقه: أي رابط/كاش قديم لازم يتنسي فورًا
+  // وإلا الصورة الجديدة ما تظهرش لحد ما الكاش ينتهي.
+  invalidateAvatarUrl(stored);
+  invalidateAvatarUrl(path);
   // رفع صورة جديدة لا يغيّر share_photo — اختيار المشاركة بتاع
   // المستخدم يفضل زي ما هو (مبيتفرضش عليه المشاركة).
   const upd = await updateMyProfile(userId, { avatar_url: stored });
@@ -169,17 +173,73 @@ export async function uploadAvatar(userId: string, localUri: string): Promise<st
 }
 
 const signedCache = new Map<string, { url: string; at: number }>();
-registerSignedUrlClearer(() => signedCache.clear());
+/** رابط موقّع → مساره، عشان مكوّن Avatar يقدر يجدّد الرابط عند فشل
+ *  التحميل (انتهاء صلاحية) بدل ما يفضل على دائرة الحرف. */
+const pathBySignedUrl = new Map<string, string>();
+const signInFlight = new Map<string, Promise<string | null>>();
+registerSignedUrlClearer(() => {
+  signedCache.clear();
+  pathBySignedUrl.clear();
+});
 
-/** رابط موقّع لعرض صورة من bucket خاص — يُخزّن مؤقتًا 50 دقيقة */
-export async function avatarSignedUrl(path: string | null): Promise<string | null> {
+/** نسيان كاش مسار صورة (بعد رفع صورة جديدة فوق نفس المسار مثلًا). */
+export function invalidateAvatarUrl(path: string | null | undefined): void {
+  if (!path) return;
+  const hit = signedCache.get(path);
+  if (hit) pathBySignedUrl.delete(hit.url);
+  signedCache.delete(path);
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** رابط موقّع لعرض صورة من bucket خاص — يُخزّن مؤقتًا 45 دقيقة
+ *  (أقل من صلاحية الرابط ساعة، فمفيش رابط منتهي بيطلع من الكاش)،
+ *  مع إعادة محاولة تلقائية عند فشل التوقيع ودمج الطلبات المتزامنة. */
+export async function avatarSignedUrl(
+  path: string | null,
+  opts?: { force?: boolean },
+): Promise<string | null> {
   if (!path) return null;
   if (path.startsWith('http')) return path;
-  const hit = signedCache.get(path);
-  if (hit && Date.now() - hit.at < 50 * 60 * 1000) return hit.url;
-  // B2 للجديد (بادئة b2/) وSupabase للقديم — نفس الكاش.
-  const url = await resolveMediaUrl('avatars', path);
-  if (!url) return null;
-  signedCache.set(path, { url, at: Date.now() });
-  return url;
+  if (!opts?.force) {
+    const hit = signedCache.get(path);
+    if (hit && Date.now() - hit.at < 45 * 60 * 1000) return hit.url;
+    const pending = signInFlight.get(path);
+    if (pending) return pending;
+  }
+  const task = (async (): Promise<string | null> => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const url = await resolveMediaUrl('avatars', path);
+        if (url) {
+          const old = signedCache.get(path);
+          if (old && old.url !== url) pathBySignedUrl.delete(old.url);
+          signedCache.set(path, { url, at: Date.now() });
+          pathBySignedUrl.set(url, path);
+          return url;
+        }
+      } catch {
+        // إعادة محاولة تحت
+      }
+      if (attempt < 2) await sleep(350 * (attempt + 1));
+    }
+    return null;
+  })();
+  signInFlight.set(path, task);
+  try {
+    return await task;
+  } finally {
+    if (signInFlight.get(path) === task) signInFlight.delete(path);
+  }
+}
+
+/** تجديد رابط صورة فشل تحميله: يمسح الكاش ويوقّع رابطًا جديدًا فورًا. */
+export async function refreshAvatarSignedUrl(
+  failedUrl: string | null | undefined,
+): Promise<string | null> {
+  if (!failedUrl) return null;
+  const path = pathBySignedUrl.get(failedUrl);
+  if (!path) return null;
+  invalidateAvatarUrl(path);
+  return avatarSignedUrl(path, { force: true });
 }

@@ -9,23 +9,37 @@ import {
   uploadMedia,
   uploadMediaWithProgress,
 } from '../lib/mediaStorage';
+import { setJustPublishedPostId } from '../lib/justPublished';
 import type { FollowRequest, FollowUser, Post, PostComment } from '../lib/types';
 
 export type TimelineFilter = 'all' | 'friends' | 'saved' | 'mine' | 'tag' | 'foryou';
 
-export async function fetchTimeline(
+// منع الطلبات المكررة: نفس الصفحة المطلوبة مرتين في نفس اللحظة
+// (تركيب + تركيز + سحب سريع) بترجع نفس الوعد بدل طلبين على الشبكة.
+const timelineInFlight = new Map<string, Promise<Post[]>>();
+
+export function fetchTimeline(
   before?: string,
   filter: TimelineFilter = 'all',
   tag?: string | null,
 ): Promise<Post[]> {
-  const { data, error } = await supabase.rpc('get_timeline', {
-    p_before: before ?? null,
-    p_limit: 20,
-    p_filter: filter,
-    p_tag: tag ?? null,
+  const key = `${filter}|${before ?? ''}|${tag ?? ''}`;
+  const hit = timelineInFlight.get(key);
+  if (hit) return hit;
+  const req = (async (): Promise<Post[]> => {
+    const { data, error } = await supabase.rpc('get_timeline', {
+      p_before: before ?? null,
+      p_limit: 20,
+      p_filter: filter,
+      p_tag: tag ?? null,
+    });
+    if (error || !data) return [];
+    return data as Post[];
+  })().finally(() => {
+    timelineInFlight.delete(key);
   });
-  if (error || !data) return [];
-  return data as Post[];
+  timelineInFlight.set(key, req);
+  return req;
 }
 
 /** بوست واحد برقمه بنفس شكل صف get_timeline — لصفحة التفاصيل لما
@@ -147,6 +161,9 @@ export async function createPost(
   if (!result.ok && mediaPath) {
     await deleteMedia('post-media', mediaPath);
   }
+  // نجاح النشر من أي مسار (نص/صورة/فيديو/متعدد): علّم البوست
+  // كـ«لسه منشور» عشان جلسة الفيد الجاية تصدّره في الرئيسية.
+  if (result.ok && result.id) setJustPublishedPostId(result.id);
   return result;
 }
 

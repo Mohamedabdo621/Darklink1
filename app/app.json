@@ -86,14 +86,10 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#FBFAFD",
-          "image": "./assets/splash-icon.png",
+          "backgroundColor": "#0B0B12",
           "dark": {
-            "image": "./assets/splash-icon.png",
             "backgroundColor": "#0B0B12"
-          },
-          "imageWidth": 200,
-          "resizeMode": "contain"
+          }
         }
       ],
       [
@@ -107,9 +103,7 @@
     "scheme": "darklink",
     "slug": "darklink",
     "splash": {
-      "backgroundColor": "#0B0B12",
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain"
+      "backgroundColor": "#0B0B12"
     },
     "userInterfaceStyle": "dark",
     "version": "1.0.0",

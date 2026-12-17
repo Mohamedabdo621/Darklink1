@@ -1,12 +1,9 @@
-import React, { useEffect, useRef, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
-  FlatList,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { isAppRTL } from '../lib/direction';
@@ -21,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
 import { SmoothSheet } from '../components/SmoothSheet';
+import { DateWheel, WHEEL_ITEM } from '../components/DateWheel';
 import { useAuth } from '../contexts/AuthContext';
 import type {
   Discoverability,
@@ -95,135 +93,6 @@ function parseBirthdate(
 
 const MONTHS_AR = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const MONTHS_EN = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-const WHEEL_ITEM = 56;
-const WHEEL_HEIGHT = 280;
-const WHEEL_PAD = (WHEEL_HEIGHT - WHEEL_ITEM) / 2;
-
-/** عجلة تاريخ تتلف بالإصبع — القيمة المختارة في النص دايمًا (نفس complete-profile) */
-function DateWheel({
-  values,
-  value,
-  onChange,
-  flex,
-  colors,
-  label,
-}: {
-  values: number[];
-  value: number;
-  onChange: (v: number) => void;
-  flex: number;
-  colors: ThemeColors;
-  label: string;
-}) {
-  const listRef = useRef<FlatList<number>>(null);
-  const index = Math.max(0, values.indexOf(value));
-  const lastIndex = useRef(index);
-
-  // مزامنة خارجية (مثلًا اليوم اتقيّد بأيام الشهر) — من غير ما نحارب لف المستخدم
-  useEffect(() => {
-    if (index !== lastIndex.current) {
-      lastIndex.current = index;
-      listRef.current?.scrollToOffset({
-        offset: index * WHEEL_ITEM,
-        animated: true,
-      });
-    }
-  }, [index]);
-
-  const settle = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const y = e.nativeEvent.contentOffset.y;
-    const idx = Math.max(
-      0,
-      Math.min(values.length - 1, Math.round(y / WHEEL_ITEM)),
-    );
-    lastIndex.current = idx;
-    if (values[idx] !== value) onChange(values[idx]);
-    if (Math.abs(y - idx * WHEEL_ITEM) > 1) {
-      listRef.current?.scrollToOffset({
-        offset: idx * WHEEL_ITEM,
-        animated: true,
-      });
-    }
-  };
-
-  return (
-    <FlatList
-      ref={listRef}
-      data={values}
-      keyExtractor={(v) => String(v)}
-      style={{ flex, height: WHEEL_HEIGHT }}
-      contentContainerStyle={{ paddingVertical: WHEEL_PAD }}
-      showsVerticalScrollIndicator={false}
-      snapToInterval={WHEEL_ITEM}
-      decelerationRate={0.995}
-      nestedScrollEnabled
-      initialScrollIndex={index}
-      getItemLayout={(_, i) => ({
-        length: WHEEL_ITEM,
-        offset: WHEEL_ITEM * i,
-        index: i,
-      })}
-      onMomentumScrollEnd={settle}
-      onScrollEndDrag={(e) => {
-        // لو في زخم، سيب العجلة تكمل وتستقر في onMomentumScrollEnd
-        if (Math.abs(e.nativeEvent.velocity?.y ?? 0) < 0.4) settle(e);
-      }}
-      onScroll={(e) => {
-        // اختيار حي أثناء السحب — العمر والتاريخ يتحدثوا مع الإصبع
-        const y = e.nativeEvent.contentOffset.y;
-        const idx = Math.max(
-          0,
-          Math.min(values.length - 1, Math.round(y / WHEEL_ITEM)),
-        );
-        if (idx !== lastIndex.current) {
-          lastIndex.current = idx;
-          if (values[idx] !== value) onChange(values[idx]);
-        }
-      }}
-      scrollEventThrottle={16}
-      accessibilityLabel={label}
-      renderItem={({ item, index: i }) => {
-        const selected = item === value;
-        const dist = Math.abs(i - index);
-        return (
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={() => {
-              lastIndex.current = i;
-              onChange(item);
-              listRef.current?.scrollToOffset({
-                offset: i * WHEEL_ITEM,
-                animated: true,
-              });
-            }}
-            style={wheelStyles.item}>
-            <Text
-              style={[
-                wheelStyles.itemText,
-                {
-                  color: colors.faint,
-                  opacity: dist === 0 ? 1 : dist === 1 ? 0.55 : dist === 2 ? 0.32 : 0.18,
-                  fontSize: dist === 0 ? 25 : dist === 1 ? 21 : 19,
-                },
-                selected && {
-                  color: '#ffffff',
-                  fontWeight: '900',
-                },
-              ]}>
-              {item}
-            </Text>
-          </TouchableOpacity>
-        );
-      }}
-    />
-  );
-}
-
-const wheelStyles = StyleSheet.create({
-  item: { height: WHEEL_ITEM, alignItems: 'center', justifyContent: 'center' },
-  itemText: { fontSize: 21, fontWeight: '700' },
-});
-
 function Segmented<T extends string>({
   label,
   value,
@@ -311,7 +180,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   );
   const [birthErr, setBirthErr] = useState('');
   // ورقة تاريخ الميلاد: مسودة منفصلة، «تمام» يطبّقها والحفظ على الخادم
-  // هو اللي بيحسب مرة من مرتين الشهر.
+  // هو اللي بيحسب مرة التغيير الواحدة (2026-12-17: مرة واحدة إجمالًا).
   const [sheetOpen, setSheetOpen] = useState(false);
   const [dDay, setDDay] = useState(day);
   const [dMonth, setDMonth] = useState(month);
@@ -450,8 +319,8 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     if (!res.ok) {
       if (res.reason === 'birthdate_change_limit') {
         setBirthErr(ar
-          ? 'غيّرت تاريخ ميلادك مرتين الشهر ده — تقدر تغيّره تاني من أول الشهر الجاي'
-          : 'You changed your birthdate twice this month — you can change it again next month');
+          ? 'غيّرت تاريخ ميلادك مرة قبل كده — التغيير مرة واحدة بس'
+          : 'You already changed your birthdate once — only one change is allowed');
         setChangesLeft(0);
       } else if (res.taken) {
         if (res.takenField === 'display_name') {
@@ -463,6 +332,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       } else appAlert(t('common.error'), t('common.error'));
       return;
     }
+    if (profile.birthdate && iso !== profile.birthdate) setChangesLeft(0);
     await refreshProfile();
     appAlert(t('common.success'), t('editProfile.saved'));
     router.back();
@@ -591,7 +461,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
         </TouchableOpacity>
         <View style={styles.birthMeta}>
           <View style={styles.birthDots}>
-            {[0, 1].map((i) => (
+            {[0].map((i) => (
               <View
                 key={i}
                 style={[
@@ -604,11 +474,11 @@ function EditProfileForm({ profile }: { profile: Profile }) {
           <Text style={styles.birthMetaText}>
             {birthLocked
               ? ar
-                ? 'خلصت مرتين الشهر ده — تقدر تغيّره تاني من أول الشهر الجاي'
-                : 'Both changes used this month — you can change it again next month'
-              : changesLeft === 1
-                ? ar ? 'فاضل لك مرة واحدة الشهر ده' : 'One change left this month'
-                : ar ? 'تقدر تغيّره مرتين في الشهر' : 'You can change it twice a month'}
+                ? 'غيّرت تاريخ ميلادك مرة — مفيش تغيير تاني'
+                : 'You already changed your birthdate once — no more changes'
+              : ar
+                ? 'تقدر تغيّره مرة واحدة بس'
+                : 'You can change it once only'}
           </Text>
         </View>
         {birthErr ? <Text style={styles.errorText}>{birthErr}</Text> : null}
@@ -624,8 +494,8 @@ function EditProfileForm({ profile }: { profile: Profile }) {
                 <View style={styles.birthDotOn} />
                 <Text style={styles.sheetNoteText}>
                   {ar
-                    ? 'التغيير بيتحسب لما تحفظ — مرتين بس في الشهر'
-                    : 'A change counts when you save — twice a month only'}
+                    ? 'تقدر تغيّره مرة واحدة بس — التغيير بيتحسب لما تحفظ'
+                    : 'You can change it once only — a change counts when you save'}
                 </Text>
               </View>
               <View style={styles.wheelLabels}>

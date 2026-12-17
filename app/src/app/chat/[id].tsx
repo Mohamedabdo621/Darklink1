@@ -27,9 +27,10 @@ import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
-import VoiceBubble from '../../components/VoiceBubble';
+import VoiceBubble, { VoiceWaveform } from '../../components/VoiceBubble';
 import { SmoothSheet } from '../../components/SmoothSheet';
 import { OnceIcon } from '../../components/OnceIcon';
+import { SharedPostCard } from '../../components/SharedPostCard';
 import {
   ChatVideoPicker,
   type ChatVideoSelection,
@@ -118,8 +119,8 @@ const REC_AXIS_LOCK_PX = 10;
 const REC_AXIS_RELEASE_PX = 8;
 /** مصفوفة تفاعلات فارغة ثابتة — عشان الـ prop ما يتغيرش مع كل ريندر */
 const EMPTY_REACTIONS: { emoji: string; count: number; mine: boolean }[] = [];
-/** تدرج الفقاعة المرسلة (المعاينة المعتمدة): بنفسجي هادي */
-const SENT_GRADIENT = ['#a855f7', '#7c3aed'] as const;
+/** تدرج الفقاعة المرسلة بييجي من الثيم (accent→primary): بنفسجي
+ *  في ليل هادي، أزرق في أزرق ملكي — مفيش لون ثابت هنا. */
 /** كلامنا (نص رسائلنا) أبيض واضح صريح — بلا شفافية ولا لون ثيم */
 const MINE_TEXT = '#ffffff';
 /** قياس الفقاعة الحقيقي على الشاشة لحظة الضغطة المطولة — منه بتترسم
@@ -131,7 +132,7 @@ type BubbleExtras = {
   story?: Story | null;
   replyName?: string;
   replySnippet?: string;
-  replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | null;
+  replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | 'document-text-outline' | null;
 };
 
 /** معاينة روابط: أول رابط في نص الرسالة — العنوان بيتجلب بمهلة 3 ثواني
@@ -1541,6 +1542,8 @@ export default function ChatScreen({
           return t('chats.photo');
         case 'video':
           return t('chats.video');
+        case 'post':
+          return t('chats.sharedPost');
         default:
           return m.body ?? '';
       }
@@ -1550,7 +1553,7 @@ export default function ChatScreen({
 
   /** أيقونة الاقتباس المرسومة حسب نوع الرسالة — بديل إيموجي المعاينة */
   const snippetIconFor = useCallback(
-    (m: ReplyPreview | Message): 'mic-outline' | 'image-outline' | 'videocam-outline' | null => {
+    (m: ReplyPreview | Message): 'mic-outline' | 'image-outline' | 'videocam-outline' | 'document-text-outline' | null => {
       if (m.is_deleted) return null;
       switch (m.type) {
         case 'voice':
@@ -1559,6 +1562,8 @@ export default function ChatScreen({
           return 'image-outline';
         case 'video':
           return 'videocam-outline';
+        case 'post':
+          return 'document-text-outline';
         default:
           return null;
       }
@@ -1892,16 +1897,26 @@ export default function ChatScreen({
     [uploadingVideos, pending, messages],
   );
 
-  /** ترتيب الرسايل الصوتية من الأقدم للأحدث — للتشغيل التلقائي
-   *  المتتابع في المشغّل المشترك (messages مترتبة الأحدث أولًا) */
-  const voiceQueueIds = useMemo(
-    () =>
-      messages
-        .filter((m) => m.type === 'voice' && !m.is_deleted && !m.view_once)
-        .map((m) => m.id)
-        .reverse(),
-    [messages],
-  );
+  /** سلاسل الفويس المتتالية بس (قرار Alex 2026-12-17، زي واتساب):
+   *  كل فويس شايل سلسلته المتصلة من الأقدم للأحدث، فاللي يخلص
+   *  يشغّل اللي بعده في نفس السلسلة تلقائيًا، وأي رسالة تانية
+   *  بينهم (نص/صورة/مرة واحدة/محذوفة) بتقطع السلسلة ويقف. */
+  const voiceQueueById = useMemo(() => {
+    const byId = new Map<string, string[]>();
+    let run: string[] = [];
+    const flush = () => {
+      for (const id of run) byId.set(id, run);
+      run = [];
+    };
+    // messages الأحدث أولًا — نمشي من الأقدم للأحدث
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m.type === 'voice' && !m.is_deleted && !m.view_once) run.push(m.id);
+      else flush();
+    }
+    flush();
+    return byId;
+  }, [messages]);
 
   /** النطّ للرسالة الأصلية لما تدوس على اقتباس (زي واتساب) + وميض ذهبي.
    *  لو الأصلية أقدم من آخر ١٠٠ رسالة محمّلة، بنحمّل دفعات أقدم الأول
@@ -2181,7 +2196,7 @@ export default function ChatScreen({
           receiptsOn={receiptsOn}
           forceLoad={!!loadedIds[item.id]}
           onLoadMedia={handleLoadMedia}
-          voiceQueue={voiceQueueIds}
+          voiceQueue={voiceQueueById.get(item.id)}
           senderAvatarUri={mine ? myAvatar : otherAvatar}
           senderName={
             mine
@@ -2262,7 +2277,7 @@ export default function ChatScreen({
       loadedIds,
       isMyIdentityId,
       activeIdentityId,
-      voiceQueueIds,
+      voiceQueueById,
       nameFor,
       snippetFor,
       snippetIconFor,
@@ -2344,6 +2359,29 @@ export default function ChatScreen({
       flushDraft();
     }
     setSending(true);
+    // فقاعة كلام فورية: النص اللي كتبته بيظهر لحظة الإرسال، قبل أي
+    // شبكة/تشفير — والإرسال بيكمل في الخلفية. دي فقاعة محلية مؤقتة
+    // (مش في قائمة الانتظار المحفوظة): نجح الإرسال بتتبدل بالرسالة
+    // الحقيقية، فشل بتتبدل بعنصر قائمة الانتظار، وفشل التشفير
+    // بيشيلها ويرجع النص لصندوق الكتابة. الظرف المشفر عمره ما يظهر.
+    const optimistic: OutboxItem = {
+      localId: `optimistic-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      conversationId,
+      senderId: activeIdentityId,
+      type: 'text',
+      body,
+      replyToId: replyId,
+      createdAt: Date.now(),
+      attempts: 0,
+    };
+    setPending((prev) => [optimistic, ...prev]);
+    const dropOptimistic = () =>
+      setPending((prev) => prev.filter((x) => x.localId !== optimistic.localId));
+    const swapOptimistic = (item: OutboxItem) =>
+      setPending((prev) => [
+        item,
+        ...prev.filter((x) => x.localId !== optimistic.localId),
+      ]);
     const targetId = await resolveSendTarget();
     // أوفلاين: احفظها في القائمة وهتتبعت تلقائي لما النت يرجع
     if (!online) {
@@ -2354,7 +2392,7 @@ export default function ChatScreen({
         body,
         replyToId: replyId,
       });
-      setPending((prev) => [item, ...prev]);
+      swapOptimistic(item);
       setReplyTo(null);
       setSending(false);
       // الرسالة في القائمة وهتتبعت — المسودة ملهاش لازمة
@@ -2367,6 +2405,12 @@ export default function ChatScreen({
     if (!m && isE2EEError(getLastChatSendError())) {
       // فشل تشفير واضح — الرسالة ما اتبعتتش كنص عادي ومش هتتخزن
       // في قائمة الانتظار (إعادة المحاولة التلقائية مش هتصلّح مفتاح ناقص).
+      // الفقاعة الفورية بتتشال والنص بيرجع لصندوق الكتابة عشان ميضيعش.
+      dropOptimistic();
+      if (clearComposer) {
+        setText(body);
+        textRef.current = body;
+      }
       appAlert('', t('chat.e2eeSendFailed'), undefined, 'lock-closed-outline');
       return;
     }
@@ -2384,12 +2428,13 @@ export default function ChatScreen({
         body,
         replyToId: replyId,
       });
-      setPending((prev) => [item, ...prev]);
+      swapOptimistic(item);
       setReplyTo(null);
       // الرسالة في القائمة وهتتبعت — المسودة ملهاش لازمة
       await clearDraft(conversationId);
       return;
     }
+    dropOptimistic();
     if (clearComposer) await clearDraft(conversationId);
     setReplyTo(null);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -4103,7 +4148,7 @@ function ViewOnceVoicePlayer({
   onFinished: () => void;
   onLongPress?: () => void;
 }) {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const [playing, setPlaying] = useState(false);
@@ -4139,20 +4184,13 @@ function ViewOnceVoicePlayer({
       playerRef.current = null;
     };
   }, [uri]);
-  const bars = useMemo(() => {
-    if (waveform && waveform.length > 0) {
-      return waveform.slice(0, 40).map((v) => 6 + Math.min(1, Math.max(0, v)) * 20);
-    }
-    const seed = (durationSec ?? 7) * 13;
-    return Array.from({ length: 20 }, (_, i) => Math.abs(Math.sin(seed + i * 1.7)) * 20 + 6);
-  }, [waveform, durationSec]);
   const progress = duration > 0 ? Math.min(1, current / duration) : 0;
   const fmt = (sec: number) => {
     const s = Math.max(0, Math.floor(sec));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   };
   return (
-    <View style={styles.viewOnceRow}>
+    <View style={[styles.viewOnceRow, { minWidth: 272, maxWidth: '100%' }]}>
       <View style={{ width: 46, height: 46 }}>
         <Avatar uri={avatarUri} name={avatarName} size={46} />
         <View
@@ -4171,28 +4209,7 @@ function ViewOnceVoicePlayer({
         </View>
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2.5, height: 30 }}>
-          {bars.map((h, i) => (
-            <View
-              key={i}
-              style={{
-                width: 3,
-                height: h,
-                borderRadius: 2,
-                backgroundColor:
-                  i / bars.length <= progress
-                    ? mine
-                      ? colors.onPrimary
-                      : colors.accent
-                    : mine
-                      ? 'rgba(255,255,255,0.35)'
-                      : resolved === 'light'
-                        ? 'rgba(23,20,31,0.25)'
-                        : 'rgba(255,255,255,0.28)',
-              }}
-            />
-          ))}
-        </View>
+        <VoiceWaveform waveform={waveform} durationSec={durationSec} progress={progress} mine={mine} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 }}>
           <Text
             style={{
@@ -4270,7 +4287,7 @@ const MessageBubble = React.memo(function MessageBubble({
   story?: Story | null;
   replyName?: string;
   replySnippet?: string;
-  replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | null;
+  replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | 'document-text-outline' | null;
   reactions: { emoji: string; count: number; mine: boolean }[];
   onMediaPress: (url: string, kind: 'image' | 'video') => void;
   onLongPress: (m: Message, rect?: BubbleRect, extras?: BubbleExtras) => void;
@@ -4287,7 +4304,7 @@ const MessageBubble = React.memo(function MessageBubble({
   /** المستخدم داس "تحميل" على الصورة دي */
   forceLoad: boolean;
   onLoadMedia: (id: string) => void;
-  /** ترتيب الرسايل الصوتية في الشات — للتشغيل التلقائي المتتابع */
+  /** سلسلة الفويس المتتالية اللي الرسالة دي جزء منها — للتشغيل التلقائي */
   voiceQueue?: string[];
   /** صورة/اسم صاحب الرسالة — لفقاعات الفويس (صورة + شارة ميك) */
   senderAvatarUri?: string | null;
@@ -4697,6 +4714,7 @@ const MessageBubble = React.memo(function MessageBubble({
             <View
               style={[
                 styles.viewOnceRow,
+                { minWidth: 272, maxWidth: '100%' },
                 (viewOnceOpened || viewOnceExpired) && styles.viewOnceFaded,
               ]}>
               <View style={{ width: 46, height: 46 }}>
@@ -4717,34 +4735,13 @@ const MessageBubble = React.memo(function MessageBubble({
                 </View>
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 2.5,
-                    height: 30,
-                  }}>
-                  {(m.waveform && m.waveform.length > 0
-                    ? m.waveform.slice(0, 40).map((v) => 6 + Math.min(1, Math.max(0, v)) * 20)
-                    : Array.from(
-                        { length: 20 },
-                        (_, i) =>
-                          Math.abs(Math.sin((m.voice_duration ?? 7) * 13 + i * 1.7)) * 20 + 6,
-                      )
-                  ).map((h, i) => (
-                    <View
-                      key={i}
-                      style={{
-                        width: 3,
-                        height: h,
-                        borderRadius: 2,
-                        backgroundColor: mine
-                          ? 'rgba(255,255,255,0.35)'
-                          : 'rgba(155,151,179,0.45)',
-                      }}
-                    />
-                  ))}
-                </View>
+                <VoiceWaveform
+                  waveform={m.waveform}
+                  durationSec={m.voice_duration}
+                  progress={0}
+                  mine={mine}
+                  idleColor={mine ? 'rgba(255,255,255,0.35)' : 'rgba(155,151,179,0.45)'}
+                />
                 <View
                   style={{
                     flexDirection: 'row',
@@ -4854,6 +4851,28 @@ const MessageBubble = React.memo(function MessageBubble({
       </TouchableOpacity>
     );
   }
+  /** بوست مشترك كبطاقة لوحده من غير فقاعة (النموذج): البطاقة فوق،
+   *  والوقت وعلامتا القراءة تحتها بره — والدوسة بتفتح البوست. */
+  if (m.type === 'post' && !m.is_deleted && m.shared_post_id) {
+    return (
+      <TouchableOpacity
+        onLongPress={handleLongPress}
+        onPress={() => handleTap()}
+        activeOpacity={0.85}>
+        <View ref={bubbleRef}>
+          <View style={reactions.length ? { marginBottom: 31 } : undefined}>
+            {quoteStrip}
+            <SharedPostCard postId={m.shared_post_id} onLongPress={handleLongPress} />
+            <View style={[styles.metaRow, { marginTop: 4 }]}>
+              <Text style={styles.time}>{metaText}</Text>
+              {ticksEl}
+            </View>
+            {reactionBadgeEl}
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  }
   /** وسائط من غير فقاعة خالص (زي واتساب): لا تدرج للمرسلة ولا زجاج
    *  للمستلمة، لا حدود ولا padding — الصورة/الفيديو نفسه هو الفقاعة،
    *  والوقت حبّة فوقه. شريط الاقتباس فوق الوسيط زي ما هو. */
@@ -4957,7 +4976,7 @@ const MessageBubble = React.memo(function MessageBubble({
       <View ref={bubbleRef}>
         {mine ? (
           <LinearGradient
-            colors={SENT_GRADIENT}
+            colors={[colors.accent, colors.primary]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={bubbleStyle}>
@@ -5131,7 +5150,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
         opacity: failed ? 1 : 0.65,
       }}>
       <LinearGradient
-        colors={SENT_GRADIENT}
+        colors={[colors.accent, colors.primary]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[styles.bubble, styles.bubbleMine]}>

@@ -1,13 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
@@ -18,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { appAlert } from '../lib/dialog';
 import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
 import { Avatar } from '../components/Avatar';
+import { DateWheel, WHEEL_ITEM } from '../components/DateWheel';
 import { Logo, NeonButton, NeonInput, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import type { Profile } from '../lib/types';
@@ -67,115 +65,6 @@ function parseBirthdate(
   }
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
-
-const WHEEL_ITEM = 56;
-const WHEEL_HEIGHT = 280;
-const WHEEL_PAD = (WHEEL_HEIGHT - WHEEL_ITEM) / 2;
-
-/** عجلة تاريخ تتلف بالإصبع — القيمة المختارة في النص دايمًا */
-function DateWheel({
-  values,
-  value,
-  onChange,
-  flex,
-  colors,
-  label,
-}: {
-  values: number[];
-  value: number;
-  onChange: (v: number) => void;
-  flex: number;
-  colors: ThemeColors;
-  label: string;
-}) {
-  const listRef = useRef<FlatList<number>>(null);
-  const index = Math.max(0, values.indexOf(value));
-  const lastIndex = useRef(index);
-
-  // مزامنة خارجية (مثلًا اليوم اتقيّد بأيام الشهر) — من غير ما نحارب لف المستخدم
-  useEffect(() => {
-    if (index !== lastIndex.current) {
-      lastIndex.current = index;
-      listRef.current?.scrollToOffset({
-        offset: index * WHEEL_ITEM,
-        animated: true,
-      });
-    }
-  }, [index]);
-
-  const settle = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const y = e.nativeEvent.contentOffset.y;
-    const idx = Math.max(
-      0,
-      Math.min(values.length - 1, Math.round(y / WHEEL_ITEM)),
-    );
-    lastIndex.current = idx;
-    if (values[idx] !== value) onChange(values[idx]);
-    if (Math.abs(y - idx * WHEEL_ITEM) > 1) {
-      listRef.current?.scrollToOffset({
-        offset: idx * WHEEL_ITEM,
-        animated: true,
-      });
-    }
-  };
-
-  return (
-    <FlatList
-      ref={listRef}
-      data={values}
-      keyExtractor={(v) => String(v)}
-      style={{ flex, height: WHEEL_HEIGHT }}
-      contentContainerStyle={{ paddingVertical: WHEEL_PAD }}
-      showsVerticalScrollIndicator={false}
-      snapToInterval={WHEEL_ITEM}
-      decelerationRate="fast"
-      nestedScrollEnabled
-      initialScrollIndex={index}
-      getItemLayout={(_, i) => ({
-        length: WHEEL_ITEM,
-        offset: WHEEL_ITEM * i,
-        index: i,
-      })}
-      onMomentumScrollEnd={settle}
-      onScrollEndDrag={settle}
-      accessibilityLabel={label}
-      renderItem={({ item, index: i }) => {
-        const selected = item === value;
-        return (
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={() => {
-              lastIndex.current = i;
-              onChange(item);
-              listRef.current?.scrollToOffset({
-                offset: i * WHEEL_ITEM,
-                animated: true,
-              });
-            }}
-            style={wheelStyles.item}>
-            <Text
-              style={[
-                wheelStyles.itemText,
-                { color: colors.faint },
-                selected && {
-                  color: colors.text,
-                  fontSize: 25,
-                  fontWeight: '900',
-                },
-              ]}>
-              {item}
-            </Text>
-          </TouchableOpacity>
-        );
-      }}
-    />
-  );
-}
-
-const wheelStyles = StyleSheet.create({
-  item: { height: WHEEL_ITEM, alignItems: 'center', justifyContent: 'center' },
-  itemText: { fontSize: 21, fontWeight: '700' },
-});
 
 export default function CompleteProfile() {
   const { colors } = useTheme();

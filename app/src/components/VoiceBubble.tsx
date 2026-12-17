@@ -11,6 +11,93 @@ import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 const SPEEDS = [1, 1.5, 2];
 
+const BAR_WIDTH = 3;
+const BAR_GAP = 2.5;
+const MAX_BARS = 40;
+
+/** موجة فويس بعرض متاح فعلي: عدد الأعمدة بيتحسب من عرض جسم
+ *  الفقاعة نفسه (onLayout) والعينات بتتجمّع على العدد ده، فالموجة
+ *  عمرها ما تزحف على زر التشغيل أو الصورة مهما ضاقت الفقاعة
+ *  (مشكلة Alex 2026-12-17: ٤٠ عمود ثابت كانوا بيفيضوا بره الجسم).
+ *  الأعمدة موزعة space-between على العرض كله فالموجة تملأ البوكس
+ *  حتى لو الفويس ثانية واحدة، زي واتساب — المدة مبتقصرش الموجة. */
+export function VoiceWaveform({
+  waveform,
+  durationSec,
+  progress,
+  mine,
+  idleColor,
+}: {
+  waveform?: number[] | null;
+  durationSec?: number | null;
+  progress: number;
+  mine: boolean;
+  idleColor?: string;
+}) {
+  const { colors, resolved } = useTheme();
+  const [width, setWidth] = useState(0);
+  const count =
+    width > 0
+      ? Math.max(8, Math.min(MAX_BARS, Math.floor((width + BAR_GAP) / (BAR_WIDTH + BAR_GAP))))
+      : 20;
+  const bars = useMemo(() => {
+    if (waveform && waveform.length > 0) {
+      // تجميع بالمتوسط: كل عمود يمثل شريحة من العينات الأصلية
+      return Array.from({ length: count }, (_, i) => {
+        const start = Math.floor((i / count) * waveform.length);
+        const end = Math.max(start + 1, Math.floor(((i + 1) / count) * waveform.length));
+        let sum = 0;
+        for (let j = start; j < end; j += 1) sum += Math.min(1, Math.max(0, waveform[j] ?? 0));
+        return 6 + (sum / (end - start)) * 20;
+      });
+    }
+    const seed = (durationSec ?? 7) * 13;
+    return Array.from({ length: count }, (_, i) => Math.abs(Math.sin(seed + i * 1.7)) * 20 + 6);
+  }, [waveform, durationSec, count]);
+  return (
+    <View
+      style={waveStyles.bars}
+      onLayout={(e) => {
+        const w = Math.floor(e.nativeEvent.layout.width);
+        if (w !== width) setWidth(w);
+      }}>
+      {bars.map((h, i) => (
+        <View
+          key={i}
+          style={{
+            width: BAR_WIDTH,
+            height: h,
+            borderRadius: 2,
+            backgroundColor:
+              i / bars.length <= progress
+                ? mine
+                  ? colors.onPrimary
+                  : colors.accent
+                : (idleColor ??
+                  (mine
+                    ? 'rgba(255,255,255,0.35)'
+                    : resolved === 'light'
+                      ? 'rgba(23,20,31,0.25)'
+                      : 'rgba(255,255,255,0.28)')),
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+
+const waveStyles = StyleSheet.create({
+  bars: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: BAR_GAP,
+    justifyContent: 'space-between',
+    height: 30,
+    width: '100%',
+    overflow: 'hidden',
+  },
+});
+
 function fmt(sec: number) {
   const s = Math.max(0, Math.floor(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -71,7 +158,7 @@ export default function VoiceBubble({
   /** ضغطة طويلة على أي جزء (تشغيل/سرعة) — قائمة التفاعلات في الشات */
   onLongPress?: () => void;
 }) {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   /** الموجة اللي لسه متسمعتش في الرسايل المستلمة كانت باهتة في الفاتح
    *  (بنفسجي 30% على خلفية فاتحة) — في الفاتح أغمق وأقوى، وفي الغامق
@@ -170,19 +257,6 @@ export default function VoiceBubble({
   const duration = playback.duration || durationSec || 0;
   const progress = duration > 0 ? Math.min(1, playback.currentTime / duration) : 0;
 
-  /** الموجة: حقيقية لو الرسالة شايلة عينات من وقت التسجيل (نفس
-   *  مقياس الارتفاع 6..26 بتاع الاصطناعية — زي المعاينة)، وإلا
-   *  اصطناعية من المدة */
-  const bars = useMemo(() => {
-    if (waveform && waveform.length > 0) {
-      return waveform.slice(0, 40).map((v) => 6 + Math.min(1, Math.max(0, v)) * 20);
-    }
-    const seed = (durationSec ?? 7) * 13;
-    return Array.from({ length: 20 }, (_, i) => {
-      const v = Math.abs(Math.sin(seed + i * 1.7)) * 20 + 6;
-      return v;
-    });
-  }, [waveform, durationSec]);
 
   const toggle = () => {
     if (!uri || preparing) return;
@@ -208,28 +282,7 @@ export default function VoiceBubble({
         </View>
       ) : null}
       <View style={styles.body}>
-        <View style={styles.bars}>
-          {bars.map((h, i) => (
-            <View
-              key={i}
-              style={{
-                width: 3,
-                height: h,
-                borderRadius: 2,
-                backgroundColor:
-                  i / bars.length <= progress
-                    ? mine
-                      ? colors.onPrimary
-                      : colors.accent
-                    : mine
-                      ? 'rgba(255,255,255,0.35)'
-                      : resolved === 'light'
-                        ? 'rgba(23,20,31,0.25)'
-                        : 'rgba(255,255,255,0.28)',
-              }}
-            />
-          ))}
-        </View>
+        <VoiceWaveform waveform={waveform} durationSec={durationSec} progress={progress} mine={mine} />
         <View style={styles.subRow}>
           <Text style={[styles.time, mine && { color: '#ffffff' }]}>
             {fmt(playback.playing || playback.currentTime > 0 ? playback.currentTime : duration)}
@@ -268,7 +321,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    minWidth: 232,
+    minWidth: 272,
+    maxWidth: '100%',
     paddingVertical: 2,
   },
   avatarWrap: { width: 46, height: 46, flexShrink: 0 },
@@ -292,6 +346,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   subLabel: { color: colors.muted, fontSize: 11.5, flexShrink: 1 },
   /** زر تشغيل بنفسجي دائري (زي المعاينة) — على فقاعتي بيبقى أفتح سنة */
   playBtn: {
+    flexShrink: 0,
     width: 42,
     height: 42,
     borderRadius: 21,
@@ -300,12 +355,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
   },
   playBtnMine: { backgroundColor: 'rgba(255,255,255,0.22)' },
-  bars: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2.5,
-    height: 30,
-  },
   time: {
     color: colors.muted,
     fontSize: 12,

@@ -3,7 +3,7 @@ import { Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Redirect } from 'expo-router';
 import { useAuth, getCachedProfile } from '../contexts/AuthContext';
-import { AppLoading } from '../components/AppLoading';
+import { HomeSkeleton } from '../components/Skeleton';
 import { Logo, NeonButton } from '../components/ui';
 import { useTranslation } from 'react-i18next';
 
@@ -40,10 +40,10 @@ export default function Index() {
     AsyncStorage.getItem(ONBOARDING_KEY).then((v) => setSeen(v === '1'));
   }, []);
 
-  // شاشة تحميل الفتح الهادية (أيقونة + اسم + نقط) أثناء تحميل
-  // الجلسة الحقيقي بس — أول ما تجهز بيحصل التحويل فورًا.
+  // فتح فوري بلا شاشة أيقونة (2026-12-17): هيكل الرئيسية على طول
+  // أثناء تحميل الجلسة الحقيقي، وأول ما تجهز بيحصل التحويل فورًا.
   if (loading || seen === null || !cacheReady) {
-    return <AppLoading />;
+    return <HomeSkeleton />;
   }
 
   if (!seen) return <Redirect href="/onboarding" />;

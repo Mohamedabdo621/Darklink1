@@ -13,13 +13,7 @@ import {
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useVideoPlayer, VideoView } from 'expo-video';
-import { useEventListener } from 'expo';
-import {
-  NaturalImage,
-  frameRatioFor,
-  mediaRatioCache,
-} from './NaturalImage';
+import { NaturalImage, frameRatioFor } from './NaturalImage';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { NeonButton } from './ui';
@@ -29,7 +23,6 @@ import { ReelVideo } from './ReelVideo';
 import { SharePostSheet } from './SharePostSheet';
 import { appAlert, appPrompt } from '../lib/dialog';
 import { loadDataSaver } from '../lib/dataSaver';
-import { useVideoPreviewsHeld } from '../lib/videoPreviewHold';
 import { supabase } from '../lib/supabase';
 import type { Post } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
@@ -114,76 +107,7 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
 /** حد قص نص البوست الطويل في التايم لاين (البوستات بقت لحد 5000 حرف) */
 const BODY_TRUNCATE_CHARS = 300;
 
-/**
- * فيديو منشور بعرض كامل من الحافة للحافة وبنسبته الطبيعية من غير قصّ
- * (نفس قاعدة NaturalImage: الإطار على النسبة الطبيعية مهما طال
- * الفيديو، بلا سقف). النسبة من videoTrack أول ما يتحمل
- * وبتتخزن في كاش النسب المشترك مفتاحه الرابط.
- * frameRatio مفروضة من الكاروسيل (نسبة أول عنصر)؛ من غيرها نسبة
- * الفيديو نفسه، وقبل القياس الإطار الافتراضي 4:5.
- */
-function NaturalVideo({
-  url,
-  frameRatio,
-  onNaturalRatio,
-}: {
-  url: string;
-  frameRatio?: number;
-  onNaturalRatio?: (ratio: number) => void;
-}) {
-  const { colors } = useTheme();
-  // أثناء تجهيز فيديو للنشر المصدر null فالمفكك يتحرر للمحرك
-  const held = useVideoPreviewsHeld();
-  const player = useVideoPlayer(held ? null : url);
-  const [measured, setMeasured] = useState<
-    { url: string; ratio: number } | undefined
-  >(undefined);
-  const naturalRatio =
-    measured?.url === url ? measured.ratio : mediaRatioCache.get(url);
-  useEventListener(player, 'videoTrackChange', ({ videoTrack }) => {
-    const size = videoTrack?.size;
-    if (size && size.width > 0 && size.height > 0) {
-      const r = size.width / size.height;
-      mediaRatioCache.set(url, r);
-      setMeasured({ url, ratio: r });
-      onNaturalRatio?.(r);
-    }
-  });
-  // نسبة متخزنة من ظهور سابق: بلّغ الكاروسيل بيها من غير انتظار حدث
-  useEffect(() => {
-    const cached = mediaRatioCache.get(url);
-    if (cached) onNaturalRatio?.(cached);
-    // onNaturalRatio من الكاروسيل ثابتة بالتصميم (setState) — مش تبعية
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url]);
-  if (held) {
-    return (
-      <View
-        style={{
-          width: '100%',
-          aspectRatio: frameRatio ?? frameRatioFor(naturalRatio),
-          borderRadius: 0,
-          backgroundColor: colors.surfaceLight,
-        }}
-      />
-    );
-  }
-  return (
-    <VideoView
-      player={player}
-      style={{
-        width: '100%',
-        aspectRatio: frameRatio ?? frameRatioFor(naturalRatio),
-        borderRadius: 0,
-        backgroundColor: colors.surfaceLight,
-      }}
-      nativeControls
-      contentFit="contain"
-    />
-  );
-}
-
-export default function PostCard({
+function PostCard({
   post,
   currentUserId,
   isAdmin,
@@ -421,6 +345,14 @@ export default function PostCard({
     } else {
       lastTap.current = now;
     }
+  }, [liked, burst, doLike]);
+
+  // ضغطتين على الفيديو: قلب بس (ضغطة واحدة لا شيء وضغط مستمر
+  // 2x — إيماءات ReelVideo نفسه، قرار Alex 2026-12-17). الفيديو
+  // ما بيفتحش عارض بالدوس خالص.
+  const handleVideoDoubleTap = useCallback(() => {
+    burst();
+    if (!liked) doLike();
   }, [liked, burst, doLike]);
 
   // فتح عارض الصور: ضغطة واحدة بتفتح العارض بعد مهلة الدبل-تاب،
@@ -683,18 +615,23 @@ export default function PostCard({
             </View>
           </View>
         ) : (
-          <TouchableOpacity activeOpacity={1} onPress={onTap}>
-            {post.body ? <RichBody text={shownBody} style={styles.body} /> : null}
-            {isLongBody ? (
-              <TouchableOpacity
-                onPress={() => setExpanded((v) => !v)}
-                hitSlop={10}
-                style={styles.showMoreBtn}>
-                <Text style={styles.showMoreText}>
-                  {expanded ? showLessLabel : `... ${showMoreLabel}`}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
+          <View>
+            {/* دوسة النص بس هي اللي بتعمل قلب بالضغطتين — الميديا
+                برّه عشان إيماءات الفيديو (ضغطتين/ضغط مستمر) ما
+                تتضاعفش مع دوسة البطاقة */}
+            <TouchableOpacity activeOpacity={1} onPress={onTap}>
+              {post.body ? <RichBody text={shownBody} style={styles.body} /> : null}
+              {isLongBody ? (
+                <TouchableOpacity
+                  onPress={() => setExpanded((v) => !v)}
+                  hitSlop={10}
+                  style={styles.showMoreBtn}>
+                  <Text style={styles.showMoreText}>
+                    {expanded ? showLessLabel : `... ${showMoreLabel}`}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </TouchableOpacity>
             {visibleMedia.length > 1 ? (
               <View
                 style={styles.carouselWrap}
@@ -716,20 +653,30 @@ export default function PostCard({
                     }
                     setTabSwipeLocked(false);
                   }}
-                  renderItem={({ item, index }) => (
-                    <TouchableOpacity
-                      activeOpacity={1}
-                      onPress={() => handlePhotoPress(index)}
-                      style={{ width: carouselWidth || undefined }}>
-                      {item.type === 'video' ? (
-                        <NaturalVideo
+                  renderItem={({ item, index }) =>
+                    item.type === 'video' ? (
+                      // فيديو الكاروسيل بنفس قواعد فيديو التغذية:
+                      // ضغطة لا شيء، ضغطتين قلب، ضغط مستمر 2x —
+                      // وإطار الكاروسيل الموحّد (أول عنصر لو فيديو
+                      // إطاره 4:5 قصّ كحد أقصى للطول)
+                      <View style={{ width: carouselWidth || undefined }}>
+                        <ReelVideo
                           url={item.url}
                           frameRatio={frameRatioFor(carouselFirstRatio)}
                           onNaturalRatio={
-                            index === 0 ? setCarouselFirstRatio : undefined
+                            index === 0
+                              ? (r) =>
+                                  setCarouselFirstRatio(Math.max(r, 4 / 5))
+                              : undefined
                           }
+                          onDoubleTap={handleVideoDoubleTap}
                         />
-                      ) : (
+                      </View>
+                    ) : (
+                      <TouchableOpacity
+                        activeOpacity={1}
+                        onPress={() => handlePhotoPress(index)}
+                        style={{ width: carouselWidth || undefined }}>
                         <NaturalImage
                           uri={item.url}
                           frameRatio={frameRatioFor(carouselFirstRatio)}
@@ -737,9 +684,9 @@ export default function PostCard({
                             index === 0 ? setCarouselFirstRatio : undefined
                           }
                         />
-                      )}
-                    </TouchableOpacity>
-                  )}
+                      </TouchableOpacity>
+                    )
+                  }
                 />
                 <View style={styles.carouselDots}>
                   {visibleMedia.map((_, i) => (
@@ -751,16 +698,21 @@ export default function PostCard({
                 </View>
               </View>
             ) : visibleMedia.length === 1 ? (
-              <TouchableOpacity
-                activeOpacity={1}
-                onPress={() => handlePhotoPress(0)}
-                style={styles.mediaBleed}>
-                {visibleMedia[0].type === 'video' ? (
-                  <ReelVideo url={visibleMedia[0].url} />
-                ) : (
+              visibleMedia[0].type === 'video' ? (
+                <View style={styles.mediaBleed}>
+                  <ReelVideo
+                    url={visibleMedia[0].url}
+                    onDoubleTap={handleVideoDoubleTap}
+                  />
+                </View>
+              ) : (
+                <TouchableOpacity
+                  activeOpacity={1}
+                  onPress={() => handlePhotoPress(0)}
+                  style={styles.mediaBleed}>
                   <NaturalImage uri={visibleMedia[0].url} />
-                )}
-              </TouchableOpacity>
+                </TouchableOpacity>
+              )
             ) : (
               <>
                 {mediaUrl && post.media_type === 'image' ? (
@@ -772,12 +724,12 @@ export default function PostCard({
                   </TouchableOpacity>
                 ) : null}
                 {mediaUrl && post.media_type === 'video' ? (
-                  <TouchableOpacity
-                    activeOpacity={1}
-                    onPress={() => handlePhotoPress(0)}
-                    style={styles.mediaBleed}>
-                    <ReelVideo url={mediaUrl} />
-                  </TouchableOpacity>
+                  <View style={styles.mediaBleed}>
+                    <ReelVideo
+                      url={mediaUrl}
+                      onDoubleTap={handleVideoDoubleTap}
+                    />
+                  </View>
                 ) : null}
               </>
             )}
@@ -842,7 +794,7 @@ export default function PostCard({
                 </Animated.View>
               ))}
             </View>
-          </TouchableOpacity>
+          </View>
         )}
 
         {post.poll ? (
@@ -1000,7 +952,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sheetHandle },
   carouselDotActive: { backgroundColor: colors.primary, width: 16 },
-  /** ميديا مفردة من الحافة للحافة (NaturalImage/NaturalVideo بعرض كامل) */
+  /** ميديا مفردة من الحافة للحافة (صورة/فيديو بعرض كامل) */
   mediaBleed: { marginTop: spacing.sm },
   voiceRow: {
     marginTop: spacing.sm,
@@ -1137,3 +1089,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   actionHit: { minHeight: 44, justifyContent: 'center' },
   actionCount: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
 });
+
+// Memo: مع القائمة الافتراضية، إعادة رسم الرئيسية (سكرول/حالة
+// Nova) مينفعش تعيد رسم كل بطاقة ظاهرة — البطاقة بتتحدث بس لو
+// البوست أو معالجاتها اتغيروا فعلًا (المعالجات ثابتة من الرئيسية).
+export default React.memo(PostCard);

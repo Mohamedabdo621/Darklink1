@@ -11,7 +11,7 @@ import {
   uploadMedia,
   uploadMediaWithProgress,
 } from '../lib/mediaStorage';
-import type { Conversation, Message, MessageType, ReplyPreview, Story } from '../lib/types';
+import type { Conversation, Message, MessageType, ReplyPreview, SharedPost, Story } from '../lib/types';
 import { isRawEnvelope } from '../lib/e2eeCore';
 import {
   decryptEnvelope,
@@ -637,7 +637,8 @@ export async function sendTextMessage(
       if (!peerId) throw new E2EEError('no_peer_key');
       const enc = await encryptForPeer(senderId, peerId, trimmed);
       outBody = enc.body;
-      encVersion = 2;
+      // 1 لو الطرف على نسخة قديمة (ظرف متوافق)، 2 غير كده
+      encVersion = enc.encVersion;
     }
   } catch (e) {
     lastSendError = e instanceof E2EEError ? `e2ee:${e.code}` : 'e2ee:encrypt_failed';
@@ -650,6 +651,52 @@ export async function sendTextMessage(
     reply_to_id: replyToId ?? null,
     story_id: storyId ?? null,
   });
+}
+
+/**
+ * مشاركة بوست في الشات كبطاقة (2026-12-17) بدل رابط الموقع:
+ * رسالة type='post' + shared_post_id، من غير body — فمفيش نص
+ * يتشفّر أصلًا (البوست نفسه محتوى منشور، والخادم بيتحقق إن المرسل
+ * يقدر يشوفه، والمستلم بيجيب البطاقة بـ get_shared_post برؤيته هو).
+ * الرسالة الاختيارية اللي مع المشاركة بتتبعت لوحدها sendTextMessage
+ * (مشفرة E2EE زي أي نص) — البطاقة فوقها والفقاعة تحتها زي النموذج.
+ */
+export async function sendSharedPostMessage(
+  conversationId: string,
+  senderId: string,
+  postId: string,
+) {
+  return insertMessage(conversationId, senderId, {
+    type: 'post',
+    body: null,
+    enc_version: 0,
+    shared_post_id: postId,
+    reply_to_id: null,
+  });
+}
+
+/** كاش بطاقات البوستات المشتركة — نفس البوست ممكن يتبعت في كذا شات،
+ *  والبطاقة ثابتة الشكل؛ null محفوظة كمان (مش متاح) عشان منكررش الطلب. */
+const sharedPostCache = new Map<string, Promise<SharedPost | null>>();
+
+/** جلب بطاقة بوست مشترك برؤية المستلم الحالية — null = مش متاح له. */
+export function fetchSharedPost(postId: string): Promise<SharedPost | null> {
+  const hit = sharedPostCache.get(postId);
+  if (hit) return hit;
+  const req = (async (): Promise<SharedPost | null> => {
+    const { data, error } = await supabase.rpc('get_shared_post', {
+      p_post_id: postId,
+    });
+    if (error) {
+      // فشل شبكة/خادم مش معناه «مش متاح» — شيل من الكاش عشان
+      // المحاولة الجاية (فتح الشات تاني) تعيد الجلب.
+      sharedPostCache.delete(postId);
+      return null;
+    }
+    return (data as SharedPost | null) ?? null;
+  })();
+  sharedPostCache.set(postId, req);
+  return req;
 }
 
 /** رفع ملف وسائط/صوت إلى bucket خاص بمسار {conversation}/{sender}/...
@@ -760,7 +807,7 @@ export async function sendMediaMessage(
             trimmedCaption ? { ...mediaKey, cap: trimmedCaption } : mediaKey,
           ),
         )
-          .then((r) => r.body)
+          .then((r) => r)
           .catch((e) => {
             lastSendError =
               e instanceof E2EEError ? `e2ee:${e.code}` : 'e2ee:encrypt_failed';
@@ -768,8 +815,8 @@ export async function sendMediaMessage(
           })
       : null;
     if (env) {
-      body = env;
-      encVersion = 2;
+      body = env.body;
+      encVersion = env.encVersion;
     } else {
       // الملف على التخزين مشفر بس مفتاحه متحطش في الرسالة — امسح
       // الملف بدل ما يتبعت من غير مفتاح (مكانش هيتفتح عند حد).
@@ -810,7 +857,7 @@ export async function sendVoiceMessage(
     const peerId = await getConversationPeer(conversationId, senderId);
     const env = peerId
       ? await encryptForPeer(senderId, peerId, JSON.stringify(mediaKey))
-          .then((r) => r.body)
+          .then((r) => r)
           .catch((e) => {
             lastSendError =
               e instanceof E2EEError ? `e2ee:${e.code}` : 'e2ee:encrypt_failed';
@@ -818,8 +865,8 @@ export async function sendVoiceMessage(
           })
       : null;
     if (env) {
-      body = env;
-      encVersion = 2;
+      body = env.body;
+      encVersion = env.encVersion;
     } else {
       // الفويس على التخزين مشفر بس مفتاحه متحطش في الرسالة — امسح
       // الملف بدل ما يتبعت من غير مفتاح (مكانش هيتفتح عند حد).
@@ -988,12 +1035,14 @@ export async function editMessage(
     enc_version?: number;
   } | null;
   let outBody = trimmed;
+  let encVersion: number | null = null;
   if (row && (row.enc_version ?? 0) >= 1 && row.conversation_id && row.sender_id) {
     const peerId = await getConversationPeer(row.conversation_id, row.sender_id);
     if (!peerId) return false;
     try {
       const enc = await encryptForPeer(row.sender_id, peerId, trimmed);
       outBody = enc.body;
+      encVersion = enc.encVersion;
     } catch {
       return false;
     }
@@ -1003,7 +1052,7 @@ export async function editMessage(
     .update({
       body: outBody,
       edited_at: new Date().toISOString(),
-      ...((row?.enc_version ?? 0) >= 1 ? { enc_version: 2 } : {}),
+      ...(encVersion !== null ? { enc_version: encVersion } : {}),
     })
     .eq('id', messageId);
   return !error;

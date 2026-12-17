@@ -42,6 +42,7 @@ import {
   encryptTextV2,
   envelopeVersion,
   generateRecoveryCode,
+  withCurrentDevice,
   type E2EEBackupPayload,
   type E2EERecipient,
 } from './e2eeCore';
@@ -165,21 +166,24 @@ export async function ensureMyKeypair(identityId: string): Promise<string | null
       // قبل ما يترفع لو الرفع فشل قبل كده) — upsert مرة واحدة لكل
       // جلسة، مش مع كل استدعاء (الإرسال بينده ensure كتير).
       if (!uploadedPublicKeys.has(identityId)) {
-        uploadedPublicKeys.add(identityId);
-        await supabase
+        const { error } = await supabase
           .from('e2ee_keys')
           .upsert({ identity_id: identityId, public_key: existing });
+        // التعليم بعد النجاح بس: فشل الرفع كان بيتلعّم كأنه نجح
+        // فالمفتاح العام مبيوصلش الخادم طول الجلسة والطرف التاني
+        // (خصوصًا نسخة قديمة) ميلاقيش مفتاح يشفّر/يفك بيه.
+        if (!error) uploadedPublicKeys.add(identityId);
       }
       return existing;
     }
     const kp = nacl.box.keyPair();
     await secureSet(SK_PREFIX + identityId, encodeBase64(kp.secretKey));
     const pub = encodeBase64(kp.publicKey);
-    uploadedPublicKeys.add(identityId);
     const { error } = await supabase
       .from('e2ee_keys')
       .upsert({ identity_id: identityId, public_key: pub });
     if (error) return pub; // الخاص محفوظ محليًا؛ الرفع هيتعاد المرة الجاية
+    uploadedPublicKeys.add(identityId);
     return pub;
   } catch {
     return null;
@@ -386,10 +390,14 @@ export async function getConversationE2EEState(
     return { mode: 'team', peerHasKey: false };
   }
   await ensureMyKeypair(myIdentityId);
-  await ensureMyDevice(myIdentityId).catch(() => null);
+  const myDevice = await ensureMyDevice(myIdentityId).catch(() => null);
   if (!peerId) return { mode: 'no-key', peerHasKey: false };
   try {
-    const { keyChanged } = await resolveRecipients(myIdentityId, peerId);
+    const { keyChanged } = await resolveRecipients(
+      myIdentityId,
+      peerId,
+      myDevice ?? undefined,
+    );
     return { mode: 'encrypted', peerHasKey: true, keyChanged };
   } catch {
     return { mode: 'no-key', peerHasKey: false };
@@ -458,8 +466,7 @@ export async function ensureMyDevice(
   );
   const sessionKey = `device:${identityId}:${device.deviceId}`;
   if (!uploadedPublicKeys.has(sessionKey)) {
-    uploadedPublicKeys.add(sessionKey);
-    await supabase.from('e2ee_devices').upsert(
+    const { error } = await supabase.from('e2ee_devices').upsert(
       {
         identity_id: identityId,
         device_id: device.deviceId,
@@ -470,6 +477,9 @@ export async function ensureMyDevice(
       },
       { onConflict: 'identity_id,device_id' },
     );
+    // التعليم بعد النجاح بس — فشل الرفع يتعاد مع الإرسال اللي بعده،
+    // وإلا الجهاز الحالي يفضل غايب عن قائمة الخادم طول الجلسة.
+    if (!error) uploadedPublicKeys.add(sessionKey);
   }
   return { deviceId: device.deviceId, publicKey };
 }
@@ -533,7 +543,15 @@ export async function fetchActiveDevices(
 export async function resolveRecipients(
   myIdentityId: string,
   peerId: string,
-): Promise<{ recipients: E2EERecipient[]; keyChanged: boolean }> {
+  currentDevice?: E2EERecipient,
+): Promise<{
+  recipients: E2EERecipient[];
+  keyChanged: boolean;
+  /** الطرف على نسخة قديمة: مفيش أجهزة مسجلة، مفتاح هوية بس.
+   *  الإرسال له لازم يبقى ظرف v1 (اللي نسخته تعرف تفكه)، مش v2. */
+  peerLegacyOnly: boolean;
+  peerLegacyPublicKey: string | null;
+}> {
   const [peerDevices, myDevices] = await Promise.all([
     fetchActiveDevices(peerId),
     fetchActiveDevices(myIdentityId),
@@ -542,13 +560,18 @@ export async function resolveRecipients(
     deviceId: d.device_id,
     publicKey: d.public_key,
   }));
+  let peerLegacyPublicKey: string | null = null;
   if (peerRecipients.length === 0) {
-    const legacy = await getPeerPublicKey(peerId);
-    if (legacy) {
-      peerRecipients.push({ deviceId: `legacy:${peerId}`, publicKey: legacy });
+    peerLegacyPublicKey = await getPeerPublicKey(peerId);
+    if (peerLegacyPublicKey) {
+      peerRecipients.push({
+        deviceId: `legacy:${peerId}`,
+        publicKey: peerLegacyPublicKey,
+      });
     }
   }
   if (peerRecipients.length === 0) throw new E2EEError('no_peer_key');
+  const peerLegacyOnly = peerLegacyPublicKey !== null;
 
   const fingerprint = deviceSetFingerprint(peerRecipients);
   const fpKey = PEER_FP_PREFIX + peerId;
@@ -561,12 +584,16 @@ export async function resolveRecipients(
     publicKey: d.public_key,
   }));
   const seen = new Set<string>();
-  const recipients = [...peerRecipients, ...mine].filter((r) => {
+  let recipients = [...peerRecipients, ...mine].filter((r) => {
     if (seen.has(r.deviceId)) return false;
     seen.add(r.deviceId);
     return true;
   });
-  return { recipients, keyChanged };
+  // جهازي الحالي دائمًا مستلم — من الجهاز نفسه مش من قائمة الخادم
+  // (اللي ممكن ترجع ناقصة لو الرفع فشل أو الجهاز اتلغى من مكان تاني)،
+  // وإلا رسالتي أنا ما تتفكش عندي وتظهر كأنها مش قادرة تتقرا.
+  if (currentDevice) recipients = withCurrentDevice(recipients, currentDevice);
+  return { recipients, keyChanged, peerLegacyOnly, peerLegacyPublicKey };
 }
 
 /** تشفير نص لمحادثة بظرف v2 — بيرمي E2EEError عند أي فشل. */
@@ -574,20 +601,35 @@ export async function encryptForPeer(
   myIdentityId: string,
   peerId: string,
   plaintext: string,
-): Promise<{ body: string; keyChanged: boolean }> {
+): Promise<{ body: string; keyChanged: boolean; encVersion: 1 | 2 }> {
   await ensureMyKeypair(myIdentityId);
   const myDevice = await ensureMyDevice(myIdentityId);
-  const { recipients, keyChanged } = await resolveRecipients(myIdentityId, peerId);
+  const { recipients, keyChanged, peerLegacyOnly, peerLegacyPublicKey } =
+    await resolveRecipients(myIdentityId, peerId, myDevice);
   const device = await loadMyDevice(myIdentityId);
   if (!device) throw new E2EEError('no_my_key');
   try {
+    if (peerLegacyOnly && peerLegacyPublicKey) {
+      // توافق النسخة القديمة: الطرف معندوش أجهزة (نسخته قبل v2)،
+      // فالظرف v2 كان هيظهر عنده كنص مشفر خام. بنبعت ظرف v1
+      // بالمفتاح المشترك المشتق من مفتاحي الهوية — نفس اللي نسخته
+      // بتفك بيه، وأنا أفكه بنفس الاشتقاق. أول ما يحدّث ويسجل
+      // جهاز، الإرسال اللي بعده يبقى v2 تلقائيًا.
+      const identitySecret = await secureGet(SK_PREFIX + myIdentityId);
+      if (!identitySecret) throw new E2EEError('no_my_key');
+      const secret = deriveLegacySecret(
+        peerLegacyPublicKey,
+        decodeBase64(identitySecret),
+      );
+      return { body: encryptTextV1(secret, plaintext), keyChanged, encVersion: 1 };
+    }
     const body = encryptTextV2(
       decodeBase64(device.secret),
       myDevice.publicKey,
       recipients,
       plaintext,
     );
-    return { body, keyChanged };
+    return { body, keyChanged, encVersion: 2 };
   } catch (e) {
     if (e instanceof E2EEError) throw e;
     throw new E2EEError('encrypt_failed');
@@ -616,9 +658,16 @@ export async function decryptEnvelope(
         if (plain !== null) return plain;
       }
     }
+    // رسالتي أنا (v1 لطرف قديم): peerId مبيتبعتش من الشاشة، فبنجيب
+    // الطرف من المحادثة عشان نشتق نفس المفتاح المشترك ونفكها عندي.
+    const effectivePeerId =
+      peerId ??
+      (conversationId
+        ? await getConversationPeer(conversationId, myIdentityId)
+        : null);
     const identitySecret = await secureGet(SK_PREFIX + myIdentityId);
-    if (identitySecret && peerId) {
-      const peerPub = await getPeerPublicKey(peerId);
+    if (identitySecret && effectivePeerId) {
+      const peerPub = await getPeerPublicKey(effectivePeerId);
       if (peerPub) {
         const secret = deriveLegacySecret(peerPub, decodeBase64(identitySecret));
         return decryptTextV1(secret, body);

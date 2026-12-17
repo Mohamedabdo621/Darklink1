@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useTheme } from '../contexts/ThemeContext';
+import { refreshAvatarSignedUrl } from '../services/profile';
 
 /** الحرف الأول من الاسم (يدعم العربي والإنجليزي) */
 function initialOf(name?: string | null): string {
@@ -48,24 +49,48 @@ export function Avatar({
   name?: string | null;
   size: number;
 }) {
-  // لو الرابط الموقّع المحفوظ انتهت صلاحيته (ساعة) الصورة بتفشل —
-  // نرجع لدائرة الحرف الأول بدل دائرة فاضية، لحد ما التحديث الخلفي
-  // يجيب رابط جديد. (تصفير الخطأ وقت تغيير الرابط — نمط ضبط الحالة
-  // أثناء الرسم، مش تأثير — عشان الـ lint مبيقبلش setState في effect).
+  // الرابط الموقّع صلاحيته ساعة: عند فشل التحميل نجدّده تلقائيًا
+  // (حتى مرتين) بدل البقاء على دائرة الحرف، والصورة تظهر فورًا.
+  const [currentUri, setCurrentUri] = useState(uri);
   const [imgError, setImgError] = useState(false);
+  const [attempts, setAttempts] = useState(0);
   const [prevUri, setPrevUri] = useState(uri);
   if (prevUri !== uri) {
     setPrevUri(uri);
+    setCurrentUri(uri);
     setImgError(false);
+    setAttempts(0);
   }
-  return uri && !imgError ? (
+  const handleError = () => {
+    if (attempts >= 2 || !currentUri) {
+      setImgError(true);
+      return;
+    }
+    const attempt = attempts + 1;
+    setAttempts(attempt);
+    const failed = currentUri;
+    void refreshAvatarSignedUrl(failed).then((fresh) => {
+      if (fresh && fresh !== failed) {
+        setCurrentUri(fresh);
+        setImgError(false);
+      } else if (fresh) {
+        // نفس الرابط رجع: إعادة تحميل واحدة بإزاحة كاش الصورة
+        setCurrentUri(`${fresh}${fresh.includes('?') ? '&' : '?'}r=${attempt}`);
+        setImgError(false);
+      } else {
+        setImgError(true);
+      }
+    });
+  };
+  return currentUri && !imgError ? (
     <Image
-      source={{ uri }}
+      source={{ uri: currentUri }}
       style={{ width: size, height: size, borderRadius: size / 2 }}
       contentFit="cover"
       cachePolicy="memory-disk"
-      recyclingKey={uri}
-      onError={() => setImgError(true)}
+      recyclingKey={currentUri}
+      transition={0}
+      onError={handleError}
     />
   ) : (
     <AvatarInitial name={name} size={size} />

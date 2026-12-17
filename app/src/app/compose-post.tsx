@@ -391,7 +391,7 @@ export default function ComposePost() {
             style={busy ? { opacity: 0.5 } : undefined}>
             {publishActive ? (
               <LinearGradient
-                colors={['#7C3AED', '#A855F7']}
+                colors={[colors.primary, colors.accent]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={[styles.publishPill, styles.publishPillOn]}>

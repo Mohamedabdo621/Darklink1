@@ -71,3 +71,34 @@ const code = generateRecoveryCode();
 assert.match(code, /^[A-Z2-9]{4}(-[A-Z2-9]{4}){7}$/);
 
 console.log('e2ee-core: all tests passed');
+
+// ٨) الجهاز الحالي دائمًا مستلم حتى لو قائمة الخادم رجعت من غيره
+const { withCurrentDevice } = createRequire(import.meta.url)('../.e2ee-test-tmp/e2eeCore.js');
+const serverList = [recip(bobNew)]; // أجهزتي من الخادم: فاضية/ناقصة
+const recipients = withCurrentDevice(serverList, recip(alicePhone));
+body = encryptTextV2(alicePhone.secret, alicePhone.publicKey, recipients, 'أنا شايف كلامي');
+assert.equal(decryptTextV2(keysOf(alicePhone), body), 'أنا شايف كلامي');
+assert.equal(decryptTextV2(keysOf(bobNew), body), 'أنا شايف كلامي');
+// تكرار نفس الجهاز بمفتاح أقدم من الخادم: نسخة الجهاز الحالي تكسب
+const stale = { deviceId: alicePhone.deviceId, publicKey: stranger.publicKey };
+const deduped = withCurrentDevice([recip(bobPhone), stale], recip(alicePhone));
+assert.equal(deduped.filter((r) => r.deviceId === alicePhone.deviceId).length, 1);
+body = encryptTextV2(alicePhone.secret, alicePhone.publicKey, deduped, 'بلا تكرار');
+assert.equal(decryptTextV2(keysOf(alicePhone), body), 'بلا تكرار');
+
+// ٩) توافق النسخة القديمة: طرف بلا أجهزة (مفتاح هوية بس) بياخد ظرف
+// v1 يفكه بمفتاحه القديم، والمرسل يفكه بنفس الاشتقاق من الناحيتين
+const aliceIdentity = dev('alice-identity'), bobIdentity = dev('bob-identity');
+const v1Body = encryptTextV1(
+  deriveLegacySecret(bobIdentity.publicKey, aliceIdentity.secret),
+  'كلام لنسخة قديمة',
+);
+assert.equal(
+  decryptTextV1(deriveLegacySecret(aliceIdentity.publicKey, bobIdentity.secret), v1Body),
+  'كلام لنسخة قديمة',
+);
+assert.equal(
+  decryptTextV1(deriveLegacySecret(bobIdentity.publicKey, aliceIdentity.secret), v1Body),
+  'كلام لنسخة قديمة',
+);
+console.log('e2ee-core: كل الاختبارات عدّت');

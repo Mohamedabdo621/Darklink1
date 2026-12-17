@@ -20,10 +20,10 @@ import { setNavReady, setupNotificationHandler } from '../services/push';
 import { checkForUpdate, type UpdateInfo } from '../services/updateCheck';
 import { logError } from '../services/errorLog';
 
-// انتقال ناعم من شاشة فتح النظام لشاشة تحميل التطبيق — من غير
-// ما نمسك الشاشة أو نأخّر الفتح (مفيش preventAutoHide).
+// فتح فوري بلا شاشة أيقونة (2026-12-17): مفيش صورة سبلاش في
+// الإعدادات أصلًا (خلفية سادة بس)، ومفيش fade بيأخّر ظهور الهيكل.
 try {
-  SplashScreen.setOptions({ duration: 350, fade: true });
+  SplashScreen.setOptions({ duration: 0, fade: false });
 } catch {
   // غير متاح (ويب/Expo Go) — التجاهل آمن
 }

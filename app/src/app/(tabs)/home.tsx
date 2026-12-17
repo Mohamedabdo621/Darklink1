@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { AccessibilityInfo, Animated, Easing, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ScrollViewProps, type ViewStyle } from 'react-native';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { AccessibilityInfo, Animated, Easing, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { deferFocusWork } from '../../lib/deferFocusWork';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,16 +7,18 @@ import { Ionicons } from '@expo/vector-icons';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
 import { Logo, Screen } from '../../components/ui';
-import { Skeleton, SkeletonPost } from '../../components/Skeleton';
+import { Skeleton } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import { IntentionalPressable } from '../../components/IntentionalPressable';
 import { StoryRing } from '../../components/StoryRing';
-import PostCard from '../../components/PostCard';
+import HomeFeedList from '../../components/HomeFeedList';
 import CreateSheet from '../../components/CreateSheet';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fetchTimeline } from '../../services/timeline';
+import { fetchFeedPage, startFeedSession } from '../../services/feed';
+import { hasJustPublishedPost } from '../../lib/justPublished';
 import { useAuth } from '../../contexts/AuthContext';
 import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
 import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
@@ -115,21 +116,25 @@ export default function Home() {
     if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
     loadingRef.current = true;
     try {
-    const avatarUrl = await avatarSignedUrl(profile.avatar_url);
+    // طلبات مستقلة مع بعض: البيانات توصل في وقت أبطأ طلب، مش مجموعهم
+    const [avatarUrl, unread, stories, viewed] = await Promise.all([
+      avatarSignedUrl(profile.avatar_url),
+      fetchUnreadNotifications(profile.id),
+      fetchStories(),
+      fetchMyViewedStoryIds(profile.id),
+    ]);
     setAvatar(avatarUrl);
-    const unread = await fetchUnreadNotifications(profile.id);
     setUnreadNotifs(unread);
     // الستوري: تجميع حسب المستخدم + حالة المشاهدة (لافندر / رصاصي)
-    const stories = await fetchStories();
-    const viewed = await fetchMyViewedStoryIds(profile.id);
     const byUser = new Map<string, Story[]>();
     for (const s of stories) {
       const arr = byUser.get(s.user_id) ?? [];
       arr.push(s);
       byUser.set(s.user_id, arr);
     }
-    const groups: StoryGroup[] = [];
-    for (const [uid, arr] of byUser) {
+    // حلّ هوية/صورة كل مجموعة بالتوازي بدل مجموعة ورا مجموعة
+    const groups: StoryGroup[] = await Promise.all(
+      [...byUser.entries()].map(async ([uid, arr]) => {
       // لقطة الكاتب المجمّدة من صف الستوري نفسه (shown_name /
       // author_avatar_url) بتتفضّل على الحلّ الحي من الملف — وإلا
       // السلوك القديم (fetchPublicProfile) زي ما هو.
@@ -138,7 +143,7 @@ export default function Home() {
       const snapAvatar = snap?.author_avatar_url ?? null;
       const own = isMyIdentityId(uid);
       const pub = own || snapName ? null : await fetchPublicProfile(uid);
-      groups.push({
+      return {
         userId: uid,
         user: pub,
         avatar: await avatarSignedUrl(
@@ -150,8 +155,9 @@ export default function Home() {
         // ستوريّي: لافندر طول ما عندي ستوري؛ غيري: لافندر لو فيه واحدة مشفتهاش
         hasUnseen: own ? arr.length > 0 : arr.some((s) => !viewed.has(s.id)),
         shownName: snapName ?? pub?.shown_name ?? null,
-      });
-    }
+      };
+      }),
+    );
     groups.sort((a, b) => Number(b.mine) - Number(a.mine));
     setStoryGroups(groups);
     setFirstLoaded(true);
@@ -213,30 +219,122 @@ export default function Home() {
   const [feedDone, setFeedDone] = useState(false);
   const [feedLoaded, setFeedLoaded] = useState(false);
   const feedLoadingRef = useRef(false);
-  const loadFeed = useCallback(async (before?: string) => {
+  // جلسة Feed الثابتة (خوارزمية 8/8/4 + Seen + cooldown): بتتبدأ عند
+  // الفتح/السحب للتحديث بس، والصفحات بتتكمل بـ Cursor بالموضع.
+  // لو الـ RPCs لسه مش حية (الـ migration ما اتطبقتش) بنرجع للتايم
+  // لاين القديم تلقائيًا — الرئيسية شغالة قبل التطبيق وبعده.
+  const feedSessionRef = useRef<{ sessionId: string; cursor: number | null } | null>(null);
+  const loadFeed = useCallback(async (reset = false) => {
     if (feedLoadingRef.current) return;
     feedLoadingRef.current = true;
     setFeedBusy(true);
     try {
-      const rows = await fetchTimeline(before, 'all', null);
-      if (rows.length < 20) setFeedDone(true);
-      setFeedPosts((prev) => (before ? [...prev, ...rows] : rows));
-      setFeedLoaded(true);
+      if (reset || !feedSessionRef.current) {
+        const session = await startFeedSession();
+        if (session) {
+          const page = await fetchFeedPage(session.sessionId, 0);
+          if (page) {
+            feedSessionRef.current = {
+              sessionId: session.sessionId,
+              cursor: page.nextCursor,
+            };
+            setFeedPosts(page.posts);
+            setFeedDone(page.nextCursor === null);
+            setFeedLoaded(true);
+            return;
+          }
+        }
+        // مفيش جلسة (RPC مش حية/فشلت): تايم لاين قديم من الأول
+        feedSessionRef.current = null;
+        const rows = await fetchTimeline(undefined, 'all', null);
+        setFeedPosts(rows);
+        setFeedDone(rows.length < 20);
+        setFeedLoaded(true);
+        return;
+      }
+      const current = feedSessionRef.current;
+      if (current.cursor === null) {
+        setFeedDone(true);
+        return;
+      }
+      const page = await fetchFeedPage(current.sessionId, current.cursor);
+      if (!page) {
+        // الجلسة انتهت/فشلت في النص: منكمّلش بترتيب مخلوط — الصفحة
+        // الجاية (سحب/فتح) تبدأ جلسة جديدة، واللي ظاهر يفضل زي ما هو
+        feedSessionRef.current = null;
+        setFeedDone(true);
+        return;
+      }
+      feedSessionRef.current = {
+        sessionId: current.sessionId,
+        cursor: page.nextCursor,
+      };
+      setFeedDone(page.nextCursor === null);
+      setFeedPosts((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...page.posts.filter((x) => !seen.has(x.id))];
+      });
     } finally {
       setFeedBusy(false);
       feedLoadingRef.current = false;
     }
   }, []);
+  // صفحة تايم لاين قديمة (وضع التراجع بس): مؤشرها آخر created_at
+  const loadMoreTimeline = useCallback(async () => {
+    if (feedLoadingRef.current || feedSessionRef.current) return;
+    feedLoadingRef.current = true;
+    setFeedBusy(true);
+    try {
+      const last = feedPostsRef.current[feedPostsRef.current.length - 1];
+      if (!last) return;
+      const rows = await fetchTimeline(last.created_at, 'all', null);
+      if (rows.length < 20) setFeedDone(true);
+      setFeedPosts((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...rows.filter((x) => !seen.has(x.id))];
+      });
+    } finally {
+      setFeedBusy(false);
+      feedLoadingRef.current = false;
+    }
+  }, []);
+  const feedPostsRef = useRef<Post[]>([]);
+  useEffect(() => {
+    feedPostsRef.current = feedPosts;
+  }, [feedPosts]);
+  const loadMoreFeed = useCallback(() => {
+    if (feedDone || feedBusy || !feedLoaded) return;
+    if (feedSessionRef.current) void loadFeed(false);
+    else void loadMoreTimeline();
+  }, [feedDone, feedBusy, feedLoaded, loadFeed, loadMoreTimeline]);
+  // معالجات ثابتة لبطاقات البوستات — عشان React.memo في PostCard
+  // يشتغل فعلًا ومفيش بطاقة تترسم من غير سبب
+  const onPostChanged = useCallback((updated: Post) => {
+    setFeedPosts((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+  }, []);
+  const onPostDeleted = useCallback((deletedId: string) => {
+    setFeedPosts((prev) => prev.filter((x) => x.id !== deletedId));
+  }, []);
+  const onOpenComments = useCallback((post: Post) => {
+    router.push({ pathname: '/post/[id]', params: { id: post.id } });
+  }, []);
   // الرئيسية هي التايم لاين (معتمد 2026-12-15): الفيد بيتحمّل ويتعرض
   // على الموبايل والويب زي بعض — نفس الجلب الحالي، عرض بس.
   useEffect(() => {
-    void loadFeed();
+    void loadFeed(true);
   }, [loadFeed]);
+  // رجوع للرئيسية بعد نشر بوست: جلسة Feed جديدة فورًا عشان البوست
+  // اللي لسه منشور يتصدّر (startFeedSession بيستهلك justPublished).
+  // من غير نشر معلّق مفيش إعادة تحميل — الرجوع العادي زي ما هو.
+  useFocusEffect(
+    useCallback(() => {
+      if (hasJustPublishedPost()) void loadFeed(true);
+    }, [loadFeed]),
+  );
   useWebWindowScrollEndReached(
     useCallback(() => {
-      if (feedDone || feedBusy || feedPosts.length === 0) return;
-      void loadFeed(feedPosts[feedPosts.length - 1]?.created_at);
-    }, [feedDone, feedBusy, feedPosts, loadFeed]),
+      loadMoreFeed();
+    }, [loadMoreFeed]),
     Platform.OS === 'web',
   );
 
@@ -248,7 +346,7 @@ export default function Home() {
     setFeedDone(false);
     try {
       await withTimeout(
-        Promise.all([load(true), loadFeed()]),
+        Promise.all([load(true), loadFeed(true)]),
         REFRESH_TIMEOUT_MS,
         'refresh',
       );
@@ -369,15 +467,10 @@ export default function Home() {
   // مجموعتي أنا (لو عندي ستوريهات) — بتظهر أول واحد في الصف
   const myGroup = storyGroups.find((g) => g.mine);
 
-  return (
-    <TabSwipe current="home">
-      {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ الهيدر والستوري بهوامشهما */}
-      <Screen edgeToEdge>
-      <HomeScroll
-        onScrollY={handleScrollY}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-        }>
+  // الهيدر + الستوري: بيوصلوا لقائمة الرئيسية الافتراضية كرأس لها
+  // (HomeFeedList) بنفس الشكل والترتيب المعتمدين من غير أي تغيير بصري
+  const homeHeader = (
+    <>
         <View
           style={[
             styles.header,
@@ -513,45 +606,29 @@ export default function Home() {
             ))}
         </ScrollView>
         )}
+    </>
+  );
 
-        <View>
-            {!feedLoaded ? (
-              <>
-                <SkeletonPost />
-                <SkeletonPost />
-              </>
-            ) : (
-              feedPosts.map((post) => (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  currentUserId={activeIdentityId}
-                  isAdmin={profile.is_admin}
-                  onChanged={(updated) =>
-                    setFeedPosts((prev) =>
-                      prev.map((p) => (p.id === updated.id ? updated : p)),
-                    )
-                  }
-                  onDeleted={(deletedId) =>
-                    setFeedPosts((prev) =>
-                      prev.filter((p) => p.id !== deletedId),
-                    )
-                  }
-                  onOpenComments={(p) =>
-                    router.push({
-                      pathname: '/post/[id]',
-                      params: { id: p.id },
-                    })
-                  }
-                />
-              ))
-            )}
-            {feedBusy && feedLoaded ? <SkeletonPost /> : null}
-          </View>
-        {/* مساحة سفلية: الشريط عايم فوق المحتوى، ومن غيرها آخر
-            العناصر بتقعد تحته. */}
-        <View style={{ height: 96 }} />
-      </HomeScroll>
+  return (
+    <TabSwipe current="home">
+      {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ الهيدر والستوري بهوامشهما */}
+      <Screen edgeToEdge>
+      <HomeFeedList
+        header={homeHeader}
+        posts={feedPosts}
+        feedLoaded={feedLoaded}
+        feedBusy={feedBusy}
+        currentUserId={activeIdentityId}
+        isAdmin={profile.is_admin}
+        onChanged={onPostChanged}
+        onDeleted={onPostDeleted}
+        onOpenComments={onOpenComments}
+        onEndReached={loadMoreFeed}
+        onScrollY={handleScrollY}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }
+      />
       {/* Nova عايمة في الرئيسية فقط — أصغر وأنزل قرب التابات،
           وبتختفي مع التمرير لتحت وترجع مع الطلوع */}
       <Animated.View
@@ -588,7 +665,7 @@ export default function Home() {
             onPress={() => router.push('/ai-chat')}
             accessibilityLabel="Nova">
             <LinearGradient
-              colors={['#A855F7', '#7C3AED']}
+              colors={[colors.accent, colors.primary]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.novaFab}>
@@ -600,34 +677,6 @@ export default function Home() {
     </Screen>
       <CreateSheet visible={createOpen} onClose={() => setCreateOpen(false)} />
     </TabSwipe>
-  );
-}
-
-/** سكرول الرئيسية: على الموبايل ScrollView برصد موضع التمرير (عشان
- *  Nova)، وعلى الويب View في تدفق المستند زي WebPageScroll بالظبط
- *  (الصفحة نفسها بتسكرول وبيترصد من النافذة). */
-function HomeScroll({
-  children,
-  onScrollY,
-  refreshControl,
-}: {
-  children: React.ReactNode;
-  onScrollY: (y: number) => void;
-  refreshControl?: ScrollViewProps['refreshControl'];
-}) {
-  if (Platform.OS === 'web') {
-    return <View>{children}</View>;
-  }
-  return (
-    <KeyboardAwareScrollView
-      bottomOffset={24}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-      refreshControl={refreshControl}
-      scrollEventThrottle={16}
-      onScroll={(e) => onScrollY(e.nativeEvent.contentOffset.y)}>
-      {children}
-    </KeyboardAwareScrollView>
   );
 }
 

@@ -149,7 +149,7 @@ export default function ProfileTab() {
               }
             }}>
             <LinearGradient
-              colors={['#7C3AED', '#A855F7']}
+              colors={[colors.primary, colors.accent]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.avatarRing}>
@@ -260,7 +260,7 @@ export default function ProfileTab() {
             {myLevel.next_at ? (
               <View style={styles.levelBarBg}>
                 <LinearGradient
-                  colors={['#7C3AED', '#A855F7']}
+                  colors={[colors.primary, colors.accent]}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                   style={[

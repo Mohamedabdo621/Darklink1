@@ -36,6 +36,8 @@ const rateRegistry = new Map<string, number>();
 let queue: string[] = [];
 /** حارس ضد معالجة نفس حدث الانتهاء مرتين (didJustFinish ممكن يتكرر) */
 let finishedGuard = '';
+/** فويس متتالي مستني الـ uri بتاعه يجهز عشان يكمل تلقائيًا */
+let pendingNextId: string | null = null;
 
 function emit() {
   listeners.forEach((l) => l());
@@ -112,8 +114,9 @@ function advance() {
   }
   const uri = uriRegistry.get(nextId);
   if (!uri) {
-    // اللي بعده لسه الـ uri بتاعه متحلّش (متحملش/متعرضش) — وقّف بدل
-    // ما التشغيل يفشل بصمت؛ المستخدم يقدر يدوس عليها بنفسه
+    // اللي بعده لسه بيجهز (تنزيل/فك تشفير) — استناه: أول ما فقاعته
+    // تسجّل الـ uri يشتغل تلقائيًا. أي دوسة تشغيل تانية بتلغي الانتظار
+    pendingNextId = nextId;
     clearActive();
     return;
   }
@@ -123,6 +126,10 @@ function advance() {
 /** سجّل الـ uri المحلول لرسالة صوتية (بيتنادى من VoiceBubble) */
 export function registerVoiceUri(messageId: string, uri: string) {
   uriRegistry.set(messageId, uri);
+  if (pendingNextId === messageId) {
+    pendingNextId = null;
+    startPlayback(messageId, uri);
+  }
 }
 
 /** سجّل سرعة التشغيل المختارة لرسالة — وطبّقها فورًا لو هي اللي شغالة */
@@ -141,6 +148,7 @@ export function toggleVoice(
   opts?: { rate?: number; queue?: string[] },
 ) {
   const p = getPlayer();
+  pendingNextId = null;
   if (opts?.queue) queue = opts.queue;
   if (opts?.rate !== undefined) rateRegistry.set(messageId, opts.rate);
   if (snapshot.currentId === messageId) {

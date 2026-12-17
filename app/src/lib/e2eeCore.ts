@@ -38,6 +38,21 @@ export interface E2EERecipient {
   publicKey: string; // base64
 }
 
+/**
+ * ضمان إلزامي قبل أي إرسال v2: جهاز المرسل الحالي نفسه داخل قائمة
+ * المستلمين دائمًا — حتى لو قائمة أجهزتي من الخادم رجعت ناقصة
+ * (رفع الجهاز فشل/اتأخر، أو اتلغى من جهاز تاني). من غيره الرسالة
+ * اللي أنا بعتها ما تتفكش عندي أنا. التكرار بيتحذف، ونسخة الجهاز
+ * الحالي المحلية هي المعتمدة لو الخادم عنده مفتاح أقدم لنفس الجهاز.
+ */
+export function withCurrentDevice(
+  recipients: E2EERecipient[],
+  current: E2EERecipient,
+): E2EERecipient[] {
+  const rest = recipients.filter((r) => r.deviceId !== current.deviceId);
+  return [...rest, current];
+}
+
 export function deriveLegacySecret(
   peerPublicKeyB64: string,
   mySecretKey: Uint8Array,
@@ -87,7 +102,8 @@ export function encryptTextV2(
   const messageKey = nacl.randomBytes(32);
   const nonce = nacl.randomBytes(24);
   const cipher = nacl.secretbox(decodeUTF8(plaintext), nonce, messageKey);
-  const keys: E2EEWrappedKey[] = recipients.map((r) => {
+  const unique = [...new Map(recipients.map((r) => [r.deviceId, r])).values()];
+  const keys: E2EEWrappedKey[] = unique.map((r) => {
     const wn = nacl.randomBytes(24);
     const wc = nacl.box(
       messageKey,
