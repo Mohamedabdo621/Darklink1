@@ -86,9 +86,12 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
     (value, previous) => {
       if (previous !== null && Math.abs(value - previous) < 0.0001) return;
       runOnJS(onPageProgress)(Math.min(Math.max(value, 0), maxPage));
-      runOnJS(reportActive)(clampPage(value));
+      // الحساب inline هنا: وسيط runOnJS بيتحسب على خيط UI،
+      // فاستدعاء clampPage (دالة JS عادية) كان كراش فوري عند
+      // تركيب الـ pager بعد تسجيل الدخول (#53).
+      runOnJS(reportActive)(Math.min(Math.max(Math.round(value), 0), maxPage));
     },
-    [maxPage, onPageProgress, reportActive, clampPage],
+    [maxPage, onPageProgress, reportActive],
   );
 
   const animateTo = useCallback(
@@ -107,13 +110,30 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
     [maxPage, onPageSelected, progress, currentPage],
   );
 
+  // نسخة JS من animateTo لدوسة التبويب وفحص بداية السحب:
+  // animateTo worklet للإيماءات، واستدعاؤها من JS مش مضمون.
+  const animateToJS = useCallback(
+    (index: number) => {
+      const target = clampPage(index);
+      currentPage.value = target;
+      progress.value = withTiming(
+        target,
+        { duration: SETTLE_MS, easing: Easing.out(Easing.cubic) },
+        (finished) => {
+          if (finished) runOnJS(onPageSelected)(target);
+        },
+      );
+    },
+    [clampPage, onPageSelected, progress, currentPage],
+  );
+
   useImperativeHandle(ref, () => ({
     setPage: (index: number) => {
       // دوسة تبويب: الصفحة المستهدفة تبقى النشطة فورًا ففيديو
       // الصفحة الحالية يقف في نفس اللحظة، والانزلاق يكمل وراه.
       reportActive(clampPage(index));
       Keyboard.dismiss();
-      animateTo(index);
+      animateToJS(index);
     },
     setPageWithoutAnimation: (index: number) => {
       const target = clampPage(index);
@@ -131,9 +151,9 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
   const checkDragStart = useCallback(() => {
     if (closeOpenRows()) {
       dragAllowed.value = false;
-      animateTo(currentPage.value);
+      animateToJS(currentPage.value);
     }
-  }, [animateTo, currentPage, dragAllowed]);
+  }, [animateToJS, currentPage, dragAllowed]);
 
   const pan = useMemo(
     () =>
