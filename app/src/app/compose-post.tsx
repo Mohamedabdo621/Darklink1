@@ -3,7 +3,6 @@ import { Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'reac
 import { isAppRTL } from '../lib/direction';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router, useLocalSearchParams } from 'expo-router';
-import { uniqueFileName } from '../lib/uniqueId';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -50,7 +49,7 @@ async function uploadPostImages(uid: string, uris: string[]): Promise<string[] |
       // كنص (text/plain) فالرفع كان بيحفظ نص بدل صورة JPEG.
       const bytes = await readLocalFileBytes(uploadUri);
       const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
-      const rawPath = `${uid}/${uniqueFileName(ext)}`;
+      const rawPath = `${uid}/${Date.now()}_${i}.${ext}`;
       // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
       const stored = await uploadMedia('post-media', rawPath, bytes, 'image/jpeg');
       if (!stored) throw new Error('upload_failed');
@@ -392,7 +391,7 @@ export default function ComposePost() {
             style={busy ? { opacity: 0.5 } : undefined}>
             {publishActive ? (
               <LinearGradient
-                colors={[colors.primary, colors.accent]}
+                colors={['#7C3AED', '#A855F7']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={[styles.publishPill, styles.publishPillOn]}>

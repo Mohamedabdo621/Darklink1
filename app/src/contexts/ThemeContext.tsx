@@ -1,6 +1,4 @@
-// DARKLINK — نظام الثيمات: ثيم بالاسم (ليل هادي / أزرق ملكي، 2026-12-17)
-// × وضع (غامق/فاتح) — الافتراضي ليل هادي غامق. قسم «خلفية الشات» اتشال
-// وحلّ محله قسم الثيمات؛ خلفية الشات بتتبع الثيم المختار دايمًا.
+// DARKLINK — نظام الثيمات (داكن أسود / فاتح أبيض) — الافتراضي داكن
 // الاختيار يتحفظ محليًا (AsyncStorage) ويُزامَن مع profiles.theme_preference
 // عشان يتبع المستخدم على أي جهاز. لو العمود لسه مش موجود في القاعدة
 // (قبل تطبيق الـ migration) المزامنة بتفشل بصمت والاختيار المحلي بيكفي.
@@ -19,19 +17,24 @@ import { supabase } from '../lib/supabase';
 import {
   darkColors,
   fonts,
-  themePalettes,
+  lightColors,
   type ResolvedMode,
   type ThemeColors,
   type ThemeMode,
-  type ThemeName,
 } from '../theme';
 import { useAuth } from './AuthContext';
 
 const THEME_STORAGE_KEY = 'darklink:theme-preference';
 const FONT_STORAGE_KEY = 'darklink:font-size';
-const THEME_NAME_KEY = 'darklink:theme-name';
+export const WALLPAPER_KEY = 'darklink:chat-wallpaper';
+// مرة واحدة: خلفية الشات القديمة كانت ممكن تفضل محبوسة على 'dark' فالشات
+// يفضل غامق حتى في الوضع الفاتح — أول تحميل بعد التحديث بيرجّعها
+// للافتراضي (حسب الثيم) وبيعلّم إنه اتعملت عشان متتكررش.
+const WALLPAPER_MIGRATION_KEY = 'darklink:wallpaper-v2-migrated';
 
 export type FontSize = 'small' | 'medium' | 'large';
+/** خلفية الشات: افتراضي (حسب الثيم) / صورة فاتحة / صورة غامقة / من غير صورة */
+export type ChatWallpaper = 'default' | 'light' | 'dark' | 'none';
 
 const FONT_SCALES: Record<FontSize, number> = {
   small: 0.88,
@@ -51,14 +54,29 @@ function applyFontScale(scale: number) {
   }
 }
 
+export async function loadChatWallpaper(): Promise<ChatWallpaper> {
+  try {
+    const v = await AsyncStorage.getItem(WALLPAPER_KEY);
+    if (v === 'light' || v === 'dark' || v === 'none' || v === 'default') return v;
+  } catch {
+    // تجاهل — الافتراضي
+  }
+  return 'default';
+}
+
+export async function saveChatWallpaper(w: ChatWallpaper): Promise<void> {
+  try {
+    await AsyncStorage.setItem(WALLPAPER_KEY, w);
+  } catch {
+    // تجاهل
+  }
+}
+
 function isFontSize(v: string | null | undefined): v is FontSize {
   return v === 'small' || v === 'medium' || v === 'large';
 }
 
 interface ThemeState {
-  /** الثيم بالاسم: ليل هادي / أزرق ملكي */
-  themeName: ThemeName;
-  setThemeName: (n: ThemeName) => Promise<void>;
   mode: ThemeMode;
   resolved: ResolvedMode;
   colors: ThemeColors;
@@ -70,8 +88,6 @@ interface ThemeState {
 }
 
 const Ctx = createContext<ThemeState>({
-  themeName: 'night',
-  setThemeName: async () => {},
   mode: 'dark',
   resolved: 'dark',
   colors: darkColors,
@@ -88,15 +104,10 @@ function isThemeMode(v: string | null | undefined): v is ThemeMode {
   return v === 'light' || v === 'dark';
 }
 
-function isThemeName(v: string | null | undefined): v is ThemeName {
-  return v === 'night' || v === 'royal';
-}
-
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
   // الافتراضي داكن (أسود) لأي مستخدم جديد من غير اختيار محفوظ —
   // على الويب والموبايل زي بعض.
-  const [themeName, setThemeNameState] = useState<ThemeName>('night');
   const [mode, setModeState] = useState<ThemeMode>('dark');
   const [fontSize, setFontSizeState] = useState<FontSize>('medium');
   const [ready, setReady] = useState(false);
@@ -106,11 +117,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // تحميل الاختيار المحفوظ (أولوية للمحلي، ثم بروفايل المستخدم)
   useEffect(() => {
     (async () => {
+      // ترحيل خلفية الشات لمرة واحدة — آمن: أي فشل بيتجاهل بصمت.
       try {
-        const storedName = await AsyncStorage.getItem(THEME_NAME_KEY);
-        if (isThemeName(storedName)) setThemeNameState(storedName);
+        const migrated = await AsyncStorage.getItem(WALLPAPER_MIGRATION_KEY);
+        if (!migrated) {
+          await AsyncStorage.setItem(WALLPAPER_KEY, 'default');
+          await AsyncStorage.setItem(WALLPAPER_MIGRATION_KEY, '1');
+        }
       } catch {
-        // تجاهل — ليل هادي الافتراضي
+        // تجاهل — الخلفية الافتراضية هتتطبق
       }
       try {
         const stored = await AsyncStorage.getItem(THEME_STORAGE_KEY);
@@ -168,15 +183,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     [profileId],
   );
 
-  const setThemeName = useCallback(async (n: ThemeName) => {
-    setThemeNameState(n);
-    try {
-      await AsyncStorage.setItem(THEME_NAME_KEY, n);
-    } catch {
-      // التخزين المحلي غير متاح — الاختيار يفضل للجلسة الحالية
-    }
-  }, []);
-
   const setFontSize = useCallback(async (s: FontSize) => {
     setFontSizeState(s);
     applyFontScale(FONT_SCALES[s]);
@@ -196,23 +202,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // الألوان نفسها متغيرتش.
   const colors: ThemeColors = useMemo(() => {
     void fontScale;
-    return { ...themePalettes[themeName][resolved] };
-  }, [themeName, resolved, fontScale]);
+    return {
+      ...(resolved === 'light' ? lightColors : darkColors),
+    };
+  }, [resolved, fontScale]);
 
   const value = useMemo<ThemeState>(
-    () => ({
-      themeName,
-      setThemeName,
-      mode,
-      resolved,
-      colors,
-      ready,
-      setMode,
-      fontSize,
-      fontScale,
-      setFontSize,
-    }),
-    [themeName, setThemeName, mode, resolved, colors, ready, setMode, fontSize, fontScale, setFontSize],
+    () => ({ mode, resolved, colors, ready, setMode, fontSize, fontScale, setFontSize }),
+    [mode, resolved, colors, ready, setMode, fontSize, fontScale, setFontSize],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

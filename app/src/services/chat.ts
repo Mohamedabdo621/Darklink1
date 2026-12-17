@@ -11,300 +11,75 @@ import {
   uploadMedia,
   uploadMediaWithProgress,
 } from '../lib/mediaStorage';
-import type { Conversation, Message, MessageType, ReplyPreview, SharedPost, Story } from '../lib/types';
-import { isRawEnvelope } from '../lib/e2eeCore';
-import {
-  decryptEnvelope,
-  decryptMediaBytes,
-  E2EEError,
-  encryptForPeer,
-  encryptMediaBytes,
-  getConversationE2EEState,
-  getConversationPeerResult,
-  purgeExpiredDecryptedMedia,
-  writeDecryptedFile,
-  DECRYPTED_MEDIA_TTL_MS,
-  type MediaKeyPayload,
-} from '../lib/e2ee';
+import type { Conversation, Message, MessageType, ReplyPreview, Story } from '../lib/types';
 
-/** أقصى مدة فويس (٥ دقايق) — تسجيل بلا حد كان بياكل تخزين ورفع */
-export const MAX_VOICE_DURATION_SEC = 300;
+// ---------------- مراسلة فورية نص عادي ----------------
+// قرار Alex 2026-12-18: مكتبة التشفير متشالة مؤقتًا، والرسائل
+// بتتبعت وتظهر فورًا كنص عادي على Supabase (enc_version=0).
+// الرسائل القديمة المشفرة مبتتعرضش كظرف خام؛ بتظهر كرسالة
+// مش قادرة تتقرا لحد ما التشفير يرجع بقرار منفصل.
 
-// ---------------- E2EE (المرحلة 1) ----------------
-// مفتاح وسائط معلّق: uploadChatFile بيشفّر بايتات الملف وبيخبّي
-// مفتاحه هنا بالمفتاح هو المسار المخزّن؛ sendMediaMessage/
-// sendVoiceMessage بيستهلكوه (بيحطوا المفتاح جوه body المشفر).
-// لو الإدخال فشل، deleteChatFile بيمسح المفتاح المعلّق برضه.
-const pendingMediaKeys = new Map<string, { key: MediaKeyPayload; at: number }>();
-const PENDING_MEDIA_KEY_TTL_MS = 15 * 60 * 1000;
-
-function sweepPendingMediaKeys(): void {
-  const now = Date.now();
-  for (const [path, entry] of pendingMediaKeys) {
-    if (now - entry.at > PENDING_MEDIA_KEY_TTL_MS) pendingMediaKeys.delete(path);
-  }
-  // سقف صلب: مفاتيح معلّقة ما تتراكمش في الذاكرة بلا حد
-  while (pendingMediaKeys.size > 50) {
-    const oldest = pendingMediaKeys.keys().next().value;
-    if (!oldest) break;
-    pendingMediaKeys.delete(oldest);
-  }
-}
-
-function setPendingMediaKey(storedPath: string, key: MediaKeyPayload): void {
-  sweepPendingMediaKeys();
-  pendingMediaKeys.set(storedPath, { key, at: Date.now() });
-}
-
-/**
- * نقل مفتاح معلّق لمسار تاني — الخادم الجديد بيولّد مسار الرفع
- * عشوائيًا ويرجعه، فالمفتاح اللي اتخبّى بالمسار المحلي المتوقع لازم
- * يتنقل للمسار المرجع فعلًا، وإلا sendMediaMessage مش هيلاقيه
- * والرسالة المشفرة هتفشل (أو الملف يبقى بلا مفتاح). نفس الإدخال
- * بيتنقل زي ما هو (نفس وقت الإنشاء — الـ TTL مش بيتصفّر).
- */
-function rebindPendingMediaKey(fromStoredPath: string, toStoredPath: string): void {
-  if (fromStoredPath === toStoredPath) return;
-  const entry = pendingMediaKeys.get(fromStoredPath);
-  if (!entry) return;
-  pendingMediaKeys.delete(fromStoredPath);
-  pendingMediaKeys.set(toStoredPath, entry);
-}
-
-function consumePendingMediaKey(storedPath: string): MediaKeyPayload | null {
-  sweepPendingMediaKeys();
-  const entry = pendingMediaKeys.get(storedPath) ?? null;
-  if (entry) pendingMediaKeys.delete(storedPath);
-  return entry?.key ?? null;
-}
-
-/** تسجيل كود خطأ E2EE (الكود بس، بلا محتوى/مفاتيح) + ضبط lastSendError */
-function recordE2EEFailure(e: unknown, route: string): string {
-  const code = e instanceof E2EEError ? e.code : 'encrypt_failed';
-  const serverCode = e instanceof E2EEError ? e.serverCode : null;
-  void logError(
-    new Error(`e2ee:${code}${serverCode ? ` server:${serverCode}` : ''}`),
-    route,
-  );
-  return `e2ee:${code}`;
-}
-
-/**
- * هل محادثة 1:1 دي تتبعت مشفرة؟ فريق = لأ بالتصميم (واللافتة بتقول
- * كده). غير كده التشفير إلزامي: لو الطرف التاني معندوش مفتاح/جهاز
- * مسجل بنرمي E2EEError — فشل واضح للمستخدم، عمرنا ما نرجع لنص
- * عادي بصمت (قرار Alex: التشفير يشتغل فعلًا أو يفشل بصوت عالٍ).
- */
-async function resolveSendEncryption(
-  conversationId: string,
-  senderId: string,
-): Promise<boolean> {
-  const peer = await getConversationPeerResult(conversationId, senderId);
-  if (peer.status === 'error') {
-    // خطأ جلب الطرف مش «الطرف معندوش مفتاح»
-    throw new E2EEError('fetch_failed', peer.serverCode);
-  }
-  if (peer.status === 'absent') throw new E2EEError('no_peer_key');
-  const state = await getConversationE2EEState(conversationId, senderId, peer.peerId);
-  if (state.mode === 'team') return false;
-  if (state.mode !== 'encrypted') {
-    throw new E2EEError(state.errorCode ?? 'no_peer_key', state.serverCode ?? null);
-  }
-  return true;
-}
-
-/** حارس الظرف الخام لأسطح العرض (فقاعة/اقتباس/معاينة قائمة):
- *  أي جسم شكله ظرف تشفير مبيتعرضش كنص أبدًا. */
+/** حارس الظرف الخام القديم: جسم JSON شكله ظرف تشفير مبيتعرضش كنص. */
 export function isRawEnvelopeBody(body: string | null | undefined): boolean {
-  return isRawEnvelope(body);
+  if (!body || !body.trim().startsWith('{')) return false;
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>;
+    return (
+      (parsed.v === 1 || parsed.v === 2) &&
+      typeof parsed.ct === 'string' &&
+      (typeof parsed.n === 'string' || Array.isArray(parsed.keys))
+    );
+  } catch {
+    return false;
+  }
 }
 
-export function isE2EEError(err: string | null): boolean {
-  return !!err && err.startsWith('e2ee:');
+export function isE2EEError(_err: string | null): boolean {
+  return false;
 }
 
-/** فك رسالة واحدة بعد الجلب: النص العادي زي ما هو؛ المشفرة بتتفك
- *  بالمفتاح المشترك للمحادثة؛ واللي فكها فشل بتتعلم decryptFailed
- *  (بتتعرض كرسالة "مش قادرة تتقرا"، عمرها ما بتظهر كنص مشفر). */
+/** تجهيز رسالة للعرض: النص العادي زي ما هو؛ القديمة المشفرة
+ *  بتتعلم decryptFailed وعمر ظرفها ما يظهر. */
 export async function decryptMessageRow(
   m: Message,
-  myIdentityId?: string | null,
+  _myIdentityId?: string | null,
 ): Promise<Message> {
-  const rawEnvelope = isRawEnvelope(m.body);
-  const encrypted = (m.enc_version ?? 0) >= 1 || rawEnvelope;
-  if (m.is_deleted || !encrypted || !m.body) {
-    // حتى لو enc_version ضايع/صفر: ظرف خام في رسالة نصية مبيعدّيش
-    if (rawEnvelope && m.type === 'text' && !m.is_deleted) {
-      return { ...m, body: null, wasEncrypted: true, decryptFailed: true };
-    }
-    return m;
-  }
-  if (!myIdentityId) {
-    // مفيش هوية نفك بيها: النص يختفي ورا حالة فشل واضحة،
-    // والظرف الخام مبيظهرش أبدًا.
-    return {
-      ...m,
-      body: m.type === 'text' ? null : m.body,
-      wasEncrypted: true,
-      decryptFailed: true,
-    };
-  }
-  const peerId = m.sender_id === myIdentityId ? undefined : m.sender_id;
-  const plain = await decryptEnvelope(m.body, myIdentityId, m.conversation_id, peerId, m.sender_id);
-  if (plain === null) {
-    // نصية: الجسم بيتصفّر عشان مفيش سطح عرض يقدر يسرّب الظرف.
-    // وسائط/فويس: الجسم ظرف مفتاح الملف وبيفضل داخليًا لمحاولة
-    // فك الوسائط، وهو أصلًا مبيتعرضش كنص.
-    return {
-      ...m,
-      body: m.type === 'text' ? null : m.body,
-      wasEncrypted: true,
-      decryptFailed: true,
-    };
-  }
-  if (m.type === 'text') {
-    return { ...m, body: plain, wasEncrypted: true };
-  }
-  // وسائط/فويس: الـ body ظرف فيه مفتاح الملف
-  try {
-    const parsed = JSON.parse(plain) as Partial<MediaKeyPayload>;
-    if (typeof parsed.k !== 'string' || typeof parsed.n !== 'string') {
-      return { ...m, wasEncrypted: true, decryptFailed: true };
-    }
-    return {
-      ...m,
-      // التعليق كان جوه الظرف — بيرجع نص عادي للعرض تحت الوسيط
-      body: typeof parsed.cap === 'string' && parsed.cap ? parsed.cap : null,
-      mediaKey: { k: parsed.k, n: parsed.n },
-      wasEncrypted: true,
-    };
-  } catch {
-    return { ...m, wasEncrypted: true, decryptFailed: true };
-  }
+  const encrypted = (m.enc_version ?? 0) >= 1 || isRawEnvelopeBody(m.body);
+  if (!encrypted || m.is_deleted) return m;
+  return {
+    ...m,
+    body: m.type === 'text' ? null : m.body,
+    wasEncrypted: true,
+    decryptFailed: true,
+  };
 }
 
-/** فك مجموعة رسايل بعد الجلب (نفس ترتيب الدخول). */
 export async function decryptMessageRows(
   msgs: Message[],
   myIdentityId?: string | null,
 ): Promise<Message[]> {
-  // حتى من غير هوية: الحارس بيشتغل (ظرف خام مبيعدّيش للعرض)
   return Promise.all(msgs.map((m) => decryptMessageRow(m, myIdentityId)));
 }
 
-/**
- * رابط عرض/تشغيل لوسائط رسالة: العادي رابط موقّع زي قبل كده؛
- * المشفر بينزّل البايتات المشفرة، يفكها بمفتاح الوسائط، ويكتبها
- * ملف محلي (كاش) — والرابط اللي بيرجع file:// (أو Blob URL على الويب).
- * بيرجع null لو الفك فشل (الفقاعة بتعرض حالة تحميل/فشل مش نص مشفر).
- */
-const mediaCache = new Map<string, { url: string; at: number }>();
-const decryptedUriCache = new Map<string, { uri: string; at: number }>();
-const decryptedUriInFlight = new Map<string, Promise<string | null>>();
-
+/** رابط عرض/تشغيل الوسائط العادية. القديمة المشفرة بلا مكتبة
+ *  تشفير حاليًا فبيرجع null بدل عرض بايتات مشفرة. */
 export async function decryptedMediaUri(
   m: Message,
-  myIdentityId?: string | null,
+  _myIdentityId?: string | null,
 ): Promise<string | null> {
-  if ((m.enc_version ?? 0) < 1 || !m.media_path || !myIdentityId) {
-    return mediaSignedUrl(
-      m.type === 'voice' ? 'voice-notes' : 'chat-media',
-      m.media_path,
-    );
-  }
-  void purgeExpiredDecryptedMedia();
-  const hit = decryptedUriCache.get(m.id);
-  if (hit && Date.now() - hit.at <= DECRYPTED_MEDIA_TTL_MS) return hit.uri;
-  if (hit) decryptedUriCache.delete(m.id);
-  const pending = decryptedUriInFlight.get(m.id);
-  if (pending) return pending;
-  const task = decryptMediaUriOnce(m, myIdentityId).finally(() => {
-    decryptedUriInFlight.delete(m.id);
-  });
-  decryptedUriInFlight.set(m.id, task);
-  return task;
-}
-
-async function decryptMediaUriOnce(
-  m: Message,
-  myIdentityId: string,
-): Promise<string | null> {
-  let mediaKey = m.mediaKey ?? null;
-  if (!mediaKey && m.body) {
-    const plain = await decryptEnvelope(
-      m.body,
-      myIdentityId,
-      m.conversation_id,
-      m.sender_id === myIdentityId ? undefined : m.sender_id,
-      m.sender_id,
-    );
-    if (plain) {
-      try {
-        const parsed = JSON.parse(plain) as Partial<MediaKeyPayload>;
-        if (typeof parsed.k === 'string' && typeof parsed.n === 'string') {
-          mediaKey = { k: parsed.k, n: parsed.n };
-        }
-      } catch {
-        mediaKey = null;
-      }
-    }
-  }
-  if (!mediaKey || !m.media_path) return null;
-  const bucket = m.type === 'voice' ? 'voice-notes' : 'chat-media';
-  // رابط موقّع/تنزيل B2 ممكن يفشل لحظيًا؛ ٣ محاولات برابط جديد كل مرة
-  // بدل ما الفويس يفضل معطّل بصمت لحد إعادة فتح الشات.
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (attempt > 0) {
-      mediaCache.delete(`${bucket}:${m.media_path}`);
-      await new Promise((resolve) => setTimeout(resolve, attempt * 700));
-    }
-    const signed = await mediaSignedUrl(bucket, m.media_path);
-    if (!signed) continue;
-    try {
-      const res = await fetch(signed);
-      if (!res.ok) continue;
-      const buf = await res.arrayBuffer();
-      if (buf.byteLength === 0) continue;
-      const plain = decryptMediaBytes(new Uint8Array(buf), mediaKey);
-      if (!plain || plain.byteLength === 0) return null;
-      const ext = m.type === 'image' ? 'jpg' : m.type === 'video' ? 'mp4' : 'm4a';
-      const uri = await writeDecryptedFile(m.id, ext, plain);
-      if (uri) {
-        decryptedUriCache.set(m.id, { uri, at: Date.now() });
-        return uri;
-      }
-    } catch {
-      // محاولة تالية برابط موقّع جديد
-    }
-  }
-  return null;
-}
-
-/** حالة تشفير محادثة للعرض في الشاشة (اللافتة فوق الرسايل). */
-export async function getChatE2EEState(
-  conversationId: string,
-  myIdentityId: string,
-): Promise<{
-  mode: 'encrypted' | 'team' | 'no-key';
-  peerHasKey: boolean;
-  keyChanged?: boolean;
-  errorCode?: string;
-  serverCode?: string | null;
-}> {
-  const peer = await getConversationPeerResult(conversationId, myIdentityId);
-  if (peer.status === 'error') {
-    return {
-      mode: 'no-key',
-      peerHasKey: false,
-      errorCode: 'fetch_failed',
-      serverCode: peer.serverCode,
-    };
-  }
-  return getConversationE2EEState(
-    conversationId,
-    myIdentityId,
-    peer.status === 'ok' ? peer.peerId : null,
+  if ((m.enc_version ?? 0) >= 1) return null;
+  return mediaSignedUrl(
+    m.type === 'voice' ? 'voice-notes' : 'chat-media',
+    m.media_path,
   );
+}
+
+/** حالة المحادثة للعرض: مراسلة عادية فورية، بلا تشفير طرف-لطرف. */
+export async function getChatE2EEState(
+  _conversationId: string,
+  _myIdentityId: string,
+): Promise<{ mode: 'encrypted' | 'team' | 'no-key'; peerHasKey: boolean; keyChanged?: boolean }> {
+  return { mode: 'no-key', peerHasKey: false };
 }
 
 export async function getOrCreateConversation(
@@ -558,7 +333,6 @@ export async function fetchMessages(
     .select('*')
     .eq('conversation_id', conversationId)
     .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
     .limit(100);
   if (error) {
     // ممنوع الرجوع فاضي بصمت: الشاشة كانت بتبان كأن الشات اختفى.
@@ -590,22 +364,13 @@ export async function fetchMessagesBefore(
   conversationId: string,
   before: string,
   myIdentityId?: string | null,
-  /** معرّف أقدم رسالة محمّلة — مؤشر مركّب (وقت+معرّف) عشان رسايل
-   *  نفس اللحظة ما تسقطش من الترقيم بـ lt على الوقت وحده */
-  beforeId?: string | null,
 ): Promise<Message[]> {
-  let query = supabase
+  const { data, error } = await supabase
     .from('messages')
     .select('*')
-    .eq('conversation_id', conversationId);
-  query = beforeId
-    ? query.or(
-        `created_at.lt.${before},and(created_at.eq.${before},id.lt.${beforeId})`,
-      )
-    : query.lt('created_at', before);
-  const { data, error } = await query
+    .eq('conversation_id', conversationId)
+    .lt('created_at', before)
     .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
     .limit(100);
   if (error) {
     void logError(
@@ -721,23 +486,7 @@ export function isConfirmedBlockError(err: string | null): boolean {
 export function chatSendErrorMessage(err: string | null): string {
   const rl = rateLimitMessage(err);
   if (rl) return rl;
-  if (err === 'voice_too_long') return i18n.t('chat.voiceTooLong');
-  if (isE2EEError(err)) {
-    // رسالة منفصلة لكل سبب: غياب مفتاح ≠ خطأ جلب ≠ جهاز ملغي
-    switch (err) {
-      case 'e2ee:fetch_failed':
-        return i18n.t('chat.e2eeFetchFailed');
-      case 'e2ee:device_revoked':
-        return i18n.t('chat.e2eeDeviceRevoked');
-      case 'e2ee:too_many_devices':
-        return i18n.t('chat.e2eeTooManyDevices');
-      case 'e2ee:secure_store_failed':
-      case 'e2ee:no_my_key':
-        return i18n.t('chat.e2eeMyKeyFailed');
-      default:
-        return i18n.t('chat.e2eeSendFailed');
-    }
-  }
+  if (isE2EEError(err)) return i18n.t('chat.e2eeSendFailed');
   if (isConfirmedBlockError(err)) return i18n.t('chat.blockedNotice');
   if (!err) return i18n.t('chat.sendFailedGeneric');
   if (/network|fetch|timeout|timed out|connection/i.test(err)) {
@@ -760,85 +509,16 @@ export async function sendTextMessage(
   /** الستوري اللي الرد ده عليها (رد ستوري من story-viewer) */
   storyId?: string | null,
 ) {
-  // E2EE إلزامي (غير الفريق): ظرف v2 ملفوف لأجهزة الطرف الحالية.
-  // فشل التشفير = فشل إرسال واضح (lastSendError=e2ee:...)، مش نص عادي.
-  const trimmed = body.trim();
-  let outBody = trimmed;
-  let encVersion = 0;
-  try {
-    if (await resolveSendEncryption(conversationId, senderId)) {
-      const peer = await getConversationPeerResult(conversationId, senderId);
-      if (peer.status === 'error') throw new E2EEError('fetch_failed', peer.serverCode);
-      if (peer.status === 'absent') throw new E2EEError('no_peer_key');
-      const enc = await encryptForPeer(senderId, peer.peerId, trimmed, conversationId);
-      outBody = enc.body;
-      // 1 لو الطرف على نسخة قديمة (ظرف متوافق)، 2 غير كده
-      encVersion = enc.encVersion;
-    }
-  } catch (e) {
-    lastSendError = recordE2EEFailure(e, 'chat/sendTextMessage');
-    return null;
-  }
   return insertMessage(conversationId, senderId, {
     type: 'text',
-    body: outBody,
-    enc_version: encVersion,
+    body: body.trim(),
+    enc_version: 0,
     reply_to_id: replyToId ?? null,
     story_id: storyId ?? null,
   });
 }
 
-/**
- * مشاركة بوست في الشات كبطاقة (2026-12-17) بدل رابط الموقع:
- * رسالة type='post' + shared_post_id، من غير body — فمفيش نص
- * يتشفّر أصلًا (البوست نفسه محتوى منشور، والخادم بيتحقق إن المرسل
- * يقدر يشوفه، والمستلم بيجيب البطاقة بـ get_shared_post برؤيته هو).
- * الرسالة الاختيارية اللي مع المشاركة بتتبعت لوحدها sendTextMessage
- * (مشفرة E2EE زي أي نص) — البطاقة فوقها والفقاعة تحتها زي النموذج.
- */
-export async function sendSharedPostMessage(
-  conversationId: string,
-  senderId: string,
-  postId: string,
-) {
-  return insertMessage(conversationId, senderId, {
-    type: 'post',
-    body: null,
-    enc_version: 0,
-    shared_post_id: postId,
-    reply_to_id: null,
-  });
-}
-
-/** كاش بطاقات البوستات المشتركة — نفس البوست ممكن يتبعت في كذا شات،
- *  والبطاقة ثابتة الشكل؛ null محفوظة كمان (مش متاح) عشان منكررش الطلب. */
-const sharedPostCache = new Map<string, Promise<SharedPost | null>>();
-
-/** جلب بطاقة بوست مشترك برؤية المستلم الحالية — null = مش متاح له. */
-export function fetchSharedPost(postId: string): Promise<SharedPost | null> {
-  const hit = sharedPostCache.get(postId);
-  if (hit) return hit;
-  const req = (async (): Promise<SharedPost | null> => {
-    const { data, error } = await supabase.rpc('get_shared_post', {
-      p_post_id: postId,
-    });
-    if (error) {
-      // فشل شبكة/خادم مش معناه «مش متاح» — شيل من الكاش عشان
-      // المحاولة الجاية (فتح الشات تاني) تعيد الجلب.
-      sharedPostCache.delete(postId);
-      return null;
-    }
-    return (data as SharedPost | null) ?? null;
-  })();
-  sharedPostCache.set(postId, req);
-  return req;
-}
-
-/** رفع ملف وسائط/صوت إلى bucket خاص بمسار {conversation}/{sender}/...
- *  E2EE: لو المحادثة مشفرة (والخيار مش مقفول صراحة)، بايتات الملف
- *  بتتشفر قبل الرفع بمفتاح عشوائي، والمفتاح بيتخبّى معلّقًا بالمسار
- *  المخزّن لحد ما sendMediaMessage/sendVoiceMessage يحطوه جوه body
- *  الرسالة المشفرة. الرفع نفسه زي ما هو (بايتات مشفرة = بايتات). */
+/** رفع ملف وسائط/صوت عادي إلى bucket خاص بمسار {conversation}/{sender}/... */
 export async function uploadChatFile(
   bucket: 'chat-media' | 'voice-notes',
   conversationId: string,
@@ -865,50 +545,19 @@ export async function uploadChatFile(
     // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
     // صور البوستات) فالرفع كان ممكن يحفظ نص بدل الملف.
     const bytes = await readLocalFileBytes(uploadUri);
-    // تشفير الوسائط قبل الرفع (E2EE) — إلا لو المتصل قفله صراحة
-    // (صورة غلاف الفيديو مثلًا — وهي أصلًا مبتتبعتش في الشات المشفر).
-    let uploadBytes = bytes;
-    let uploadType = contentType;
-    let encrypt: boolean;
-    try {
-      const mustEncrypt = await resolveSendEncryption(conversationId, senderId);
-      if (opts?.encrypt === false && mustEncrypt) {
-        // طلب صريح بلا تشفير في محادثة مشفرة (غلاف فيديو مثلًا)
-        // يترفض — عمره ما يبقى تسريب صامت لفريم/ملف عادي
-        throw new E2EEError('encrypt_failed');
-      }
-      encrypt = opts?.encrypt ?? mustEncrypt;
-    } catch (e) {
-      lastSendError = recordE2EEFailure(e, 'chat/uploadChatFile');
-      return null;
-    }
-    if (encrypt) {
-      const enc = encryptMediaBytes(bytes);
-      uploadBytes = enc.ciphertext;
-      uploadType = 'application/octet-stream';
-      // المفتاح بيتخبّى لحد الإدخال — وبيتمسح لو الإدخال فشل.
-      setPendingMediaKey(`b2/${path}`, enc.payload);
-    }
-    // رفع جديد → B2 (بيرجع المسار ببادئة b2/ — والمسار نفسه ممكن
-    // يكون اللي الخادم ولّده عشوائيًا، مش `path` المحلي).
+    const uploadBytes = bytes;
+    const uploadType = contentType;
+    // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
     const stored =
       opts?.onProgress || opts?.registerAbort
         ? await uploadMediaWithProgress(bucket, path, uploadBytes, uploadType, opts)
         : await uploadMedia(bucket, path, uploadBytes, uploadType);
     if (!stored) {
-      pendingMediaKeys.delete(`b2/${path}`);
       lastSendError = 'network:upload_failed';
       return null;
     }
-    // إعادة ربط مفتاح E2EE المعلّق بالمسار المرجع فعلًا قبل ما
-    // المستدعي يبعت بيه — من غيرها المفتاح يفضل مربوط بمسار محلي
-    // مفيش ملف عليه ويضيع. (الخادم القديم: stored هو نفسه b2/path
-    // فإعادة الربط no-op.)
-    if (encrypt) rebindPendingMediaKey(`b2/${path}`, stored);
     return stored;
   } catch (e) {
-    // فشل غير متوقع بعد تخبية المفتاح — ميسيبش مفتاح معلّق يتيم
-    pendingMediaKeys.delete(`b2/${path}`);
     lastSendError = `network:${e instanceof Error ? e.message : 'upload_failed'}`;
     return null;
   }
@@ -920,7 +569,6 @@ export async function deleteChatFile(
   bucket: 'chat-media' | 'voice-notes',
   path: string,
 ): Promise<void> {
-  pendingMediaKeys.delete(path);
   await deleteMedia(bucket, path);
 }
 
@@ -930,88 +578,18 @@ export async function sendMediaMessage(
   type: 'image' | 'video',
   mediaPath: string,
   replyToId?: string | null,
-  /** مسار صورة الغلاف للفيديو (أول فريم) — بيتخزن في thumbnail_path
-   *  (في الشات المشفر مفيش غلاف أصلًا — الغلاف العادي كان هيسرّب فريم). */
+  /** مسار صورة الغلاف للفيديو (أول فريم) — بيتخزن في thumbnail_path */
   thumbnailPath?: string | null,
   /** مرة واحدة: المستلم بيفتحها مرة وبعدها بتتمسح خادميًا ومن التخزين */
   viewOnce?: boolean,
-  /** تعليق اختياري — مشفر جوه ظرف مفتاح الوسائط، أو نص عادي
-   *  في محادثة الفريق غير المشفرة بالتصميم */
+  /** تعليق اختياري كنص عادي */
   caption?: string | null,
 ) {
   const trimmedCaption = caption?.trim() ? caption.trim().slice(0, 500) : null;
-  const mediaKey = consumePendingMediaKey(mediaPath);
-  if (thumbnailPath) consumePendingMediaKey(thumbnailPath);
-  let body: string | null = trimmedCaption;
-  let encVersion = 0;
-  // لا تدهور صامت: نص عادي (تعليق/ملف) مسموح بس لو المحادثة
-  // فريق مؤكدًا. محادثة مشفرة بلا مفتاح معلّق = فشل واضح وحذف
-  // الملف، مش رسالة عادية بتتسرب.
-  let mustEncrypt: boolean;
-  try {
-    mustEncrypt = await resolveSendEncryption(conversationId, senderId);
-  } catch (e) {
-    lastSendError = recordE2EEFailure(e, 'chat/sendMediaMessage');
-    await deleteChatFile('chat-media', mediaPath);
-    if (thumbnailPath) await deleteChatFile('chat-media', thumbnailPath);
-    return null;
-  }
-  if (mustEncrypt && !mediaKey) {
-    lastSendError = recordE2EEFailure(
-      new E2EEError('encrypt_failed'),
-      'chat/sendMediaMessage/no-media-key',
-    );
-    await deleteChatFile('chat-media', mediaPath);
-    if (thumbnailPath) await deleteChatFile('chat-media', thumbnailPath);
-    return null;
-  }
-  if (mustEncrypt && thumbnailPath) {
-    // غلاف عادي في محادثة مشفرة يسرّب فريم — يترفض كله
-    lastSendError = recordE2EEFailure(
-      new E2EEError('encrypt_failed'),
-      'chat/sendMediaMessage/plain-thumbnail',
-    );
-    await deleteChatFile('chat-media', mediaPath);
-    await deleteChatFile('chat-media', thumbnailPath);
-    return null;
-  }
-  if (mediaKey) {
-    const peer = await getConversationPeerResult(conversationId, senderId);
-    const env =
-      peer.status === 'ok'
-        ? await encryptForPeer(
-            senderId,
-            peer.peerId,
-            JSON.stringify(
-              trimmedCaption ? { ...mediaKey, cap: trimmedCaption } : mediaKey,
-            ),
-            conversationId,
-          ).catch((e) => {
-            lastSendError = recordE2EEFailure(e, 'chat/sendMediaMessage');
-            return null;
-          })
-        : null;
-    if (peer.status !== 'ok') {
-      lastSendError = recordE2EEFailure(
-        new E2EEError(
-          peer.status === 'error' ? 'fetch_failed' : 'no_peer_key',
-          peer.status === 'error' ? peer.serverCode : null,
-        ),
-        'chat/sendMediaMessage',
-      );
-    }
-    if (env) {
-      body = env.body;
-      encVersion = env.encVersion;
-    } else {
-      await deleteChatFile('chat-media', mediaPath);
-      return null;
-    }
-  }
   return insertMessage(conversationId, senderId, {
     type,
-    body,
-    enc_version: encVersion,
+    body: trimmedCaption,
+    enc_version: 0,
     media_path: mediaPath,
     // مرة واحدة ملهاش غلاف — الغلاف كان هيسرّب فريم بعد المسح
     thumbnail_path: viewOnce ? null : (thumbnailPath ?? null),
@@ -1032,67 +610,10 @@ export async function sendVoiceMessage(
   /** مرة واحدة: المستلم بيسمعها مرة وبعدها بتتمسح خادميًا ومن التخزين */
   viewOnce?: boolean,
 ) {
-  if (!Number.isFinite(durationSec) || durationSec <= 0 || durationSec > MAX_VOICE_DURATION_SEC) {
-    lastSendError = 'voice_too_long';
-    await deleteChatFile('voice-notes', mediaPath);
-    return null;
-  }
-  // E2EE: نفس نمط الوسائط — مفتاح الفويس المشفر جوه body الرسالة.
-  // (الموجة نفسها عينات سعة بس، مش محتوى — بتفضل نص عادي.)
-  const mediaKey = consumePendingMediaKey(mediaPath);
-  let body: string | null = null;
-  let encVersion = 0;
-  let mustEncrypt: boolean;
-  try {
-    mustEncrypt = await resolveSendEncryption(conversationId, senderId);
-  } catch (e) {
-    lastSendError = recordE2EEFailure(e, 'chat/sendVoiceMessage');
-    await deleteChatFile('voice-notes', mediaPath);
-    return null;
-  }
-  if (mustEncrypt && !mediaKey) {
-    lastSendError = recordE2EEFailure(
-      new E2EEError('encrypt_failed'),
-      'chat/sendVoiceMessage/no-media-key',
-    );
-    await deleteChatFile('voice-notes', mediaPath);
-    return null;
-  }
-  if (mediaKey) {
-    const peer = await getConversationPeerResult(conversationId, senderId);
-    const env =
-      peer.status === 'ok'
-        ? await encryptForPeer(
-            senderId,
-            peer.peerId,
-            JSON.stringify(mediaKey),
-            conversationId,
-          ).catch((e) => {
-            lastSendError = recordE2EEFailure(e, 'chat/sendVoiceMessage');
-            return null;
-          })
-        : null;
-    if (peer.status !== 'ok') {
-      lastSendError = recordE2EEFailure(
-        new E2EEError(
-          peer.status === 'error' ? 'fetch_failed' : 'no_peer_key',
-          peer.status === 'error' ? peer.serverCode : null,
-        ),
-        'chat/sendVoiceMessage',
-      );
-    }
-    if (env) {
-      body = env.body;
-      encVersion = env.encVersion;
-    } else {
-      await deleteChatFile('voice-notes', mediaPath);
-      return null;
-    }
-  }
   return insertMessage(conversationId, senderId, {
     type: 'voice',
-    body,
-    enc_version: encVersion,
+    body: null,
+    enc_version: 0,
     media_path: mediaPath,
     voice_duration: durationSec,
     waveform: waveform ?? null,
@@ -1229,101 +750,19 @@ export async function fetchHiddenMessageIds(
   return new Set((data as { message_id: string }[]).map((r) => r.message_id));
 }
 
-/** تعديل رسالة نصية خاصة بي (خلال 15 دقيقة من الإرسال — يتحقق منه
- *  واجهة الشات). يضبط edited_at؛ لو العمود لسه مش موجود في القاعدة
- *  (قبل الـ migration) التحديث بيفشل وبيرجع false.
- *  E2EE: الرسالة المشفرة بيتعدّل نصها المشفر (مش النص العادي) —
- *  ولو المفتاح المشترك مش متاح، التعديل بيرجع false بدل ما يبوّظها. */
+/** تعديل رسالة نصية خاصة بي كنص عادي فوري على Supabase. */
 export async function editMessage(
   messageId: string,
   body: string,
 ): Promise<boolean> {
-  const trimmed = body.trim();
-  if (!trimmed) return false;
-  const { data, error: fetchError } = await supabase
-    .from('messages')
-    .select('conversation_id, sender_id, enc_version, body, type')
-    .eq('id', messageId)
-    .maybeSingle();
-  // فشل جلب الرسالة أو غيابها = فشل تعديل واضح. قبل كده الصف
-  // الغايب كان بيعدّي والتعديل بيكتب نص عادي فوق رسالة مشفرة.
-  if (fetchError || !data) {
-    lastSendError = recordE2EEFailure(
-      new E2EEError('fetch_failed', fetchError?.code ?? null),
-      'chat/editMessage/fetch',
-    );
-    return false;
-  }
-  const row = data as {
-    conversation_id?: string;
-    sender_id?: string;
-    enc_version?: number;
-    body?: string | null;
-    type?: string;
-  };
-  if (!row.conversation_id || !row.sender_id || row.type !== 'text') return false;
-  const wasEncrypted = (row.enc_version ?? 0) >= 1 || isRawEnvelope(row.body);
-  let outBody = trimmed;
-  let encVersion: number | null = null;
-  // قرار التشفير من حالة المحادثة الحالية، مش من الرسالة بس:
-  // رسالة قديمة عادية في محادثة بقت مشفرة تتعدل مشفرة، ورسالة
-  // مشفرة عمرها ما تتعدل لنص عادي حتى لو الجلب/المفتاح فشل.
-  let mustEncrypt: boolean;
-  try {
-    mustEncrypt = await resolveSendEncryption(row.conversation_id, row.sender_id);
-  } catch (e) {
-    lastSendError = recordE2EEFailure(e, 'chat/editMessage');
-    return false;
-  }
-  if (wasEncrypted && !mustEncrypt) {
-    // مشفرة أصلًا والمحادثة بانت فريق/غير مشفرة — تناقض، ارفض
-    // بدل فك حماية الرسالة لنص عادي
-    lastSendError = recordE2EEFailure(
-      new E2EEError('encrypt_failed'),
-      'chat/editMessage/was-encrypted',
-    );
-    return false;
-  }
-  if (mustEncrypt) {
-    const peer = await getConversationPeerResult(row.conversation_id, row.sender_id);
-    if (peer.status !== 'ok') {
-      lastSendError = recordE2EEFailure(
-        new E2EEError(
-          peer.status === 'error' ? 'fetch_failed' : 'no_peer_key',
-          peer.status === 'error' ? peer.serverCode : null,
-        ),
-        'chat/editMessage',
-      );
-      return false;
-    }
-    try {
-      const enc = await encryptForPeer(
-        row.sender_id,
-        peer.peerId,
-        trimmed,
-        row.conversation_id,
-      );
-      outBody = enc.body;
-      encVersion = enc.encVersion;
-    } catch (e) {
-      lastSendError = recordE2EEFailure(e, 'chat/editMessage');
-      return false;
-    }
-  }
   const { error } = await supabase
     .from('messages')
     .update({
-      body: outBody,
+      body: body.trim(),
       edited_at: new Date().toISOString(),
-      ...(encVersion !== null ? { enc_version: encVersion } : {}),
+      enc_version: 0,
     })
     .eq('id', messageId);
-  if (error) {
-    void logError(
-      new Error(`editMessage: ${error.code ?? ''} ${error.message}`),
-      'chat/editMessage',
-    );
-  }
   return !error;
 }
 
@@ -1346,8 +785,8 @@ export async function fetchConversationMedia(
   return decryptMessageRows((data ?? []) as Message[], myIdentityId);
 }
 
+const mediaCache = new Map<string, { url: string; at: number }>();
 registerSignedUrlClearer(() => mediaCache.clear());
-registerSignedUrlClearer(() => decryptedUriCache.clear());
 
 /** رابط موقّع لعرض وسائط محادثة أو رسالة صوتية */
 export async function mediaSignedUrl(

@@ -19,18 +19,14 @@ import { fonts, radius, spacing } from '../theme';
 import type { FollowUser, Post } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
 import { fetchFollowers, fetchFollowing } from '../services/timeline';
-import {
-  getOrCreateConversation,
-  sendSharedPostMessage,
-  sendTextMessage,
-} from '../services/chat';
+import { getOrCreateConversation, sendTextMessage } from '../services/chat';
 import { appAlert } from '../lib/dialog';
 
 /**
  * ورقة «ابعتها لحد» زي إنستجرام (قرار Alex 2026-12-16): سهم الإرسال
  * بيفتح قائمة الناس (اللي بتابعهم + متابعينك)، تختار واحد أو أكتر،
- * رسالة اختيارية، والإرسال بيبعت المنشور كبطاقة في الشات (مش رابط)
- * ويفتح أول محادثة. الإغلاق بلمس بره — بلا صف إلغاء.
+ * رسالة اختيارية، والإرسال بيبعت رابط المنشور في الشات ويفتح أول
+ * محادثة. الإغلاق بلمس بره — بلا صف إلغاء.
  */
 export function SharePostSheet({
   post,
@@ -102,19 +98,17 @@ export function SharePostSheet({
   const doSend = async () => {
     if (selected.size === 0 || sending) return;
     setSending(true);
-    const note = message.trim();
+    const link = `https://darklinkeg.vercel.app/post/${post.id}`;
+    const body = message.trim() ? `${message.trim()}\n${link}` : link;
     let firstConversation: string | null = null;
     let sent = 0;
     for (const userId of selected) {
       const cid = await getOrCreateConversation(userId);
       if (!cid) continue;
-      // البطاقة الأول، وبعدها الرسالة الاختيارية فقاعة لوحدها تحتها
-      // (نص عادي مشفر E2EE زي أي رسالة) — زي النموذج بالظبط.
-      const res = await sendSharedPostMessage(cid, currentUserId, post.id);
+      const res = await sendTextMessage(cid, currentUserId, body);
       if (res) {
         sent += 1;
         if (!firstConversation) firstConversation = cid;
-        if (note) await sendTextMessage(cid, currentUserId, note);
       }
     }
     setSending(false);

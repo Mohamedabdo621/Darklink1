@@ -17,7 +17,7 @@ export const ROW_FETCH_TIMEOUT_MS = 8_000;
 /** يسباق وعد بمهلة: لو المهلة خلصت قبل الوعد، يرمي TimeoutError.
  *  الوعد الأصلي بيكمل في الخلفية (مبيتلغيش) — نتيجته المتأخرة
  *  بتتجاهل عادي عند اللي نادى. */
-export function withTimeout<T>(promise: PromiseLike<T>, ms: number, label = 'request'): Promise<T> {
+export function withTimeout<T>(promise: Promise<T>, ms: number, label = 'request'): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new TimeoutError(label)), ms);

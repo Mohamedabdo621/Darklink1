@@ -5,6 +5,6 @@ const expoConfig = require('eslint-config-expo/flat');
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ['dist/*', 'dist-pages/*', 'scripts/restore-icon-assets.mjs'],
+    ignores: ['dist/*'],
   },
 ]);

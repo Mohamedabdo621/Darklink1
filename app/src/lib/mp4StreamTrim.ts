@@ -8,12 +8,9 @@
  * بيشتغل على بنية الملف بس: بيختار عينات النافذة المطلوبة (من
  * أقرب إطار مفتاحي قبل البداية، مع edit list بيبدأ العرض من
  * البداية المطلوبة بالظبط) وبيعبد بناء جداول العينات ومواضعها.
- * الناتج بنفس الجودة والترميز الأصليين — وعشان كده ممنوع
- * استخدامه إلا لو المصدر H.264 أصلًا (avc1/avc3، بيتحقق منه
- * processVideo قبل النداء): HEVC يفضل HEVC هنا، ونشره كان سبب
- * فيديو أسود 0:00 عند Alex. الـ moov بيتبني من الصفر
- * (mvhd + traks بس) فميتاداتا الموقع/الجهاز (udta/meta/©xyz)
- * ما بتتنقلش للناتج أبدًا.
+ * الناتج بنفس الجودة والترميز الأصليين (HEVC يفضل HEVC) وحجمه
+ * على قد النافذة، فممكن يعدي سقف الضغط العادي — عشان كده له سقف
+ * احتياطي أعلى في processVideo.
  *
  * النطاق: MP4/MOV غير مجزأ (بلا moof) بمسارات stbl عادية — وهو
  * شكل فيديوهات المعرض وإنستجرام. أي شكل تاني بيرمي خطأ واضح
@@ -556,45 +553,4 @@ export function trimMp4Bytes(
     }
   }
   return concat(parts);
-}
-
-/**
- * كودك مسار الفيديو من بايتات صندوق moov لوحده (من غير قراءة
- * الملف كله): بيمشي trak → mdia → (hdlr=vide) → minf → stbl →
- * stsd ويرجع نوع أول sample entry زي 'avc1' أو 'hvc1'/'hev1'.
- * null لو البنية مش مفهومة — المتصل يعاملها كغير مؤكدة ويرفض
- * النشر بدل ما ينشر كودك ما يعرفوش بصمت.
- */
-export function mp4VideoCodecFromMoov(moov: Uint8Array): string | null {
-  try {
-    if (moov.length < 8 || typeAt(moov, 4) !== 'moov') return null;
-    const top = parseBoxes(moov, 0, moov.length);
-    const moovBox = find(top, 'moov');
-    if (!moovBox) return null;
-    for (const trak of children(moov, moovBox).filter((x) => x.type === 'trak')) {
-      const mdia = find(children(moov, trak), 'mdia');
-      if (!mdia) continue;
-      const mdiaChildren = children(moov, mdia);
-      const hdlr = find(mdiaChildren, 'hdlr');
-      if (!hdlr || typeAt(moov, hdlr.start + hdlr.headerSize + 8) !== 'vide') {
-        continue;
-      }
-      const minf = find(mdiaChildren, 'minf');
-      const stbl = minf ? find(children(moov, minf), 'stbl') : undefined;
-      const stsd = stbl ? find(children(moov, stbl), 'stsd') : undefined;
-      if (!stsd) return null;
-      // stsd: version/flags(4) + entry_count(4) ثم أول entry: size(4)+type(4)
-      const entryCountAt = stsd.start + stsd.headerSize + 4;
-      if (entryCountAt + 12 > stsd.end || u32(moov, entryCountAt) < 1) return null;
-      return typeAt(moov, entryCountAt + 8);
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/** H.264 بس هو المسموح نشره — avc3 نفس الكودك بتغليف مختلف. */
-export function isH264Codec(codec: string | null): boolean {
-  return codec === 'avc1' || codec === 'avc3';
 }

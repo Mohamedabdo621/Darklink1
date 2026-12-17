@@ -9,7 +9,6 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { uniqueFileName } from '../lib/uniqueId';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -33,7 +32,6 @@ import { createPost } from '../services/timeline';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
-import { shownNameOf } from '../lib/types';
 import { PreviewVideo, TrimBar } from '../components/VideoTrim';
 
 /**
@@ -113,7 +111,7 @@ export default function CreateMediaTrim() {
     const bytes = await readLocalFileBytes(uri);
     const stored = await uploadMediaWithProgress(
       'stories',
-      `${me.id}/${uniqueFileName(kind === 'image' ? 'jpg' : 'mp4')}`,
+      `${me.id}/${Date.now()}.${kind === 'image' ? 'jpg' : 'mp4'}`,
       bytes,
       kind === 'image' ? 'image/jpeg' : 'video/mp4',
       { onProgress: onUploadProgress },
@@ -126,11 +124,8 @@ export default function CreateMediaTrim() {
       caption: caption.trim() ? caption.trim() : null,
       ...(kind === 'video' ? { duration_sec: durationSec ?? null } : {}),
       audience,
-      // لقطة الكاتب المجمّدة وقت النشر (زي story-new وservices/stories)
-      // — من غيرها العرض بيقع على الحلّ الحي ولو فشل/اتغيّر الملف
-      // القصة بتظهر بحرف أو اسم قديم. بتحترم إعدادات المشاركة.
-      shown_name: shownNameOf(me),
-      author_avatar_url: me.share_photo ? me.avatar_url : null,
+      shown_name: null,
+      author_avatar_url: null,
     });
     if (error) {
       await deleteMedia('stories', stored);

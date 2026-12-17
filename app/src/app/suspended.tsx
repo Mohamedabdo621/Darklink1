@@ -1,12 +1,10 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Redirect } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
-import { HomeSkeleton } from '../components/Skeleton';
-import { pushOnce } from '../lib/nav';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
@@ -17,9 +15,8 @@ export default function Suspended() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t, i18n } = useTranslation();
-  const { session, suspended, signOut, loading } = useAuth();
+  const { session, suspended, signOut } = useAuth();
 
-  if (loading) return <HomeSkeleton />;
   if (!session) return <Redirect href="/(auth)/login" />;
   if (!suspended) return <Redirect href="/(tabs)/home" />;
 
@@ -50,7 +47,7 @@ export default function Suspended() {
         <View style={{ flex: 1 }} />
         <NeonButton
           title={t('suspended.appeal')}
-          onPress={() => pushOnce('/support')}
+          onPress={() => router.push('/support')}
         />
         <NeonButton
           title={t('suspended.signOut')}

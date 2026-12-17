@@ -191,7 +191,7 @@ export interface Story {
   author_avatar_url?: string | null;
 }
 
-export type MessageType = 'text' | 'image' | 'video' | 'file' | 'voice' | 'post';
+export type MessageType = 'text' | 'image' | 'video' | 'file' | 'voice';
 
 /** معاينة مختصرة للرسالة الأصلية عند الرد عليها (اقتباس) */
 export interface ReplyPreview {
@@ -223,9 +223,6 @@ export interface Message {
   waveform?: number[] | null;
   /** الستوري اللي الرد ده عليها (رد ستوري) — null للرسايل العادية */
   story_id?: string | null;
-  /** البوست المشترك في الشات كبطاقة (type='post') — null لغيرها.
-   *  البطاقة نفسها بتتجاب بـ get_shared_post (رؤية المستلم دلوقتي). */
-  shared_post_id?: string | null;
   /** وقت آخر تعديل — null لو لم تُعدَّل (عمود اختياري حتى تطبيق الـ migration) */
   edited_at?: string | null;
   /** رسالة مرة واحدة (صورة/فويس): بتتفتح مرة عند المستلم وبعدها
@@ -280,10 +277,6 @@ export interface Post {
   media_path: string | null;
   media_type: 'image' | 'video' | 'voice' | null;
   voice_duration: number | null;
-  /** غلاف الفيديو لو الخادم بدأ يبعته (مسار في post-media أو رابط
-   *  جاهز) — اختياري: لحد ما ييجي، ReelVideo بيولّد أول فريم محليًا */
-  thumbnail_path?: string | null;
-  poster_url?: string | null;
   repost_of: string | null;
   is_pinned: boolean;
   poll: { question: string; options: { text: string }[] } | null;
@@ -337,20 +330,4 @@ export interface PostReportRow {
   post_body: string | null;
   post_hidden: boolean | null;
   reporter_name: string;
-}
-
-/** بطاقة بوست مشترك في الشات — شكل get_shared_post (migration 2026-12-17).
- *  null من الخادم = المنشور مش متاح للمستلم (محذوف/مخفي/خاص/محظور). */
-export interface SharedPost {
-  id: string;
-  author_id: string;
-  shown_name: string;
-  username: string | null;
-  avatar_url: string | null;
-  body: string | null;
-  media_path: string | null;
-  media_type: 'image' | 'video' | 'voice' | null;
-  voice_duration: number | null;
-  media: { media_path: string; media_type: string; position: number }[];
-  created_at: string;
 }

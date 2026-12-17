@@ -45,14 +45,6 @@ const TRANSITION_LOCK_MS = 400;
 // الرئيسية · المحادثات · البحث · البروفايل.
 const ORDER = ['home', 'chats', 'discover', 'profile'] as const;
 
-// قفل اتجاه مبكر (نفس نموذج pager التبويبات، 2026-12-17):
-// أفقي بس لو |dx| عدّت 24 وأكبر من 1.73×|dy|، ولو |dy| عدّت
-// 14 وهي الغالبة السحبة عمودي لآخرها — الميلة البسيطة أثناء
-// التمرير ما تبدّلش تبويب.
-const H_ACTIVATE = 24;
-const V_LOCK = 14;
-const H_RATIO = 1.73;
-
 // عتبات الاستقرار: مسافة كافية أو سرعة كافية تنقّل، غير كده ترجع.
 const SETTLE_DISTANCE = 70;
 const SETTLE_VELOCITY = 600;
@@ -79,9 +71,6 @@ export function TabSwipe({
   // (قفل الكاروسيل/صف مفتوح) وبيقراها الووركلت.
   const swipeAllowed = useSharedValue(true);
   const settling = useSharedValue(false);
-  const touchStart = useSharedValue({ x: 0, y: 0 });
-  const touchId = useSharedValue(-1);
-  const decided = useSharedValue(false);
 
   // تصفير حارس التنقل عند تغيّر التبويب الحالي.
   /* eslint-disable react-hooks/immutability -- قيم مشتركة للإيماءة، الكتابة من الووركلتات مقصودة */
@@ -163,36 +152,11 @@ export function TabSwipe({
   // في العربي: سحب يمين (+x) = التالي، سحب شمال (-x) = السابق.
   // في LTR العكس. المقاومة لما مفيش تبويب في اتجاه السحبة.
   const pan = Gesture.Pan()
-    // قرار الاتجاه يدويًا بمعايير النموذج (فوق) بدل عتبات
-    // activeOffset/failOffset اللي كانت بتخطف التمرير المائل.
-    .manualActivation(true)
-    .onTouchesDown((e) => {
-      if (e.allTouches.length > 1) return;
-      const touch = e.allTouches[0];
-      if (!touch) return;
-      touchId.value = touch.id;
-      touchStart.value = { x: touch.absoluteX, y: touch.absoluteY };
-      decided.value = false;
-    })
-    .onTouchesMove((e, stateManager) => {
-      if (decided.value) return;
-      const touch = e.allTouches.find((t) => t.id === touchId.value);
-      if (!touch) return;
-      if (tabSwipeLockedShared.value || transitionShared.value) {
-        decided.value = true;
-        stateManager.fail();
-        return;
-      }
-      const dx = touch.absoluteX - touchStart.value.x;
-      const dy = touch.absoluteY - touchStart.value.y;
-      if (Math.abs(dx) >= H_ACTIVATE && Math.abs(dx) > H_RATIO * Math.abs(dy)) {
-        decided.value = true;
-        stateManager.activate();
-      } else if (Math.abs(dy) >= V_LOCK && Math.abs(dy) >= Math.abs(dx) / H_RATIO) {
-        decided.value = true;
-        stateManager.fail();
-      }
-    })
+    // أفقي واضح بس: التمرير الرأسي والدوسة العادية ما يتأثروش،
+    // والسحب من على صف محادثة ينقّل وما يفتحش الشات (الإيماءة
+    // بتكسب اللمس بعد ١٤ نقطة أفقية فالدوسة بتتلغي).
+    .activeOffsetX([-14, 14])
+    .failOffsetY([-12, 12])
     .onBegin(() => {
       settling.value = false;
       // فحص متزامن من القيم المشتركة — مفيش سباق runOnJS يعدّي
@@ -203,8 +167,7 @@ export function TabSwipe({
     })
     .onUpdate((e) => {
       if (!swipeAllowed.value) return;
-      // خصم مسافة التفعيل عشان الصفحة ما تنطش أول ما تتقفل أفقي
-      const tx = e.translationX - Math.sign(e.translationX) * H_ACTIVATE;
+      const tx = e.translationX;
       const towardNext = rtl ? tx > 0 : tx < 0;
       const hasTarget = towardNext ? hasNext : hasPrev;
       translateX.value = hasTarget ? tx : tx * EDGE_RESISTANCE;
@@ -214,7 +177,7 @@ export function TabSwipe({
         translateX.value = withSpring(0, { damping: 22, stiffness: 320 });
         return;
       }
-      const tx = e.translationX - Math.sign(e.translationX) * H_ACTIVATE;
+      const tx = e.translationX;
       const vx = e.velocityX;
       const dir: 1 | -1 = tx < 0 ? 1 : -1;
       const towardNext = rtl ? tx > 0 : tx < 0;

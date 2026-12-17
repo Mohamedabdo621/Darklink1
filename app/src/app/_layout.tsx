@@ -9,7 +9,6 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { AppBackground } from '../components/AppBackground';
 import AppDialog from '../components/AppDialog';
 import { AppLockGate } from '../components/AppLockGate';
-import { AuthGuard } from '../components/AuthGuard';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { WebShell } from '../components/WebShell';
 import UpdateScreen from '../components/UpdateScreen';
@@ -21,10 +20,10 @@ import { setNavReady, setupNotificationHandler } from '../services/push';
 import { checkForUpdate, type UpdateInfo } from '../services/updateCheck';
 import { logError } from '../services/errorLog';
 
-// فتح فوري بلا شاشة أيقونة (2026-12-17): مفيش صورة سبلاش في
-// الإعدادات أصلًا (خلفية سادة بس)، ومفيش fade بيأخّر ظهور الهيكل.
+// انتقال ناعم من شاشة فتح النظام لشاشة تحميل التطبيق — من غير
+// ما نمسك الشاشة أو نأخّر الفتح (مفيش preventAutoHide).
 try {
-  SplashScreen.setOptions({ duration: 0, fade: false });
+  SplashScreen.setOptions({ duration: 350, fade: true });
 } catch {
   // غير متاح (ويب/Expo Go) — التجاهل آمن
 }
@@ -85,7 +84,6 @@ function ThemedRoot() {
       <StatusBar style={resolved === 'light' ? 'dark' : 'light'} />
       {/* WebShell: على الديسكتوب بيحط الشريط الجانبي حوالين الـ Stack؛
           على الموبايل (تطبيق أو ويب) بيعدّي الـ Stack زي ما هو. */}
-      <AuthGuard>
       <WebShell>
         <Stack
           key={directionKey}
@@ -103,7 +101,6 @@ function ThemedRoot() {
           <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
         </Stack>
       </WebShell>
-      </AuthGuard>
       {update?.status === 'optional' && !updateDismissed ? (
         <UpdateScreen info={update} onDismiss={() => setUpdateDismissed(true)} />
       ) : null}

@@ -1,4 +1,3 @@
-import { pushOnce } from '../../lib/nav';
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   ActivityIndicator,
@@ -11,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Screen } from '../../components/ui';
@@ -23,8 +23,7 @@ import { INTEREST_KEYS } from '../../lib/interests';
 import type { FollowUser, PublicProfile } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
 import { avatarSignedUrl } from '../../services/profile';
-import { fetchDiscoverResult, fetchPublicProfile, isPublicCode } from '../../services/social';
-import { LoadError } from '../../components/LoadError';
+import { fetchDiscover, fetchPublicProfile, isPublicCode } from '../../services/social';
 import { fetchFollowers, fetchFollowing } from '../../services/timeline';
 import {
   TAB_CACHE_TTL_MS,
@@ -33,7 +32,6 @@ import {
   writeTabCache,
 } from '../../lib/tabCache';
 import { reportTabBarScroll } from '../../lib/tabBarScroll';
-import { logError } from '../../services/errorLog';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fonts, spacing } from '../../theme';
 
@@ -64,7 +62,6 @@ export default function Discover() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [ended, setEnded] = useState(false);
   const [interest, setInterest] = useState<string | null>(null);
@@ -103,14 +100,8 @@ export default function Discover() {
     }
     try {
     setLoading(true);
-    const { rows, error } = await withTimeout(
-      fetchDiscoverResult(p, s, interestRef.current),
-      10_000,
-      'discover',
-    ).catch(() => ({ rows: [] as PublicProfile[], error: true }));
+    const rows = await fetchDiscover(p, s, interestRef.current);
     setLoading(false);
-    setLoadError(error && p === 0);
-    if (error) return;
     setEnded(rows.length < 20);
     setItems((prev) => (replace ? rows : [...prev, ...rows]));
     setPage(p);
@@ -119,10 +110,6 @@ export default function Discover() {
       networkLoadedRef.current = true;
       await writeTabCache(CACHE_KEY, rows);
     }
-    } catch (e) {
-      // فشل الجلب كان بيبقى unhandled rejection والهياكل معلّقة
-      void logError(e, 'discover/load');
-      setLoading(false);
     } finally {
       if (isDefault) loadingRef.current = false;
     }
@@ -136,7 +123,6 @@ export default function Discover() {
 
   useEffect(() => {
     // تحميل أول صفحة عند فتح الشاشة (نمط جلب بيانات قياسي)
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     load(0, '', true);
   }, [load]);
 
@@ -318,9 +304,7 @@ export default function Discover() {
           {ended && items.length > 0 ? (
             <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
           ) : null}
-          {items.length === 0 && !loading && loadError ? (
-            <LoadError compact onRetry={() => load(0, search, true, true)} />
-          ) : items.length === 0 && !loading ? (
+          {items.length === 0 && !loading ? (
             <Text style={styles.empty}>{t('discover.noResults')}</Text>
           ) : null}
         </View>
@@ -342,9 +326,7 @@ export default function Discover() {
         }}
         onEndReachedThreshold={0.4}
         ListEmptyComponent={() =>
-          loadError && !loading ? (
-            <LoadError compact onRetry={() => load(0, search, true, true)} />
-          ) : loading ? (
+          loading ? (
             // هياكل صفوف أشخاص بدل صفحة فاضية أثناء التحميل الأول
             <DiscoverSkeletons />
           ) : (
@@ -412,7 +394,7 @@ function MutualAvatar({ user, overlap }: { user: FollowUser; overlap: boolean })
     <IntentionalPressable
       hitSlop={8}
       onPress={() =>
-        pushOnce({
+        router.push({
           pathname: '/user/[id]',
           params: { id: user.public_code ?? user.user_id },
         })
@@ -458,7 +440,7 @@ function DiscoverCard({ item, mutual }: { item: PublicProfile; mutual?: MutualIn
     <IntentionalPressable
       style={({ pressed }) => [styles.row, { opacity: pressed ? 0.2 : 1 }]}
       onPress={() =>
-        pushOnce({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } })
+        router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } })
       }>
       <Avatar uri={avatar} name={item.shown_name} size={56} />
       <View style={{ flex: 1, minWidth: 0, paddingTop: 3 }}>

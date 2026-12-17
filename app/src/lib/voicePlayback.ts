@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioStatus } from 'expo-audio';
+import { createAudioPlayer, type AudioPlayer, type AudioStatus } from 'expo-audio';
 
 /** مشغّل صوتي واحد مشترك لكل التطبيق — مفيش رسالتين صوتيتين يشتغلوا
  *  مع بعض أبدًا، والتشغيل التلقائي المتتابع (زي واتساب) بيشتغل من هنا.
@@ -12,7 +12,6 @@ export interface VoicePlaybackSnapshot {
   playing: boolean;
   currentTime: number;
   duration: number;
-  error: string | null;
 }
 
 const EMPTY_SNAPSHOT: VoicePlaybackSnapshot = {
@@ -20,7 +19,6 @@ const EMPTY_SNAPSHOT: VoicePlaybackSnapshot = {
   playing: false,
   currentTime: 0,
   duration: 0,
-  error: null,
 };
 
 let player: AudioPlayer | null = null;
@@ -38,8 +36,6 @@ const rateRegistry = new Map<string, number>();
 let queue: string[] = [];
 /** حارس ضد معالجة نفس حدث الانتهاء مرتين (didJustFinish ممكن يتكرر) */
 let finishedGuard = '';
-/** فويس متتالي مستني الـ uri بتاعه يجهز عشان يكمل تلقائيًا */
-let pendingNextId: string | null = null;
 
 function emit() {
   listeners.forEach((l) => l());
@@ -68,13 +64,11 @@ function onStatus(status: AudioStatus) {
     playing: status.playing,
     currentTime: status.currentTime,
     duration: status.duration,
-    error: status.error,
   };
   if (
     next.playing !== snapshot.playing ||
     next.currentTime !== snapshot.currentTime ||
-    next.duration !== snapshot.duration ||
-    next.error !== snapshot.error
+    next.duration !== snapshot.duration
   ) {
     snapshot = next;
     emit();
@@ -98,13 +92,10 @@ function getPlayer(): AudioPlayer {
 
 function startPlayback(id: string, uri: string) {
   const p = getPlayer();
-  // الشات بيجهّز المسجّل بوضع التسجيل؛ قبل التشغيل نرجع لوضع تشغيل
-  // صريح عشان الصوت يطلع من السماعة الرئيسية مش وضع مكالمة/تسجيل.
-  setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
   finishedGuard = '';
   p.replace({ uri });
   p.setPlaybackRate(rateRegistry.get(id) ?? 1, 'high');
-  snapshot = { ...snapshot, currentId: id, currentTime: 0, error: null };
+  snapshot = { ...snapshot, currentId: id, currentTime: 0 };
   emit();
   p.play();
 }
@@ -121,9 +112,8 @@ function advance() {
   }
   const uri = uriRegistry.get(nextId);
   if (!uri) {
-    // اللي بعده لسه بيجهز (تنزيل/فك تشفير) — استناه: أول ما فقاعته
-    // تسجّل الـ uri يشتغل تلقائيًا. أي دوسة تشغيل تانية بتلغي الانتظار
-    pendingNextId = nextId;
+    // اللي بعده لسه الـ uri بتاعه متحلّش (متحملش/متعرضش) — وقّف بدل
+    // ما التشغيل يفشل بصمت؛ المستخدم يقدر يدوس عليها بنفسه
     clearActive();
     return;
   }
@@ -133,10 +123,6 @@ function advance() {
 /** سجّل الـ uri المحلول لرسالة صوتية (بيتنادى من VoiceBubble) */
 export function registerVoiceUri(messageId: string, uri: string) {
   uriRegistry.set(messageId, uri);
-  if (pendingNextId === messageId) {
-    pendingNextId = null;
-    startPlayback(messageId, uri);
-  }
 }
 
 /** سجّل سرعة التشغيل المختارة لرسالة — وطبّقها فورًا لو هي اللي شغالة */
@@ -155,7 +141,6 @@ export function toggleVoice(
   opts?: { rate?: number; queue?: string[] },
 ) {
   const p = getPlayer();
-  pendingNextId = null;
   if (opts?.queue) queue = opts.queue;
   if (opts?.rate !== undefined) rateRegistry.set(messageId, opts.rate);
   if (snapshot.currentId === messageId) {
@@ -165,7 +150,6 @@ export function toggleVoice(
       if (snapshot.duration > 0 && snapshot.currentTime >= snapshot.duration - 0.2) {
         p.seekTo(0).catch(() => {});
       }
-      setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
       p.setPlaybackRate(rateRegistry.get(messageId) ?? 1, 'high');
       p.play();
     }
@@ -184,6 +168,5 @@ export function useVoicePlayback(messageId: string) {
     playing: isActive && snap.playing,
     currentTime: isActive ? snap.currentTime : 0,
     duration: isActive ? snap.duration : 0,
-    error: isActive ? snap.error : null,
   };
 }

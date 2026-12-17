@@ -20,7 +20,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 import { spacing } from '../theme';
 import { isAppRTL } from '../lib/direction';
-import { formatClock, recordLastVideoError } from '../lib/videoProcess';
+import { formatClock } from '../lib/videoProcess';
 import { useVideoPreviewsHeld } from '../lib/videoPreviewHold';
 
 /**
@@ -48,14 +48,11 @@ export function PreviewVideo({
   const [muted, setMuted] = useState(false);
   const [playing, setPlaying] = useState(true);
   const [focused, setFocused] = useState(true);
-  // خطأ المشغل (كودك مش مدعوم/ملف تالف) حالة باينة + حاول تاني
-  // بدل أسود صامت — والمصدر بيتفصل فالمفكك يتحرر لحد المحاولة
-  const [failed, setFailed] = useState(false);
   // أثناء تجهيز فيديو للنشر المصدر بيبقى null فالمفكك العتادي
   // بيتحرر لمحرك القص/الضغط (وإلا NO_MEMORY مع HEVC)، وبيتعرض
   // poster ثابت بدل المعاينة لحد ما التجهيز يخلص
   const held = useVideoPreviewsHeld();
-  const player = useVideoPlayer(held || failed ? null : uri, (p) => {
+  const player = useVideoPlayer(held ? null : uri, (p) => {
     p.loop = true;
     p.muted = false;
     p.volume = 1;
@@ -71,26 +68,12 @@ export function PreviewVideo({
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPlaying(true);
-    setFailed(false);
   }, [uri]);
-  useEventListener(player, 'statusChange', ({ status, error }) => {
-    if (status === 'error') {
-      setFailed((prev) => {
-        if (!prev) {
-          recordLastVideoError(
-            new Error(`preview_playback_error: ${error?.message ?? 'unknown_player_error'}`),
-            'playback',
-          );
-        }
-        return true;
-      });
-    }
-  });
   useEffect(() => {
     try {
       // eslint-disable-next-line react-hooks/immutability
       player.muted = muted;
-      if (held || failed) {
+      if (held) {
         player.pause();
       } else if (playing && focused) {
         if (!muted) {
@@ -104,7 +87,7 @@ export function PreviewVideo({
     } catch {
       // المشغل اتفك — تجاهل
     }
-  }, [player, muted, playing, focused, held, failed]);
+  }, [player, muted, playing, focused, held]);
   useEffect(() => {
     if (held) return;
     try {
@@ -126,8 +109,8 @@ export function PreviewVideo({
   });
   return (
     <View style={[style, { backgroundColor: '#000' }]}>
-      {held || failed ? (
-        // المفكك محرر لمحرك التجهيز/بعد خطأ — صورة ثابتة بدل الـ VideoView
+      {held ? (
+        // المفكك محرر لمحرك التجهيز — صورة ثابتة بدل الـ VideoView
         posterUri ? (
           <Image
             source={{ uri: posterUri }}
@@ -148,23 +131,7 @@ export function PreviewVideo({
         onPress={() => setPlaying((v) => !v)}
         accessibilityLabel={playing ? (ar ? 'إيقاف' : 'Pause') : ar ? 'تشغيل' : 'Play'}
       />
-      {failed && !held ? (
-        <View style={previewStyles.errorOverlay}>
-          <Ionicons name="videocam-off-outline" size={28} color="#ffffff" />
-          <Text style={previewStyles.errorText}>
-            {ar ? 'المعاينة مش بتشتغل دلوقتي' : "Preview can't play right now"}
-          </Text>
-          <TouchableOpacity
-            style={previewStyles.retryBtn}
-            hitSlop={8}
-            onPress={() => setFailed(false)}
-            accessibilityLabel={ar ? 'حاول تاني' : 'Retry'}>
-            <Ionicons name="refresh" size={16} color="#ffffff" />
-            <Text style={previewStyles.retryText}>{ar ? 'حاول تاني' : 'Retry'}</Text>
-          </TouchableOpacity>
-        </View>
-      ) : null}
-      {!playing && !failed ? (
+      {!playing ? (
         <View style={previewStyles.playBadge} pointerEvents="none">
           <Ionicons name="play" size={26} color="#ffffff" />
         </View>
@@ -193,30 +160,6 @@ const previewStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  errorOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    paddingHorizontal: 24,
-  },
-  errorText: { color: '#ffffff', fontSize: 14, fontWeight: '700', textAlign: 'center' },
-  retryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    borderRadius: 999,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    minHeight: 40,
-  },
-  retryText: { color: '#ffffff', fontSize: 14, fontWeight: '800' },
   playBadge: {
     position: 'absolute',
     top: '50%',

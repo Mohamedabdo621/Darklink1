@@ -3,8 +3,7 @@ import { Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Redirect } from 'expo-router';
 import { useAuth, getCachedProfile } from '../contexts/AuthContext';
-import { HomeSkeleton } from '../components/Skeleton';
-import { LoadError } from '../components/LoadError';
+import { AppLoading } from '../components/AppLoading';
 import { Logo, NeonButton } from '../components/ui';
 import { useTranslation } from 'react-i18next';
 
@@ -16,7 +15,7 @@ const ONBOARDING_KEY = 'darklink.onboardingSeen';
 export default function Index() {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { session, profile, loading, sessionError, retrySession, profileError, suspended, refreshProfile, signOut } =
+  const { session, profile, loading, profileError, suspended, refreshProfile, signOut } =
     useAuth();
   const [seen, setSeen] = useState<boolean | null>(null);
   // تاريخ الميلاد المحفوظ محليًا من آخر جلب ناجح — احتياطي للبوابة:
@@ -41,20 +40,12 @@ export default function Index() {
     AsyncStorage.getItem(ONBOARDING_KEY).then((v) => setSeen(v === '1'));
   }, []);
 
-  // فتح فوري بلا شاشة أيقونة (2026-12-17): هيكل الرئيسية على طول
-  // أثناء تحميل الجلسة الحقيقي، وأول ما تجهز بيحصل التحويل فورًا.
+  // شاشة تحميل الفتح الهادية (أيقونة + اسم + نقط) أثناء تحميل
+  // الجلسة الحقيقي بس — أول ما تجهز بيحصل التحويل فورًا.
   if (loading || seen === null || !cacheReady) {
-    return <HomeSkeleton />;
+    return <AppLoading />;
   }
 
-  if (sessionError && !session) {
-    return (
-      <LoadError
-        onRetry={() => void retrySession()}
-        onSignOut={() => void signOut()}
-      />
-    );
-  }
   if (!seen) return <Redirect href="/onboarding" />;
   // حساب موقوف من الإدارة — شاشة الإيقاف (قبل بوابة إكمال البيانات)
   if (session && suspended) return <Redirect href="/suspended" />;

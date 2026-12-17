@@ -27,11 +27,28 @@ export async function createTextStory(myId: string, body: string): Promise<boole
   return !error;
 }
 
-// createImageStory كانت هنا نسخة ميتة (صفر استخدام — الحية في
-// services/stories.ts) وبعطل blob: fetch().blob() بيرجع الملف المحلي
-// كنص فالرفع كان هيحفظ نص بدل JPEG، وبلا لقطة كاتب. اتحذفت
-// 2026-12-17 بدل إصلاح كود ميت؛ النسخة في backup
-// pre-prod-audit-fix-integration-media.
+export async function createImageStory(
+  myId: string,
+  localUri: string,
+  caption?: string | null,
+): Promise<boolean> {
+  const path = `${myId}/${Date.now()}.jpg`;
+  const res = await fetch(localUri);
+  const blob = await res.blob();
+  const { error: upErr } = await supabase.storage
+    .from('stories')
+    .upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+  if (upErr) return false;
+  const { error } = await supabase
+    .from('stories')
+    .insert({
+      user_id: myId,
+      type: 'image',
+      media_path: path,
+      caption: caption?.trim() ? caption.trim() : null,
+    });
+  return !error;
+}
 
 export async function deleteStory(story: Story): Promise<boolean> {
   const { error } = await supabase.from('stories').delete().eq('id', story.id);

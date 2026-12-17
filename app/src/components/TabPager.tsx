@@ -2,8 +2,7 @@ import React, { forwardRef, useImperativeHandle } from 'react';
 import { View } from 'react-native';
 
 // DARKLINK — واجهة تنقّل التبويبات بالسحب (pager)
-// الناتيف: TabPager.native.tsx (pager مخصص بقفل اتجاه مبكر —
-// الميلة البسيطة أثناء التمرير ما تبدّلش تبويب).
+// الناتيف: TabPager.native.tsx (react-native-pager-view الحقيقي).
 // الويب: الملف ده — الـ layout أصلًا بيستخدم TabSlot على الويب،
 // فده مجرد بديل آمن لو اترندر (بيعرض الصفحة الابتدائية بس) عشان
 // حزمة الويب ما تستوردش مكوّن ناتيف مش موجود عندها.

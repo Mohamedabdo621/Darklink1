@@ -1,10 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { File, FileMode, Paths } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import { copyAsync } from 'expo-file-system/legacy';
 import type { MediaToolkit as MediaToolkitType } from 'react-native-media-toolkit';
 import { logError } from '../services/errorLog';
 import { holdVideoPreviews, releaseVideoPreviews } from './videoPreviewHold';
-import { isH264Codec, mp4VideoCodecFromMoov, trimMp4Bytes } from './mp4StreamTrim';
+import { trimMp4Bytes } from './mp4StreamTrim';
 
 /**
  * قص + ضغط فيديو على الجهاز قبل الرفع (ريلز/ستوري/شات).
@@ -30,7 +30,7 @@ export const MIN_STORY_SEC = 10;
 export const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 /** سقف البديل المستقل (نسخ عينات بلا ضغط) — جودة أصلية فحجم أكبر،
  *  بس النشر ينجح بدل ما يفشل خالص لو محرك العتاد وقع */
-export const MAX_FALLBACK_BYTES = 25 * 1024 * 1024;
+export const MAX_FALLBACK_BYTES = 50 * 1024 * 1024;
 const TARGET_BITRATE = 1_400_000;
 const LOW_BITRATE = 800_000;
 const MAX_LONG_SIDE = 1280; // 720p عمودي = 720×1280
@@ -81,7 +81,7 @@ function fileSize(uri: string): number {
   }
 }
 
-export type ProcessStage = 'copy' | 'trim' | 'compress' | 'upload' | 'done' | 'playback';
+export type ProcessStage = 'copy' | 'trim' | 'compress' | 'upload' | 'done';
 
 /** آخر خطأ فيديو على الجهاز — للتشخيص من غير ما نفتح سجل الخادم. */
 const LAST_ERROR_KEY = 'darklink.video.lastError';
@@ -175,95 +175,21 @@ function isDecoderMemoryError(error: unknown): boolean {
   );
 }
 
-/** سقف قراءة صندوق moov عند فحص الكودك — أكبر من كده بنية مش طبيعية. */
-const MAX_MOOV_BYTES = 32 * 1024 * 1024;
-/** قص نسخ العينات بيقرأ المصدر كله ذاكرة — ممنوع فوق الحد ده. */
-export const MAX_STREAM_COPY_SOURCE_BYTES = 32 * 1024 * 1024;
-/** كود الخطأ الواضح القابل لإعادة المحاولة لما التحويل لـ H.264 يفشل. */
-export const VIDEO_TRANSCODE_FAILED = 'video_transcode_failed';
-
-/**
- * كودك الفيديو في ملف MP4/MOV بقراءة جزئية: بيمشي على صناديق
- * المستوى الأعلى بالقفز (seek) من غير قراءة mdat، ويقرأ moov
- * بس. null لو ما اتعرفش — وده عند النشر معناه رفض، مش سماح.
- */
-export async function probeVideoCodec(uri: string): Promise<string | null> {
-  let handle: ReturnType<File['open']> | null = null;
-  try {
-    const file = new File(asFileUri(uri));
-    const total = file.size ?? 0;
-    if (total < 16) return null;
-    handle = file.open(FileMode.ReadOnly);
-    let offset = 0;
-    for (let i = 0; i < 64 && offset + 8 <= total; i++) {
-      handle.offset = offset;
-      const head = await handle.readBytes(16);
-      if (head.length < 8) return null;
-      const size32 =
-        ((head[0] << 24) | (head[1] << 16) | (head[2] << 8) | head[3]) >>> 0;
-      const type = String.fromCharCode(head[4], head[5], head[6], head[7]);
-      let boxSize = size32;
-      if (size32 === 1) {
-        if (head.length < 16) return null;
-        const hi = ((head[8] << 24) | (head[9] << 16) | (head[10] << 8) | head[11]) >>> 0;
-        const lo =
-          ((head[12] << 24) | (head[13] << 16) | (head[14] << 8) | head[15]) >>> 0;
-        boxSize = hi * 0x100000000 + lo;
-      } else if (size32 === 0) {
-        boxSize = total - offset;
-      }
-      if (boxSize < 8 || offset + boxSize > total) return null;
-      if (type === 'moov') {
-        if (boxSize > MAX_MOOV_BYTES) return null;
-        handle.offset = offset;
-        const moov = await handle.readBytes(boxSize);
-        return mp4VideoCodecFromMoov(moov);
-      }
-      offset += boxSize;
-    }
-    return null;
-  } catch {
-    return null;
-  } finally {
-    try {
-      handle?.close();
-    } catch {
-      // إغلاق فاشل ما يوقعش التجهيز
-    }
-  }
-}
-
-/**
- * بوابة النشر: الناتج لازم يكون H.264 مؤكد من بنية الملف نفسه،
- * مش من وعد المحرك. أي كودك تاني (HEVC hvc1/hev1، AV1، أو
- * مجهول) بيرمي خطأ واضح — ممنوع نشر غير H.264 بصمت، لأن أجهزة
- * كتير ما بتشغلوش وبيظهر أسود 0:00 عند الناس.
- */
-async function assertH264Output(uri: string): Promise<void> {
-  const codec = await probeVideoCodec(uri);
-  if (!isH264Codec(codec)) {
-    throw new Error(`video_codec_not_h264:${codec ?? 'unknown'}`);
-  }
-}
-
 /**
  * ينسخ المصدر لملف كاش file:// أولاً (روابط المعرض content:// وph://
- * المحرك الأصلي ما بيفتحهاش بثبات على أندرويد)، ثم يقص ويضغط
- * (إعادة ترميز H.264) في مرور واحد، ويتحقق من كودك الناتج قبل
- * ما يرجعه. مفيش أي مسار بيرفع المصدر أو نسخة بنفس كودكه:
- * - trimVideo في المكتبة passthrough (نسخ بلا إعادة ترميز) فالمقصوص
- *   لوحده عمره ما بيترفع — لازم يعدي على ضغط يعيد ترميزه.
- * - قص نسخ العينات بـ TypeScript بديل أخير للمصدر H.264 بس
- *   وبسقف حجم ذاكرة، وبيبني moov جديد فميتاداتا الموقع بتقع.
- * - لو كله فشل: خطأ واضح video_transcode_failed والمستخدم يفضل
- *   في شاشة النشر يقدر يحاول تاني — بدل نشر HEVC أسود عند الناس.
+ * المحرك الأصلي ما بيفتحهاش بثبات على أندرويد)، ثم يقص ويضغط في
+ * مرور واحد. لو الناتج عدى السقف يعيد بجودة أقل مرة واحدة. لو
+ * المرور الواحد فشل أصلًا: بديل احتياطي — قص بس، لو المقصوص تحت
+ * ١٢ ميجا بيترفع زي ما هو، ولو أعلى بيتضغط بجودة أقل. مفيش رفع
+ * خام فوق السقف أبدًا. كل فشل بيتسجّل كآخر خطأ.
  *
  * قبل أي ترميز: تحرير مفككات المعاينات كلها (مصدرها بيبقى null
- * وبتعرض صورة ثابتة) + انتظار لتفكيكها على الجهاز، لأن المعاينات
- * الماسكة مفكك HEVC كانت بتخلي المحرك يقع بـ NO_MEMORY. ولو وقع
- * بخطأ مفكك/ذاكرة رغم كده: انتظار أطول وإعادة محاولة بجودة أقل
- * (سطح فك أصغر = ذاكرة أقل)، لحد ٣ محاولات ضغط. المعاينات
- * بترجع تشتغل أول ما التجهيز يخلص (نجاح أو فشل).
+ * وبتعرض صورة ثابتة) + انتظار قصير لتفكيكها على الجهاز، لأن
+ * المعاينات الماسكة مفكك HEVC كانت بتخلي المحرك يقع بـ NO_MEMORY.
+ * ولو وقع بخطأ مفكك/ذاكرة رغم كده: انتظار أطول وإعادة محاولة
+ * واحدة للضغط، ونفس الحكاية للقص الاحتياطي — البديل من نفس
+ * المكتبة وبيحتاج نفس المفكك فمن غير التحرير كان بيقع معاه.
+ * المعاينات بترجع تشتغل أول ما التجهيز يخلص (نجاح أو فشل).
  */
 export async function processVideo(
   uri: string,
@@ -272,18 +198,14 @@ export async function processVideo(
   width: number,
   height: number,
   onStage?: (s: ProcessStage) => void,
-  // كان بيستخدم لرفع الأصلي كآخر حل — اتشال المسار ده نهائيًا،
-  // والباراميتر باقي لتوافق المتصلين بس
   sourceDurationSec?: number,
 ): Promise<Processed> {
-  void sourceDurationSec;
   const startMs = Math.round(startSec * 1000);
   const endMs = Math.round(endSec * 1000);
   const clipSec = Math.round(endSec - startSec);
   let copiedUri: string | null = null;
   let stage: ProcessStage = 'copy';
   const intermediates: string[] = [];
-  let lastError: unknown = null;
   // حرر مفككات المعاينات من أول لحظة — النسخ نفسه بيديها وقت تتفك
   holdVideoPreviews();
   try {
@@ -303,70 +225,35 @@ export async function processVideo(
       };
     };
 
-    // ضغط (قص+إعادة ترميز) من مصدر معين بجودة معينة + تحقق كودك.
-    // الناتج المرفوض (حجم/كودك) بيتحط في intermediates للتنضيف.
-    const compressChecked = async (
-      fromUri: string,
-      range: { startTime: number; endTime: number } | null,
-      bitrate: number,
-      maxLongSide: number,
-    ): Promise<Processed> => {
+    // المرور الواحد: قص + ضغط مع بعض (وجودة أقل لو عدى السقف)
+    const attemptCompress = async (): Promise<Processed> => {
       stage = 'compress';
       onStage?.('compress');
-      const out = await toolkit.compressVideo(fromUri, {
-        ...(range ?? {}),
-        bitrate,
-        width: scaledWidth(width, height, maxLongSide),
+      let out = await toolkit.compressVideo(copiedUri as string, {
+        startTime: startMs,
+        endTime: endMs,
+        bitrate: TARGET_BITRATE,
+        width: scaledWidth(width, height, MAX_LONG_SIDE),
       });
-      const outUri = asFileUri(out.uri);
-      const bytes = out.size || fileSize(outUri);
-      try {
-        if (bytes <= 0 || bytes > MAX_UPLOAD_BYTES) throw new Error('video_too_large');
-        await assertH264Output(outUri);
-      } catch (e) {
+      let outUri = asFileUri(out.uri);
+      let bytes = out.size || fileSize(outUri);
+      if (bytes > MAX_UPLOAD_BYTES) {
         intermediates.push(outUri);
-        throw e;
+        out = await toolkit.compressVideo(copiedUri as string, {
+          startTime: startMs,
+          endTime: endMs,
+          bitrate: LOW_BITRATE,
+          width: scaledWidth(width, height, LOW_LONG_SIDE),
+        });
+        outUri = asFileUri(out.uri);
+        bytes = out.size || fileSize(outUri);
       }
+      if (bytes <= 0 || bytes > MAX_UPLOAD_BYTES) throw new Error('video_too_large');
       return finish(outUri, bytes, out.duration);
     };
 
-    // المرور الواحد: قص + ضغط؛ لو عدى السقف جودة أقل مرة
-    const attemptCompress = async (lowOnly = false): Promise<Processed> => {
-      try {
-        return await compressChecked(
-          copiedUri as string,
-          { startTime: startMs, endTime: endMs },
-          lowOnly ? LOW_BITRATE : TARGET_BITRATE,
-          lowOnly ? LOW_LONG_SIDE : MAX_LONG_SIDE,
-        );
-      } catch (e) {
-        if (lowOnly || !(e instanceof Error) || e.message !== 'video_too_large') throw e;
-        return compressChecked(
-          copiedUri as string,
-          { startTime: startMs, endTime: endMs },
-          LOW_BITRATE,
-          LOW_LONG_SIDE,
-        );
-      }
-    };
-
-    // ١) ضغط مباشر، وإعادة محاولة عند خطأ مفكك/ذاكرة: انتظار
-    // أطول + جودة أقل (فك أصغر)، لحد محاولتين زيادة
-    const decoderWaits = [1200, 2000];
-    for (let attempt = 0; attempt <= decoderWaits.length; attempt++) {
-      try {
-        return await attemptCompress(attempt > 0);
-      } catch (e) {
-        recordLastVideoError(e, 'compress');
-        lastError = e;
-        if (!isDecoderMemoryError(e) || attempt === decoderWaits.length) break;
-        await sleep(decoderWaits[attempt]);
-      }
-    }
-
-    // ٢) قص passthrough (بلا مفكك) ثم ضغط المقصوص — المقصوص
-    // نفسه عمره ما بيترفع لأنه بنفس كودك المصدر وميتاداتاه
-    try {
+    // بديل احتياطي: قص بس — لو تحت السقف بيترفع، وإلا جودة أقل
+    const attemptTrimFallback = async (): Promise<Processed> => {
       stage = 'trim';
       onStage?.('trim');
       const trimmed = await toolkit.trimVideo(copiedUri as string, {
@@ -374,37 +261,65 @@ export async function processVideo(
         endTime: endMs,
       });
       const trimmedUri = asFileUri(trimmed.uri);
-      intermediates.push(trimmedUri);
-      try {
-        return await compressChecked(trimmedUri, null, LOW_BITRATE, LOW_LONG_SIDE);
-      } catch (e) {
-        recordLastVideoError(e, 'compress');
-        lastError = e;
-        if (isDecoderMemoryError(e)) {
-          await sleep(1500);
-          return await compressChecked(trimmedUri, null, LOW_BITRATE, LOW_LONG_SIDE);
-        }
-        throw e;
+      const trimmedBytes = trimmed.size || fileSize(trimmedUri);
+      if (
+        trimmedBytes > 0 &&
+        trimmedBytes <= MAX_UPLOAD_BYTES &&
+        /\.mp4$/i.test(trimmedUri.split('?')[0])
+      ) {
+        return finish(trimmedUri, trimmedBytes, trimmed.duration);
       }
-    } catch (e) {
-      recordLastVideoError(e, stage);
-      lastError = e;
-    }
+      intermediates.push(trimmedUri);
+      stage = 'compress';
+      onStage?.('compress');
+      const low = await toolkit.compressVideo(trimmedUri, {
+        bitrate: LOW_BITRATE,
+        width: scaledWidth(width, height, LOW_LONG_SIDE),
+      });
+      const lowUri = asFileUri(low.uri);
+      const lowBytes = low.size || fileSize(lowUri);
+      if (lowBytes <= 0 || lowBytes > MAX_UPLOAD_BYTES) {
+        intermediates.push(lowUri);
+        throw new Error('video_too_large');
+      }
+      return finish(lowUri, lowBytes, low.duration);
+    };
 
-    // ٣) بديل مستقل عن مفكك العتاد: قص نسخ عينات — للمصدر
-    // H.264 المؤكد بس، وبسقف حجم عشان ما يقراش ملف ضخم ذاكرة.
-    // الناتج moov جديد بلا ميتاداتا موقع، وبنتحقق من كودكه برضه.
+    try {
+      return await attemptCompress();
+    } catch (compressError) {
+      recordLastVideoError(compressError, 'compress');
+      if (isDecoderMemoryError(compressError)) {
+        // المفكك لسه ما اتحررش بالكامل — استنى أطول وحاول مرة كمان
+        await sleep(900);
+        try {
+          return await attemptCompress();
+        } catch (retryError) {
+          recordLastVideoError(retryError, 'compress');
+        }
+      }
+    }
+    let lastError: unknown = null;
+    try {
+      return await attemptTrimFallback();
+    } catch (trimError) {
+      recordLastVideoError(trimError, stage);
+      lastError = trimError;
+      if (isDecoderMemoryError(trimError)) {
+        await sleep(900);
+        try {
+          return await attemptTrimFallback();
+        } catch (retryError) {
+          recordLastVideoError(retryError, stage);
+          lastError = retryError;
+        }
+      }
+    }
+    // بديل مستقل تماماً عن مفكك العتاد: قص MP4/MOV بنسخ العينات
+    // بـ TypeScript — بيشتغل حتى لو كل محاولات المحرك وقعت
     try {
       stage = 'trim';
       onStage?.('trim');
-      const sourceSize = fileSize(copiedUri as string);
-      if (sourceSize <= 0 || sourceSize > MAX_STREAM_COPY_SOURCE_BYTES) {
-        throw new Error('video_stream_copy_source_too_large');
-      }
-      const sourceCodec = await probeVideoCodec(copiedUri as string);
-      if (!isH264Codec(sourceCodec)) {
-        throw new Error(`video_codec_not_h264:${sourceCodec ?? 'unknown'}`);
-      }
       const sourceBytes = await new File(copiedUri as string).bytes();
       const outBytes = trimMp4Bytes(sourceBytes, startSec, endSec);
       if (outBytes.length > MAX_FALLBACK_BYTES) throw new Error('video_too_large');
@@ -412,26 +327,30 @@ export async function processVideo(
       const writer = new File(outUri).writableStream().getWriter();
       await writer.write(outBytes as unknown as Uint8Array<ArrayBufferLike>);
       await writer.close();
-      try {
-        await assertH264Output(outUri);
-      } catch (e) {
-        intermediates.push(outUri);
-        throw e;
-      }
       return finish(outUri, outBytes.length, clipSec * 1000);
-    } catch (e) {
-      recordLastVideoError(e, 'trim');
-      lastError = e;
+    } catch (streamError) {
+      recordLastVideoError(streamError, 'trim');
+      lastError = streamError;
     }
-
-    // كله فشل: فشل واضح قابل لإعادة المحاولة — مفيش رفع أصلي
-    // ولا HEVC بصمت أبدًا. السبب الأصلي محفوظ في آخر خطأ مسجل.
-    const cause =
-      lastError instanceof Error ? lastError.message.slice(0, 200) : String(lastError);
-    throw new Error(`${VIDEO_TRANSCODE_FAILED}:${cause}`);
+    // آخر حل: النافذة هي الفيديو كله والشكل مش MP4 — ارفع الأصلي
+    // زي ما هو لو حجمه معقول، النشر ينجح بدل الفشل
+    const sourceBytesSize = fileSize(copiedUri as string);
+    if (
+      sourceDurationSec &&
+      startSec <= 0.5 &&
+      endSec >= sourceDurationSec - 0.5 &&
+      /\.(mp4|mov)$/i.test(copiedUri as string) &&
+      sourceBytesSize > 0 &&
+      sourceBytesSize <= MAX_FALLBACK_BYTES
+    ) {
+      const outUri = `${Paths.cache.uri}video-orig-${Date.now()}.${sourceExt(copiedUri as string)}`;
+      await copyAsync({ from: copiedUri as string, to: outUri });
+      return finish(outUri, sourceBytesSize, clipSec * 1000);
+    }
+    throw lastError instanceof Error ? lastError : new Error('video_process_failed');
   } catch (e) {
     recordLastVideoError(e, stage);
-    throw e instanceof Error ? e : new Error(VIDEO_TRANSCODE_FAILED);
+    throw e instanceof Error ? e : new Error('video_process_failed');
   } finally {
     deleteQuiet(copiedUri);
     for (const u of intermediates) deleteQuiet(u);

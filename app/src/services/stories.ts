@@ -2,42 +2,7 @@ import { registerSignedUrlClearer } from '../lib/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
-import { compressImage } from '../lib/compressImage';
-import { sanitizeJpegBytes } from './profile';
-import { shownNameOf } from '../lib/types';
-import { uniqueFileName } from '../lib/uniqueId';
 import type { PublicProfile, Story, StoryAudience } from '../lib/types';
-
-/** لقطة الكاتب المجمّدة وقت النشر (الاسم + مسار الأفاتار الحالي) —
- *  العرض بيقدّمها على الحلّ الحي، فمن غيرها القصة بتظهر بحرف/اسم
- *  قديم لو الملف اتغيّر أو الحلّ الحي فشل. بتحترم إعدادات المشاركة:
- *  الاسم حسب share_info والصورة حسب share_photo (زي الخادم بالظبط).
- *  فشل الجلب = لقطة فاضية والسلوك القديم (حلّ حي) بيكمل. */
-async function authorSnapshot(
-  myId: string,
-): Promise<{ shown_name: string | null; author_avatar_url: string | null }> {
-  try {
-    const { data } = await supabase
-      .from('profiles')
-      .select('display_name, anonymous_alias, share_info, share_photo, avatar_url')
-      .eq('id', myId)
-      .single();
-    if (!data) return { shown_name: null, author_avatar_url: null };
-    const p = data as {
-      display_name: string | null;
-      anonymous_alias: string;
-      share_info: boolean;
-      share_photo: boolean;
-      avatar_url: string | null;
-    };
-    return {
-      shown_name: shownNameOf(p),
-      author_avatar_url: p.share_photo ? p.avatar_url : null,
-    };
-  } catch {
-    return { shown_name: null, author_avatar_url: null };
-  }
-}
 
 // ---------------- الستوري ----------------
 
@@ -62,7 +27,6 @@ export async function createTextStory(
   body: string,
   audience: StoryAudience = 'all',
 ): Promise<boolean> {
-  const snap = await authorSnapshot(myId);
   const { error } = await supabase
     .from('stories')
     .insert({
@@ -70,7 +34,8 @@ export async function createTextStory(
       type: 'text',
       audience,
       body: body.trim(),
-      ...snap,
+      shown_name: null,
+      author_avatar_url: null,
     });
   return !error;
 }
@@ -81,19 +46,13 @@ export async function createImageStory(
   caption?: string | null,
   audience: StoryAudience = 'all',
 ): Promise<boolean> {
-  // ضغط/إعادة ترميز (بيشيل EXIF) + تحقق JPEG وحجم قبل الرفع —
-  // من غيره صورة أصلية ضخمة أو ملف تالف/متنكّر كان بيترفع زي ما هو.
-  const uri = await compressImage(localUri, { maxSide: 1080, quality: 0.8 });
+  const path = `${myId}/${Date.now()}.jpg`;
   // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
   // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
-  const raw = await readLocalFileBytes(uri);
-  const bytes = sanitizeJpegBytes(raw, 5 * 1024 * 1024);
-  if (!bytes) return false;
-  const path = `${myId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+  const bytes = await readLocalFileBytes(localUri);
   // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
   const stored = await uploadMedia('stories', path, bytes, 'image/jpeg');
   if (!stored) return false;
-  const snap = await authorSnapshot(myId);
   const { error } = await supabase
     .from('stories')
     .insert({
@@ -102,7 +61,8 @@ export async function createImageStory(
       audience,
       media_path: stored,
       caption: caption?.trim() ? caption.trim() : null,
-      ...snap,
+      shown_name: null,
+      author_avatar_url: null,
     });
   if (error) {
     await deleteMedia('stories', stored);
@@ -121,11 +81,10 @@ export async function createVideoStory(
   durationSec?: number,
   audience: StoryAudience = 'all',
 ): Promise<boolean> {
-  const path = `${myId}/${uniqueFileName('mp4')}`;
+  const path = `${myId}/${Date.now()}.mp4`;
   const bytes = await readLocalFileBytes(localUri);
   const stored = await uploadMedia('stories', path, bytes, 'video/mp4');
   if (!stored) return false;
-  const snap = await authorSnapshot(myId);
   const { error } = await supabase.from('stories').insert({
     user_id: myId,
     type: 'video',
@@ -133,7 +92,8 @@ export async function createVideoStory(
     media_path: stored,
     caption: caption?.trim() ? caption.trim() : null,
     duration_sec: durationSec ?? null,
-    ...snap,
+    shown_name: null,
+    author_avatar_url: null,
   });
   if (error) {
     await deleteMedia('stories', stored);

@@ -1,25 +1,23 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { AccessibilityInfo, Animated, Easing, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ScrollViewProps, type ViewStyle } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router, useFocusEffect } from 'expo-router';
 import { deferFocusWork } from '../../lib/deferFocusWork';
-import { useTabPageActive, useTabPageActiveRef } from '../../lib/tabPager';
-import { logError } from '../../services/errorLog';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
 import { Logo, Screen } from '../../components/ui';
-import { Skeleton } from '../../components/Skeleton';
+import { Skeleton, SkeletonPost } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import { IntentionalPressable } from '../../components/IntentionalPressable';
 import { StoryRing } from '../../components/StoryRing';
-import HomeFeedList from '../../components/HomeFeedList';
+import PostCard from '../../components/PostCard';
 import CreateSheet from '../../components/CreateSheet';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
-import { fetchTimelineResult } from '../../services/timeline';
-import { pushOnce } from '../../lib/nav';
+import { fetchTimeline } from '../../services/timeline';
 import { useAuth } from '../../contexts/AuthContext';
 import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
 import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
@@ -62,9 +60,6 @@ export default function Home() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile, activeIdentityId, isMyIdentityId } = useAuth();
-  // الصفحة المعروضة في الـ pager — بوابة جلب التركيز وحركة Nova
-  const pageActive = useTabPageActive();
-  const pageActiveRef = useTabPageActiveRef();
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
@@ -120,25 +115,21 @@ export default function Home() {
     if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
     loadingRef.current = true;
     try {
-    // طلبات مستقلة مع بعض: البيانات توصل في وقت أبطأ طلب، مش مجموعهم
-    const [avatarUrl, unread, stories, viewed] = await Promise.all([
-      avatarSignedUrl(profile.avatar_url),
-      fetchUnreadNotifications(profile.id),
-      fetchStories(),
-      fetchMyViewedStoryIds(profile.id),
-    ]);
+    const avatarUrl = await avatarSignedUrl(profile.avatar_url);
     setAvatar(avatarUrl);
+    const unread = await fetchUnreadNotifications(profile.id);
     setUnreadNotifs(unread);
     // الستوري: تجميع حسب المستخدم + حالة المشاهدة (لافندر / رصاصي)
+    const stories = await fetchStories();
+    const viewed = await fetchMyViewedStoryIds(profile.id);
     const byUser = new Map<string, Story[]>();
     for (const s of stories) {
       const arr = byUser.get(s.user_id) ?? [];
       arr.push(s);
       byUser.set(s.user_id, arr);
     }
-    // حلّ هوية/صورة كل مجموعة بالتوازي بدل مجموعة ورا مجموعة
-    const groups: StoryGroup[] = await Promise.all(
-      [...byUser.entries()].map(async ([uid, arr]) => {
+    const groups: StoryGroup[] = [];
+    for (const [uid, arr] of byUser) {
       // لقطة الكاتب المجمّدة من صف الستوري نفسه (shown_name /
       // author_avatar_url) بتتفضّل على الحلّ الحي من الملف — وإلا
       // السلوك القديم (fetchPublicProfile) زي ما هو.
@@ -147,7 +138,7 @@ export default function Home() {
       const snapAvatar = snap?.author_avatar_url ?? null;
       const own = isMyIdentityId(uid);
       const pub = own || snapName ? null : await fetchPublicProfile(uid);
-      return {
+      groups.push({
         userId: uid,
         user: pub,
         avatar: await avatarSignedUrl(
@@ -159,9 +150,8 @@ export default function Home() {
         // ستوريّي: لافندر طول ما عندي ستوري؛ غيري: لافندر لو فيه واحدة مشفتهاش
         hasUnseen: own ? arr.length > 0 : arr.some((s) => !viewed.has(s.id)),
         shownName: snapName ?? pub?.shown_name ?? null,
-      };
-      }),
-    );
+      });
+    }
     groups.sort((a, b) => Number(b.mine) - Number(a.mine));
     setStoryGroups(groups);
     setFirstLoaded(true);
@@ -174,9 +164,6 @@ export default function Home() {
         storyGroups: groups,
       } satisfies HomeCache);
     }
-    } catch (e) {
-      // فشل الجلب كان بيعدي بصمت والهياكل تفضل — سجّله عشان يبان
-      void logError(e, 'home/load');
     } finally {
       loadingRef.current = false;
     }
@@ -187,7 +174,6 @@ export default function Home() {
   // جاهزة (أو شبه جاهزة) لما يخلص. حارس التحميل المتزامن بيمنع
   // ازدواج مع useFocusEffect اللي بيضرب هو كمان عند التركيب.
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
 
@@ -213,20 +199,12 @@ export default function Home() {
     useCallback(
       () =>
         deferFocusWork(() => {
-          // التركيز بيضرب لكل الصفحات المركّبة — المعروضة بس تجلب
-          if (!pageActiveRef.current) return;
           load();
           void refreshStorySeen();
         }),
-      [load, refreshStorySeen, pageActiveRef],
+      [load, refreshStorySeen],
     ),
   );
-  // بقت هي المعروضة (سحبة/دوسة/تنقّل خارجي): اجلب حتى لو تركيز
-  // التركيب اتبوّب — خنق الـ 60 ثانية بيمنع التكرار القريب.
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- جلب عند التفعيل، نفس نمط تأثير التركيب
-    if (pageActive) void load();
-  }, [pageActive, load]);
 
   // فيد المجتمع على الرئيسية: هيدر خفيف ← ستوري ← منشورات فورًا
   // (ترتيب معتمد 2026-12-15) بتحميل لا نهائي على سكرول الصفحة.
@@ -234,79 +212,31 @@ export default function Home() {
   const [feedBusy, setFeedBusy] = useState(false);
   const [feedDone, setFeedDone] = useState(false);
   const [feedLoaded, setFeedLoaded] = useState(false);
-  const [feedError, setFeedError] = useState(false);
   const feedLoadingRef = useRef(false);
-  // التايم لاين القديم فقط (أُلغيت خوارزمية Feed 8/8/4 بقرار Alex
-  // 2026-12-17): أول صفحة من get_timeline، والصفحات التالية بمؤشر
-  // آخر created_at — بلا جلسات وبلا Seen وبلا ترتيب خوارزمي.
-  const feedPostsRef = useRef<Post[]>([]);
-  useEffect(() => {
-    feedPostsRef.current = feedPosts;
-  }, [feedPosts]);
-  const loadFeed = useCallback(async (reset = false) => {
+  const loadFeed = useCallback(async (before?: string) => {
     if (feedLoadingRef.current) return;
     feedLoadingRef.current = true;
     setFeedBusy(true);
     try {
-      if (reset) {
-        const { posts: rows, error } = await withTimeout(
-          fetchTimelineResult(undefined, 'all', null),
-          REFRESH_TIMEOUT_MS,
-          'feed',
-        ).catch(() => ({ posts: [] as Post[], error: true }));
-        setFeedError(error && feedPostsRef.current.length === 0);
-        if (!error) {
-          setFeedPosts(rows);
-          setFeedDone(rows.length < 20);
-        }
-        setFeedLoaded(true);
-        return;
-      }
-      const last = feedPostsRef.current[feedPostsRef.current.length - 1];
-      if (!last) {
-        setFeedDone(true);
-        return;
-      }
-      const { posts: rows, error } = await withTimeout(
-        fetchTimelineResult(last.created_at, 'all', null),
-        REFRESH_TIMEOUT_MS,
-        'feed-page',
-      ).catch(() => ({ posts: [] as Post[], error: true }));
-      if (error) return; // الصفحة الجاية تتعاد مع السكرول/التحديث
+      const rows = await fetchTimeline(before, 'all', null);
       if (rows.length < 20) setFeedDone(true);
-      setFeedPosts((prev) => {
-        const seen = new Set(prev.map((x) => x.id));
-        return [...prev, ...rows.filter((x) => !seen.has(x.id))];
-      });
+      setFeedPosts((prev) => (before ? [...prev, ...rows] : rows));
+      setFeedLoaded(true);
     } finally {
       setFeedBusy(false);
       feedLoadingRef.current = false;
     }
   }, []);
-  const loadMoreFeed = useCallback(() => {
-    if (feedDone || feedBusy || !feedLoaded) return;
-    void loadFeed(false);
-  }, [feedDone, feedBusy, feedLoaded, loadFeed]);
-  // معالجات ثابتة لبطاقات البوستات — عشان React.memo في PostCard
-  // يشتغل فعلًا ومفيش بطاقة تترسم من غير سبب
-  const onPostChanged = useCallback((updated: Post) => {
-    setFeedPosts((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
-  }, []);
-  const onPostDeleted = useCallback((deletedId: string) => {
-    setFeedPosts((prev) => prev.filter((x) => x.id !== deletedId));
-  }, []);
-  const onOpenComments = useCallback((post: Post) => {
-    pushOnce({ pathname: '/post/[id]', params: { id: post.id } });
-  }, []);
   // الرئيسية هي التايم لاين (معتمد 2026-12-15): الفيد بيتحمّل ويتعرض
   // على الموبايل والويب زي بعض — نفس الجلب الحالي، عرض بس.
   useEffect(() => {
-    void loadFeed(true);
+    void loadFeed();
   }, [loadFeed]);
   useWebWindowScrollEndReached(
     useCallback(() => {
-      loadMoreFeed();
-    }, [loadMoreFeed]),
+      if (feedDone || feedBusy || feedPosts.length === 0) return;
+      void loadFeed(feedPosts[feedPosts.length - 1]?.created_at);
+    }, [feedDone, feedBusy, feedPosts, loadFeed]),
     Platform.OS === 'web',
   );
 
@@ -318,7 +248,7 @@ export default function Home() {
     setFeedDone(false);
     try {
       await withTimeout(
-        Promise.all([load(true), loadFeed(true)]),
+        Promise.all([load(true), loadFeed()]),
         REFRESH_TIMEOUT_MS,
         'refresh',
       );
@@ -388,7 +318,7 @@ export default function Home() {
   // طفو هادي: 5px لفوق ورجوع في دورة 2.8 ثانية. بيقف وهي مخفية
   // أو الشاشة مش في التركيز أو تقليل الحركة مفعّل، ويرجع لموضعه بسلاسة.
   useEffect(() => {
-    if (novaHidden || !homeFocused || !pageActive || reduceMotion !== false) {
+    if (novaHidden || !homeFocused || reduceMotion !== false) {
       const settle = Animated.timing(novaFloatAnim, {
         toValue: 0,
         duration: 180,
@@ -417,7 +347,7 @@ export default function Home() {
     );
     float.start();
     return () => float.stop();
-  }, [homeFocused, novaFloatAnim, novaHidden, pageActive, reduceMotion]);
+  }, [homeFocused, novaFloatAnim, novaHidden, reduceMotion]);
 
   // الويب: الصفحة نفسها بتسكرول، فبنرصد سكرول النافذة
   useEffect(() => {
@@ -439,10 +369,15 @@ export default function Home() {
   // مجموعتي أنا (لو عندي ستوريهات) — بتظهر أول واحد في الصف
   const myGroup = storyGroups.find((g) => g.mine);
 
-  // الهيدر + الستوري: بيوصلوا لقائمة الرئيسية الافتراضية كرأس لها
-  // (HomeFeedList) بنفس الشكل والترتيب المعتمدين من غير أي تغيير بصري
-  const homeHeader = (
-    <>
+  return (
+    <TabSwipe current="home">
+      {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ الهيدر والستوري بهوامشهما */}
+      <Screen edgeToEdge>
+      <HomeScroll
+        onScrollY={handleScrollY}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }>
         <View
           style={[
             styles.header,
@@ -479,7 +414,7 @@ export default function Home() {
           </View>
           <View style={styles.headerIcons}>
             <TouchableOpacity
-              onPress={() => pushOnce('/notifications')}
+              onPress={() => router.push('/notifications')}
               style={styles.bell}
               hitSlop={2}>
               <Ionicons name="notifications-outline" size={24} color={colors.text} />
@@ -517,11 +452,11 @@ export default function Home() {
             style={styles.storyItem}
             onPress={() =>
               myGroup
-                ? pushOnce({
+                ? router.push({
                     pathname: '/story-viewer',
                     params: { userId: profile.id },
                   })
-                : pushOnce('/story-new')
+                : router.push('/story-new')
             }>
             <View>
               {myGroup ? (
@@ -531,7 +466,7 @@ export default function Home() {
               )}
               <TouchableOpacity
                 style={styles.storyPlus}
-                onPress={() => pushOnce('/story-new')}>
+                onPress={() => router.push('/story-new')}>
                 <Text style={{ color: colors.onPrimary, fontSize: 13, fontWeight: '700' }}>
                   +
                 </Text>
@@ -550,13 +485,13 @@ export default function Home() {
                 {/* الحلقة تفتح الستوري، والاسم يدخل البروفايل */}
                 <TouchableOpacity
                   onPress={() =>
-                    pushOnce({
+                    router.push({
                       pathname: '/story-viewer',
                       params: { userId: g.userId },
                     })
                   }
                   onLongPress={() =>
-                    pushOnce({ pathname: '/user/[id]', params: { id: g.userId } })
+                    router.push({ pathname: '/user/[id]', params: { id: g.userId } })
                   }>
                   <StoryRing
                     uri={g.avatar}
@@ -568,7 +503,7 @@ export default function Home() {
                 <IntentionalPressable
                   hitSlop={6}
                   onPress={() =>
-                    pushOnce({ pathname: '/user/[id]', params: { id: g.userId } })
+                    router.push({ pathname: '/user/[id]', params: { id: g.userId } })
                   }>
                   <Text style={styles.storyLabel} numberOfLines={1}>
                     {g.shownName ?? g.user?.shown_name ?? '—'}
@@ -578,31 +513,45 @@ export default function Home() {
             ))}
         </ScrollView>
         )}
-    </>
-  );
 
-  return (
-    <TabSwipe current="home">
-      {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ الهيدر والستوري بهوامشهما */}
-      <Screen edgeToEdge>
-      <HomeFeedList
-        header={homeHeader}
-        posts={feedPosts}
-        feedLoaded={feedLoaded}
-        feedBusy={feedBusy}
-        feedError={feedError}
-        onRetryFeed={() => void loadFeed(true)}
-        currentUserId={activeIdentityId}
-        isAdmin={profile.is_admin}
-        onChanged={onPostChanged}
-        onDeleted={onPostDeleted}
-        onOpenComments={onOpenComments}
-        onEndReached={loadMoreFeed}
-        onScrollY={handleScrollY}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-        }
-      />
+        <View>
+            {!feedLoaded ? (
+              <>
+                <SkeletonPost />
+                <SkeletonPost />
+              </>
+            ) : (
+              feedPosts.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  currentUserId={activeIdentityId}
+                  isAdmin={profile.is_admin}
+                  onChanged={(updated) =>
+                    setFeedPosts((prev) =>
+                      prev.map((p) => (p.id === updated.id ? updated : p)),
+                    )
+                  }
+                  onDeleted={(deletedId) =>
+                    setFeedPosts((prev) =>
+                      prev.filter((p) => p.id !== deletedId),
+                    )
+                  }
+                  onOpenComments={(p) =>
+                    router.push({
+                      pathname: '/post/[id]',
+                      params: { id: p.id },
+                    })
+                  }
+                />
+              ))
+            )}
+            {feedBusy && feedLoaded ? <SkeletonPost /> : null}
+          </View>
+        {/* مساحة سفلية: الشريط عايم فوق المحتوى، ومن غيرها آخر
+            العناصر بتقعد تحته. */}
+        <View style={{ height: 96 }} />
+      </HomeScroll>
       {/* Nova عايمة في الرئيسية فقط — أصغر وأنزل قرب التابات،
           وبتختفي مع التمرير لتحت وترجع مع الطلوع */}
       <Animated.View
@@ -636,10 +585,10 @@ export default function Home() {
             ],
           }}>
           <TouchableOpacity
-            onPress={() => pushOnce('/ai-chat')}
+            onPress={() => router.push('/ai-chat')}
             accessibilityLabel="Nova">
             <LinearGradient
-              colors={[colors.accent, colors.primary]}
+              colors={['#A855F7', '#7C3AED']}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.novaFab}>
@@ -651,6 +600,34 @@ export default function Home() {
     </Screen>
       <CreateSheet visible={createOpen} onClose={() => setCreateOpen(false)} />
     </TabSwipe>
+  );
+}
+
+/** سكرول الرئيسية: على الموبايل ScrollView برصد موضع التمرير (عشان
+ *  Nova)، وعلى الويب View في تدفق المستند زي WebPageScroll بالظبط
+ *  (الصفحة نفسها بتسكرول وبيترصد من النافذة). */
+function HomeScroll({
+  children,
+  onScrollY,
+  refreshControl,
+}: {
+  children: React.ReactNode;
+  onScrollY: (y: number) => void;
+  refreshControl?: ScrollViewProps['refreshControl'];
+}) {
+  if (Platform.OS === 'web') {
+    return <View>{children}</View>;
+  }
+  return (
+    <KeyboardAwareScrollView
+      bottomOffset={24}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      refreshControl={refreshControl}
+      scrollEventThrottle={16}
+      onScroll={(e) => onScrollY(e.nativeEvent.contentOffset.y)}>
+      {children}
+    </KeyboardAwareScrollView>
   );
 }
 

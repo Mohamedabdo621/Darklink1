@@ -4,12 +4,10 @@
 // ومسجلة) أو برمز PIN.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AppState,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  View,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useTranslation } from 'react-i18next';
@@ -21,7 +19,6 @@ import {
   biometricsAvailable,
   hasPin,
   isLockEnabled,
-  pinLockoutRemainingMs,
   setLockEnabled,
   verifyPin,
 } from '../lib/applock';
@@ -31,7 +28,7 @@ import { Logo } from './ui';
 export function AppLockGate() {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { session } = useAuth();
+  const { profile } = useAuth();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [enabled, setEnabled] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -39,9 +36,7 @@ export function AppLockGate() {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [checked, setChecked] = useState(false);
-  const [pinSet, setPinSet] = useState(false);
-  const sessionId = session?.user.id;
+  const profileId = profile?.id;
 
   // حالة القفل عند فتح التطبيق (بعد تحميل البروفايل)
   useEffect(() => {
@@ -50,12 +45,11 @@ export function AppLockGate() {
       const en = await isLockEnabled();
       if (!live) return;
       setEnabled(en);
-      if (en && sessionId) {
+      if (en && profileId) {
         const bio = await biometricsAvailable();
-        const has = await hasPin();
+        const pinSet = await hasPin();
         if (!live) return;
-        setPinSet(has);
-        const canUnlock = (bio.hardware && bio.enrolled) || has;
+        const canUnlock = (bio.hardware && bio.enrolled) || pinSet;
         setCanBio(bio.hardware && bio.enrolled);
         if (canUnlock) {
           setLocked(true);
@@ -66,39 +60,16 @@ export function AppLockGate() {
           setEnabled(false);
         }
       }
-      if (live) setChecked(true);
     })();
     return () => {
       live = false;
     };
-  }, [sessionId]);
-
-  // إعادة القفل بعد البقاء في الخلفية أكتر من دقيقة — القفل
-  // البارد بس كان بيسيب التطبيق مفتوح لأي حد يمسك الموبايل.
-  useEffect(() => {
-    if (!enabled || !sessionId) return;
-    let backgroundAt = 0;
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'background' || state === 'inactive') {
-        backgroundAt = Date.now();
-      } else if (
-        state === 'active' &&
-        backgroundAt > 0 &&
-        Date.now() - backgroundAt > 60_000
-      ) {
-        setPin('');
-        setLocked(true);
-      }
-    });
-    return () => sub.remove();
-  }, [enabled, sessionId]);
+  }, [profileId]);
 
   const tryBiometric = useCallback(async () => {
     if (busy) return;
     setBusy(true);
-    const ok = await authenticateBiometric(t('chat.unlockBiometrics'), {
-      disableDeviceFallback: pinSet,
-    });
+    const ok = await authenticateBiometric(t('chat.unlockBiometrics'));
     setBusy(false);
     if (ok) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -106,18 +77,10 @@ export function AppLockGate() {
       setError('');
       setLocked(false);
     }
-  }, [busy, t, pinSet]);
+  }, [busy, t]);
 
   const submitPin = useCallback(async () => {
     if (pin.length < 4 || busy) return;
-    const lockoutMs = await pinLockoutRemainingMs();
-    if (lockoutMs > 0) {
-      setError(
-        t('chat.unlockLockout', { seconds: Math.ceil(lockoutMs / 1000) }),
-      );
-      setPin('');
-      return;
-    }
     setBusy(true);
     const ok = await verifyPin(pin);
     setBusy(false);
@@ -145,9 +108,6 @@ export function AppLockGate() {
     }
   }, [locked, canBio, tryBiometric]);
 
-  if (!checked && sessionId) {
-    return <View style={[styles.overlay, { backgroundColor: colors.bg }]} />;
-  }
   if (!locked || !enabled) return null;
 
   return (

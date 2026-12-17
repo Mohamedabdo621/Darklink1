@@ -8,97 +8,8 @@ import { fonts, radius } from '../theme';
 import { Avatar } from './Avatar';
 
 import { useTheme } from '../contexts/ThemeContext';
-import { useTranslation } from 'react-i18next';
-import { appAlert } from '../lib/dialog';
 import type { ThemeColors } from '../theme';
 const SPEEDS = [1, 1.5, 2];
-
-const BAR_WIDTH = 3;
-const BAR_GAP = 2.5;
-const MAX_BARS = 40;
-
-/** موجة فويس بعرض متاح فعلي: عدد الأعمدة بيتحسب من عرض جسم
- *  الفقاعة نفسه (onLayout) والعينات بتتجمّع على العدد ده، فالموجة
- *  عمرها ما تزحف على زر التشغيل أو الصورة مهما ضاقت الفقاعة
- *  (مشكلة Alex 2026-12-17: ٤٠ عمود ثابت كانوا بيفيضوا بره الجسم).
- *  الأعمدة موزعة space-between على العرض كله فالموجة تملأ البوكس
- *  حتى لو الفويس ثانية واحدة، زي واتساب — المدة مبتقصرش الموجة. */
-export function VoiceWaveform({
-  waveform,
-  durationSec,
-  progress,
-  mine,
-  idleColor,
-}: {
-  waveform?: number[] | null;
-  durationSec?: number | null;
-  progress: number;
-  mine: boolean;
-  idleColor?: string;
-}) {
-  const { colors, resolved } = useTheme();
-  const [width, setWidth] = useState(0);
-  const count =
-    width > 0
-      ? Math.max(8, Math.min(MAX_BARS, Math.floor((width + BAR_GAP) / (BAR_WIDTH + BAR_GAP))))
-      : 20;
-  const bars = useMemo(() => {
-    if (waveform && waveform.length > 0) {
-      // تجميع بالمتوسط: كل عمود يمثل شريحة من العينات الأصلية
-      return Array.from({ length: count }, (_, i) => {
-        const start = Math.floor((i / count) * waveform.length);
-        const end = Math.max(start + 1, Math.floor(((i + 1) / count) * waveform.length));
-        let sum = 0;
-        for (let j = start; j < end; j += 1) sum += Math.min(1, Math.max(0, waveform[j] ?? 0));
-        return 6 + (sum / (end - start)) * 20;
-      });
-    }
-    const seed = (durationSec ?? 7) * 13;
-    return Array.from({ length: count }, (_, i) => Math.abs(Math.sin(seed + i * 1.7)) * 20 + 6);
-  }, [waveform, durationSec, count]);
-  return (
-    <View
-      style={waveStyles.bars}
-      onLayout={(e) => {
-        const w = Math.floor(e.nativeEvent.layout.width);
-        if (w !== width) setWidth(w);
-      }}>
-      {bars.map((h, i) => (
-        <View
-          key={i}
-          style={{
-            width: BAR_WIDTH,
-            height: h,
-            borderRadius: 2,
-            backgroundColor:
-              i / bars.length <= progress
-                ? mine
-                  ? colors.onPrimary
-                  : colors.accent
-                : (idleColor ??
-                  (mine
-                    ? 'rgba(255,255,255,0.35)'
-                    : resolved === 'light'
-                      ? 'rgba(23,20,31,0.25)'
-                      : 'rgba(255,255,255,0.28)')),
-          }}
-        />
-      ))}
-    </View>
-  );
-}
-
-const waveStyles = StyleSheet.create({
-  bars: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: BAR_GAP,
-    justifyContent: 'space-between',
-    height: 30,
-    width: '100%',
-    overflow: 'hidden',
-  },
-});
 
 function fmt(sec: number) {
   const s = Math.max(0, Math.floor(sec));
@@ -135,8 +46,6 @@ export default function VoiceBubble({
   avatarUri,
   avatarName,
   subLabel,
-  loadFailed = false,
-  onRetryLoad,
   onLongPress,
 }: {
   messageId: string;
@@ -159,14 +68,10 @@ export default function VoiceBubble({
   avatarName?: string | null;
   /** وصف تحت الموجة جنب المدة (رسالة صوتية / مرة واحدة / تم الفتح) */
   subLabel?: string;
-  /** فك التشفير/التنزيل فشل بعد المحاولات — زر إعادة واضح بدل تعطيل صامت */
-  loadFailed?: boolean;
-  onRetryLoad?: () => void;
   /** ضغطة طويلة على أي جزء (تشغيل/سرعة) — قائمة التفاعلات في الشات */
   onLongPress?: () => void;
 }) {
-  const { colors } = useTheme();
-  const { t } = useTranslation();
+  const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   /** الموجة اللي لسه متسمعتش في الرسايل المستلمة كانت باهتة في الفاتح
    *  (بنفسجي 30% على خلفية فاتحة) — في الفاتح أغمق وأقوى، وفي الغامق
@@ -176,8 +81,6 @@ export default function VoiceBubble({
    *  التشغيل بيعرض ActivityIndicator في الفترة دي */
   const [preparing, setPreparing] = useState(true);
   const [speedIdx, setSpeedIdx] = useState(0);
-  const [failed, setFailed] = useState(false);
-  const [reloadNonce, setReloadNonce] = useState(0);
   /** حالة التشغيل من المشغّل المشترك — التقدم/الوقت للفقاعة النشطة بس */
   const playback = useVoicePlayback(messageId);
 
@@ -200,11 +103,9 @@ export default function VoiceBubble({
       // إعادة التهيئة هنا (داخل الكولباك مش في جسم الـ effect مباشرة)
       // عشان تغيير الرسالة يرجّع زرار التشغيل لحالة التحميل
       setUri(null);
-      setFailed(false);
       setPreparing(true);
       if (!mediaPath) {
         setPreparing(false);
-        setFailed(true);
         return;
       }
       if (encrypted) {
@@ -214,19 +115,7 @@ export default function VoiceBubble({
             setPreparing(false);
           }
         }
-        if (loadFailed) {
-          setPreparing(false);
-          setFailed(true);
-        } else if (!decryptedUri) {
-          // مهلة واضحة: لو الفك/التنزيل علّق، الزر يتحول لإعادة بدل
-          // ما يفضل يلف للأبد. لو الرابط وصل بعدها هيشتغل عادي.
-          setTimeout(() => {
-            if (live) {
-              setPreparing(false);
-              setFailed(true);
-            }
-          }, 12000);
-        }
+        // لسه المفكوك مجاش — خلّيها في حالة تحميل (مش فشل صامت).
         return;
       }
       try {
@@ -244,7 +133,6 @@ export default function VoiceBubble({
         if (!live) return;
         if (!signed) {
           setPreparing(false);
-          setFailed(true);
           return;
         }
         if (Platform.OS === 'web') {
@@ -271,33 +159,32 @@ export default function VoiceBubble({
         }
         if (live) setPreparing(false);
       } catch {
-        if (live) {
-          setPreparing(false);
-          setFailed(true);
-        }
+        if (live) setPreparing(false);
       }
     })();
     return () => {
       live = false;
     };
-  }, [mediaPath, bucket, decryptedUri, encrypted, loadFailed, reloadNonce]);
-
-  useEffect(() => {
-    if (playback.error) appAlert(t('common.error'), t('chat.voiceLoadFailed'));
-  }, [playback.error, t]);
+  }, [mediaPath, bucket, decryptedUri, encrypted]);
 
   const duration = playback.duration || durationSec || 0;
   const progress = duration > 0 ? Math.min(1, playback.currentTime / duration) : 0;
 
+  /** الموجة: حقيقية لو الرسالة شايلة عينات من وقت التسجيل (نفس
+   *  مقياس الارتفاع 6..26 بتاع الاصطناعية — زي المعاينة)، وإلا
+   *  اصطناعية من المدة */
+  const bars = useMemo(() => {
+    if (waveform && waveform.length > 0) {
+      return waveform.slice(0, 40).map((v) => 6 + Math.min(1, Math.max(0, v)) * 20);
+    }
+    const seed = (durationSec ?? 7) * 13;
+    return Array.from({ length: 20 }, (_, i) => {
+      const v = Math.abs(Math.sin(seed + i * 1.7)) * 20 + 6;
+      return v;
+    });
+  }, [waveform, durationSec]);
 
   const toggle = () => {
-    if (failed || playback.error) {
-      setFailed(false);
-      setPreparing(true);
-      if (encrypted) onRetryLoad?.();
-      else setReloadNonce((n) => n + 1);
-      return;
-    }
     if (!uri || preparing) return;
     // المشغّل المشترك: دوسة على اللي شغالة بتوقفها، ودوسة على تانية
     // بتوقف الحالية وتشغّل الجديدة — وبتضبط قايمة الشات للتقدم التلقائي
@@ -321,16 +208,33 @@ export default function VoiceBubble({
         </View>
       ) : null}
       <View style={styles.body}>
-        <VoiceWaveform waveform={waveform} durationSec={durationSec} progress={progress} mine={mine} />
+        <View style={styles.bars}>
+          {bars.map((h, i) => (
+            <View
+              key={i}
+              style={{
+                width: 3,
+                height: h,
+                borderRadius: 2,
+                backgroundColor:
+                  i / bars.length <= progress
+                    ? mine
+                      ? colors.onPrimary
+                      : colors.accent
+                    : mine
+                      ? 'rgba(255,255,255,0.35)'
+                      : resolved === 'light'
+                        ? 'rgba(23,20,31,0.25)'
+                        : 'rgba(255,255,255,0.28)',
+              }}
+            />
+          ))}
+        </View>
         <View style={styles.subRow}>
           <Text style={[styles.time, mine && { color: '#ffffff' }]}>
             {fmt(playback.playing || playback.currentTime > 0 ? playback.currentTime : duration)}
           </Text>
-          {failed || playback.error ? (
-            <Text style={[styles.subLabel, mine && { color: '#ffffff' }]} numberOfLines={1}>
-              {t('chat.voiceLoadFailed')}
-            </Text>
-          ) : subLabel ? (
+          {subLabel ? (
             <Text
               style={[styles.subLabel, mine && { color: '#ffffff' }]}
               numberOfLines={1}>
@@ -347,15 +251,12 @@ export default function VoiceBubble({
       <TouchableOpacity
         onPress={toggle}
         onLongPress={onLongPress}
+        disabled={preparing}
         style={[styles.playBtn, mine && styles.playBtnMine]}>
         {preparing ? (
           <ActivityIndicator size="small" color={colors.onPrimary} />
         ) : (
-          <Ionicons
-            name={failed || playback.error ? 'refresh' : playback.playing ? 'pause' : 'play'}
-            size={17}
-            color={colors.onPrimary}
-          />
+          <Ionicons name={playback.playing ? 'pause' : 'play'} size={17} color={colors.onPrimary} />
         )}
       </TouchableOpacity>
     </View>
@@ -367,8 +268,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    minWidth: 272,
-    maxWidth: '100%',
+    minWidth: 232,
     paddingVertical: 2,
   },
   avatarWrap: { width: 46, height: 46, flexShrink: 0 },
@@ -392,7 +292,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   subLabel: { color: colors.muted, fontSize: 11.5, flexShrink: 1 },
   /** زر تشغيل بنفسجي دائري (زي المعاينة) — على فقاعتي بيبقى أفتح سنة */
   playBtn: {
-    flexShrink: 0,
     width: 42,
     height: 42,
     borderRadius: 21,
@@ -401,6 +300,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
   },
   playBtnMine: { backgroundColor: 'rgba(255,255,255,0.22)' },
+  bars: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2.5,
+    height: 30,
+  },
   time: {
     color: colors.muted,
     fontSize: 12,

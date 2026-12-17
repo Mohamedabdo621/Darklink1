@@ -18,7 +18,6 @@ import * as ScreenCapture from 'expo-screen-capture';
 import { File, Paths } from 'expo-file-system';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useEventListener } from 'expo';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurTargetView, BlurView } from 'expo-blur';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -28,20 +27,16 @@ import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
-import VoiceBubble, { VoiceWaveform } from '../../components/VoiceBubble';
+import VoiceBubble from '../../components/VoiceBubble';
 import { SmoothSheet } from '../../components/SmoothSheet';
 import { OnceIcon } from '../../components/OnceIcon';
-import { SharedPostCard } from '../../components/SharedPostCard';
 import {
   ChatVideoPicker,
   type ChatVideoSelection,
 } from '../../components/ChatVideoPicker';
-import { processVideo, recordLastVideoError } from '../../lib/videoProcess';
-import { VideoErrorOverlay } from '../../components/VideoErrorOverlay';
-import { stashMediaViewer } from '../../lib/mediaViewerHandoff';
+import { processVideo } from '../../lib/videoProcess';
 import { useVideoPreviewsHeld } from '../../lib/videoPreviewHold';
 import { logError } from '../../services/errorLog';
-import { extractUrl, fetchLinkTitle } from '../../lib/linkPreview';
 import { Avatar } from '../../components/Avatar';
 import { formatTimeAr } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
@@ -80,7 +75,6 @@ import {
   markConversationRead,
   deleteViewOnceStorage,
   markViewOnceViewed,
-  MAX_VOICE_DURATION_SEC,
   mediaSignedUrl,
   rateLimitMessage,
   REACTION_EMOJIS,
@@ -124,8 +118,8 @@ const REC_AXIS_LOCK_PX = 10;
 const REC_AXIS_RELEASE_PX = 8;
 /** مصفوفة تفاعلات فارغة ثابتة — عشان الـ prop ما يتغيرش مع كل ريندر */
 const EMPTY_REACTIONS: { emoji: string; count: number; mine: boolean }[] = [];
-/** تدرج الفقاعة المرسلة بييجي من الثيم (accent→primary): بنفسجي
- *  في ليل هادي، أزرق في أزرق ملكي — مفيش لون ثابت هنا. */
+/** تدرج الفقاعة المرسلة (المعاينة المعتمدة): بنفسجي هادي */
+const SENT_GRADIENT = ['#a855f7', '#7c3aed'] as const;
 /** كلامنا (نص رسائلنا) أبيض واضح صريح — بلا شفافية ولا لون ثيم */
 const MINE_TEXT = '#ffffff';
 /** قياس الفقاعة الحقيقي على الشاشة لحظة الضغطة المطولة — منه بتترسم
@@ -137,20 +131,18 @@ type BubbleExtras = {
   story?: Story | null;
   replyName?: string;
   replySnippet?: string;
-  replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | 'document-text-outline' | null;
+  replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | null;
 };
 
-/** معاينة روابط: أول رابط في نص الرسالة — العنوان بيتجلب عبر
- *  lib/linkPreview (https عام بس، منع عناوين خاصة/محلية، مهلة
- *  وحجم وتوجيه مفحوص) وبيفشل بصمت؛ العناوين بتتخزّن في خريطة
- *  ذاكرة محدودة عشان ميتجلبش نفس الرابط مع كل ريندر. */
+/** معاينة روابط: أول رابط في نص الرسالة — العنوان بيتجلب بمهلة 3 ثواني
+ *  وبيفشل بصمت (مفيش حظر CORS/شبكة يبطّأ الشات)؛ العناوين بتتخزّن
+ *  في خريطة ذاكرة عشان ميتجلبش نفس الرابط مع كل ريندر. */
+const URL_RE = /(https?:\/\/[^\s]+)/i;
 const linkTitleCache = new Map<string, string | null>();
-function cacheLinkTitle(url: string, title: string | null): void {
-  if (linkTitleCache.size >= 200) {
-    const oldest = linkTitleCache.keys().next().value;
-    if (oldest) linkTitleCache.delete(oldest);
-  }
-  linkTitleCache.set(url, title);
+function extractUrl(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const m = URL_RE.exec(text);
+  return m ? m[1].replace(/[),.;!?]+$/, '') : null;
 }
 function domainOf(url: string): string {
   try {
@@ -175,17 +167,27 @@ function LinkPreview({
   useEffect(() => {
     if (tried) return;
     let live = true;
-    fetchLinkTitle(url)
-      .then((t) => {
-        cacheLinkTitle(url, t);
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 3000);
+    fetch(url, { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error('bad status'))))
+      .then((html) => {
+        const m = /<title[^>]*>([^<]{1,120})<\/title>/i.exec(html);
+        const t = m ? m[1].replace(/\s+/g, ' ').trim() : null;
+        linkTitleCache.set(url, t);
         if (live && t) setTitle(t);
       })
-      .catch(() => cacheLinkTitle(url, null))
+      .catch(() => {
+        linkTitleCache.set(url, null);
+      })
       .finally(() => {
+        clearTimeout(to);
         if (live) setTried(true);
       });
     return () => {
       live = false;
+      clearTimeout(to);
+      ctrl.abort();
     };
   }, [url, tried]);
   return (
@@ -233,24 +235,8 @@ function isEmojiOnly(text: string): boolean {
   );
 }
 
-/** صمت المشغل الشغال من غير readyToPlay أطول من كده = خطأ باين
- *  (نفس حارس ReelVideo) بدل معاينة سودا صامتة. */
-const PLAYER_STALL_MS = 12_000;
-
-/** معاينة فيديو قبل الإرسال: تشغيل صامت متكرر جوه بطاقة المعاينة.
- *  خطأ المشغل ما بيعديش صامت: حالة خطأ + حاول تاني (إعادة تحميل
- *  نفس الملف المحلي) + تسجيل. showError=false لفقاعة الرفع: هناك
- *  طبقة التقدم/فشل الإرسال هي السطح، وإعادة المعاينة ما تصلّحش
- *  الإرسال — التسجيل بيحصل في الحالتين. */
-function PreviewVideo({
-  uri,
-  style,
-  showError = true,
-}: {
-  uri: string;
-  style: StyleProp<ViewStyle>;
-  showError?: boolean;
-}) {
+/** معاينة فيديو قبل الإرسال: تشغيل صامت متكرر جوه بطاقة المعاينة */
+function PreviewVideo({ uri, style }: { uri: string; style: StyleProp<ViewStyle> }) {
   // أثناء تجهيز الفيديو نفسه المصدر null فالمفكك يتحرر للمحرك،
   // والفقاعة بتعرض النسبة فوق خلفية غامقة لحد ما يخلص
   const held = useVideoPreviewsHeld();
@@ -259,60 +245,8 @@ function PreviewVideo({
     pl.muted = true;
     if (!held) pl.play();
   });
-  const [failed, setFailed] = useState(false);
-  const [ready, setReady] = useState(false);
-  const [retryNonce, setRetryNonce] = useState(0);
-  const fail = useCallback((message: string) => {
-    setFailed((prev) => {
-      if (!prev) {
-        recordLastVideoError(new Error(`chat_preview_playback_error: ${message}`), 'playback');
-      }
-      return true;
-    });
-    setReady(false);
-  }, []);
-  useEventListener(player, 'statusChange', ({ status, error }) => {
-    if (status === 'readyToPlay') setReady(true);
-    else if (status === 'error') fail(error?.message ?? 'unknown_player_error');
-  });
-  useEffect(() => {
-    if (held || ready || failed) return;
-    const id = setTimeout(() => fail('player_stalled_no_ready'), PLAYER_STALL_MS);
-    return () => clearTimeout(id);
-  }, [held, ready, failed, uri, retryNonce, fail]);
-  const retry = useCallback(() => {
-    // حالة الخطأ بتفضل باينة لحد ما المصدر يتبدل فعلًا
-    setReady(false);
-    setRetryNonce((n) => n + 1);
-    player
-      .replaceAsync(uri)
-      .then(() => {
-        setFailed(false);
-        try {
-          player.loop = true;
-          player.muted = true;
-          player.play();
-        } catch {
-          // المشغل اتفك — تجاهل
-        }
-      })
-      .catch((e: unknown) => {
-        recordLastVideoError(
-          new Error(
-            `chat_preview_playback_error: retry_failed ${e instanceof Error ? e.message : ''}`,
-          ),
-          'playback',
-        );
-        setFailed(true);
-      });
-  }, [player, uri]);
   if (held) return <View style={[style, { backgroundColor: '#000' }]} />;
-  return (
-    <View style={style}>
-      <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover" nativeControls={false} />
-      {failed && showError ? <VideoErrorOverlay onRetry={retry} /> : null}
-    </View>
-  );
+  return <VideoView player={player} style={style} contentFit="cover" nativeControls={false} />;
 }
 
 /** فيديو مرة واحدة بملء الشاشة: بيشتغل مرة، والانتهاء بيقفل
@@ -328,9 +262,6 @@ function ViewOnceVideo({
     pl.loop = false;
     pl.play();
   });
-  const [failed, setFailed] = useState(false);
-  const [ready, setReady] = useState(false);
-  const [retryNonce, setRetryNonce] = useState(0);
   const finishedRef = useRef(false);
   const onFinishedRef = useRef(onFinished);
   useEffect(() => {
@@ -344,63 +275,13 @@ function ViewOnceVideo({
     });
     return () => sub.remove();
   }, [player]);
-  // خطأ المشغل ما بيعديش صامت وما بيقفلش العارض: حالة خطأ + حاول
-  // تاني بتعيد تحميل نفس الملف المحلي المؤقت بس — مفيش إعادة فتح
-  // خادمية ولا لمس للتخزين، والإغلاق اليدوي يفضل متاح طول العرض.
-  const fail = useCallback((message: string) => {
-    setFailed((prev) => {
-      if (!prev) {
-        recordLastVideoError(new Error(`chat_view_once_playback_error: ${message}`), 'playback');
-      }
-      return true;
-    });
-    setReady(false);
-  }, []);
-  useEventListener(player, 'statusChange', ({ status, error }) => {
-    if (status === 'readyToPlay') setReady(true);
-    else if (status === 'error') fail(error?.message ?? 'unknown_player_error');
-  });
-  useEffect(() => {
-    if (ready || failed) return;
-    const id = setTimeout(() => fail('player_stalled_no_ready'), PLAYER_STALL_MS);
-    return () => clearTimeout(id);
-  }, [ready, failed, uri, retryNonce, fail]);
-  const retry = useCallback(() => {
-    // حالة الخطأ بتفضل باينة لحد ما المصدر المحلي يتبدل فعلًا
-    setReady(false);
-    setRetryNonce((n) => n + 1);
-    player
-      .replaceAsync(uri)
-      .then(() => {
-        finishedRef.current = false;
-        setFailed(false);
-        try {
-          player.loop = false;
-          player.play();
-        } catch {
-          // المشغل اتفك — تجاهل
-        }
-      })
-      .catch((e: unknown) => {
-        recordLastVideoError(
-          new Error(
-            `chat_view_once_playback_error: retry_failed ${e instanceof Error ? e.message : ''}`,
-          ),
-          'playback',
-        );
-        setFailed(true);
-      });
-  }, [player, uri]);
   return (
-    <>
-      <VideoView
-        player={player}
-        style={{ flex: 1, width: '100%' }}
-        contentFit="contain"
-        nativeControls={false}
-      />
-      {failed ? <VideoErrorOverlay onRetry={retry} /> : null}
-    </>
+    <VideoView
+      player={player}
+      style={{ flex: 1, width: '100%' }}
+      contentFit="contain"
+      nativeControls={false}
+    />
   );
 }
 
@@ -519,7 +400,7 @@ export default function ChatScreen({
   const [otherId, setOtherId] = useState<string | null>(null);
   /** حالة تشفير المحادثة للافتة فوق الرسايل: مشفرة / فريق (مش مشفرة)
    *  / الطرف التاني لسه معندوش مفتاح — null لحد ما تتجاب */
-  const [e2eeMode, setE2eeMode] = useState<'encrypted' | 'team' | 'no-key' | 'error' | null>(null);
+  const [e2eeMode, setE2eeMode] = useState<'encrypted' | 'team' | 'no-key' | null>(null);
   const [e2eeKeyChanged, setE2eeKeyChanged] = useState(false);
   /** ورقة معلومات التشفير — بتتفتح من لافتة التشفير فوق الرسايل */
   const [e2eeSheetOpen, setE2eeSheetOpen] = useState(false);
@@ -863,10 +744,6 @@ export default function ChatScreen({
     viewOnce = false,
   ) => {
     if (!me || !conversationId || !canSendText || textOnly) return;
-    if (dur > MAX_VOICE_DURATION_SEC) {
-      appAlert(t('common.error'), t('chat.voiceTooLong'));
-      return;
-    }
     const replyId = replyTo?.id ?? null;
     const targetId = await resolveSendTarget();
     // مرة واحدة مبتتخزنش أوفلاين — القائمة كانت هتبعتها عادية بعدين
@@ -929,7 +806,7 @@ export default function ChatScreen({
     }
     if (isE2EEError(getLastChatSendError())) {
       // فشل تشفير: إعادة المحاولة التلقائية مش هتصلّح مفتاح ناقص
-      appAlert('', chatSendErrorMessage(getLastChatSendError()), undefined, 'lock-closed-outline');
+      appAlert('', t('chat.e2eeSendFailed'), undefined, 'lock-closed-outline');
       return;
     }
     // فشل رغم الاتصال: الفويس يروح الطابور ويعيد تلقائيًا بتراجع
@@ -1272,13 +1149,10 @@ export default function ChatScreen({
       setOtherId(oid);
       // E2EE: حالة تشفير المحادثة للافتة فوق الرسايل (في الخلفية —
       // الفشل هنا مش بيوقف تحميل الشات).
-      void getChatE2EEState(conversationId, activeIdentityId)
-        .then((s) => {
-          // خطأ جلب حالة التشفير ما يتعرضش ك«الطرف معندوش مفتاح»
-          setE2eeMode(s.errorCode && s.errorCode !== 'no_peer_key' ? 'error' : s.mode);
-          if (s.keyChanged) setE2eeKeyChanged(true);
-        })
-        .catch(() => setE2eeMode('error'));
+      void getChatE2EEState(conversationId, activeIdentityId).then((s) => {
+        setE2eeMode(s.mode);
+        if (s.keyChanged) setE2eeKeyChanged(true);
+      });
       const pub = await fetchPublicProfile(oid);
       if (pub) {
         setOther(pub);
@@ -1667,8 +1541,6 @@ export default function ChatScreen({
           return t('chats.photo');
         case 'video':
           return t('chats.video');
-        case 'post':
-          return t('chats.sharedPost');
         default:
           return m.body ?? '';
       }
@@ -1678,7 +1550,7 @@ export default function ChatScreen({
 
   /** أيقونة الاقتباس المرسومة حسب نوع الرسالة — بديل إيموجي المعاينة */
   const snippetIconFor = useCallback(
-    (m: ReplyPreview | Message): 'mic-outline' | 'image-outline' | 'videocam-outline' | 'document-text-outline' | null => {
+    (m: ReplyPreview | Message): 'mic-outline' | 'image-outline' | 'videocam-outline' | null => {
       if (m.is_deleted) return null;
       switch (m.type) {
         case 'voice':
@@ -1687,8 +1559,6 @@ export default function ChatScreen({
           return 'image-outline';
         case 'video':
           return 'videocam-outline';
-        case 'post':
-          return 'document-text-outline';
         default:
           return null;
       }
@@ -2006,16 +1876,8 @@ export default function ChatScreen({
     (url: string, kind: 'image' | 'video') =>
       router.push({
         pathname: '/media-viewer',
-        // تسليم في الذاكرة — مفيش رابط موقّع/ملف مفكوك في باراميترات
-        // التنقل. منع التحميل مفعّل في الشات — العارض يعرض من غير تحميل.
-        params: {
-          h: stashMediaViewer({
-            items: [{ url, type: kind }],
-            index: 0,
-            downloadable: !mediaDlBlocked,
-            viewOnce: false,
-          }),
-        },
+        // منع التحميل مفعّل في الشات — العارض يعرض من غير تحميل
+        params: { url, type: kind, downloadable: mediaDlBlocked ? '0' : '1' },
       }),
     [mediaDlBlocked],
   );
@@ -2030,26 +1892,16 @@ export default function ChatScreen({
     [uploadingVideos, pending, messages],
   );
 
-  /** سلاسل الفويس المتتالية بس (قرار Alex 2026-12-17، زي واتساب):
-   *  كل فويس شايل سلسلته المتصلة من الأقدم للأحدث، فاللي يخلص
-   *  يشغّل اللي بعده في نفس السلسلة تلقائيًا، وأي رسالة تانية
-   *  بينهم (نص/صورة/مرة واحدة/محذوفة) بتقطع السلسلة ويقف. */
-  const voiceQueueById = useMemo(() => {
-    const byId = new Map<string, string[]>();
-    let run: string[] = [];
-    const flush = () => {
-      for (const id of run) byId.set(id, run);
-      run = [];
-    };
-    // messages الأحدث أولًا — نمشي من الأقدم للأحدث
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      const m = messages[i];
-      if (m.type === 'voice' && !m.is_deleted && !m.view_once) run.push(m.id);
-      else flush();
-    }
-    flush();
-    return byId;
-  }, [messages]);
+  /** ترتيب الرسايل الصوتية من الأقدم للأحدث — للتشغيل التلقائي
+   *  المتتابع في المشغّل المشترك (messages مترتبة الأحدث أولًا) */
+  const voiceQueueIds = useMemo(
+    () =>
+      messages
+        .filter((m) => m.type === 'voice' && !m.is_deleted && !m.view_once)
+        .map((m) => m.id)
+        .reverse(),
+    [messages],
+  );
 
   /** النطّ للرسالة الأصلية لما تدوس على اقتباس (زي واتساب) + وميض ذهبي.
    *  لو الأصلية أقدم من آخر ١٠٠ رسالة محمّلة، بنحمّل دفعات أقدم الأول
@@ -2070,7 +1922,6 @@ export default function ChatScreen({
             conversationId,
             oldest.created_at,
             activeIdentityId,
-            oldest.id,
           );
         } catch {
           appAlert(t('chat.loadMessagesFailed'));
@@ -2170,12 +2021,6 @@ export default function ChatScreen({
           sel.height,
         );
         if (uploadCancelRef.current.has(item.uploadId)) return;
-        if (!online && sel.viewOnce) {
-          // مرة واحدة ما تدخلش الطابور كفيديو عادي أبدًا
-          patchUpload(item.uploadId, { stage: 'failed' });
-          appAlert(t('common.error'), t('chat.offlineNotice'));
-          return;
-        }
         if (!online) {
           // أوفلاين: النسخة المقصوصة المضغوطة تدخل قائمة الانتظار
           const queued = await enqueueOutbox({
@@ -2253,7 +2098,7 @@ export default function ChatScreen({
         patchUpload(item.uploadId, { stage: 'failed' });
       }
     },
-    [conversationId, online, activeIdentityId, patchUpload, attachReply, t],
+    [conversationId, online, activeIdentityId, patchUpload, attachReply],
   );
 
   const retryVideoUpload = useCallback(
@@ -2336,7 +2181,7 @@ export default function ChatScreen({
           receiptsOn={receiptsOn}
           forceLoad={!!loadedIds[item.id]}
           onLoadMedia={handleLoadMedia}
-          voiceQueue={voiceQueueById.get(item.id)}
+          voiceQueue={voiceQueueIds}
           senderAvatarUri={mine ? myAvatar : otherAvatar}
           senderName={
             mine
@@ -2417,7 +2262,7 @@ export default function ChatScreen({
       loadedIds,
       isMyIdentityId,
       activeIdentityId,
-      voiceQueueById,
+      voiceQueueIds,
       nameFor,
       snippetFor,
       snippetIconFor,
@@ -2499,29 +2344,6 @@ export default function ChatScreen({
       flushDraft();
     }
     setSending(true);
-    // فقاعة كلام فورية: النص اللي كتبته بيظهر لحظة الإرسال، قبل أي
-    // شبكة/تشفير — والإرسال بيكمل في الخلفية. دي فقاعة محلية مؤقتة
-    // (مش في قائمة الانتظار المحفوظة): نجح الإرسال بتتبدل بالرسالة
-    // الحقيقية، فشل بتتبدل بعنصر قائمة الانتظار، وفشل التشفير
-    // بيشيلها ويرجع النص لصندوق الكتابة. الظرف المشفر عمره ما يظهر.
-    const optimistic: OutboxItem = {
-      localId: `optimistic-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-      conversationId,
-      senderId: activeIdentityId,
-      type: 'text',
-      body,
-      replyToId: replyId,
-      createdAt: Date.now(),
-      attempts: 0,
-    };
-    setPending((prev) => [optimistic, ...prev]);
-    const dropOptimistic = () =>
-      setPending((prev) => prev.filter((x) => x.localId !== optimistic.localId));
-    const swapOptimistic = (item: OutboxItem) =>
-      setPending((prev) => [
-        item,
-        ...prev.filter((x) => x.localId !== optimistic.localId),
-      ]);
     const targetId = await resolveSendTarget();
     // أوفلاين: احفظها في القائمة وهتتبعت تلقائي لما النت يرجع
     if (!online) {
@@ -2532,7 +2354,7 @@ export default function ChatScreen({
         body,
         replyToId: replyId,
       });
-      swapOptimistic(item);
+      setPending((prev) => [item, ...prev]);
       setReplyTo(null);
       setSending(false);
       // الرسالة في القائمة وهتتبعت — المسودة ملهاش لازمة
@@ -2545,13 +2367,7 @@ export default function ChatScreen({
     if (!m && isE2EEError(getLastChatSendError())) {
       // فشل تشفير واضح — الرسالة ما اتبعتتش كنص عادي ومش هتتخزن
       // في قائمة الانتظار (إعادة المحاولة التلقائية مش هتصلّح مفتاح ناقص).
-      // الفقاعة الفورية بتتشال والنص بيرجع لصندوق الكتابة عشان ميضيعش.
-      dropOptimistic();
-      if (clearComposer) {
-        setText(body);
-        textRef.current = body;
-      }
-      appAlert('', chatSendErrorMessage(getLastChatSendError()), undefined, 'lock-closed-outline');
+      appAlert('', t('chat.e2eeSendFailed'), undefined, 'lock-closed-outline');
       return;
     }
     if (!m) {
@@ -2568,13 +2384,12 @@ export default function ChatScreen({
         body,
         replyToId: replyId,
       });
-      swapOptimistic(item);
+      setPending((prev) => [item, ...prev]);
       setReplyTo(null);
       // الرسالة في القائمة وهتتبعت — المسودة ملهاش لازمة
       await clearDraft(conversationId);
       return;
     }
-    dropOptimistic();
     if (clearComposer) await clearDraft(conversationId);
     setReplyTo(null);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -2612,11 +2427,7 @@ export default function ChatScreen({
     setEditText('');
     const ok = await editMessage(target.id, body);
     if (!ok) {
-      const err = getLastChatSendError();
-      appAlert(
-        t('common.error'),
-        isE2EEError(err) ? chatSendErrorMessage(err) : t('common.error'),
-      );
+      appAlert(t('common.error'), t('common.error'));
       return;
     }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -2991,11 +2802,7 @@ export default function ChatScreen({
           <View style={styles.e2eeRow}>
             <Ionicons name="lock-open-outline" size={14} color={colors.muted} />
             <Text style={styles.e2eeText}>
-              {e2eeMode === 'team'
-                ? t('chat.notEncryptedTeam')
-                : e2eeMode === 'error'
-                  ? t('chat.e2eeStateFetchFailed')
-                  : t('chat.notEncryptedNoKey')}
+              {e2eeMode === 'team' ? t('chat.notEncryptedTeam') : t('chat.notEncryptedNoKey')}
             </Text>
           </View>
         )
@@ -3193,7 +3000,6 @@ export default function ChatScreen({
               waveRef={recWaveRef}
               timerStyle={styles.lockTimer}
               bigWave
-              onMaxDuration={() => void stopAndSendRecording()}
             />
             <TouchableOpacity
               onPress={() => setRecViewOnce((v) => !v)}
@@ -3353,7 +3159,6 @@ export default function ChatScreen({
                     durationRef={recDurationRef}
                     waveRef={recWaveRef}
                     timerStyle={styles.recTimer}
-                    onMaxDuration={() => void stopAndSendRecording()}
                   />
                   <Text
                     style={[
@@ -4145,7 +3950,6 @@ function RecTimerWave({
   waveRef,
   timerStyle,
   bigWave = false,
-  onMaxDuration,
 }: {
   recorder: ReturnType<typeof useAudioRecorder>;
   paused: boolean;
@@ -4155,8 +3959,6 @@ function RecTimerWave({
   timerStyle: StyleProp<TextStyle>;
   /** شيت القفل: موجة كبيرة فوق (النموذج المعتمد) */
   bigWave?: boolean;
-  /** حد مدة الفويس: إيقاف وإرسال تلقائي عند بلوغه */
-  onMaxDuration?: () => void;
 }) {
   const recState = useAudioRecorderState(recorder, 500);
   /** المدة المعروضة — بتبدأ من آخر مدة معروفة عشان الانتقال بين
@@ -4166,17 +3968,6 @@ function RecTimerWave({
   useEffect(() => {
     durationRef.current = recState.durationMillis;
   }, [durationRef, recState.durationMillis]);
-  const maxFiredRef = useRef(false);
-  useEffect(() => {
-    if (recState.durationMillis >= MAX_VOICE_DURATION_SEC * 1000) {
-      if (!maxFiredRef.current) {
-        maxFiredRef.current = true;
-        onMaxDuration?.();
-      }
-    } else if (recState.durationMillis === 0) {
-      maxFiredRef.current = false;
-    }
-  }, [recState.durationMillis, onMaxDuration]);
   /** مزامنة المؤقت المعروض: أثناء تجهيز أول ضغطة (مدة المسجل لسه صفر)
    *  بيمشي من لحظة الضغطة، وبعدها بيمشي مع مدة المسجل */
   useEffect(() => {
@@ -4312,7 +4103,7 @@ function ViewOnceVoicePlayer({
   onFinished: () => void;
   onLongPress?: () => void;
 }) {
-  const { colors } = useTheme();
+  const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const [playing, setPlaying] = useState(false);
@@ -4348,13 +4139,20 @@ function ViewOnceVoicePlayer({
       playerRef.current = null;
     };
   }, [uri]);
+  const bars = useMemo(() => {
+    if (waveform && waveform.length > 0) {
+      return waveform.slice(0, 40).map((v) => 6 + Math.min(1, Math.max(0, v)) * 20);
+    }
+    const seed = (durationSec ?? 7) * 13;
+    return Array.from({ length: 20 }, (_, i) => Math.abs(Math.sin(seed + i * 1.7)) * 20 + 6);
+  }, [waveform, durationSec]);
   const progress = duration > 0 ? Math.min(1, current / duration) : 0;
   const fmt = (sec: number) => {
     const s = Math.max(0, Math.floor(sec));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   };
   return (
-    <View style={[styles.viewOnceRow, { minWidth: 272, maxWidth: '100%' }]}>
+    <View style={styles.viewOnceRow}>
       <View style={{ width: 46, height: 46 }}>
         <Avatar uri={avatarUri} name={avatarName} size={46} />
         <View
@@ -4373,7 +4171,28 @@ function ViewOnceVoicePlayer({
         </View>
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <VoiceWaveform waveform={waveform} durationSec={durationSec} progress={progress} mine={mine} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2.5, height: 30 }}>
+          {bars.map((h, i) => (
+            <View
+              key={i}
+              style={{
+                width: 3,
+                height: h,
+                borderRadius: 2,
+                backgroundColor:
+                  i / bars.length <= progress
+                    ? mine
+                      ? colors.onPrimary
+                      : colors.accent
+                    : mine
+                      ? 'rgba(255,255,255,0.35)'
+                      : resolved === 'light'
+                        ? 'rgba(23,20,31,0.25)'
+                        : 'rgba(255,255,255,0.28)',
+              }}
+            />
+          ))}
+        </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 }}>
           <Text
             style={{
@@ -4451,7 +4270,7 @@ const MessageBubble = React.memo(function MessageBubble({
   story?: Story | null;
   replyName?: string;
   replySnippet?: string;
-  replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | 'document-text-outline' | null;
+  replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | null;
   reactions: { emoji: string; count: number; mine: boolean }[];
   onMediaPress: (url: string, kind: 'image' | 'video') => void;
   onLongPress: (m: Message, rect?: BubbleRect, extras?: BubbleExtras) => void;
@@ -4468,7 +4287,7 @@ const MessageBubble = React.memo(function MessageBubble({
   /** المستخدم داس "تحميل" على الصورة دي */
   forceLoad: boolean;
   onLoadMedia: (id: string) => void;
-  /** سلسلة الفويس المتتالية اللي الرسالة دي جزء منها — للتشغيل التلقائي */
+  /** ترتيب الرسايل الصوتية في الشات — للتشغيل التلقائي المتتابع */
   voiceQueue?: string[];
   /** صورة/اسم صاحب الرسالة — لفقاعات الفويس (صورة + شارة ميك) */
   senderAvatarUri?: string | null;
@@ -4546,8 +4365,6 @@ const MessageBubble = React.memo(function MessageBubble({
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
   /** رابط الفويس المفكوك (ملف محلي) — للرسايل الصوتية المشفرة بس */
   const [voiceUri, setVoiceUri] = useState<string | null>(null);
-  const [voiceLoadFailed, setVoiceLoadFailed] = useState(false);
-  const [voiceRetryNonce, setVoiceRetryNonce] = useState(0);
 
   const isViewOnce =
     !!m.view_once &&
@@ -4604,20 +4421,14 @@ const MessageBubble = React.memo(function MessageBubble({
   useEffect(() => {
     let live = true;
     if (m.type === 'voice' && !m.view_once && (m.enc_version ?? 0) >= 1) {
-      decryptedMediaUri(m, myId)
-        .then((u) => {
-          if (!live) return;
-          setVoiceUri(u);
-          setVoiceLoadFailed(!u);
-        })
-        .catch(() => {
-          if (live) setVoiceLoadFailed(true);
-        });
+      decryptedMediaUri(m, myId).then((u) => {
+        if (live) setVoiceUri(u);
+      });
     }
     return () => {
       live = false;
     };
-  }, [m, m.type, m.enc_version, m.id, m.view_once, myId, voiceRetryNonce]);
+  }, [m, m.type, m.enc_version, m.id, m.view_once, myId]);
 
   /** رابط صورة الستوري الأصلية لرد الستوري (صورة بس) */
   const [storyThumbUrl, setStoryThumbUrl] = useState<string | null>(null);
@@ -4886,7 +4697,6 @@ const MessageBubble = React.memo(function MessageBubble({
             <View
               style={[
                 styles.viewOnceRow,
-                { minWidth: 272, maxWidth: '100%' },
                 (viewOnceOpened || viewOnceExpired) && styles.viewOnceFaded,
               ]}>
               <View style={{ width: 46, height: 46 }}>
@@ -4907,13 +4717,34 @@ const MessageBubble = React.memo(function MessageBubble({
                 </View>
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <VoiceWaveform
-                  waveform={m.waveform}
-                  durationSec={m.voice_duration}
-                  progress={0}
-                  mine={mine}
-                  idleColor={mine ? 'rgba(255,255,255,0.35)' : 'rgba(155,151,179,0.45)'}
-                />
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 2.5,
+                    height: 30,
+                  }}>
+                  {(m.waveform && m.waveform.length > 0
+                    ? m.waveform.slice(0, 40).map((v) => 6 + Math.min(1, Math.max(0, v)) * 20)
+                    : Array.from(
+                        { length: 20 },
+                        (_, i) =>
+                          Math.abs(Math.sin((m.voice_duration ?? 7) * 13 + i * 1.7)) * 20 + 6,
+                      )
+                  ).map((h, i) => (
+                    <View
+                      key={i}
+                      style={{
+                        width: 3,
+                        height: h,
+                        borderRadius: 2,
+                        backgroundColor: mine
+                          ? 'rgba(255,255,255,0.35)'
+                          : 'rgba(155,151,179,0.45)',
+                      }}
+                    />
+                  ))}
+                </View>
                 <View
                   style={{
                     flexDirection: 'row',
@@ -4972,9 +4803,7 @@ const MessageBubble = React.memo(function MessageBubble({
             encrypted={(m.enc_version ?? 0) >= 1}
             avatarUri={senderAvatarUri}
             avatarName={senderName}
-            subLabel={t('chat.voiceNote')}
-            loadFailed={voiceLoadFailed}
-            onRetryLoad={() => { setVoiceUri(null); setVoiceLoadFailed(false); setVoiceRetryNonce((n) => n + 1); }}
+            subLabel={t('chat.viewOnceVoice')}
             onLongPress={handleLongPress}
           />
         ) : null}
@@ -5020,28 +4849,6 @@ const MessageBubble = React.memo(function MessageBubble({
               </TouchableOpacity>
             ) : null}
           </View>
-          </View>
-        </View>
-      </TouchableOpacity>
-    );
-  }
-  /** بوست مشترك كبطاقة لوحده من غير فقاعة (النموذج): البطاقة فوق،
-   *  والوقت وعلامتا القراءة تحتها بره — والدوسة بتفتح البوست. */
-  if (m.type === 'post' && !m.is_deleted && m.shared_post_id) {
-    return (
-      <TouchableOpacity
-        onLongPress={handleLongPress}
-        onPress={() => handleTap()}
-        activeOpacity={0.85}>
-        <View ref={bubbleRef}>
-          <View style={reactions.length ? { marginBottom: 31 } : undefined}>
-            {quoteStrip}
-            <SharedPostCard postId={m.shared_post_id} onLongPress={handleLongPress} />
-            <View style={[styles.metaRow, { marginTop: 4 }]}>
-              <Text style={styles.time}>{metaText}</Text>
-              {ticksEl}
-            </View>
-            {reactionBadgeEl}
           </View>
         </View>
       </TouchableOpacity>
@@ -5150,7 +4957,7 @@ const MessageBubble = React.memo(function MessageBubble({
       <View ref={bubbleRef}>
         {mine ? (
           <LinearGradient
-            colors={[colors.accent, colors.primary]}
+            colors={SENT_GRADIENT}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={bubbleStyle}>
@@ -5197,7 +5004,7 @@ const UploadingVideoBubble = React.memo(function UploadingVideoBubble({
           backgroundColor: colors.surfaceLight,
           height: 300,
         }}>
-        <PreviewVideo uri={item.sel.uri} style={StyleSheet.absoluteFill} showError={false} />
+        <PreviewVideo uri={item.sel.uri} style={StyleSheet.absoluteFill} />
         <View
           style={{
             position: 'absolute',
@@ -5324,7 +5131,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
         opacity: failed ? 1 : 0.65,
       }}>
       <LinearGradient
-        colors={[colors.accent, colors.primary]}
+        colors={SENT_GRADIENT}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[styles.bubble, styles.bubbleMine]}>

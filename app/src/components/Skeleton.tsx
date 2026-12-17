@@ -2,9 +2,9 @@
 // بتستخدم بدل أي بيانات وهمية أثناء التحميل: لا "0 جواهر" ولا "مفيش
 // محادثات" قبل ما الجلب يرجع فعلًا. وميض خفيف (opacity) مش شريط متحرك.
 import React, { useEffect, useState } from 'react';
-import { Animated, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { Animated, StyleSheet, View, type ViewStyle } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
-import { fonts, spacing } from '../theme';
+import { spacing } from '../theme';
 
 export function Skeleton({
   width,
@@ -99,43 +99,6 @@ export function SkeletonList({ rows = 5 }: { rows?: number }) {
   );
 }
 
-
-/** هيكل الرئيسية لفتح فوري بلا شاشة أيقونة (2026-12-17): أول ما
- *  التطبيق يفتح يبان هيكل الرئيسية على طول (هيدر + ستوري + بوستات
- *  + تبويبات)، وبعده المحتوى — مفيش أيقونة ولا اسم ولا نقط تحميل. */
-export function HomeSkeleton() {
-  const { colors } = useTheme();
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <View style={styles.homeHead}>
-        <Skeleton width={34} height={34} borderRadius={17} />
-        <Text style={[styles.homeLogo, { color: colors.text }]}>DARKLINK</Text>
-        <Skeleton width={34} height={34} borderRadius={17} />
-      </View>
-      <View style={styles.homeStories}>
-        {[0, 1, 2, 3, 4].map((i) => (
-          <Skeleton key={i} width={62} height={62} borderRadius={31} />
-        ))}
-      </View>
-      <SkeletonPost />
-      <SkeletonPost />
-      <View style={[styles.homeTabs, { backgroundColor: colors.tabBar }]}>
-        {['الرئيسية', 'المحادثات', 'البحث', 'البروفايل'].map((label, i) => (
-          <Text
-            key={label}
-            style={{
-              color: i === 0 ? colors.tabActiveFg : colors.muted,
-              fontSize: fonts.sizes.xs,
-              fontWeight: i === 0 ? '800' : '600',
-            }}>
-            {label}
-          </Text>
-        ))}
-      </View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   chatRow: {
     flexDirection: 'row',
@@ -149,31 +112,4 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   postMedia: {},
-  homeHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.xl,
-    paddingBottom: spacing.sm,
-  },
-  homeLogo: { fontSize: fonts.sizes.lg, fontWeight: '900', letterSpacing: 2 },
-  homeStories: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    marginBottom: spacing.sm,
-  },
-  homeTabs: {
-    position: 'absolute',
-    start: 14,
-    end: 14,
-    bottom: 14,
-    height: 56,
-    borderRadius: 999,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-  },
 });

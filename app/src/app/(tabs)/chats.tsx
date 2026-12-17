@@ -1,4 +1,3 @@
-import { pushOnce } from '../../lib/nav';
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   AppState,
@@ -14,8 +13,6 @@ import {
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { deferFocusWork } from '../../lib/deferFocusWork';
-import { useTabPageActive, useTabPageActiveRef } from '../../lib/tabPager';
-import { logError } from '../../services/errorLog';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Avatar } from '../../components/Avatar';
@@ -62,7 +59,7 @@ interface ChatRow {
   avatar: string | null;
   preview: string;
   /** أيقونة خط رفيع جنب المعاينة (صوت/صورة/فيديو/مشفرة) — بديل الإيموجي */
-  previewIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | 'lock-closed-outline' | 'document-text-outline' | null;
+  previewIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | 'lock-closed-outline' | null;
   time: string;
   /** آخر نشاط للترتيب (ISO) — لصف جديد: آخر نشاط للزوج في أي نطاق */
   sortTime: string;
@@ -101,9 +98,6 @@ export default function Chats() {
   const L = (key: string, arText: string, enText: string) =>
     t(key, { defaultValue: ar ? arText : enText });
   const { profile: me, activeIdentityId, identityIds, isMyIdentityId } = useAuth();
-  // الصفحة المعروضة في الـ pager — بوابة جلب التركيز
-  const pageActive = useTabPageActive();
-  const pageActiveRef = useTabPageActiveRef();
   // ويب ديسكتوب: القايمة + الشات جنب بعض (master-detail) بدل الدفع بملء الشاشة
   const isDesktopWeb = useIsDesktopWeb();
   // ارتفاع الشاشة على الويب: الشات ليه سكرول داخلي ثابت (master-detail)
@@ -219,8 +213,6 @@ export default function Chats() {
           return t('chats.photo');
         case 'video':
           return t('chats.video');
-        case 'post':
-          return t('chats.sharedPost');
         default:
           return m.body ?? '';
       }
@@ -243,8 +235,6 @@ export default function Chats() {
           return 'image-outline';
         case 'video':
           return 'videocam-outline';
-        case 'post':
-          return 'document-text-outline';
         default:
           return null;
       }
@@ -374,9 +364,8 @@ export default function Chats() {
     lastLoadRef.current = Date.now();
     networkLoadedRef.current = true;
     if (cacheKey) await writeTabCache(cacheKey, built);
-    } catch (e) {
-      // فشل/مهلة التحميل — الصفوف القديمة بتفضل، والخطأ بيتسجل
-      void logError(e, 'chats/load');
+    } catch {
+      // فشل/مهلة التحميل — الصفوف القديمة بتفضل زي ما هي
     } finally {
       loadingRef.current = false;
       // حدث وصل أثناء التحميل — إعادة واحدة صامتة بعده
@@ -395,22 +384,14 @@ export default function Chats() {
     useCallback(
       () =>
         deferFocusWork(() => {
-          // التركيز بيضرب لكل الصفحات المركّبة — المعروضة بس تجلب
-          if (!pageActiveRef.current) return;
           load();
           // الرقم بيتحدث حتى لو القايمة نفسها جاية من الكاش (60 ثانية):
           // القراية حصلت من جوه الشات والكاش لسه فيه الرقم القديم.
           void refreshUnreadCounts();
         }),
-      [load, refreshUnreadCounts, pageActiveRef],
+      [load, refreshUnreadCounts],
     ),
   );
-  // بقت هي المعروضة: اجلب حتى لو تركيز التركيب اتبوّب (أول زيارة
-  // بتنقّل خارجي) — خنق الـ 60 ثانية بيمنع التكرار القريب.
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- جلب عند التفعيل، نفس نمط تأثير التركيب
-    if (pageActive) void load();
-  }, [pageActive, load]);
 
   /**
    * ترقيع لحظي لصف محادثة معروفة عند وصول رسالة جديدة — معاينة ووقت
@@ -550,7 +531,7 @@ export default function Chats() {
       // الـ RPC فشل — افتح الشات الموجود لو فيه (مش هنمنع فتح الشات)
       if (item.conversationId) {
         if (isDesktopWeb) setSelectedId(item.conversationId);
-        else pushOnce({ pathname: '/chat/[id]', params: { id: item.conversationId } });
+        else router.push({ pathname: '/chat/[id]', params: { id: item.conversationId } });
       }
       return;
     }
@@ -561,7 +542,7 @@ export default function Chats() {
       ),
     );
     if (isDesktopWeb) setSelectedId(cid);
-    else pushOnce({ pathname: '/chat/[id]', params: { id: cid } });
+    else router.push({ pathname: '/chat/[id]', params: { id: cid } });
   };
 
   /** ديسكتوب: الشات المضمّن اتحلّ لشات تاني — ثبّت الدالة عشان
@@ -840,7 +821,7 @@ export default function Chats() {
         <IntentionalPressable
           hitSlop={6}
           onPress={() =>
-            pushOnce({
+            router.push({
               pathname: '/user/[id]',
               params: { id: item.other?.public_code ?? item.otherId },
             })

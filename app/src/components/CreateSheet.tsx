@@ -1,8 +1,8 @@
-import { pushOnce } from '../lib/nav';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SmoothSheet, SmoothStaggerItem } from './SmoothSheet';
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
@@ -43,20 +43,20 @@ export default function CreateSheet({
       key: 'post',
       icon: 'create-outline',
       label: t('create.post', { defaultValue: ar ? 'منشور' : 'Post' }),
-      go: () => pushOnce('/compose-post'),
+      go: () => router.push('/compose-post'),
     },
     {
       key: 'reel',
       icon: 'play-circle-outline',
       label: t('reels.reel'),
       go: () =>
-        pushOnce({ pathname: '/create-media', params: { destination: 'reel' } }),
+        router.push({ pathname: '/create-media', params: { destination: 'reel' } }),
     },
     {
       key: 'story',
       icon: 'camera-outline',
       label: t('reels.story'),
-      go: () => pushOnce('/story-new'),
+      go: () => router.push('/story-new'),
     },
   ];
 

@@ -45,12 +45,9 @@ DARKLINK تطبيق تواصل اجتماعي للتعارف والدردشة و
 - عشان تمارس أي حق من دول: ابعتلنا على Darklinksupport@gmail.com أو من شاشة الدعم في التطبيق، وهنرد عليك خلال 6 أيام عمل.
 
 ## 7. أمان بياناتك
-- رسايلك الخاصة (1:1) مشفرة طرف لطرف: النص والصور والفيديو والرسايل الصوتية — محدش يقدر يقراها غيرك انت والطرف التاني، ولا حتى إحنا.
-- المش مشفر: محادثاتك مع Nova AI (لازم المساعد يقراها عشان يرد)، ومحادثاتك مع فريق DARKLINK (عشان الفريق يقدر يرد عليك)، ومنشوراتك وقصصك وتعليقاتك (عامة بالتصميم).
-- مفاتيح التشفير عايشة على موبايلك بس، وعمرها ما بتتبعت لينا.
-- مفيش نسخة احتياطية للمفاتيح دلوقتي: لو أعدت تثبيت التطبيق أو غيّرت موبايلك، الرسايل المشفرة القديمة مش هتتقرا تاني.
-- لما تبلّغ عن رسالة مشفرة، نصها المفكوك بيتبعت مع البلاغ بموافقتك، عشان الإدارة تقدر تراجعها.
-- بياناتك التانية محمية بالتشفير أثناء النقل، وضوابط وصول، وقواعد أمان في قاعدة البيانات.
+- رسايلك فورية ومش مشفرة طرف لطرف حاليًا: النص والصور والفيديو والرسايل الصوتية بتتخزن على خوادم Supabase والتخزين المرتبط بالتطبيق عشان توصل وتظهر عند الطرفين.
+- الرسايل القديمة اللي كانت مشفرة ممكن متتقراش في النسخة دي لحد ما التشفير يرجع.
+- بياناتك محمية بالتشفير أثناء النقل، وضوابط وصول، وقواعد أمان في قاعدة البيانات.
 - مفيش نظام آمن 100%. لو حصلت مشكلة وبياناتك بقت في خطر، هنبلغك.
 
 ## 8. السن
@@ -104,12 +101,9 @@ Only with the services that run the app:
 - To use any of these rights: email Darklinksupport@gmail.com or use the support screen in the app, and we will reply within 6 working days.
 
 ## 7. Keeping your data safe
-- Your private (1:1) chats are end-to-end encrypted: text, photos, videos, and voice notes — nobody can read them except you and the other person, not even us.
-- What is not encrypted: your chats with the Nova AI assistant (the assistant has to read them to reply), your chats with the DARKLINK team (so the team can reply to you), and your posts, stories, and comments (public by design).
-- Encryption keys live on your phone only, and are never sent to us.
-- There is no key backup right now: if you reinstall the app or change phones, your old encrypted messages cannot be read again.
-- When you report an encrypted message, its decrypted text is sent with the report with your consent, so our team can review it.
-- Your other data is protected with encryption while it travels, access controls, and safety rules in the database.
+- Your messages are instant and are not end-to-end encrypted right now: text, photos, videos, and voice notes are stored on Supabase and related app storage so they can reach and appear for both people.
+- Older messages that were encrypted may not be readable in this version until encryption returns.
+- Your data is protected with encryption while it travels, access controls, and safety rules in the database.
 - No system is 100% safe. If something goes wrong and your data is at risk, we will tell you.
 
 ## 8. Age
@@ -310,7 +304,7 @@ Do not post or send: sexual content without consent or that exploits children; h
 - لو حسابك موقوف ومش قادر تدخل، ابعتلنا على Darklinksupport@gmail.com عشان تطلب الحذف.
 
 ## 2. إيه اللي بيتمسح؟
-لما تأكد الحذف، بيتمسح نهائيًا من حسابك: ملفك (الاسم والصورة والنبذة)، رسايلك (نص وصوت وصور)، منشوراتك وتعليقاتك، قصصك، تفاعلاتك ومتابعاتك، محادثاتك مع مساعد الذكاء الاصطناعي، وتذاكر الدعم بتاعتك، ومفاتيح التشفير العامة بتاعتك.
+لما تأكد الحذف، بيتمسح نهائيًا من حسابك: ملفك (الاسم والصورة والنبذة)، رسايلك (نص وصوت وصور)، منشوراتك وتعليقاتك، قصصك، تفاعلاتك ومتابعاتك، محادثاتك مع مساعد الذكاء الاصطناعي، وتذاكر الدعم بتاعتك، 
 
 ## 3. إيه اللي ممكن يفضل؟
 - ممكن نحتفظ بسجلات إدارية من غير اسمك (زي سجل إجراءات الإدارة)، للمدة اللي نحتاجها عشان الأمان، من غير أي بيانات تعرّف بيك.
@@ -328,7 +322,7 @@ Do not post or send: sexual content without consent or that exploits children; h
 - If your account is suspended and you cannot sign in, email Darklinksupport@gmail.com to ask for deletion.
 
 ## 2. What is deleted?
-When you confirm the deletion, the following are deleted for good from your account: your profile (name, photo, and bio); your messages (text, voice, and media); your posts and comments; your stories; your reactions and follows; your chats with the AI assistant; your support tickets; and your public encryption keys.
+When you confirm the deletion, the following are deleted for good from your account: your profile (name, photo, and bio); your messages (text, voice, and media); your posts and comments; your stories; your reactions and follows; your chats with the AI assistant; and your support tickets.
 
 ## 3. What may stay?
 - We may keep admin records without your name (like the admin action log), for as long as we need them for safety, without any data that identifies you.

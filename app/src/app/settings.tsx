@@ -1,4 +1,3 @@
-import { pushOnce } from '../lib/nav';
 import React, { useMemo } from 'react';
 import {
   Platform,
@@ -20,7 +19,12 @@ import { Avatar } from '../components/Avatar';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import type { FontSize } from '../contexts/ThemeContext';
+import {
+  loadChatWallpaper,
+  saveChatWallpaper,
+  type ChatWallpaper,
+  type FontSize,
+} from '../contexts/ThemeContext';
 import {
   authenticateBiometric,
   biometricsAvailable,
@@ -48,9 +52,8 @@ import {
   fetchPublicProfile,
   unblockUser,
 } from '../services/social';
-import { avatarSignedUrl } from '../services/profile';
 import type { Language, NotificationType } from '../lib/types';
-import type { ThemeColors, ThemeMode, ThemeName } from '../theme';
+import type { ThemeColors, ThemeMode } from '../theme';
 import { fonts, spacing } from '../theme';
 
 /** تفضيلات الإشعارات لكل نوع — محفوظة محليًا (AsyncStorage) ومتزامنة
@@ -71,11 +74,10 @@ const NOTIF_TYPES: { key: NotificationType; label: string; desc: string }[] = [
 /** مفتاح اسم صوت الإشعار في locales حسب رقمه (settings.notifSound<id>). */
 const soundLabelKey = (id: number) => `settings.notifSound${id}`;
 
-/** الثيمات بالاسم (2026-12-17) — بوكس واحد أصغر بدل قسم خلفية الشات:
- *  صف لكل ثيم، عينة لون مصمتة والاسم وعلامة صح على المختار. */
-const THEME_OPTIONS: { key: ThemeName; label: string; swatch: string }[] = [
-  { key: 'night', label: 'settings.themeNight', swatch: '#7C3AED' },
-  { key: 'royal', label: 'settings.themeRoyal', swatch: '#2563EB' },
+const WALLPAPER_OPTIONS: { key: ChatWallpaper; label: string }[] = [
+  // اختيار واحد بس — حسب الثيم (افتراضي). الفاتحة/الغامقة/بدون خلفية
+  // اتشالوا بطلب Alex (2026-11-28): الثيم الافتراضي بس.
+  { key: 'default', label: 'misc.wallpaperDefault' },
 ];
 
 const FONT_OPTIONS: { key: FontSize; label: string }[] = [
@@ -95,13 +97,14 @@ export default function Settings() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t, i18n } = useTranslation();
-  const { signOut, profile, session } = useAuth();
-  const { mode, setMode, themeName, setThemeName, fontSize, setFontSize } = useTheme();
+  const { signOut, profile } = useAuth();
+  const { mode, setMode, fontSize, setFontSize } = useTheme();
   const [blockedList, setBlockedList] = React.useState<
     { id: string; name: string }[]
   >([]);
   const [lockOn, setLockOn] = React.useState(false);
   const [saverOn, setSaverOn] = React.useState(false);
+  const [wallpaper, setWallpaper] = React.useState<ChatWallpaper>('default');
   const [notifPrefs, setNotifPrefs] = React.useState<Record<NotificationType, boolean>>(
     () =>
       Object.fromEntries(NOTIF_TYPES.map((n) => [n.key, true])) as Record<
@@ -125,19 +128,6 @@ export default function Settings() {
   const [cacheBytes, setCacheBytes] = React.useState<number | null>(null);
   const [localBytes, setLocalBytes] = React.useState<number | null>(null);
   const [clearingCache, setClearingCache] = React.useState(false);
-  // صورة الحساب في الصف العلوي — رابط موقّع من avatar_url الحالي،
-  // وبيتجدّد لو الصورة اتغيّرت (مفتاح مُصدَّر جديد كل رفع).
-  const [avatarUri, setAvatarUri] = React.useState<string | null>(null);
-  const avatarPath = profile?.avatar_url ?? null;
-  React.useEffect(() => {
-    let live = true;
-    void avatarSignedUrl(avatarPath).then((u) => {
-      if (live) setAvatarUri(u);
-    });
-    return () => {
-      live = false;
-    };
-  }, [avatarPath]);
   const [cacheMsg, setCacheMsg] = React.useState('');
   const refreshStorage = async () => {
     try {
@@ -164,6 +154,7 @@ export default function Settings() {
     (async () => {
       setLockOn(await isLockEnabled());
       setSaverOn(await loadDataSaver());
+      setWallpaper(await loadChatWallpaper());
       setVibrateOn(await isNotificationVibrationEnabled());
       setSoundFile(await getNotificationSound());
       try {
@@ -242,30 +233,15 @@ export default function Settings() {
     } catch {
       // تجاهل
     }
-    // مزامنة مع الخادم — push-send بيحترمها قبل الإرسال.
-    // الفشل مش صامت: بنرجّع المفتاح ونقول للمستخدم.
+    // مزامنة مع الخادم — push-send بيحترمها قبل الإرسال
     if (profile?.id) {
-      let ok = false;
       try {
-        const { error } = await supabase
+        await supabase
           .from('profiles')
           .update({ notif_disabled: disabled })
           .eq('id', profile.id);
-        ok = !error;
       } catch {
-        ok = false;
-      }
-      if (!ok) {
-        setNotifPrefs(notifPrefs);
-        const prevDisabled = Object.entries(notifPrefs)
-          .filter(([, on]) => !on)
-          .map(([k]) => k);
-        try {
-          await AsyncStorage.setItem(NOTIF_PREFS_KEY, JSON.stringify(prevDisabled));
-        } catch {
-          // تجاهل — الحالة المعروضة رجعت، والمحلي هيتزامن مع الخادم
-        }
-        appAlert(t('common.error'), t('misc.syncFailed'));
+        // تجاهل — المحلي بيضل، والخادم بيتزامن في الفتحة الجاية
       }
     }
   };
@@ -280,13 +256,8 @@ export default function Settings() {
   /** اختيار صوت الإشعار — بيتسجّل محليًا وعلى الخادم (عشان
    *  push-send يبعت بيه)، وبيتطبق من أول إشعار بعده. */
   const onPickSound = async (file: string) => {
-    const prev = soundFile;
     setSoundFile(file);
-    const ok = await setNotificationSound(file, profile?.id);
-    if (!ok) {
-      setSoundFile(prev);
-      appAlert(t('common.error'), t('misc.syncFailed'));
-    }
+    await setNotificationSound(file, profile?.id);
   };
 
   /** معاينة صوت من المنتقي — دوس تاني على نفس الصوت يوقفه. */
@@ -317,6 +288,10 @@ export default function Settings() {
     }
   }, [previewStatus.playing, previewStatus.didJustFinish, previewId]);
 
+  const onPickWallpaper = async (w: ChatWallpaper) => {
+    setWallpaper(w);
+    await saveChatWallpaper(w);
+  };
 
   /** تفعيل/إيقاف قفل التطبيق — التفعيل يحتاج بصمة مسجلة أو PIN،
    *  والإيقاف يحتاج تأكيد بالبصمة أو الـ PIN الأول. */
@@ -424,11 +399,7 @@ export default function Settings() {
     // الانعكاس لحظي: حفظ اللغة + قاعدة البيانات الأول، وبعدين
     // إعادة تحميل فورية لو الاتجاه اتقلب — بلا رسالة «أعد التشغيل».
     const flips = await setLanguage(lang);
-    const { error: langError } = await supabase
-      .from('profiles')
-      .update({ language: lang })
-      .eq('id', profile.id);
-    if (langError) appAlert(t('common.error'), t('misc.syncFailed'));
+    await supabase.from('profiles').update({ language: lang }).eq('id', profile.id);
     if (flips) await reloadForDirection();
   };
 
@@ -446,7 +417,6 @@ export default function Settings() {
     ]);
   };
 
-  const deletingRef = React.useRef(false);
   const deleteAccount = () => {
     appAlert(t('settings.deleteAccount'), t('settings.deleteConfirm'), [
       { text: t('common.cancel'), style: 'cancel' },
@@ -454,32 +424,12 @@ export default function Settings() {
         text: t('common.delete'),
         style: 'destructive',
         onPress: () => {
-          // تأكيد أخير بكلمة المرور: جلسة مفتوحة لوحدها مش كفاية
-          // لحذف نهائي — إعادة مصادقة قبل استدعاء الحذف.
-          appPrompt(
-            t('settings.deleteAccount'),
-            t('settings.deletePasswordPrompt'),
-            t('common.delete'),
-            async (password) => {
-              if (deletingRef.current) return;
-              const email = session?.user.email;
-              if (!email) {
-                // حساب من غير إيميل/كلمة مرور — الحذف بيقف هنا
-                // لحد ما يبقى فيه إعادة مصادقة خادمية مناسبة.
-                appAlert(t('common.error'), t('settings.deleteNoPassword'));
-                return;
-              }
-              deletingRef.current = true;
-              try {
-                const { error: authError } =
-                  await supabase.auth.signInWithPassword({
-                    email,
-                    password,
-                  });
-                if (authError) {
-                  appAlert(t('common.error'), t('settings.deleteWrongPassword'));
-                  return;
-                }
+          appAlert(t('settings.deleteAccount'), t('settings.deleteConfirm2'), [
+            { text: t('common.cancel'), style: 'cancel' },
+            {
+              text: t('common.delete'),
+              style: 'destructive',
+              onPress: async () => {
                 const { error } = await supabase.functions.invoke('delete-account');
                 if (error) {
                   appAlert(t('common.error'), t('common.error'));
@@ -487,12 +437,9 @@ export default function Settings() {
                 }
                 await signOut();
                 router.replace('/(auth)/login');
-              } finally {
-                deletingRef.current = false;
-              }
+              },
             },
-            { secure: true },
-          );
+          ]);
         },
       },
     ]);
@@ -505,9 +452,9 @@ export default function Settings() {
         {profile ? (
           <TouchableOpacity
             style={styles.accountRow}
-            onPress={() => pushOnce('/edit-profile')}>
+            onPress={() => router.push('/edit-profile')}>
             <Avatar
-              uri={avatarUri}
+              uri={null}
               name={profile.display_name ?? profile.anonymous_alias}
               size={52}
             />
@@ -528,7 +475,7 @@ export default function Settings() {
         <GlowCard>
           <TouchableOpacity
             style={styles.row}
-            onPress={() => pushOnce('/edit-profile')}>
+            onPress={() => router.push('/edit-profile')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
               <GlassIconChip name="person-outline" size={14} />
               <View style={{ flex: 1 }}>
@@ -542,7 +489,7 @@ export default function Settings() {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.row}
-            onPress={() => pushOnce('/(auth)/forgot-password')}>
+            onPress={() => router.push('/(auth)/forgot-password')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="key-outline" size={14} />
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
@@ -553,7 +500,7 @@ export default function Settings() {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.row}
-            onPress={() => pushOnce('/trust-center')}>
+            onPress={() => router.push('/trust-center')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="shield-checkmark-outline" size={14} />
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
@@ -562,7 +509,7 @@ export default function Settings() {
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={() => pushOnce('/support')}>
+          <TouchableOpacity style={styles.row} onPress={() => router.push('/support')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="chatbox-ellipses-outline" size={14} />
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
@@ -571,7 +518,7 @@ export default function Settings() {
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={() => pushOnce('/legal')}>
+          <TouchableOpacity style={styles.row} onPress={() => router.push('/legal')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
               <GlassIconChip name="document-text-outline" size={14} />
               <View style={{ flex: 1 }}>
@@ -638,29 +585,30 @@ export default function Settings() {
         </GlowCard>
 
         <View style={styles.sectionRow}>
-          <GlassIconChip name="color-palette-outline" size={14} />
+          <GlassIconChip name="image-outline" size={14} />
           <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
-            {t('settings.themes')}
+            {t('misc.chatWallpaper')}
           </Text>
         </View>
-        {/* الثيمات: بوكس واحد مدوّر، صف لكل ثيم — الاختيار يبدّل
-            شكل التطبيق والشات كله (بدل قسم خلفية الشات القديم) */}
-        <View style={styles.themeBox}>
-          {THEME_OPTIONS.map((th, i) => (
+        {/* خلفية الشات: سطح هادي (GlowCard) والصورة المصغرة فوقه */}
+        <GlowCard>
+          {WALLPAPER_OPTIONS.map((w) => (
             <TouchableOpacity
-              key={th.key}
-              onPress={() => void setThemeName(th.key)}
-              style={[styles.themeRow, i > 0 && styles.themeRowDivider]}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: themeName === th.key }}>
-              <View style={[styles.themeSwatch, { backgroundColor: th.swatch }]} />
-              <Text style={styles.themeName}>{t(th.label)}</Text>
-              {themeName === th.key ? (
-                <Ionicons name="checkmark" size={26} color={colors.accent} />
+              key={w.key}
+              onPress={() => void onPickWallpaper(w.key)}
+              style={styles.row}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+                <View style={[styles.wpThumb, { backgroundColor: colors.primary }]} />
+                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                  {t(w.label)}
+                </Text>
+              </View>
+              {wallpaper === w.key ? (
+                <Ionicons name="checkmark" size={20} color={colors.accent} />
               ) : null}
             </TouchableOpacity>
           ))}
-        </View>
+        </GlowCard>
 
         <View style={styles.sectionRow}>
           <GlassIconChip name="lock-closed-outline" size={14} />
@@ -803,26 +751,6 @@ export default function Settings() {
           ) : null}
         </GlowCard>
 
-        {/* حماية رسائلك: سطر واحد بيدخل على صفحتها (قرار Alex
-            2026-12-16) — الكارت الكبير المفرود اتشال من الإعدادات. */}
-        <View style={{ height: spacing.lg }} />
-        <GlowCard>
-          <TouchableOpacity
-            style={styles.row}
-            onPress={() => pushOnce('/message-protection')}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
-              <GlassIconChip name="shield-checkmark-outline" size={14} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                  {t('settings.e2eeSection')}
-                </Text>
-                <Text style={styles.rowDesc}>{t('settings.e2eeRowDesc')}</Text>
-              </View>
-            </View>
-            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
-          </TouchableOpacity>
-        </GlowCard>
-
         <View style={styles.sectionRow}>
           <GlassIconChip name="ban-outline" size={14} danger />
           <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
@@ -906,31 +834,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   /** حشوة أفقية حوالين صفوف المفاتيح (ToggleRow) — بتمنع المفتاح
    *  من اللزوق في طرف الكارت والقصّ من اليمين في الثيمين. */
   toggleWrap: { paddingHorizontal: spacing.sm },
-  /** بوكس الثيمات الواحد — أصغر شوية من النموذج الأول */
-  themeBox: {
-    backgroundColor: colors.themeBox,
-    borderRadius: 28,
-    overflow: 'hidden',
-  },
-  themeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 18,
-    minHeight: 88,
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-  },
-  themeRowDivider: {
-    borderTopWidth: 1,
-    borderTopColor: colors.divider,
-  },
-  themeSwatch: { width: 34, height: 50, borderRadius: 10 },
-  themeName: {
-    flex: 1,
-    color: colors.text,
-    fontSize: fonts.sizes.md + 1,
-    fontWeight: '600',
-  },
+  wpThumb: { width: 34, height: 52, borderRadius: 6 },
   accountRow: {
     flexDirection: 'row',
     alignItems: 'center',
