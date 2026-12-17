@@ -48,6 +48,10 @@ const SETTLE_VELOCITY = 600; // px/s — نموذج المعاينة 0.6px/ms
 const EDGE_RESISTANCE = 0.35;
 const SETTLE_MS = 280;
 
+// ثابت على مستوى الموديول: runOnJS بياخد نفس المرجع كل مرة،
+// بدل تمرير Keyboard.dismiss (مرجع ميثود) من جوه الإيماءة.
+const dismissKeyboard = () => Keyboard.dismiss();
+
 const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
   { initialPage, rtl, scrollEnabled, onPageProgress, onPageSelected, children },
   ref,
@@ -70,6 +74,7 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
   const touchStart = useSharedValue({ x: 0, y: 0 });
   const touchId = useSharedValue(-1);
   const decided = useSharedValue(false);
+  const activated = useSharedValue(false);
   const dragAllowed = useSharedValue(true);
   const endedCleanly = useSharedValue(false);
 
@@ -94,24 +99,12 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
     [maxPage, onPageProgress, reportActive],
   );
 
-  const animateTo = useCallback(
-    (index: number) => {
-      'worklet';
-      const target = Math.min(Math.max(Math.round(index), 0), maxPage);
-      currentPage.value = target;
-      progress.value = withTiming(
-        target,
-        { duration: SETTLE_MS, easing: Easing.out(Easing.cubic) },
-        (finished) => {
-          if (finished) runOnJS(onPageSelected)(target);
-        },
-      );
-    },
-    [maxPage, onPageSelected, progress, currentPage],
-  );
-
-  // نسخة JS من animateTo لدوسة التبويب وفحص بداية السحب:
-  // animateTo worklet للإيماءات، واستدعاؤها من JS مش مضمون.
+  // مفيش animateTo worklet منفصلة: منطق الاستقرار مكتوب inline
+  // جوه onEnd/onFinalize نفسهم. دالة worklet معرّفة جوه
+  // useCallback ومتاخدة closure في الإيماءة مش مضمونة
+  // الـ workletization، واستدعاؤها على خيط UI كان بيخرّج
+  // التطبيق مع أي لمسة (#55).
+  // نسخة JS لدوسة التبويب وفحص بداية السحب:
   const animateToJS = useCallback(
     (index: number) => {
       const target = clampPage(index);
@@ -167,6 +160,7 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
           touchId.value = touch.id;
           touchStart.value = { x: touch.absoluteX, y: touch.absoluteY };
           decided.value = false;
+          activated.value = false;
           endedCleanly.value = false;
         })
         .onTouchesMove((e, stateManager) => {
@@ -194,11 +188,15 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
           }
           // لسه ما اتقررش: لا صفحة بتتحرك ولا تبويب بيتبدّل
         })
-        .onBegin(() => {
+        .onStart(() => {
+          // onStart بس بعد التفعيل الأفقي فعلًا: الدوسة العادية
+          // والتمرير العمودي no-op كامل — لا إلغاء أنيميشن،
+          // لا قفل كيبورد، لا فحص صفوف.
+          activated.value = true;
           cancelAnimation(progress);
           startProgress.value = currentPage.value;
           dragAllowed.value = true;
-          runOnJS(Keyboard.dismiss)();
+          runOnJS(dismissKeyboard)();
           runOnJS(checkDragStart)();
         })
         .onUpdate((e) => {
@@ -216,7 +214,7 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
         })
         .onEnd((e) => {
           endedCleanly.value = true;
-          if (!dragAllowed.value) return;
+          if (!activated.value || !dragAllowed.value) return;
           const drag = e.translationX - Math.sign(e.translationX) * H_ACTIVATE;
           // خطوة منطقية: سحب يمين في العربي = التالي، وفي الإنجليزي السابق
           const step = (rtl ? 1 : -1) * (drag > 0 ? 1 : -1);
@@ -224,22 +222,48 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
             Math.abs(e.velocityX) > SETTLE_VELOCITY &&
             Math.sign(e.velocityX) === Math.sign(drag);
           const settle = Math.abs(drag) > SETTLE_DISTANCE || fling;
-          animateTo(currentPage.value + (settle ? step : 0));
+          // الاستقرار inline هنا (مش دالة worklet خارجية)
+          const target = Math.min(
+            Math.max(Math.round(currentPage.value + (settle ? step : 0)), 0),
+            maxPage,
+          );
+          currentPage.value = target;
+          progress.value = withTiming(
+            target,
+            { duration: SETTLE_MS, easing: Easing.out(Easing.cubic) },
+            (finished) => {
+              if (finished) runOnJS(onPageSelected)(target);
+            },
+          );
         })
         .onFinalize((_e, success) => {
+          // دوسة/تمرير عمودي ما اتفعّلش: no-op كامل
+          if (!activated.value) return;
           // إلغاء (مكالمة/تنبيه) ما يسيبش الصفحة مزاحة أبدًا
           if (!success && !endedCleanly.value) {
-            animateTo(currentPage.value);
+            const target = Math.min(
+              Math.max(Math.round(currentPage.value), 0),
+              maxPage,
+            );
+            currentPage.value = target;
+            progress.value = withTiming(
+              target,
+              { duration: SETTLE_MS, easing: Easing.out(Easing.cubic) },
+              (finished) => {
+                if (finished) runOnJS(onPageSelected)(target);
+              },
+            );
           }
         }),
     [
-      animateTo,
+      activated,
       checkDragStart,
       currentPage,
       decided,
       dragAllowed,
       endedCleanly,
       maxPage,
+      onPageSelected,
       progress,
       rtl,
       scrollEnabled,

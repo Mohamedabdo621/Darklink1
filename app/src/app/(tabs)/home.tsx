@@ -17,8 +17,6 @@ import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fetchTimeline } from '../../services/timeline';
-import { fetchFeedPage, startFeedSession } from '../../services/feed';
-import { hasJustPublishedPost } from '../../lib/justPublished';
 import { useAuth } from '../../contexts/AuthContext';
 import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
 import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
@@ -219,74 +217,30 @@ export default function Home() {
   const [feedDone, setFeedDone] = useState(false);
   const [feedLoaded, setFeedLoaded] = useState(false);
   const feedLoadingRef = useRef(false);
-  // جلسة Feed الثابتة (خوارزمية 8/8/4 + Seen + cooldown): بتتبدأ عند
-  // الفتح/السحب للتحديث بس، والصفحات بتتكمل بـ Cursor بالموضع.
-  // لو الـ RPCs لسه مش حية (الـ migration ما اتطبقتش) بنرجع للتايم
-  // لاين القديم تلقائيًا — الرئيسية شغالة قبل التطبيق وبعده.
-  const feedSessionRef = useRef<{ sessionId: string; cursor: number | null } | null>(null);
+  // التايم لاين القديم فقط (أُلغيت خوارزمية Feed 8/8/4 بقرار Alex
+  // 2026-12-17): أول صفحة من get_timeline، والصفحات التالية بمؤشر
+  // آخر created_at — بلا جلسات وبلا Seen وبلا ترتيب خوارزمي.
+  const feedPostsRef = useRef<Post[]>([]);
+  useEffect(() => {
+    feedPostsRef.current = feedPosts;
+  }, [feedPosts]);
   const loadFeed = useCallback(async (reset = false) => {
     if (feedLoadingRef.current) return;
     feedLoadingRef.current = true;
     setFeedBusy(true);
     try {
-      if (reset || !feedSessionRef.current) {
-        const session = await startFeedSession();
-        if (session) {
-          const page = await fetchFeedPage(session.sessionId, 0);
-          if (page) {
-            feedSessionRef.current = {
-              sessionId: session.sessionId,
-              cursor: page.nextCursor,
-            };
-            setFeedPosts(page.posts);
-            setFeedDone(page.nextCursor === null);
-            setFeedLoaded(true);
-            return;
-          }
-        }
-        // مفيش جلسة (RPC مش حية/فشلت): تايم لاين قديم من الأول
-        feedSessionRef.current = null;
+      if (reset) {
         const rows = await fetchTimeline(undefined, 'all', null);
         setFeedPosts(rows);
         setFeedDone(rows.length < 20);
         setFeedLoaded(true);
         return;
       }
-      const current = feedSessionRef.current;
-      if (current.cursor === null) {
-        setFeedDone(true);
-        return;
-      }
-      const page = await fetchFeedPage(current.sessionId, current.cursor);
-      if (!page) {
-        // الجلسة انتهت/فشلت في النص: منكمّلش بترتيب مخلوط — الصفحة
-        // الجاية (سحب/فتح) تبدأ جلسة جديدة، واللي ظاهر يفضل زي ما هو
-        feedSessionRef.current = null;
-        setFeedDone(true);
-        return;
-      }
-      feedSessionRef.current = {
-        sessionId: current.sessionId,
-        cursor: page.nextCursor,
-      };
-      setFeedDone(page.nextCursor === null);
-      setFeedPosts((prev) => {
-        const seen = new Set(prev.map((x) => x.id));
-        return [...prev, ...page.posts.filter((x) => !seen.has(x.id))];
-      });
-    } finally {
-      setFeedBusy(false);
-      feedLoadingRef.current = false;
-    }
-  }, []);
-  // صفحة تايم لاين قديمة (وضع التراجع بس): مؤشرها آخر created_at
-  const loadMoreTimeline = useCallback(async () => {
-    if (feedLoadingRef.current || feedSessionRef.current) return;
-    feedLoadingRef.current = true;
-    setFeedBusy(true);
-    try {
       const last = feedPostsRef.current[feedPostsRef.current.length - 1];
-      if (!last) return;
+      if (!last) {
+        setFeedDone(true);
+        return;
+      }
       const rows = await fetchTimeline(last.created_at, 'all', null);
       if (rows.length < 20) setFeedDone(true);
       setFeedPosts((prev) => {
@@ -298,15 +252,10 @@ export default function Home() {
       feedLoadingRef.current = false;
     }
   }, []);
-  const feedPostsRef = useRef<Post[]>([]);
-  useEffect(() => {
-    feedPostsRef.current = feedPosts;
-  }, [feedPosts]);
   const loadMoreFeed = useCallback(() => {
     if (feedDone || feedBusy || !feedLoaded) return;
-    if (feedSessionRef.current) void loadFeed(false);
-    else void loadMoreTimeline();
-  }, [feedDone, feedBusy, feedLoaded, loadFeed, loadMoreTimeline]);
+    void loadFeed(false);
+  }, [feedDone, feedBusy, feedLoaded, loadFeed]);
   // معالجات ثابتة لبطاقات البوستات — عشان React.memo في PostCard
   // يشتغل فعلًا ومفيش بطاقة تترسم من غير سبب
   const onPostChanged = useCallback((updated: Post) => {
@@ -323,14 +272,6 @@ export default function Home() {
   useEffect(() => {
     void loadFeed(true);
   }, [loadFeed]);
-  // رجوع للرئيسية بعد نشر بوست: جلسة Feed جديدة فورًا عشان البوست
-  // اللي لسه منشور يتصدّر (startFeedSession بيستهلك justPublished).
-  // من غير نشر معلّق مفيش إعادة تحميل — الرجوع العادي زي ما هو.
-  useFocusEffect(
-    useCallback(() => {
-      if (hasJustPublishedPost()) void loadFeed(true);
-    }, [loadFeed]),
-  );
   useWebWindowScrollEndReached(
     useCallback(() => {
       loadMoreFeed();

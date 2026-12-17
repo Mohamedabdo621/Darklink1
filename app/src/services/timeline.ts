@@ -9,7 +9,6 @@ import {
   uploadMedia,
   uploadMediaWithProgress,
 } from '../lib/mediaStorage';
-import { setJustPublishedPostId } from '../lib/justPublished';
 import type { FollowRequest, FollowUser, Post, PostComment } from '../lib/types';
 
 export type TimelineFilter = 'all' | 'friends' | 'saved' | 'mine' | 'tag' | 'foryou';
@@ -161,9 +160,6 @@ export async function createPost(
   if (!result.ok && mediaPath) {
     await deleteMedia('post-media', mediaPath);
   }
-  // نجاح النشر من أي مسار (نص/صورة/فيديو/متعدد): علّم البوست
-  // كـ«لسه منشور» عشان جلسة الفيد الجاية تصدّره في الرئيسية.
-  if (result.ok && result.id) setJustPublishedPostId(result.id);
   return result;
 }
 

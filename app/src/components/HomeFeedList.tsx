@@ -1,19 +1,17 @@
-// DARKLINK — قائمة الرئيسية الافتراضية (Virtualized) + Seen بالظهور.
+// DARKLINK — قائمة الرئيسية الافتراضية (Virtualized).
 //
 // قبل كده: ScrollView بيرسم كل المنشورات بـ map مرة واحدة — الذاكرة
 // والمعالج بيزيدوا مع كل صفحة والتمرير بيهنّج. دلوقتي على الموبايل
 // FlatList (مدمجة في React Native، بلا مكتبة جديدة): اللي بره الشاشة
-// مبيترسمش، وonEndReached بيجيب الصفحة اللي بعدها، وviewability
-// (≥50% ظاهر لمدة ≥ثانية) بيعلّم البوست Seen عند الخادم.
+// مبيترسمش، وonEndReached بيجيب الصفحة اللي بعدها من التايم لاين.
 //
 // الويب: الصفحة نفسها بتسكرول (هيدر لاصق على الديسكتوب) فبنفضل على
-// العرض العادي في تدفق المستند زي قبل كده بالظبط — والـ Seen على
-// الويب مش متتبع هنا (الموبايل هو المرجع).
+// العرض العادي في تدفق المستند زي قبل كده بالظبط.
 //
 // ملحوظة تنسيق: الشاشة الرئيسية ممكن يلمسها فريق الفيديو — القائمة
 // معزولة هنا عشان تعارض الدمج يبقى في ملف واحد صغير، والهيدر/الستوري
 // بيوصلوا كـ header من home.tsx من غير ما يتغيّر شكلهم.
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback } from 'react';
 import {
   FlatList,
   Platform,
@@ -23,15 +21,7 @@ import {
 } from 'react-native';
 import PostCard from './PostCard';
 import { SkeletonPost } from './Skeleton';
-import { flushPostsSeen, queuePostsSeen } from '../services/feed';
 import type { Post } from '../lib/types';
-
-// ثابت على مستوى الوحدة: FlatList بيشترط viewabilityConfig ما
-// يتغيّرش بعد التركيب، وثابت الوحدة أثبت من useRef().current.
-const VIEWABILITY_CONFIG = {
-  itemVisiblePercentThreshold: 50,
-  minimumViewTime: 1000,
-};
 
 export interface HomeFeedListProps {
   /** الهيدر + شريط الستوري (بيترسموا فوق القائمة زي قبل كده) */
@@ -64,22 +54,6 @@ export default function HomeFeedList(props: HomeFeedListProps) {
     onScrollY,
     refreshControl,
   } = props;
-
-  // Seen: ≥50% من البوست ظاهر لمدة ثانية كاملة على الأقل — التمرير
-  // السريع مبيعلّمش، والمؤقت بيتلغي لو البوست خرج قبل الثانية
-  // (سلوك minimumViewTime في FlatList نفسه).
-  const viewabilityConfig = VIEWABILITY_CONFIG;
-  const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: { isViewable: boolean; item: Post }[] }) => {
-      const ids = viewableItems
-        .filter((v) => v.isViewable && v.item && !v.item.is_mine)
-        .map((v) => v.item.id);
-      if (ids.length) queuePostsSeen(ids);
-    },
-    [],
-  );
-  // مغادرة الشاشة: ابعت أي Seen معلّق بدل ما يستنى المؤقت
-  useEffect(() => () => void flushPostsSeen(), []);
 
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<Post>) => (
@@ -149,8 +123,6 @@ export default function HomeFeedList(props: HomeFeedListProps) {
       refreshControl={refreshControl}
       onEndReached={onEndReached}
       onEndReachedThreshold={0.5}
-      viewabilityConfig={viewabilityConfig}
-      onViewableItemsChanged={onViewableItemsChanged}
       // افتراضية آمنة: نافذة رسم صغيرة حوالين الشاشة، وبلا
       // removeClippedSubviews (بيعمل مشاكل مع الفيديو على أندرويد)
       initialNumToRender={6}

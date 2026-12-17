@@ -54,6 +54,14 @@ function loadVolumeManager(): VolumeManagerApi | null {
 }
 
 function startVolumeButtonListener() {
+  // عزل لغم المكتبة: react-native-volume-manager@2.2.0 بيسجّل
+  // BroadcastReceiver من غير RECEIVER_NOT_EXPORTED، وعلى
+  // Android 14+ (API 34) مع targetSdk حديث التسجيل ده بيرمي
+  // SecurityException ناتيف يقفل التطبيق — وtry/catch في JS
+  // ما يمسكوش. فعلى API 34+ ما بنلمسش المستمع أصلًا؛ زرار
+  // السماعة على الفيديو شغال عادي. يتشال العزل ده لما المكتبة
+  // تصلّح التسجيل أو نبدّلها.
+  if (Platform.OS === 'android' && Number(Platform.Version) >= 34) return;
   const generation = ++volumeListenerGeneration;
   const manager = loadVolumeManager();
   if (!manager) return;
@@ -64,17 +72,22 @@ function startVolumeButtonListener() {
     .then(({ volume }) => {
       if (generation !== volumeListenerGeneration || volumeButtonUsers === 0) return;
       lastKnownVolume = volume;
-      volumeSubscription = manager.addVolumeListener((result) => {
-        // أندرويد بيبلّغ أنواع صوت تانية (رنين/منبه) — الميديا بس
-        if (result.type && result.type !== 'music') return;
-        const prev = lastKnownVolume;
-        lastKnownVolume = result.volume;
-        if (result.volume <= 0.001) {
-          setFeedVideoMuted(true);
-        } else if (prev !== null && result.volume > prev + 0.001) {
-          setFeedVideoMuted(false);
-        }
-      });
+      try {
+        volumeSubscription = manager.addVolumeListener((result) => {
+          // أندرويد بيبلّغ أنواع صوت تانية (رنين/منبه) — الميديا بس
+          if (result.type && result.type !== 'music') return;
+          const prev = lastKnownVolume;
+          lastKnownVolume = result.volume;
+          if (result.volume <= 0.001) {
+            setFeedVideoMuted(true);
+          } else if (prev !== null && result.volume > prev + 0.001) {
+            setFeedVideoMuted(false);
+          }
+        });
+      } catch {
+        // فشل تسجيل المستمع — الميزة صامتة، السماعة شغالة
+        volumeSubscription = null;
+      }
     })
     .catch(() => {
       // مفيش موديول ناتيف/فشل قراءة — الميزة صامتة، السماعة شغالة
@@ -83,7 +96,11 @@ function startVolumeButtonListener() {
 
 function stopVolumeButtonListener() {
   volumeListenerGeneration += 1;
-  volumeSubscription?.remove();
+  try {
+    volumeSubscription?.remove();
+  } catch {
+    // إزالة فاشلة ما تقفلش التطبيق
+  }
   volumeSubscription = null;
   lastKnownVolume = null;
 }
