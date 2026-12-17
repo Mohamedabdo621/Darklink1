@@ -33,6 +33,8 @@ import { IntentionalPressable } from '../components/IntentionalPressable';
 import { GlassIconButton } from '../components/GlassIconButton';
 import { SmoothSheet } from '../components/SmoothSheet';
 import { formatTimeAr } from '../lib/format';
+import { VideoErrorOverlay } from '../components/VideoErrorOverlay';
+import { recordLastVideoError } from '../lib/videoProcess';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
 import type { Story } from '../lib/types';
@@ -60,31 +62,108 @@ import type { ThemeColors } from '../theme';
 /** مدة القصة الواحدة — شريط التقدم بيمتلئ خلالها */
 const STORY_MS = 5000;
 
+/** صمت المشغل الشغال من غير readyToPlay أطول من كده = خطأ باين
+ *  (نفس حارس ReelVideo) بدل شاشة سودا صامتة. */
+const PLAYER_STALL_MS = 12_000;
+
 /** ستوري فيديو ملء الشاشة — يشتغل بصوت ويقف مع إيقاف الستوري،
- *  ومدته الحقيقية بتتبلغ لشريط التقدم. */
-function StoryVideo({ url, paused, onDuration }: { url: string; paused: boolean; onDuration: (sec: number) => void }) {
+ *  ومدته الحقيقية بتتبلغ لشريط التقدم. خطأ المشغل ما بيعديش
+ *  صامت: حالة خطأ + حاول تاني (إعادة تحميل نفس المصدر، باحترام
+ *  الإيقاف الحالي) + تسجيل، وبيبلّغ الأب عشان شريط التقدم يقف
+ *  وما يعدّيش القصة قبل ما المستخدم يحاول. */
+function StoryVideo({
+  url,
+  paused,
+  onDuration,
+  onFailedChange,
+}: {
+  url: string;
+  paused: boolean;
+  onDuration: (sec: number) => void;
+  onFailedChange: (failed: boolean) => void;
+}) {
   const player = useVideoPlayer(url, (p) => {
     p.loop = false;
     p.play();
   });
+  const [failed, setFailed] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const failedRef = useRef(false);
+  const fail = useCallback(
+    (message: string) => {
+      if (!failedRef.current) {
+        failedRef.current = true;
+        recordLastVideoError(new Error(`story_playback_error: ${message}`), 'playback');
+        onFailedChange(true);
+      }
+      setFailed(true);
+      setReady(false);
+    },
+    [onFailedChange],
+  );
+  useEventListener(player, 'statusChange', ({ status, error }) => {
+    if (status === 'readyToPlay') setReady(true);
+    else if (status === 'error') fail(error?.message ?? 'unknown_player_error');
+  });
+  useEffect(() => {
+    if (paused || ready || failed) return;
+    const id = setTimeout(() => fail('player_stalled_no_ready'), PLAYER_STALL_MS);
+    return () => clearTimeout(id);
+  }, [paused, ready, failed, url, retryNonce, fail]);
   useEffect(() => {
     try {
-      if (paused) player.pause();
+      if (paused || failed) player.pause();
       else player.play();
     } catch {
       // المشغل اتفك
     }
-  }, [player, paused]);
+  }, [player, paused, failed]);
   useEventListener(player, 'timeUpdate', () => {
     if (player.duration > 0) onDuration(player.duration);
   });
+  const retry = useCallback(() => {
+    // حالة الخطأ (وإيقاف شريط التقدم) بتفضل لحد ما المصدر يتبدل
+    // فعلًا — مسحها قبل كده بيشغّل المصدر الفاشل ويرجع الخطأ فورًا
+    setReady(false);
+    setRetryNonce((n) => n + 1);
+    player
+      .replaceAsync(url)
+      .then(() => {
+        failedRef.current = false;
+        setFailed(false);
+        onFailedChange(false);
+        try {
+          player.loop = false;
+          // paused هنا ممكن تكون true بسبب الخطأ نفسه — أثر الإيقاف
+          // عند الأب هيشغّلها لما الحالة تتمسح لو مفيش إيقاف تاني
+          if (!paused) player.play();
+        } catch {
+          // المشغل اتفك — تجاهل
+        }
+      })
+      .catch((e: unknown) => {
+        recordLastVideoError(
+          new Error(
+            `story_playback_error: retry_failed ${e instanceof Error ? e.message : ''}`,
+          ),
+          'playback',
+        );
+        setFailed(true);
+      });
+  }, [onFailedChange, paused, player, url]);
+  // Fragment مش View مغلفة: طبقة الخطأ لازم تبقى أخت لمناطق لمس
+  // التنقل عشان zIndex بتاعها يطلع فوقها وزرار حاول تاني يتداس
   return (
-    <VideoView
-      player={player}
-      style={StyleSheet.absoluteFill}
-      contentFit="cover"
-      nativeControls={false}
-    />
+    <>
+      <VideoView
+        player={player}
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+        nativeControls={false}
+      />
+      {failed ? <VideoErrorOverlay onRetry={retry} /> : null}
+    </>
   );
 }
 
@@ -119,6 +198,8 @@ export default function StoryViewer() {
   // ضغطة مطولة على الستوري = إيقاف مؤقت (زي واتساب)
   const [holding, setHolding] = useState(false);
   const [videoDur, setVideoDur] = useState<{ id: string; sec: number } | null>(null);
+  // فيديو القصة الحالية فشل: شريط التقدم يقف لحد حاول تاني/التنقل
+  const [videoFailedId, setVideoFailedId] = useState<string | null>(null);
 
   // سحب لتحت للخروج من الاستوري (زي واتساب): الشاشة بتنزل مع الصباع
   // وبتبهت؛ الإفلات بعد ربع الشاشة (أو بسرعة كافية لتحت) بيقفلها،
@@ -264,7 +345,8 @@ export default function StoryViewer() {
   // شريط التقدم بيمتلئ 0→100% خلال مدة القصة، والانتقال للقصة اللي بعدها
   // بيحصل لما الأنيميشن يخلص — فالإيقاف المؤقت (تعليق/ورقة/ضغطة مطولة)
   // بيوقف الشريط والمؤقت مع بعض، والإفلات بيكمل من نفس النقطة
-  const paused = commentFocused || sheet !== 'none' || holding;
+  const paused =
+    commentFocused || sheet !== 'none' || holding || videoFailedId === current?.id;
   /** ضغطة سريعة (<250ms) على الثلث الأيمن/الأيسر = تنقّل، والضغطة
    *  المطولة = إيقاف مؤقت طول ما الإصبع على الشاشة */
   const HOLD_TAP_MS = 250;
@@ -481,9 +563,13 @@ export default function StoryViewer() {
       {current.type === 'video' ? (
         mediaUrl ? (
           <StoryVideo
+            key={current.id}
             url={mediaUrl}
             paused={paused}
             onDuration={(sec) => setVideoDur({ id: current.id, sec })}
+            onFailedChange={(failed) =>
+              setVideoFailedId(failed ? current.id : null)
+            }
           />
         ) : (
           <Text style={styles.loading}>…</Text>

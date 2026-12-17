@@ -28,6 +28,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { useAuth, getCachedProfile } from '../../contexts/AuthContext';
 import { NeonButton } from '../../components/ui';
+import { HomeSkeleton } from '../../components/Skeleton';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fonts, radius, spacing } from '../../theme';
 
@@ -205,6 +206,23 @@ export default function TabsLayout() {
     activeTabIndex >= 0 ? activeTabIndex : 0,
   );
   const visualRef = useRef(visualTabIndex);
+  // تأجيل تركيب الصفحات غير المزارة (أداء): قبل كده الأربع صفحات
+  // كانت بتتركّب دايمًا فجلبها وrealtime ومشغلاتها بيشتغلوا كلهم
+  // من أول فتح. دلوقتي الصفحة بتتركّب أول مرة تبقى هي الأقرب
+  // (دوسة تبويب/نص سحبة/تنقّل خارجي) وبعدها بتفضل مركّبة بحالتها.
+  // قبل الزيارة مكانها هيكل انتظار خفيف بيتسحب مع الصفحات عادي،
+  // فالسحب والكبسولة زي ما هما والـ pager نفسه ما اتلمسش.
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<number>>(
+    () => new Set([activeTabIndex >= 0 ? activeTabIndex : 0]),
+  );
+  const markVisited = useCallback((index: number) => {
+    setVisitedTabs((prev) => {
+      if (prev.has(index)) return prev;
+      const next = new Set(prev);
+      next.add(index);
+      return next;
+    });
+  }, []);
   // مزامنة النشط البصري مع المسار أثناء الرندر (نمط React
   // المعتمد بدل setState جوه effect) — السحب بيحرّكه بعد كده
   // من onPageProgress لحد ما المسار يستقر على صفحة جديدة.
@@ -216,6 +234,12 @@ export default function TabsLayout() {
     // بالأيقونة العريضة لهدفها قبل ما الكبسولة توصل (نطة).
     // الويب مفيهوش سحب صفحات فبيتزامن مع المسار على طول.
     if (Platform.OS === 'web') setVisualTabIndex(activeTabIndex);
+    // تنقّل خارجي لتبويب لسه ما اتزارش: ركّبه دلوقتي
+    if (!visitedTabs.has(activeTabIndex)) {
+      const next = new Set(visitedTabs);
+      next.add(activeTabIndex);
+      setVisitedTabs(next);
+    }
   }
   const pagerRef = useRef<TabPagerHandle>(null);
   const currentPageRef = useRef(activeTabIndex >= 0 ? activeTabIndex : 0);
@@ -296,9 +320,11 @@ export default function TabsLayout() {
       if (nearest !== visualRef.current) {
         visualRef.current = nearest;
         setVisualTabIndex(nearest);
+        // الصفحة بقت هي الأقرب (نص السحبة): أول زيارة = تركيب وجلب
+        markVisited(nearest);
       }
     },
-    [pageProgress],
+    [pageProgress, markVisited],
   );
   const onPageSelected = useCallback((index: number) => {
     if (
@@ -312,32 +338,45 @@ export default function TabsLayout() {
     // navigate مش push: تبديل تبويب حقيقي ما بيكدّسش نسخ
     router.navigate(TABS[index].href);
   }, []);
-  const onTabPress = useCallback((index: number) => {
-    showTabBar();
-    if (usePagerRef.current && index !== currentPageRef.current) {
-      currentPageRef.current = index;
-      pagerRef.current?.setPage(index);
-    }
-  }, []);
-  // عناصر الصفحات ثابتة مرة واحدة: ريندر الشريط ما يبنيش الشاشات
-  // من جديد ولا يمرّر أطفال جداد للـ pager.
-  const pagerPages = useMemo(
-    () => [
-      <View key="home" style={{ flex: 1 }} collapsable={false}>
-        <HomePage />
-      </View>,
-      <View key="chats" style={{ flex: 1 }} collapsable={false}>
-        <ChatsPage />
-      </View>,
-      <View key="discover" style={{ flex: 1 }} collapsable={false}>
-        <DiscoverPage />
-      </View>,
-      <View key="profile" style={{ flex: 1 }} collapsable={false}>
-        <ProfilePage />
-      </View>,
-    ],
-    [],
+  const onTabPress = useCallback(
+    (index: number) => {
+      showTabBar();
+      // ركّب الصفحة قبل الانزلاق عشان جلبها يبدأ مع الحركة
+      markVisited(index);
+      if (usePagerRef.current && index !== currentPageRef.current) {
+        currentPageRef.current = index;
+        pagerRef.current?.setPage(index);
+      }
+    },
+    [markVisited],
   );
+  // عناصر الصفحات: ريندر الشريط ما يبنيش الشاشات من جديد (الصفحات
+  // memo بلا props)، والقائمة بتتبني بس لما صفحة تتزار أول مرة.
+  // غير المزارة مكانها هيكل خفيف — لا جلب ولا realtime ولا مشغلات.
+  const pagerPages = useMemo(() => {
+    const pages = [HomePage, ChatsPage, DiscoverPage, ProfilePage];
+    return pages.map((Page, i) => (
+      <View key={TABS[i].name} style={{ flex: 1 }} collapsable={false}>
+        {visitedTabs.has(i) ? (
+          <Page />
+        ) : (
+          <View
+            style={{ flex: 1, paddingHorizontal: spacing.md, paddingTop: 72, gap: 14 }}>
+            {[0, 1, 2, 3].map((row) => (
+              <View
+                key={row}
+                style={{
+                  height: 64,
+                  borderRadius: radius.lg,
+                  backgroundColor: colors.surface,
+                }}
+              />
+            ))}
+          </View>
+        )}
+      </View>
+    ));
+  }, [visitedTabs, colors.surface]);
   // الويب: الصفحة نفسها بتسكرول في كل التبويبات (بما فيها
   // المحادثات والبحث)، فبنرصد سكرول النافذة هنا مرة واحدة.
   useEffect(() => {
@@ -369,6 +408,11 @@ export default function TabsLayout() {
       live = false;
     };
   }, []);
+  // حارس مصادقة التبويبات: أثناء تحميل الجلسة هيكل الرئيسية
+  // (فتح فوري)، ومن غير جلسة تحويل لتسجيل الدخول — التبويبات
+  // مبتتركّبش ولا بتجلب بيانات قبل الجلسة.
+  if (loading) return <HomeSkeleton />;
+  if (!session) return <Redirect href="/(auth)/login" />;
   // الجلب فشل (شبكة/قاعدة) — شاشة إعادة محاولة بدل التحويل لصفحة
   // إكمال البيانات (بتغطي كمان الدخول من لينك تأكيد الإيميل).
   if (!loading && session && profileError) {

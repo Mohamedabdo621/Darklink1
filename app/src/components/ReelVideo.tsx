@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import {
   AppState,
   Dimensions,
+  Image,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -9,17 +10,21 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useEventListener } from 'expo';
 import { useFocusEffect } from 'expo-router';
+import { useTranslation } from 'react-i18next';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import { mediaRatioCache } from './NaturalImage';
-import { formatClock } from '../lib/videoProcess';
+import { formatClock, recordLastVideoError } from '../lib/videoProcess';
 import { useTheme } from '../contexts/ThemeContext';
 import { useVideoPreviewsHeld } from '../lib/videoPreviewHold';
 import { useTabPageActive } from '../lib/tabPager';
 import {
+  getFeedVideoPosition,
   reportFeedVideoVisibility,
+  saveFeedVideoPosition,
   setFeedVideoMuted,
   unregisterFeedVideo,
   useFeedVideoMuted,
@@ -42,25 +47,66 @@ import {
  *   مغادرة التبويب أو خروج التطبيق للخلفية أو فقدان تركيز
  *   الشاشة، ويرجع يكمل من مكانه عند الرجوع.
  *
+ * إصلاح إنتاجي 2026-12-17 (فيديو أسود 0:00 صامت):
+ * - مشغّل واحد فعليًا: المصدر مربوط بالنشط الشغال بس، وغير
+ *   النشط مصدره null (مفككه محرر) وبيعرض poster ثابت. الموضع
+ *   بيتحفظ بالرابط فالرجوع يكمل من مكانه.
+ * - poster: من posterUrl لو جاي من الخادم، وإلا أول فريم
+ *   بيتولد مرة واحدة بالرابط لما الفيديو يقرب من الشاشة
+ *   (وممنوع أثناء تحرير المفككات لتجهيز نشر).
+ * - خطأ المشغل ما بيعديش صامت: statusChange=error أو صمت
+ *   ١٢ ثانية من غير جاهزية = حالة خطأ باينة + زرار حاول تاني
+ *   + تسجيل في error_logs، والمفكك بيتحرر لحد إعادة المحاولة.
+ *
  * frameRatio مفروضة من كاروسيل الصور (إطار موحّد لكل العناصر)؛
  * من غيرها الإطار 4:5 قصّ زي فوق.
  */
 const FEED_FRAME_RATIO = 4 / 5;
 const HOLD_MS = 350;
 const HOLD_MOVE = 10;
+/** صمت المشغل النشط من غير readyToPlay أطول من كده = خطأ باين. */
+const STALL_MS = 12_000;
+
+// poster أول فريم بالرابط — مرة واحدة للجلسة، والفشل بيتحفظ
+// null عشان ما نعيدش توليد فاشل مع كل تمريرة
+const posterCache = new Map<string, string | null>();
+const posterInFlight = new Map<string, Promise<string | null>>();
+
+function loadPoster(url: string): Promise<string | null> {
+  const cached = posterCache.get(url);
+  if (cached !== undefined) return Promise.resolve(cached);
+  let pending = posterInFlight.get(url);
+  if (!pending) {
+    pending = VideoThumbnails.getThumbnailAsync(url, { time: 0, quality: 0.4 })
+      .then((r) => r.uri)
+      .catch(() => null)
+      .then((uri) => {
+        posterCache.set(url, uri);
+        posterInFlight.delete(url);
+        return uri;
+      });
+    posterInFlight.set(url, pending);
+  }
+  return pending;
+}
 
 export function ReelVideo({
   url,
+  posterUrl,
   frameRatio,
   onNaturalRatio,
   onDoubleTap,
 }: {
   url: string;
+  /** غلاف جاي من الخادم لو موجود — وإلا بيتولد أول فريم محليًا */
+  posterUrl?: string | null;
   frameRatio?: number;
   onNaturalRatio?: (ratio: number) => void;
   onDoubleTap?: () => void;
 }) {
   const { colors } = useTheme();
+  const { t, i18n } = useTranslation();
+  const ar = i18n.language?.startsWith('ar');
   const wrapRef = useRef<React.ElementRef<typeof View>>(null);
   const videoId = useId();
   const muted = useFeedVideoMuted();
@@ -71,6 +117,13 @@ export function ReelVideo({
   const [speeding, setSpeeding] = useState(false);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [nearVisible, setNearVisible] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [generatedPoster, setGeneratedPoster] = useState<string | null>(
+    () => posterCache.get(url) ?? null,
+  );
   // النسبة مربوطة بالرابط عشان إعادة الاستخدام برابط جديد متورّثش نسبة اللي قبله
   const [measured, setMeasured] = useState<{ url: string; ratio: number } | undefined>(undefined);
   const naturalRatio = measured?.url === url ? measured.ratio : mediaRatioCache.get(url);
@@ -78,10 +131,16 @@ export function ReelVideo({
   const ratio =
     frameRatio ??
     (naturalRatio && naturalRatio > FEED_FRAME_RATIO ? naturalRatio : FEED_FRAME_RATIO);
+  const posterUri = posterUrl ?? generatedPoster;
 
   // أثناء تجهيز فيديو للنشر المصدر null فالمفكك يتحرر للمحرك
   const held = useVideoPreviewsHeld();
-  const player = useVideoPlayer(held ? null : url, (p) => {
+  const canPlay = pageActive && focused && appActive && !held;
+  const playing = canPlay && isActiveVideo && !failed;
+  // مشغّل نشط واحد: المصدر مربوط بالشغال بس — غيره poster
+  // ومفكك محرر، والفاشل مفككه محرر لحد ما المستخدم يحاول تاني
+  const attached = playing;
+  const player = useVideoPlayer(attached ? url : null, (p) => {
     p.loop = true;
     p.muted = true;
     p.staysActiveInBackground = false;
@@ -103,7 +162,17 @@ export function ReelVideo({
     return () => sub.remove();
   }, []);
 
-  const canPlay = pageActive && focused && appActive && !held;
+  // رابط جديد على نفس المكوّن (إعادة استخدام القائمة): صفّر
+  // حالة الخطأ/الجاهزية/المدة وposter المولّد للرابط القديم
+  const [prevUrl, setPrevUrl] = useState(url);
+  if (prevUrl !== url) {
+    setPrevUrl(url);
+    setFailed(false);
+    setReady(false);
+    setDuration(0);
+    setProgress(0);
+    setGeneratedPoster(posterCache.get(url) ?? null);
+  }
 
   // نسبة الظهور الفعلية (رأسي وأفقي — صفحة تبويب مجاورة بره
   // الشاشة نسبتها صفر) بتتبلّغ للتحكيم: الأعلى ≥٥٠٪ هو اللي
@@ -119,7 +188,9 @@ export function ReelVideo({
         const win = Dimensions.get('window');
         const overlapW = Math.max(0, Math.min(x + w, win.width) - Math.max(x, 0));
         const overlapH = Math.max(0, Math.min(y + h, win.height) - Math.max(y, 0));
-        reportFeedVideoVisibility(videoId, (overlapW * overlapH) / (w * h));
+        const fraction = (overlapW * overlapH) / (w * h);
+        reportFeedVideoVisibility(videoId, fraction);
+        setNearVisible(fraction > 0.05);
       });
     };
     check();
@@ -129,7 +200,19 @@ export function ReelVideo({
 
   useEffect(() => () => unregisterFeedVideo(videoId), [videoId]);
 
-  const playing = canPlay && isActiveVideo;
+  // poster أول فريم لما الفيديو يقرب — مرة واحدة بالرابط،
+  // وممنوع أثناء تحرير المفككات (تجهيز نشر شغال)
+  useEffect(() => {
+    if (!nearVisible || !canPlay || held || posterUrl || posterCache.has(url)) return;
+    let alive = true;
+    void loadPoster(url).then((uri) => {
+      if (alive && uri) setGeneratedPoster(uri);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [nearVisible, canPlay, held, posterUrl, url]);
+
   // زرار رفع صوت الموبايل يفك كتم الجلسة طول ما الفيديو ده شغال
   useFeedVolumeButtons(playing);
   // الوقف لأي سبب يلغي 2x بصريًا وفعليًا — الرجوع بسرعة طبيعية
@@ -145,6 +228,62 @@ export function ReelVideo({
       // المشغل اتفك — تجاهل
     }
   }, [player, playing, muted, speedingNow]);
+
+  // فصل المصدر (تمرير بعيد/تبويب/خلفية/خطأ) يحفظ الموضع
+  // والجاهزية بتتصفر عشان الـ poster يغطي لحد ما يرجع يجهز
+  const wasAttachedRef = useRef(false);
+  useEffect(() => {
+    if (attached) {
+      wasAttachedRef.current = true;
+      return;
+    }
+    if (!wasAttachedRef.current) return;
+    wasAttachedRef.current = false;
+    setReady(false);
+    try {
+      saveFeedVideoPosition(url, player.currentTime || 0);
+    } catch {
+      // المشغل اتفك — الموضع المحفوظ من timeUpdate كفاية
+    }
+  }, [attached, player, url]);
+
+  const failPlayback = useCallback(
+    (message: string) => {
+      setFailed((prev) => {
+        if (!prev) {
+          // تسجيل مرة واحدة لكل فشل — error_logs + آخر خطأ محلي
+          recordLastVideoError(new Error(`reel_playback_error: ${message}`), 'playback');
+        }
+        return true;
+      });
+      setReady(false);
+    },
+    [],
+  );
+
+  // خطأ المشغل صريحًا — قبل كده كان بيعدي صامت والفيديو أسود
+  useEventListener(player, 'statusChange', ({ status, error }) => {
+    if (status === 'readyToPlay') {
+      setReady(true);
+    } else if (status === 'error') {
+      failPlayback(error?.message ?? 'unknown_player_error');
+    }
+  });
+
+  // حارس الصمت: نشط وشغال بس ما وصلش readyToPlay (كودك مش
+  // مدعوم/رابط ميت بيعلق من غير حدث خطأ) — بعد المهلة حالة
+  // خطأ باينة بدل أسود 0:00 للأبد
+  useEffect(() => {
+    if (!playing || ready) return;
+    const id = setTimeout(() => failPlayback('player_stalled_no_ready'), STALL_MS);
+    return () => clearTimeout(id);
+  }, [playing, ready, url, retryNonce, failPlayback]);
+
+  const retry = useCallback(() => {
+    setFailed(false);
+    setReady(false);
+    setRetryNonce((n) => n + 1);
+  }, []);
 
   // نسبة متخزنة من ظهور سابق: بلّغ الكاروسيل بيها من غير انتظار حدث
   useEffect(() => {
@@ -166,16 +305,34 @@ export function ReelVideo({
     applySize(videoTrack?.size);
   });
   // sourceLoad بييجي مع بيانات المصدر (المدة + التراكات) حتى لو
-  // videoTrackChange ما ضربش — منه النسبة والمدة على طول
+  // videoTrackChange ما ضربش — منه النسبة والمدة، ونكمل من
+  // الموضع المحفوظ لو الرجوع ده بعد فصل مصدر
   useEventListener(player, 'sourceLoad', ({ duration: d, availableVideoTracks }) => {
-    if (d > 0) setDuration(d);
+    if (d > 0) {
+      setDuration(d);
+      const saved = getFeedVideoPosition(url);
+      if (saved > 1 && saved < d - 1) {
+        try {
+          // eslint-disable-next-line react-hooks/immutability
+          player.currentTime = saved;
+        } catch {
+          // لسه بيجهز — هيبدأ من الأول، مش كارثة
+        }
+      }
+    }
     applySize(availableVideoTracks[0]?.size);
   });
+  const lastSaveRef = useRef(0);
   useEventListener(player, 'timeUpdate', ({ currentTime }) => {
     const d = player.duration || 0;
     if (d > 0) {
       setDuration(d);
       setProgress(Math.min(1, currentTime / d));
+      const now = Date.now();
+      if (now - lastSaveRef.current > 1000) {
+        lastSaveRef.current = now;
+        saveFeedVideoPosition(url, currentTime);
+      }
     }
   });
 
@@ -210,6 +367,7 @@ export function ReelVideo({
     return Gesture.Race(doubleTap, hold);
   }, [fireDoubleTap]);
 
+  const showPoster = !ready || failed || held;
   return (
     <View
       ref={wrapRef}
@@ -226,19 +384,49 @@ export function ReelVideo({
           </View>
         </GestureDetector>
       )}
+      {showPoster && posterUri ? (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Image
+            source={{ uri: posterUri }}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+          />
+        </View>
+      ) : null}
+      {failed && !held ? (
+        <View style={styles.errorOverlay}>
+          <Ionicons name="videocam-off-outline" size={30} color="#fff" />
+          <Text style={styles.errorText}>
+            {ar ? 'الفيديو مش بيشتغل دلوقتي' : "This video can't play right now"}
+          </Text>
+          <TouchableOpacity
+            style={styles.retryBtn}
+            hitSlop={8}
+            onPress={retry}
+            accessibilityLabel={t('common.retry')}>
+            <Ionicons name="refresh" size={16} color="#fff" />
+            <Text style={styles.retryText}>{t('common.retry')}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
       {speedingNow ? (
         <View style={styles.speedBadge} pointerEvents="none">
           <Text style={styles.speedText}>2x</Text>
         </View>
       ) : null}
       <View style={styles.bottomRow} pointerEvents="box-none">
-        <Text style={styles.clock}>
-          {formatClock(progress * duration)} / {formatClock(duration)}
-        </Text>
+        {duration > 0 ? (
+          <Text style={styles.clock}>
+            {formatClock(progress * duration)} / {formatClock(duration)}
+          </Text>
+        ) : (
+          <View />
+        )}
         <TouchableOpacity
           hitSlop={10}
           style={styles.muteBtn}
-          onPress={() => setFeedVideoMuted(!muted)}>
+          onPress={() => setFeedVideoMuted(!muted)}
+          accessibilityLabel={muted ? (ar ? 'تشغيل الصوت' : 'Unmute') : ar ? 'كتم الصوت' : 'Mute'}>
           <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={18} color={colors.white} />
         </TouchableOpacity>
       </View>
@@ -260,6 +448,30 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   speedText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+  errorOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    paddingHorizontal: 24,
+  },
+  errorText: { color: '#fff', fontSize: 14, fontWeight: '700', textAlign: 'center' },
+  retryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    minHeight: 40,
+  },
+  retryText: { color: '#fff', fontSize: 14, fontWeight: '800' },
   bottomRow: {
     position: 'absolute',
     bottom: 12,

@@ -51,6 +51,7 @@ import type { ThemeColors } from '../theme';
 import { fonts, radius, spacing } from '../theme';
 import { supabase } from '../lib/supabase';
 import { appAlert } from '../lib/dialog';
+import { clearDraft, loadDraft, saveDraft } from '../lib/drafts';
 
 interface AiMessage {
   id: string;
@@ -171,6 +172,7 @@ export default function AiChat() {
   const [messages, setMessages] = useState<AiMessage[]>([]);
   const [conversations, setConversations] = useState<AiConversation[]>([]);
   const [input, setInput] = useState('');
+  const [draftReady, setDraftReady] = useState(false);
   const [sending, setSending] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -179,6 +181,27 @@ export default function AiChat() {
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const flatRef = useRef<FlatList<AiMessage>>(null);
+
+  // مسودة Nova: النص غير المُرسل بيتحفظ محليًا لكل حساب ويرجع
+  // عند فتح الشاشة تاني (خروج/قفل التطبيق مبيضيّعش الكتابة).
+  const draftKey = profile ? `nova:${profile.id}` : null;
+  useEffect(() => {
+    if (!draftKey) return;
+    let live = true;
+    loadDraft(draftKey).then((d) => {
+      if (!live) return;
+      if (d) setInput((cur) => cur || d);
+      setDraftReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [draftKey]);
+  useEffect(() => {
+    if (!draftKey || !draftReady) return;
+    const id = setTimeout(() => void saveDraft(draftKey, input), 300);
+    return () => clearTimeout(id);
+  }, [draftKey, draftReady, input]);
 
   const mdStyle = useMemo(
     () => ({
@@ -363,10 +386,13 @@ export default function AiChat() {
           } else {
             setInlineError(serverAr ?? t('ai.errorGeneric'));
           }
-          // شيل الرسالة المتفائلة لو فشل الإرسال
+          // شيل الرسالة المتفائلة لو فشل الإرسال — والنص يرجع
+          // للكمبوزر (ومسودته) بدل ما يضيع
           setMessages((prev) => prev.filter((m) => m.id !== tempId));
+          setInput(text);
           return;
         }
+        if (draftKey) void clearDraft(draftKey);
         const reply = (data as { reply?: string; conversation_id?: string; remaining_today?: number }) ?? {};
         if (typeof reply.remaining_today === 'number') setRemaining(reply.remaining_today);
         if (reply.conversation_id) {
@@ -376,12 +402,13 @@ export default function AiChat() {
       } catch {
         setInlineError(t('ai.offline'));
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setInput(text);
       } finally {
         setSending(false);
         setThinking(false);
       }
     },
-    [input, sending, conversationId, loadMessages, t],
+    [input, sending, conversationId, loadMessages, t, draftKey],
   );
 
   const copyMessage = useCallback(

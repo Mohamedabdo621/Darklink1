@@ -11,11 +11,11 @@ export function isPublicCode(v: string): boolean {
 }
 
 /** صفحة من نتائج الاكتشاف — تأتي من View آمنة لا تعرض بيانات حقيقية */
-export async function fetchDiscover(
+export async function fetchDiscoverResult(
   page: number,
   search: string,
   interest?: string | null,
-): Promise<PublicProfile[]> {
+): Promise<{ rows: PublicProfile[]; error: boolean }> {
   let q = supabase
     .from('discover_profiles')
     .select('*')
@@ -25,8 +25,16 @@ export async function fetchDiscover(
   if (s) q = q.or(`shown_name.ilike.%${s}%,username.ilike.%${s}%`);
   if (interest) q = q.contains('interests', [interest]);
   const { data, error } = await q;
-  if (error) return [];
-  return (data ?? []) as PublicProfile[];
+  if (error) return { rows: [], error: true };
+  return { rows: (data ?? []) as PublicProfile[], error: false };
+}
+
+export async function fetchDiscover(
+  page: number,
+  search: string,
+  interest?: string | null,
+): Promise<PublicProfile[]> {
+  return (await fetchDiscoverResult(page, search, interest)).rows;
 }
 
 /** ملف آمن لمستخدم واحد عبر RPC — يعمل بالمعرف حتى لو غير قابل للاكتشاف.

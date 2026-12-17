@@ -1,4 +1,4 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useEffect, useRef } from 'react';
 
 // DARKLINK — هل الشاشة دي مرسومة جوه pager التبويبات؟
 // الـ layout بيغلّف صفحات الـ pager بالمزوّد ده، وTabSwipe
@@ -40,4 +40,18 @@ export function TabPageActiveProvider({
 
 export function useTabPageActive(): boolean {
   return useContext(TabPageActiveContext);
+}
+
+// مرآة ref لنشاط الصفحة — لبوابات useFocusEffect: كل الصفحات
+// المركّبة في الـ pager بيضرب لها التركيز مع بعض عند الرجوع من
+// شاشة تانية، فمن غير البوابة الأربع صفحات بتجلب في نفس اللحظة.
+// الصفحة المعروضة بس تجلب؛ الباقي يجلب لما يبقى هو المعروض
+// (التركيز بيضرب تاني عند استقرار السحبة/الدوسة).
+export function useTabPageActiveRef(): React.RefObject<boolean> {
+  const active = useTabPageActive();
+  const ref = useRef(active);
+  useEffect(() => {
+    ref.current = active;
+  }, [active]);
+  return ref;
 }

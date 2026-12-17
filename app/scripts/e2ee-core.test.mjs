@@ -102,3 +102,50 @@ assert.equal(
   'كلام لنسخة قديمة',
 );
 console.log('e2ee-core: كل الاختبارات عدّت');
+
+// ٩) ربط الظرف بالمحادثة/المرسل: النقل لمحادثة تانية يترفض،
+//    والظرف القديم بلا ربط لسه يتفك (توافق خلفي)
+const ctxA = { conversationId: 'conv-a', senderId: 'alice' };
+const bound = encryptTextV2(alicePhone.secret, alicePhone.publicKey,
+  [recip(bobPhone), recip(alicePhone)], 'مربوطة', ctxA);
+assert.equal(decryptTextV2(keysOf(bobPhone), bound, ctxA), 'مربوطة');
+assert.equal(
+  decryptTextV2(keysOf(bobPhone), bound, { conversationId: 'conv-b', senderId: 'alice' }),
+  null,
+);
+assert.equal(
+  decryptTextV2(keysOf(bobPhone), bound, { conversationId: 'conv-a', senderId: 'mallory' }),
+  null,
+);
+// تعديل الوسم/السياق يترفض
+const tampered = JSON.parse(bound);
+tampered.ctx = { conversationId: 'conv-b', senderId: 'alice' };
+assert.equal(decryptTextV2(keysOf(bobPhone), JSON.stringify(tampered), ctxA), null);
+// ظرف قديم بلا ربط (قبل الإصلاح) لسه يتفك عند النسخة الجديدة
+const legacyBoundless = encryptTextV2(alicePhone.secret, alicePhone.publicKey,
+  [recip(bobPhone)], 'قديمة بلا ربط');
+assert.equal(decryptTextV2(keysOf(bobPhone), legacyBoundless, ctxA), 'قديمة بلا ربط');
+// v1 مربوط: بادئة 1.0.0 محفوظة، والنقل يترفض، والقديم يتفك
+const v1Bound = encryptTextV1(legacySecret, 'v1 مربوطة', ctxA);
+assert.ok(v1Bound.startsWith('{"v":1,"n":"'));
+assert.equal(decryptTextV1(legacySecretBob, v1Bound, ctxA), 'v1 مربوطة');
+assert.equal(
+  decryptTextV1(legacySecretBob, v1Bound, { conversationId: 'conv-b', senderId: 'alice' }),
+  null,
+);
+assert.equal(decryptTextV1(legacySecretBob, encryptTextV1(legacySecret, 'v1 قديمة'), ctxA), 'v1 قديمة');
+
+// ١٠) سقف مستلمي الظرف
+const many = Array.from({ length: 33 }, (_, i) => recip(dev(`d-${i}`)));
+assert.throws(
+  () => encryptTextV2(alicePhone.secret, alicePhone.publicKey, many, 'x'),
+  /e2ee_too_many_recipients/,
+);
+
+// ١١) نسخة احتياطية فاضية تترفض قبل ما تكتب فوق سليمة
+assert.throws(
+  () => encryptBackup('عبارة مرور طويلة جدًا للاختبار', { v: 1, identitySecret: null, devices: [] }, 100),
+  /e2ee_backup_empty/,
+);
+
+console.log('e2ee-core: context-binding + caps + backup-guard tests passed');

@@ -280,6 +280,10 @@ export interface Post {
   media_path: string | null;
   media_type: 'image' | 'video' | 'voice' | null;
   voice_duration: number | null;
+  /** غلاف الفيديو لو الخادم بدأ يبعته (مسار في post-media أو رابط
+   *  جاهز) — اختياري: لحد ما ييجي، ReelVideo بيولّد أول فريم محليًا */
+  thumbnail_path?: string | null;
+  poster_url?: string | null;
   repost_of: string | null;
   is_pinned: boolean;
   poll: { question: string; options: { text: string }[] } | null;

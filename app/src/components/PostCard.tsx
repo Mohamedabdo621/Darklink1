@@ -1,3 +1,4 @@
+import { pushOnce } from '../lib/nav';
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   Animated,
@@ -41,6 +42,7 @@ import {
 } from '../services/timeline';
 import { fonts, radius, spacing } from '../theme';
 import { setTabSwipeLocked } from '../lib/tabSwipeLock';
+import { stashMediaViewer } from '../lib/mediaViewerHandoff';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -68,7 +70,7 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
   const openMention = async (name: string) => {
     const u = await findByUsername(name);
     if (u) {
-      router.push({ pathname: '/user/[id]', params: { id: u.public_code ?? u.id } });
+      pushOnce({ pathname: '/user/[id]', params: { id: u.public_code ?? u.id } });
     } else {
       appAlert(t('common.error'), t('timeline.userNotFound'));
     }
@@ -133,6 +135,12 @@ function PostCard({
   const [reposts, setReposts] = useState(post.reposts_count);
   const [shareOpen, setShareOpen] = useState(false);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  // غلاف فيديو جاي من بيانات البوست إن وجد (poster_url جاهز أو
+  // thumbnail_path بيتمضي) — مربوط بمعرّف البوست عشان غلاف بوست
+  // قديم ما يتسربش لبوست جديد على نفس البطاقة المعاد استخدامها
+  const [signedPoster, setSignedPoster] = useState<{ id: string; url: string } | null>(null);
+  const posterUrl =
+    post.poster_url ?? (signedPoster?.id === post.id ? signedPoster.url : null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [repostImgUrl, setRepostImgUrl] = useState<string | null>(null);
   // توفير البيانات: صورة البوست متنزلش إلا لما المستخدم يدوس عليها
@@ -245,6 +253,11 @@ function PostCard({
           })),
         );
       });
+    if (post.thumbnail_path && post.media_type === 'video' && (!dataSaver || imgLoaded)) {
+      postMediaUrl(post.thumbnail_path).then((u) => {
+        if (alive && u) setSignedPoster({ id: post.id, url: u });
+      });
+    }
     if (post.repost_media_path && post.repost_media_type === 'image') {
       postMediaUrl(post.repost_media_path).then((u) => {
         if (alive) setRepostImgUrl(u);
@@ -261,7 +274,7 @@ function PostCard({
     return () => {
       alive = false;
     };
-  }, [post.id, post.media_path, post.repost_media_path, post.repost_media_type, post.author_avatar_url, post.avatar_url, dataSaver, imgLoaded]);
+  }, [post.id, post.media_path, post.media_type, post.thumbnail_path, post.repost_media_path, post.repost_media_type, post.author_avatar_url, post.avatar_url, dataSaver, imgLoaded]);
 
   // توقيع روابط الوسائط المتعددة — بنفس شرط توفير البيانات زي الصورة الواحدة
   useEffect(() => {
@@ -360,11 +373,16 @@ function PostCard({
   const openViewer = useCallback(
     (index: number) => {
       if (viewerItems.length === 0) return;
-      router.push({
+      // تسليم في الذاكرة — مفيش روابط موقّعة في باراميترات التنقل
+      pushOnce({
         pathname: '/media-viewer',
         params: {
-          photos: JSON.stringify(viewerItems),
-          index: String(Math.min(index, viewerItems.length - 1)),
+          h: stashMediaViewer({
+            items: viewerItems,
+            index: Math.min(index, viewerItems.length - 1),
+            downloadable: true,
+            viewOnce: false,
+          }),
         },
       });
     },
@@ -541,7 +559,7 @@ function PostCard({
   // عدد اللايكات بيفتح قايمة اللي عجبهم البوست (شاشة /likers بتاعة فريق تاني —
   // دفع بمسار نصي عشان ميتطلبش وجود الملف وقت الترجمة)
   const openLikers = useCallback(() => {
-    router.push(`/likers?type=post&id=${post.id}`);
+    pushOnce(`/likers?type=post&id=${post.id}`);
   }, [post.id]);
 
   return (
@@ -556,7 +574,7 @@ function PostCard({
         <View style={styles.header}>
           <TouchableOpacity
             onPress={() =>
-              router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
+              pushOnce({ pathname: '/user/[id]', params: { id: post.author_id } })
             }>
             <Avatar uri={avatarUrl} name={post.shown_name} size={44} />
           </TouchableOpacity>
@@ -565,7 +583,7 @@ function PostCard({
               <TouchableOpacity
                 style={{ flexShrink: 1, minWidth: 0 }}
                 onPress={() =>
-                  router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
+                  pushOnce({ pathname: '/user/[id]', params: { id: post.author_id } })
                 }>
                 <Text style={styles.name} numberOfLines={1}>
                   {post.shown_name}
@@ -662,6 +680,7 @@ function PostCard({
                       <View style={{ width: carouselWidth || undefined }}>
                         <ReelVideo
                           url={item.url}
+                          posterUrl={index === 0 ? posterUrl : null}
                           frameRatio={frameRatioFor(carouselFirstRatio)}
                           onNaturalRatio={
                             index === 0
@@ -702,6 +721,7 @@ function PostCard({
                 <View style={styles.mediaBleed}>
                   <ReelVideo
                     url={visibleMedia[0].url}
+                    posterUrl={posterUrl}
                     onDoubleTap={handleVideoDoubleTap}
                   />
                 </View>
@@ -727,6 +747,7 @@ function PostCard({
                   <View style={styles.mediaBleed}>
                     <ReelVideo
                       url={mediaUrl}
+                      posterUrl={posterUrl}
                       onDoubleTap={handleVideoDoubleTap}
                     />
                   </View>
@@ -750,7 +771,7 @@ function PostCard({
               <TouchableOpacity
                 activeOpacity={0.8}
                 onPress={() =>
-                  router.push({ pathname: '/post/[id]', params: { id: post.repost_of } })
+                  pushOnce({ pathname: '/post/[id]', params: { id: post.repost_of } })
                 }>
                 <View style={styles.repostCard}>
                   <Text style={styles.repostName}>{post.repost_author_name ?? ''}</Text>

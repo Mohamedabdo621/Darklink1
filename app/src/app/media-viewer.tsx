@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { useEventListener } from 'expo';
 import Animated, {
   runOnJS,
   useAnimatedStyle,
@@ -15,6 +16,9 @@ import { GlassIconButton } from '../components/GlassIconButton';
 import { fonts, spacing } from '../theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { downloadMedia, fileNameFromPath } from '../lib/mediaDownload';
+import { readMediaViewer } from '../lib/mediaViewerHandoff';
+import { VideoErrorOverlay } from '../components/VideoErrorOverlay';
+import { recordLastVideoError } from '../lib/videoProcess';
 import * as ScreenCapture from 'expo-screen-capture';
 import { appAlert } from '../lib/dialog';
 
@@ -51,16 +55,78 @@ function parseItems(params: { url?: string; type?: string; photos?: string }): V
   return [];
 }
 
-/** فيديو داخل العارض — بيتشغل لما يبقى الصورة النشطة بس */
+/** صمت المشغل النشط من غير readyToPlay أطول من كده = خطأ باين
+ *  (نفس حارس ReelVideo) بدل شاشة سودا صامتة. */
+const PLAYER_STALL_MS = 12_000;
+
+/** فيديو داخل العارض — بيتشغل لما يبقى الصورة النشطة بس.
+ *  خطأ المشغل ما بيعديش صامت: حالة خطأ + حاول تاني (إعادة تحميل
+ *  نفس المصدر) + تسجيل، من غير ما الرابط يتحط في التسجيل. */
 function ViewerVideo({ url, active }: { url: string; active: boolean }) {
   const player = useVideoPlayer(url, (p) => {
     p.loop = true; // شاشة كاملة: يعيد نفسه زي الريلز
   });
+  const [failed, setFailed] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const fail = React.useCallback((message: string) => {
+    setFailed((prev) => {
+      if (!prev) {
+        recordLastVideoError(new Error(`media_viewer_playback_error: ${message}`), 'playback');
+      }
+      return true;
+    });
+    setReady(false);
+  }, []);
+  useEventListener(player, 'statusChange', ({ status, error }) => {
+    if (status === 'readyToPlay') setReady(true);
+    else if (status === 'error') fail(error?.message ?? 'unknown_player_error');
+  });
   React.useEffect(() => {
-    if (active) player.play();
-    else player.pause();
-  }, [active, player]);
-  return <VideoView player={player} style={styles.media} contentFit="contain" nativeControls />;
+    if (!active || ready || failed) return;
+    const id = setTimeout(() => fail('player_stalled_no_ready'), PLAYER_STALL_MS);
+    return () => clearTimeout(id);
+  }, [active, ready, failed, url, retryNonce, fail]);
+  React.useEffect(() => {
+    try {
+      if (active && !failed) player.play();
+      else player.pause();
+    } catch {
+      // المشغل اتفك — تجاهل
+    }
+  }, [active, failed, player]);
+  const retry = React.useCallback(() => {
+    // حالة الخطأ بتفضل باينة لحد ما المصدر يتبدل فعلًا — مسحها قبل
+    // كده بيشغّل المصدر الفاشل نفسه ويرجع الخطأ فورًا
+    setReady(false);
+    setRetryNonce((n) => n + 1);
+    player
+      .replaceAsync(url)
+      .then(() => {
+        setFailed(false);
+        try {
+          player.loop = true;
+          if (active) player.play();
+        } catch {
+          // المشغل اتفك — تجاهل
+        }
+      })
+      .catch((e: unknown) => {
+        recordLastVideoError(
+          new Error(
+            `media_viewer_playback_error: retry_failed ${e instanceof Error ? e.message : ''}`,
+          ),
+          'playback',
+        );
+        setFailed(true);
+      });
+  }, [active, player, url]);
+  return (
+    <View style={styles.media}>
+      <VideoView player={player} style={styles.media} contentFit="contain" nativeControls />
+      {failed ? <VideoErrorOverlay onRetry={retry} /> : null}
+    </View>
+  );
 }
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
@@ -158,18 +224,26 @@ function ZoomStage({
 export default function MediaViewer() {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
-  const { url, type, photos, index, downloadable, viewOnce } = useLocalSearchParams<{
+  const { url, type, photos, index, downloadable, viewOnce, h } = useLocalSearchParams<{
     url: string;
     type: string;
     photos: string;
     index: string;
     downloadable: string;
     viewOnce: string;
+    /** رمز تسليم في الذاكرة (lib/mediaViewerHandoff) — الطريق المفضّل:
+     *  مفيش روابط موقّعة في باراميترات التنقل. */
+    h: string;
   }>();
+  const handoff = useMemo(() => readMediaViewer(h), [h]);
   // مرة واحدة: لا تحميل ولا حفظ ولا لقطة شاشة أثناء العرض
-  const isViewOnce = viewOnce === '1';
-  // صورة بروفايل شخص تاني: العرض مسموح والتحميل ممنوع (downloadable=0)
-  const canDownload = downloadable !== '0' && !isViewOnce;
+  const isViewOnce = handoff ? handoff.viewOnce : viewOnce === '1';
+  // صورة بروفايل شخص تاني: العرض مسموح والتحميل ممنوع — القرار بييجي
+  // مع التسليم/الباراميتر من المستدعي حسب الخصوصية، والعارض بيحترمه
+  // (زر التحميل بيختفي والتنزيل نفسه مقفول). فرضه على الخادم قرار منفصل.
+  const canDownload = handoff
+    ? handoff.downloadable && !isViewOnce
+    : downloadable !== '0' && !isViewOnce;
   React.useEffect(() => {
     if (!isViewOnce) return;
     void ScreenCapture.preventScreenCaptureAsync('darklink-view-once').catch(() => {});
@@ -177,12 +251,21 @@ export default function MediaViewer() {
       void ScreenCapture.allowScreenCaptureAsync('darklink-view-once').catch(() => {});
     };
   }, [isViewOnce]);
-  const items = useMemo(() => parseItems({ url, type, photos }), [url, type, photos]);
+  const items = useMemo(
+    () =>
+      handoff
+        ? handoff.items.map((it) => ({
+            url: it.url,
+            type: it.type === 'video' ? 'video' : 'image',
+          }))
+        : parseItems({ url, type, photos }),
+    [handoff, url, type, photos],
+  );
   const startIndex = useMemo(() => {
-    const parsed = parseInt(index ?? '', 10);
+    const parsed = handoff ? handoff.index : parseInt(index ?? '', 10);
     if (!Number.isFinite(parsed)) return 0;
     return Math.max(0, Math.min(items.length - 1, parsed));
-  }, [index, items.length]);
+  }, [handoff, index, items.length]);
   const [activeIndex, setActiveIndex] = useState(startIndex);
   const item = items[activeIndex] ?? null;
 

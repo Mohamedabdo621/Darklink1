@@ -1,10 +1,11 @@
+import { pushOnce } from '../../lib/nav';
 import React, { useCallback, useState, useMemo } from 'react';
 import { Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router, useFocusEffect } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { deferFocusWork } from '../../lib/deferFocusWork';
 import { TabSwipe } from '../../components/TabSwipe';
 import { TabBarScrollView } from '../../lib/tabBarScroll';
@@ -22,6 +23,7 @@ import { fetchMyLevel, type MyLevel } from '../../services/levels';
 import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
+import { stashMediaViewer } from '../../lib/mediaViewerHandoff';
 import { useFollowRequestsCount } from '../../lib/useFollowRequestsCount';
 import { fonts, spacing } from '../../theme';
 
@@ -66,14 +68,14 @@ export default function ProfileTab() {
           followRequestsCount > 0
             ? `${t('privacy.followRequests')} (${followRequestsCount})`
             : t('privacy.followRequests'),
-        onPress: () => router.push('/follow-requests'),
+        onPress: () => pushOnce('/follow-requests'),
       },
-      { text: t('visitors.title'), onPress: () => router.push('/profile-visitors') },
+      { text: t('visitors.title'), onPress: () => pushOnce('/profile-visitors') },
     ];
     if (profile?.is_admin) {
-      items.push({ text: t('admin.title'), onPress: () => router.push('/admin') });
+      items.push({ text: t('admin.title'), onPress: () => pushOnce('/admin') });
     }
-    items.push({ text: t('profile.settings'), onPress: () => router.push('/settings') });
+    items.push({ text: t('profile.settings'), onPress: () => pushOnce('/settings') });
     appAlert(t('profile.options'), undefined, items);
   };
 
@@ -142,9 +144,18 @@ export default function ProfileTab() {
             activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
               if (avatar) {
-                router.push({
+                // تسليم في الذاكرة — مفيش رابط موقّع في باراميترات التنقل.
+                // صورتي أنا: التحميل مسموح.
+                pushOnce({
                   pathname: '/media-viewer',
-                  params: { url: avatar, type: 'image' },
+                  params: {
+                    h: stashMediaViewer({
+                      items: [{ url: avatar, type: 'image' }],
+                      index: 0,
+                      downloadable: true,
+                      viewOnce: false,
+                    }),
+                  },
                 });
               }
             }}>
@@ -170,7 +181,7 @@ export default function ProfileTab() {
             <TouchableOpacity
               style={styles.followStat}
               onPress={() =>
-                router.push({
+                pushOnce({
                   pathname: '/follow-list',
                   params: { userId: profile.id, type: 'followers' },
                 })
@@ -183,7 +194,7 @@ export default function ProfileTab() {
             <TouchableOpacity
               style={styles.followStat}
               onPress={() =>
-                router.push({
+                pushOnce({
                   pathname: '/follow-list',
                   params: { userId: profile.id, type: 'following' },
                 })
@@ -204,7 +215,7 @@ export default function ProfileTab() {
         <View style={styles.identityBtns}>
           <TouchableOpacity
             style={[styles.identityBtn, styles.identityBtnMain]}
-            onPress={() => router.push('/edit-profile')}>
+            onPress={() => pushOnce('/edit-profile')}>
             <Text style={[styles.identityBtnText, { color: colors.onPrimary }]}>
               {t('home.editProfile')}
             </Text>
@@ -220,7 +231,7 @@ export default function ProfileTab() {
         {followRequestsCount > 0 ? (
           <TouchableOpacity
             style={styles.requestsRow}
-            onPress={() => router.push('/follow-requests')}>
+            onPress={() => pushOnce('/follow-requests')}>
             <Ionicons name="person-add-outline" size={22} color={colors.primaryBright} />
             <View style={{ flex: 1 }}>
               <Text style={styles.requestsTitle}>{t('privacy.followRequests')}</Text>
@@ -317,7 +328,7 @@ export default function ProfileTab() {
                 }
                 onDeleted={(id) => setMyPosts((prev) => prev.filter((x) => x.id !== id))}
                 onOpenComments={(pp) =>
-                  router.push({ pathname: '/post/[id]', params: { id: pp.id } })
+                  pushOnce({ pathname: '/post/[id]', params: { id: pp.id } })
                 }
               />
             ))}

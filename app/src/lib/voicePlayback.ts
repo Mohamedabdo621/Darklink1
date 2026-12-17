@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { createAudioPlayer, type AudioPlayer, type AudioStatus } from 'expo-audio';
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioStatus } from 'expo-audio';
 
 /** مشغّل صوتي واحد مشترك لكل التطبيق — مفيش رسالتين صوتيتين يشتغلوا
  *  مع بعض أبدًا، والتشغيل التلقائي المتتابع (زي واتساب) بيشتغل من هنا.
@@ -12,6 +12,7 @@ export interface VoicePlaybackSnapshot {
   playing: boolean;
   currentTime: number;
   duration: number;
+  error: string | null;
 }
 
 const EMPTY_SNAPSHOT: VoicePlaybackSnapshot = {
@@ -19,6 +20,7 @@ const EMPTY_SNAPSHOT: VoicePlaybackSnapshot = {
   playing: false,
   currentTime: 0,
   duration: 0,
+  error: null,
 };
 
 let player: AudioPlayer | null = null;
@@ -66,11 +68,13 @@ function onStatus(status: AudioStatus) {
     playing: status.playing,
     currentTime: status.currentTime,
     duration: status.duration,
+    error: status.error,
   };
   if (
     next.playing !== snapshot.playing ||
     next.currentTime !== snapshot.currentTime ||
-    next.duration !== snapshot.duration
+    next.duration !== snapshot.duration ||
+    next.error !== snapshot.error
   ) {
     snapshot = next;
     emit();
@@ -94,10 +98,13 @@ function getPlayer(): AudioPlayer {
 
 function startPlayback(id: string, uri: string) {
   const p = getPlayer();
+  // الشات بيجهّز المسجّل بوضع التسجيل؛ قبل التشغيل نرجع لوضع تشغيل
+  // صريح عشان الصوت يطلع من السماعة الرئيسية مش وضع مكالمة/تسجيل.
+  setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
   finishedGuard = '';
   p.replace({ uri });
   p.setPlaybackRate(rateRegistry.get(id) ?? 1, 'high');
-  snapshot = { ...snapshot, currentId: id, currentTime: 0 };
+  snapshot = { ...snapshot, currentId: id, currentTime: 0, error: null };
   emit();
   p.play();
 }
@@ -158,6 +165,7 @@ export function toggleVoice(
       if (snapshot.duration > 0 && snapshot.currentTime >= snapshot.duration - 0.2) {
         p.seekTo(0).catch(() => {});
       }
+      setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
       p.setPlaybackRate(rateRegistry.get(messageId) ?? 1, 'high');
       p.play();
     }
@@ -176,5 +184,6 @@ export function useVoicePlayback(messageId: string) {
     playing: isActive && snap.playing,
     currentTime: isActive ? snap.currentTime : 0,
     duration: isActive ? snap.duration : 0,
+    error: isActive ? snap.error : null,
   };
 }

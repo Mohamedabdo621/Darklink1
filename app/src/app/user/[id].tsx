@@ -17,6 +17,7 @@ import { getOrCreateConversation } from '../../services/chat';
 import { fetchUserLevel } from '../../services/levels';
 import { recordProfileVisit } from '../../services/profile-visits';
 import { avatarSignedUrl } from '../../services/profile';
+import { stashMediaViewer } from '../../lib/mediaViewerHandoff';
 import {
   blockUser,
   fetchPublicProfile,
@@ -269,10 +270,18 @@ export default function UserProfile() {
             activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
               if (avatar) {
+                // تسليم في الذاكرة — مفيش رابط موقّع في باراميترات التنقل.
+                // صورة بروفايل الغير ممنوع تحميلها؛ صاحبها بس يقدر.
                 router.push({
                   pathname: '/media-viewer',
-                  // صورة بروفايل الغير ممنوع تحميلها؛ صاحبها بس يقدر
-                  params: { url: avatar, type: 'image', downloadable: isSelf ? '1' : '0' },
+                  params: {
+                    h: stashMediaViewer({
+                      items: [{ url: avatar, type: 'image' }],
+                      index: 0,
+                      downloadable: isSelf,
+                      viewOnce: false,
+                    }),
+                  },
                 });
               }
             }}>

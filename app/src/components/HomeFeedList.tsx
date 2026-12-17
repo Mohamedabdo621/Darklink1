@@ -21,6 +21,7 @@ import {
 } from 'react-native';
 import PostCard from './PostCard';
 import { SkeletonPost } from './Skeleton';
+import { LoadError } from './LoadError';
 import type { Post } from '../lib/types';
 
 export interface HomeFeedListProps {
@@ -29,6 +30,9 @@ export interface HomeFeedListProps {
   posts: Post[];
   feedLoaded: boolean;
   feedBusy: boolean;
+  /** فشل جلب الفيد (مش فراغ) — خطأ + إعادة محاولة بدل هيكل/فراغ */
+  feedError?: boolean;
+  onRetryFeed?: () => void;
   currentUserId: string;
   isAdmin: boolean;
   onChanged: (p: Post) => void;
@@ -45,6 +49,8 @@ export default function HomeFeedList(props: HomeFeedListProps) {
     posts,
     feedLoaded,
     feedBusy,
+    feedError,
+    onRetryFeed,
     currentUserId,
     isAdmin,
     onChanged,
@@ -82,7 +88,9 @@ export default function HomeFeedList(props: HomeFeedListProps) {
     return (
       <View>
         {header}
-        {!feedLoaded ? (
+        {feedError && posts.length === 0 ? (
+          <LoadError compact onRetry={() => onRetryFeed?.()} />
+        ) : !feedLoaded ? (
           <>
             <SkeletonPost />
             <SkeletonPost />
@@ -112,7 +120,9 @@ export default function HomeFeedList(props: HomeFeedListProps) {
       renderItem={renderItem}
       ListHeaderComponent={<>{header}</>}
       ListEmptyComponent={
-        !feedLoaded ? (
+        feedError ? (
+          <LoadError compact onRetry={() => onRetryFeed?.()} />
+        ) : !feedLoaded ? (
           <>
             <SkeletonPost />
             <SkeletonPost />

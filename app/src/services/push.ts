@@ -5,10 +5,23 @@ import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { sendTextMessage } from './chat';
 import i18n from '../i18n';
+import { pushOnce } from '../lib/nav';
+
+/** الجلسة الحالية مؤكدة وصاحبها هو userId؟ — تسجيل التوكن/طلب
+ *  الإذن مبيحصلوش قبل جلسة، ولا لحساب غير صاحب الجلسة. */
+async function sessionBelongsTo(userId: string): Promise<boolean> {
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    return session?.user?.id === userId;
+  } catch {
+    return false;
+  }
+}
 
 // فئة إشعارات الرسائل النصية: زر "رد" بحقل نص — الرد من ستارة
 // الإشعارات دون فتح التطبيق (opensAppToForeground: false).
@@ -86,7 +99,7 @@ export async function getNotificationSound(): Promise<string> {
 export async function setNotificationSound(
   file: string,
   userId?: string,
-): Promise<void> {
+): Promise<boolean> {
   const valid = notificationSoundByFile(file).file;
   try {
     await AsyncStorage.setItem(NOTIF_SOUND_KEY, valid);
@@ -95,14 +108,17 @@ export async function setNotificationSound(
   }
   if (userId) {
     try {
-      await supabase
+      const { error } = await supabase
         .from('profiles')
         .update({ notif_sound: valid })
         .eq('id', userId);
+      // فشل المزامنة بيترجع للمتصل عشان يعرضه — مش صامت
+      return !error;
     } catch {
-      // تجاهل — المحلي بيضل، والخادم بيتزامن في الفتحة الجاية
+      return false;
     }
   }
+  return true;
 }
 
 /** مفتاح الاهتزاز — AsyncStorage محلي للجهاز بس (مش على الخادم).
@@ -140,21 +156,27 @@ export function setNavReady() {
   if (pendingNav) {
     const p = pendingNav;
     pendingNav = null;
-    goToNotification(p);
+    void goToNotification(p);
   }
 }
 
-function goToNotification(data: { conversation_id?: string | null }) {
+async function goToNotification(data: { conversation_id?: string | null }) {
   try {
+    // من غير جلسة مفيش تنقل لمحادثة/إشعارات — الحارس المركزي
+    // هيحوّل لتسجيل الدخول، والإشعار مبيفتحش شاشة محمية.
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session) return;
     if (data?.conversation_id) {
       // via=notification: الشات بيتفتح زي ما هو (الشات اللي الرسالة
       // فيه) من غير حلّ بهوية الفاتح — المستخدم ضغط عشان يشوف رسالة معينة.
-      router.push({
+      pushOnce({
         pathname: '/chat/[id]',
         params: { id: data.conversation_id, via: 'notification' },
       });
     } else {
-      router.push('/notifications');
+      pushOnce('/notifications');
     }
   } catch {
     // التنقل فشل (التطبيق لم يجهز بعد) — نتجاهل بهدوء
@@ -219,7 +241,7 @@ async function handleNotificationReply(
       // فشل الإرسال — نقع على التنقل لشاشة الإشعارات
     }
   }
-  if (navReady) goToNotification({ conversation_id: null });
+  if (navReady) void goToNotification({ conversation_id: null });
   else pendingNav = { conversation_id: null };
   return true;
 }
@@ -341,7 +363,7 @@ export function setupNotificationHandler() {
         const data = response.notification.request.content.data as {
           conversation_id?: string | null;
         };
-        if (navReady) goToNotification(data);
+        if (navReady) void goToNotification(data);
         else pendingNav = data;
       })();
     });
@@ -393,6 +415,7 @@ export async function askNotificationPermissionOnce(
   userId: string,
 ): Promise<void> {
   try {
+    if (!(await sessionBelongsTo(userId))) return;
     const asked = await AsyncStorage.getItem(NOTIFICATION_PROMPT_KEY);
     if (asked) return;
     await AsyncStorage.setItem(NOTIFICATION_PROMPT_KEY, '1');
@@ -412,6 +435,7 @@ export async function askNotificationPermissionOnce(
 /** تسجيل توكن الجهاز الحالي لحساب المستخدم (بعد تسجيل الدخول) */
 export async function registerPushToken(userId: string): Promise<void> {
   try {
+    if (!(await sessionBelongsTo(userId))) return;
     const token = await currentToken();
     if (!token) return;
     await supabase.from('push_tokens').upsert(

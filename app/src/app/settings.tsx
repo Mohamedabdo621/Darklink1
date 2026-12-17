@@ -1,3 +1,4 @@
+import { pushOnce } from '../lib/nav';
 import React, { useMemo } from 'react';
 import {
   Platform,
@@ -47,6 +48,7 @@ import {
   fetchPublicProfile,
   unblockUser,
 } from '../services/social';
+import { avatarSignedUrl } from '../services/profile';
 import type { Language, NotificationType } from '../lib/types';
 import type { ThemeColors, ThemeMode, ThemeName } from '../theme';
 import { fonts, spacing } from '../theme';
@@ -93,7 +95,7 @@ export default function Settings() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t, i18n } = useTranslation();
-  const { signOut, profile } = useAuth();
+  const { signOut, profile, session } = useAuth();
   const { mode, setMode, themeName, setThemeName, fontSize, setFontSize } = useTheme();
   const [blockedList, setBlockedList] = React.useState<
     { id: string; name: string }[]
@@ -123,6 +125,19 @@ export default function Settings() {
   const [cacheBytes, setCacheBytes] = React.useState<number | null>(null);
   const [localBytes, setLocalBytes] = React.useState<number | null>(null);
   const [clearingCache, setClearingCache] = React.useState(false);
+  // صورة الحساب في الصف العلوي — رابط موقّع من avatar_url الحالي،
+  // وبيتجدّد لو الصورة اتغيّرت (مفتاح مُصدَّر جديد كل رفع).
+  const [avatarUri, setAvatarUri] = React.useState<string | null>(null);
+  const avatarPath = profile?.avatar_url ?? null;
+  React.useEffect(() => {
+    let live = true;
+    void avatarSignedUrl(avatarPath).then((u) => {
+      if (live) setAvatarUri(u);
+    });
+    return () => {
+      live = false;
+    };
+  }, [avatarPath]);
   const [cacheMsg, setCacheMsg] = React.useState('');
   const refreshStorage = async () => {
     try {
@@ -227,15 +242,30 @@ export default function Settings() {
     } catch {
       // تجاهل
     }
-    // مزامنة مع الخادم — push-send بيحترمها قبل الإرسال
+    // مزامنة مع الخادم — push-send بيحترمها قبل الإرسال.
+    // الفشل مش صامت: بنرجّع المفتاح ونقول للمستخدم.
     if (profile?.id) {
+      let ok = false;
       try {
-        await supabase
+        const { error } = await supabase
           .from('profiles')
           .update({ notif_disabled: disabled })
           .eq('id', profile.id);
+        ok = !error;
       } catch {
-        // تجاهل — المحلي بيضل، والخادم بيتزامن في الفتحة الجاية
+        ok = false;
+      }
+      if (!ok) {
+        setNotifPrefs(notifPrefs);
+        const prevDisabled = Object.entries(notifPrefs)
+          .filter(([, on]) => !on)
+          .map(([k]) => k);
+        try {
+          await AsyncStorage.setItem(NOTIF_PREFS_KEY, JSON.stringify(prevDisabled));
+        } catch {
+          // تجاهل — الحالة المعروضة رجعت، والمحلي هيتزامن مع الخادم
+        }
+        appAlert(t('common.error'), t('misc.syncFailed'));
       }
     }
   };
@@ -250,8 +280,13 @@ export default function Settings() {
   /** اختيار صوت الإشعار — بيتسجّل محليًا وعلى الخادم (عشان
    *  push-send يبعت بيه)، وبيتطبق من أول إشعار بعده. */
   const onPickSound = async (file: string) => {
+    const prev = soundFile;
     setSoundFile(file);
-    await setNotificationSound(file, profile?.id);
+    const ok = await setNotificationSound(file, profile?.id);
+    if (!ok) {
+      setSoundFile(prev);
+      appAlert(t('common.error'), t('misc.syncFailed'));
+    }
   };
 
   /** معاينة صوت من المنتقي — دوس تاني على نفس الصوت يوقفه. */
@@ -389,7 +424,11 @@ export default function Settings() {
     // الانعكاس لحظي: حفظ اللغة + قاعدة البيانات الأول، وبعدين
     // إعادة تحميل فورية لو الاتجاه اتقلب — بلا رسالة «أعد التشغيل».
     const flips = await setLanguage(lang);
-    await supabase.from('profiles').update({ language: lang }).eq('id', profile.id);
+    const { error: langError } = await supabase
+      .from('profiles')
+      .update({ language: lang })
+      .eq('id', profile.id);
+    if (langError) appAlert(t('common.error'), t('misc.syncFailed'));
     if (flips) await reloadForDirection();
   };
 
@@ -407,6 +446,7 @@ export default function Settings() {
     ]);
   };
 
+  const deletingRef = React.useRef(false);
   const deleteAccount = () => {
     appAlert(t('settings.deleteAccount'), t('settings.deleteConfirm'), [
       { text: t('common.cancel'), style: 'cancel' },
@@ -414,12 +454,32 @@ export default function Settings() {
         text: t('common.delete'),
         style: 'destructive',
         onPress: () => {
-          appAlert(t('settings.deleteAccount'), t('settings.deleteConfirm2'), [
-            { text: t('common.cancel'), style: 'cancel' },
-            {
-              text: t('common.delete'),
-              style: 'destructive',
-              onPress: async () => {
+          // تأكيد أخير بكلمة المرور: جلسة مفتوحة لوحدها مش كفاية
+          // لحذف نهائي — إعادة مصادقة قبل استدعاء الحذف.
+          appPrompt(
+            t('settings.deleteAccount'),
+            t('settings.deletePasswordPrompt'),
+            t('common.delete'),
+            async (password) => {
+              if (deletingRef.current) return;
+              const email = session?.user.email;
+              if (!email) {
+                // حساب من غير إيميل/كلمة مرور — الحذف بيقف هنا
+                // لحد ما يبقى فيه إعادة مصادقة خادمية مناسبة.
+                appAlert(t('common.error'), t('settings.deleteNoPassword'));
+                return;
+              }
+              deletingRef.current = true;
+              try {
+                const { error: authError } =
+                  await supabase.auth.signInWithPassword({
+                    email,
+                    password,
+                  });
+                if (authError) {
+                  appAlert(t('common.error'), t('settings.deleteWrongPassword'));
+                  return;
+                }
                 const { error } = await supabase.functions.invoke('delete-account');
                 if (error) {
                   appAlert(t('common.error'), t('common.error'));
@@ -427,9 +487,12 @@ export default function Settings() {
                 }
                 await signOut();
                 router.replace('/(auth)/login');
-              },
+              } finally {
+                deletingRef.current = false;
+              }
             },
-          ]);
+            { secure: true },
+          );
         },
       },
     ]);
@@ -442,9 +505,9 @@ export default function Settings() {
         {profile ? (
           <TouchableOpacity
             style={styles.accountRow}
-            onPress={() => router.push('/edit-profile')}>
+            onPress={() => pushOnce('/edit-profile')}>
             <Avatar
-              uri={null}
+              uri={avatarUri}
               name={profile.display_name ?? profile.anonymous_alias}
               size={52}
             />
@@ -465,7 +528,7 @@ export default function Settings() {
         <GlowCard>
           <TouchableOpacity
             style={styles.row}
-            onPress={() => router.push('/edit-profile')}>
+            onPress={() => pushOnce('/edit-profile')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
               <GlassIconChip name="person-outline" size={14} />
               <View style={{ flex: 1 }}>
@@ -479,7 +542,7 @@ export default function Settings() {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.row}
-            onPress={() => router.push('/(auth)/forgot-password')}>
+            onPress={() => pushOnce('/(auth)/forgot-password')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="key-outline" size={14} />
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
@@ -490,7 +553,7 @@ export default function Settings() {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.row}
-            onPress={() => router.push('/trust-center')}>
+            onPress={() => pushOnce('/trust-center')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="shield-checkmark-outline" size={14} />
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
@@ -499,7 +562,7 @@ export default function Settings() {
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={() => router.push('/support')}>
+          <TouchableOpacity style={styles.row} onPress={() => pushOnce('/support')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="chatbox-ellipses-outline" size={14} />
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
@@ -508,7 +571,7 @@ export default function Settings() {
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={() => router.push('/legal')}>
+          <TouchableOpacity style={styles.row} onPress={() => pushOnce('/legal')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
               <GlassIconChip name="document-text-outline" size={14} />
               <View style={{ flex: 1 }}>
@@ -746,7 +809,7 @@ export default function Settings() {
         <GlowCard>
           <TouchableOpacity
             style={styles.row}
-            onPress={() => router.push('/message-protection')}>
+            onPress={() => pushOnce('/message-protection')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
               <GlassIconChip name="shield-checkmark-outline" size={14} />
               <View style={{ flex: 1 }}>

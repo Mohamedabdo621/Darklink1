@@ -8,6 +8,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "package": "com.alex.darklink",
+      "versionCode": 15,
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.CAMERA",
@@ -63,6 +64,13 @@
       "expo-localization",
       "expo-video",
       [
+        "expo-media-library",
+        {
+          "photosPermission": "DARKLINK needs access to your photos and videos so you can post reels and stories.",
+          "savePhotosPermission": "DARKLINK needs permission to save media to your gallery."
+        }
+      ],
+      [
         "expo-notifications",
         {
           "color": "#a855f7",
@@ -90,13 +98,6 @@
           "dark": {
             "backgroundColor": "#0B0B12"
           }
-        }
-      ],
-      [
-        "expo-media-library",
-        {
-          "photosPermission": "DARKLINK needs access to your photos and videos so you can post reels and stories.",
-          "savePhotosPermission": "DARKLINK needs permission to save media to your gallery."
         }
       ]
     ],

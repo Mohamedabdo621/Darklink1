@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Redirect } from 'expo-router';
 import { useAuth, getCachedProfile } from '../contexts/AuthContext';
 import { HomeSkeleton } from '../components/Skeleton';
+import { LoadError } from '../components/LoadError';
 import { Logo, NeonButton } from '../components/ui';
 import { useTranslation } from 'react-i18next';
 
@@ -15,7 +16,7 @@ const ONBOARDING_KEY = 'darklink.onboardingSeen';
 export default function Index() {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { session, profile, loading, profileError, suspended, refreshProfile, signOut } =
+  const { session, profile, loading, sessionError, retrySession, profileError, suspended, refreshProfile, signOut } =
     useAuth();
   const [seen, setSeen] = useState<boolean | null>(null);
   // تاريخ الميلاد المحفوظ محليًا من آخر جلب ناجح — احتياطي للبوابة:
@@ -46,6 +47,14 @@ export default function Index() {
     return <HomeSkeleton />;
   }
 
+  if (sessionError && !session) {
+    return (
+      <LoadError
+        onRetry={() => void retrySession()}
+        onSignOut={() => void signOut()}
+      />
+    );
+  }
   if (!seen) return <Redirect href="/onboarding" />;
   // حساب موقوف من الإدارة — شاشة الإيقاف (قبل بوابة إكمال البيانات)
   if (session && suspended) return <Redirect href="/suspended" />;

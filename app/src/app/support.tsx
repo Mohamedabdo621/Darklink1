@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -13,6 +13,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
+import { withTimeout } from '../lib/withTimeout';
+import { LoadError } from '../components/LoadError';
 import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
 
@@ -35,22 +37,42 @@ export default function Support() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t, i18n } = useTranslation();
-  const { profile } = useAuth();
-  const [category, setCategory] = useState<Category>('technical');
+  const { profile, session, suspended } = useAuth();
+  // الموقوف profile بتاعه null (AuthContext بيخفيه) — الاستئناف
+  // لازم يشتغل بمعرّف الجلسة نفسه (profiles.id = auth user id).
+  const myId = profile?.id ?? session?.user.id ?? null;
+  const [category, setCategory] = useState<Category>(
+    suspended ? 'ban_appeal' : 'technical',
+  );
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
   const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [loadError, setLoadError] = useState(false);
+  const sendingRef = useRef(false);
 
   const loadTickets = useCallback(async () => {
-    if (!profile?.id) return;
-    const { data } = await supabase
-      .from('support_tickets')
-      .select('id, category, body, status, admin_reply, created_at')
-      .eq('user_id', profile.id)
-      .order('created_at', { ascending: false })
-      .limit(20);
-    if (data) setTickets(data as Ticket[]);
-  }, [profile]);
+    if (!myId) return;
+    try {
+      const { data, error } = await withTimeout(
+        supabase
+          .from('support_tickets')
+          .select('id, category, body, status, admin_reply, created_at')
+          .eq('user_id', myId)
+          .order('created_at', { ascending: false })
+          .limit(20),
+        10_000,
+        'support-tickets',
+      );
+      if (error) {
+        setLoadError(true);
+        return;
+      }
+      setLoadError(false);
+      setTickets((data ?? []) as Ticket[]);
+    } catch {
+      setLoadError(true);
+    }
+  }, [myId]);
 
   useEffect(() => {
     // تحميل تذاكر المستخدم عند الفتح (نمط جلب بيانات قياسي)
@@ -77,21 +99,35 @@ export default function Support() {
         : t('support.statusClosed');
 
   const send = async () => {
-    if (!profile?.id) return;
+    if (!myId || sendingRef.current) return;
     const text = body.trim();
     if (text.length < 10) {
       appAlert(t('common.error'), t('support.tooShort'));
       return;
     }
+    sendingRef.current = true;
     setSending(true);
-    const { data, error } = await supabase
-      .from('support_tickets')
-      .insert({ user_id: profile.id, category, body: text })
-      .select('id')
-      .single();
+    let data: { id: string } | null = null;
+    let error: { message?: string } | null = null;
+    try {
+      const res = await withTimeout(
+        supabase
+          .from('support_tickets')
+          .insert({ user_id: myId, category, body: text })
+          .select('id')
+          .single(),
+        15_000,
+        'support-send',
+      );
+      data = res.data as { id: string } | null;
+      error = res.error as { message?: string } | null;
+    } catch {
+      error = { message: 'timeout' };
+    }
     if (error || !data) {
+      sendingRef.current = false;
       setSending(false);
-      const msg = (error as { message?: string })?.message ?? '';
+      const msg = error?.message ?? '';
       appAlert(
         t('common.error'),
         msg.includes('support_ticket_daily_limit')
@@ -110,6 +146,7 @@ export default function Support() {
     } catch {
       emailed = false;
     }
+    sendingRef.current = false;
     setSending(false);
     setBody('');
     appAlert(t('common.success'), emailed ? t('support.sent') : t('support.sentEmailFailed'));
@@ -158,7 +195,9 @@ export default function Support() {
           />
         </View>
         <Text style={styles.section}>{t('support.myTickets')}</Text>
-        {tickets.length === 0 ? (
+        {loadError ? (
+          <LoadError compact onRetry={() => void loadTickets()} />
+        ) : tickets.length === 0 ? (
           <Text style={styles.empty}>{t('support.empty')}</Text>
         ) : (
           tickets.map((tk) => (

@@ -12,15 +12,22 @@ function retentionCutoffISO(): string {
   ).toISOString();
 }
 
-export async function fetchNotifications(userId: string): Promise<AppNotification[]> {
-  const { data } = await supabase
+export async function fetchNotificationsResult(
+  userId: string,
+): Promise<{ items: AppNotification[]; error: boolean }> {
+  const { data, error } = await supabase
     .from('notifications')
     .select('*')
     .eq('user_id', userId)
     .gte('created_at', retentionCutoffISO())
     .order('created_at', { ascending: false })
     .limit(60);
-  return (data ?? []) as AppNotification[];
+  if (error) return { items: [], error: true };
+  return { items: (data ?? []) as AppNotification[], error: false };
+}
+
+export async function fetchNotifications(userId: string): Promise<AppNotification[]> {
+  return (await fetchNotificationsResult(userId)).items;
 }
 
 export async function fetchUnreadNotifications(userId: string): Promise<number> {

@@ -8,6 +8,8 @@ import { fonts, radius } from '../theme';
 import { Avatar } from './Avatar';
 
 import { useTheme } from '../contexts/ThemeContext';
+import { useTranslation } from 'react-i18next';
+import { appAlert } from '../lib/dialog';
 import type { ThemeColors } from '../theme';
 const SPEEDS = [1, 1.5, 2];
 
@@ -133,6 +135,8 @@ export default function VoiceBubble({
   avatarUri,
   avatarName,
   subLabel,
+  loadFailed = false,
+  onRetryLoad,
   onLongPress,
 }: {
   messageId: string;
@@ -155,10 +159,14 @@ export default function VoiceBubble({
   avatarName?: string | null;
   /** وصف تحت الموجة جنب المدة (رسالة صوتية / مرة واحدة / تم الفتح) */
   subLabel?: string;
+  /** فك التشفير/التنزيل فشل بعد المحاولات — زر إعادة واضح بدل تعطيل صامت */
+  loadFailed?: boolean;
+  onRetryLoad?: () => void;
   /** ضغطة طويلة على أي جزء (تشغيل/سرعة) — قائمة التفاعلات في الشات */
   onLongPress?: () => void;
 }) {
   const { colors } = useTheme();
+  const { t } = useTranslation();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   /** الموجة اللي لسه متسمعتش في الرسايل المستلمة كانت باهتة في الفاتح
    *  (بنفسجي 30% على خلفية فاتحة) — في الفاتح أغمق وأقوى، وفي الغامق
@@ -168,6 +176,8 @@ export default function VoiceBubble({
    *  التشغيل بيعرض ActivityIndicator في الفترة دي */
   const [preparing, setPreparing] = useState(true);
   const [speedIdx, setSpeedIdx] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
   /** حالة التشغيل من المشغّل المشترك — التقدم/الوقت للفقاعة النشطة بس */
   const playback = useVoicePlayback(messageId);
 
@@ -190,9 +200,11 @@ export default function VoiceBubble({
       // إعادة التهيئة هنا (داخل الكولباك مش في جسم الـ effect مباشرة)
       // عشان تغيير الرسالة يرجّع زرار التشغيل لحالة التحميل
       setUri(null);
+      setFailed(false);
       setPreparing(true);
       if (!mediaPath) {
         setPreparing(false);
+        setFailed(true);
         return;
       }
       if (encrypted) {
@@ -202,7 +214,19 @@ export default function VoiceBubble({
             setPreparing(false);
           }
         }
-        // لسه المفكوك مجاش — خلّيها في حالة تحميل (مش فشل صامت).
+        if (loadFailed) {
+          setPreparing(false);
+          setFailed(true);
+        } else if (!decryptedUri) {
+          // مهلة واضحة: لو الفك/التنزيل علّق، الزر يتحول لإعادة بدل
+          // ما يفضل يلف للأبد. لو الرابط وصل بعدها هيشتغل عادي.
+          setTimeout(() => {
+            if (live) {
+              setPreparing(false);
+              setFailed(true);
+            }
+          }, 12000);
+        }
         return;
       }
       try {
@@ -220,6 +244,7 @@ export default function VoiceBubble({
         if (!live) return;
         if (!signed) {
           setPreparing(false);
+          setFailed(true);
           return;
         }
         if (Platform.OS === 'web') {
@@ -246,19 +271,33 @@ export default function VoiceBubble({
         }
         if (live) setPreparing(false);
       } catch {
-        if (live) setPreparing(false);
+        if (live) {
+          setPreparing(false);
+          setFailed(true);
+        }
       }
     })();
     return () => {
       live = false;
     };
-  }, [mediaPath, bucket, decryptedUri, encrypted]);
+  }, [mediaPath, bucket, decryptedUri, encrypted, loadFailed, reloadNonce]);
+
+  useEffect(() => {
+    if (playback.error) appAlert(t('common.error'), t('chat.voiceLoadFailed'));
+  }, [playback.error, t]);
 
   const duration = playback.duration || durationSec || 0;
   const progress = duration > 0 ? Math.min(1, playback.currentTime / duration) : 0;
 
 
   const toggle = () => {
+    if (failed || playback.error) {
+      setFailed(false);
+      setPreparing(true);
+      if (encrypted) onRetryLoad?.();
+      else setReloadNonce((n) => n + 1);
+      return;
+    }
     if (!uri || preparing) return;
     // المشغّل المشترك: دوسة على اللي شغالة بتوقفها، ودوسة على تانية
     // بتوقف الحالية وتشغّل الجديدة — وبتضبط قايمة الشات للتقدم التلقائي
@@ -287,7 +326,11 @@ export default function VoiceBubble({
           <Text style={[styles.time, mine && { color: '#ffffff' }]}>
             {fmt(playback.playing || playback.currentTime > 0 ? playback.currentTime : duration)}
           </Text>
-          {subLabel ? (
+          {failed || playback.error ? (
+            <Text style={[styles.subLabel, mine && { color: '#ffffff' }]} numberOfLines={1}>
+              {t('chat.voiceLoadFailed')}
+            </Text>
+          ) : subLabel ? (
             <Text
               style={[styles.subLabel, mine && { color: '#ffffff' }]}
               numberOfLines={1}>
@@ -304,12 +347,15 @@ export default function VoiceBubble({
       <TouchableOpacity
         onPress={toggle}
         onLongPress={onLongPress}
-        disabled={preparing}
         style={[styles.playBtn, mine && styles.playBtnMine]}>
         {preparing ? (
           <ActivityIndicator size="small" color={colors.onPrimary} />
         ) : (
-          <Ionicons name={playback.playing ? 'pause' : 'play'} size={17} color={colors.onPrimary} />
+          <Ionicons
+            name={failed || playback.error ? 'refresh' : playback.playing ? 'pause' : 'play'}
+            size={17}
+            color={colors.onPrimary}
+          />
         )}
       </TouchableOpacity>
     </View>

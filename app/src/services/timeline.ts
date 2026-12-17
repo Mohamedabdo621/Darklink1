@@ -3,6 +3,7 @@ import { registerSignedUrlClearer } from '../lib/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
+import { uniqueFileName } from '../lib/uniqueId';
 import {
   deleteMedia,
   resolveMediaUrl,
@@ -15,30 +16,40 @@ export type TimelineFilter = 'all' | 'friends' | 'saved' | 'mine' | 'tag' | 'for
 
 // منع الطلبات المكررة: نفس الصفحة المطلوبة مرتين في نفس اللحظة
 // (تركيب + تركيز + سحب سريع) بترجع نفس الوعد بدل طلبين على الشبكة.
-const timelineInFlight = new Map<string, Promise<Post[]>>();
+const timelineInFlight = new Map<string, Promise<{ posts: Post[]; error: boolean }>>();
 
-export function fetchTimeline(
+/** جلب التايم لاين مع تمييز الفشل عن الفراغ — الشاشة تعرض خطأ +
+ *  إعادة محاولة بدل «مفيش منشورات» كذبًا لما الشبكة تقع. */
+export function fetchTimelineResult(
   before?: string,
   filter: TimelineFilter = 'all',
   tag?: string | null,
-): Promise<Post[]> {
+): Promise<{ posts: Post[]; error: boolean }> {
   const key = `${filter}|${before ?? ''}|${tag ?? ''}`;
   const hit = timelineInFlight.get(key);
   if (hit) return hit;
-  const req = (async (): Promise<Post[]> => {
+  const req = (async (): Promise<{ posts: Post[]; error: boolean }> => {
     const { data, error } = await supabase.rpc('get_timeline', {
       p_before: before ?? null,
       p_limit: 20,
       p_filter: filter,
       p_tag: tag ?? null,
     });
-    if (error || !data) return [];
-    return data as Post[];
+    if (error) return { posts: [], error: true };
+    return { posts: (data ?? []) as Post[], error: false };
   })().finally(() => {
     timelineInFlight.delete(key);
   });
   timelineInFlight.set(key, req);
   return req;
+}
+
+export async function fetchTimeline(
+  before?: string,
+  filter: TimelineFilter = 'all',
+  tag?: string | null,
+): Promise<Post[]> {
+  return (await fetchTimelineResult(before, filter, tag)).posts;
 }
 
 /** بوست واحد برقمه بنفس شكل صف get_timeline — لصفحة التفاصيل لما
@@ -108,7 +119,7 @@ export async function createPost(
       // كنص (text/plain) فالرفع كان بيحفظ نص بدل الصورة.
       const bytes = await readLocalFileBytes(uploadUri);
       const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
-      const rawPath = `${folderId ?? uid}/${Date.now()}.${ext}`;
+      const rawPath = `${folderId ?? uid}/${uniqueFileName(ext)}`;
       const contentType =
         mediaType === 'video' ? 'video/mp4' : mediaType === 'voice' ? 'audio/mp4' : 'image/jpeg';
       // رفع جديد → B2 (بيرجع المسار ببادئة b2/) — الملفات القديمة

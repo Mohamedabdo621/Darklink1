@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
-import { resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
+import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
 import { registerSignedUrlClearer } from '../lib/signedUrlCache';
 import type { Profile } from '../lib/types';
 import { PUBLIC_CODE_RE } from './social';
@@ -151,25 +151,134 @@ export async function updatePrivacySetting(
   return !error;
 }
 
+/**
+ * تحقق بنيوي من بايتات JPEG + إزالة بيانات الخصوصية (EXIF/XMP في
+ * APP1 والتعليقات COM) قبل الرفع. بيرجع نسخة نظيفة أو null لو
+ * الملف مش JPEG سليم (نص من عطل blob، PNG متنكّر، مقطوع…) أو أكبر
+ * من الحد. إعادة الترميز بالضغط بتشيل EXIF أصلًا، بس الضغط بيرجع
+ * الأصل عند الفشل — فالتحقق ده هو الضمان الأخير قبل أي رفع صورة.
+ */
+export function sanitizeJpegBytes(
+  bytes: Uint8Array,
+  maxBytes: number,
+): Uint8Array | null {
+  if (bytes.length < 100 || bytes.length > maxBytes) return null;
+  // SOI في الأول وEOI في الآخر
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  const n = bytes.length;
+  if (bytes[n - 2] !== 0xff || bytes[n - 1] !== 0xd9) return null;
+  const chunks: Uint8Array[] = [bytes.subarray(0, 2)];
+  let sawSof = false;
+  let i = 2;
+  while (i < n - 1) {
+    if (bytes[i] !== 0xff) return null;
+    const marker = bytes[i + 1];
+    if (marker === 0xda) {
+      // SOS: باقي الملف بيانات مضغوطة — يُنسخ زي ما هو
+      if (!sawSof) return null;
+      chunks.push(bytes.subarray(i));
+      i = n;
+      break;
+    }
+    // علامات بلا طول (RSTn / TEM)
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      chunks.push(bytes.subarray(i, i + 2));
+      i += 2;
+      continue;
+    }
+    if (i + 4 > n) return null;
+    const segLen = (bytes[i + 2] << 8) | bytes[i + 3];
+    if (segLen < 2 || i + 2 + segLen > n) return null;
+    if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+      // SOF: الأبعاد لازم تكون موجبة
+      if (segLen < 7) return null;
+      const h = (bytes[i + 5] << 8) | bytes[i + 6];
+      const w = (bytes[i + 7] << 8) | bytes[i + 8];
+      if (w === 0 || h === 0) return null;
+      sawSof = true;
+    }
+    // APP1 (EXIF/XMP — موقع GPS وغيره) وCOM (تعليقات) بيتمسحوا
+    if (marker !== 0xe1 && marker !== 0xfe) {
+      chunks.push(bytes.subarray(i, i + 2 + segLen));
+    }
+    i += 2 + segLen;
+  }
+  if (!sawSof || i !== n) return null;
+  const total = chunks.reduce((s, c) => s + c.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+
+let avatarUploadSeq = 0;
+
+/** تحقق بعد الرفع: التوقيع لوحده ما بيتحققش من وجود الملف، فبنجيب
+ *  أول بايتات من الرابط الموقّع ونتأكد إنها بداية JPEG فعلًا. */
+async function verifyUploadedJpeg(stored: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const url = await resolveMediaUrl('avatars', stored);
+      if (url) {
+        const res = await fetch(url, { headers: { Range: 'bytes=0-15' } });
+        if (res.ok) {
+          const head = new Uint8Array(await res.arrayBuffer());
+          if (head.length >= 2 && head[0] === 0xff && head[1] === 0xd8) {
+            return true;
+          }
+        }
+      }
+    } catch {
+      // إعادة محاولة تحت
+    }
+    if (attempt === 0) await sleep(400);
+  }
+  return false;
+}
+
 export async function uploadAvatar(userId: string, localUri: string): Promise<string | null> {
-  const path = `${userId}/avatar.jpg`;
-  // الصورة الرمزية: أطول ضلع 512 @ 75% — والضغط بيرجع الأصلي لو فشل.
-  const uri = await compressImage(localUri, { maxSide: 512, quality: 0.75 });
-  // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
-  // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
-  const bytes = await readLocalFileBytes(uri);
-  // رفع جديد → B2 (بيرجع المسار ببادئة b2/) — الـ PUT بيكتب فوق
-  // الأفاتار القديم زي upsert.
-  const stored = await uploadMedia('avatars', path, bytes, 'image/jpeg');
-  if (!stored) return null;
-  // نفس المسار بيُكتب فوقه: أي رابط/كاش قديم لازم يتنسي فورًا
-  // وإلا الصورة الجديدة ما تظهرش لحد ما الكاش ينتهي.
-  invalidateAvatarUrl(stored);
-  invalidateAvatarUrl(path);
-  // رفع صورة جديدة لا يغيّر share_photo — اختيار المشاركة بتاع
-  // المستخدم يفضل زي ما هو (مبيتفرضش عليه المشاركة).
-  const upd = await updateMyProfile(userId, { avatar_url: stored });
-  return upd.ok ? stored : null;
+  try {
+    // الصورة الرمزية: أطول ضلع 512 @ 75% — والضغط بيرجع الأصلي لو فشل.
+    const uri = await compressImage(localUri, { maxSide: 512, quality: 0.75 });
+    // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
+    // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
+    const raw = await readLocalFileBytes(uri);
+    // تحقق JPEG + إزالة EXIF + حد حجم (512px@75% عادةً < 200KB؛
+    // 2MB سقف سخي — أكبر من كده يعني الضغط فشل والأصل ضخم/تالف).
+    const bytes = sanitizeJpegBytes(raw, 2 * 1024 * 1024);
+    if (!bytes) return null;
+    // مفتاح مُصدَّر جديد كل رفع — ممنوع الكتابة فوق نفس المفتاح:
+    // الكاش (رابط موقّع/صورة) واللقطات المجمّدة (بوستات/قصص بتشاور
+    // على المسار القديم) لازم يفضلوا صح، والملف القديم ما بيتمسحش
+    // لنفس سبب اللقطات.
+    avatarUploadSeq += 1;
+    const suffix = `${Date.now().toString(36)}-${avatarUploadSeq.toString(36)}${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
+    const path = `${userId}/avatar-${suffix}.jpg`;
+    const stored = await uploadMedia('avatars', path, bytes, 'image/jpeg');
+    if (!stored) return null;
+    // الملف لازم يكون موجود وسليم فعلًا قبل ما البروفايل يشاور عليه —
+    // وإلا الصورة تفضل حرف في كل حتة من غير ما حد يعرف.
+    if (!(await verifyUploadedJpeg(stored))) {
+      await deleteMedia('avatars', stored);
+      return null;
+    }
+    invalidateAvatarUrl(stored);
+    // رفع صورة جديدة لا يغيّر share_photo — اختيار المشاركة بتاع
+    // المستخدم يفضل زي ما هو (مبيتفرضش عليه المشاركة).
+    const upd = await updateMyProfile(userId, { avatar_url: stored });
+    if (!upd.ok) {
+      await deleteMedia('avatars', stored);
+      return null;
+    }
+    return stored;
+  } catch {
+    return null;
+  }
 }
 
 const signedCache = new Map<string, { url: string; at: number }>();

@@ -43,7 +43,9 @@ import {
   envelopeVersion,
   generateRecoveryCode,
   withCurrentDevice,
+  MAX_ACTIVE_DEVICES_PER_IDENTITY,
   type E2EEBackupPayload,
+  type E2EEEnvelopeContext,
   type E2EERecipient,
 } from './e2eeCore';
 
@@ -92,14 +94,57 @@ export interface E2EEChatState {
   peerHasKey: boolean;
   /** مجموعة أجهزة/مفاتيح الطرف التاني اتغيّرت عن آخر مرة شفناها */
   keyChanged?: boolean;
+  /** mode='no-key' بسبب خطأ جلب/خادم مش غياب مفتاح فعلي —
+   *  الواجهة والإرسال لازم يفرّقوا: «معندوش مفتاح» غير «ما قدرناش نجيب» */
+  errorCode?: E2EEErrorCode;
+  /** كود خطأ الخادم الخام للتسجيل (من غير أي بيانات حساسة) */
+  serverCode?: string | null;
 }
 
+export type E2EEErrorCode =
+  | 'no_peer_key'
+  | 'no_my_key'
+  | 'encrypt_failed'
+  | 'fetch_failed'
+  | 'device_revoked'
+  | 'too_many_devices'
+  | 'secure_store_failed';
+
 export class E2EEError extends Error {
-  code: 'no_peer_key' | 'no_my_key' | 'encrypt_failed';
-  constructor(code: E2EEError['code']) {
+  code: E2EEErrorCode;
+  /** كود PostgREST/الشبكة الخام — للتسجيل والتشخيص بس */
+  serverCode: string | null;
+  constructor(code: E2EEErrorCode, serverCode?: string | null) {
     super(`e2ee:${code}`);
     this.code = code;
+    this.serverCode = serverCode ?? null;
   }
+}
+
+/** إعادة محاولة جلب قصيرة: خطأ شبكة عابر ما يتحولش ل«معندوش مفتاح».
+ *  ٣ محاولات بتراجع ٣٠٠ ثم ٩٠٠ مللي ثانية. */
+async function withFetchRetry<T>(
+  fn: () => Promise<{ data: T; error: { code?: string; message?: string } | null }>,
+): Promise<{ data: T; error: { code?: string; message?: string } | null }> {
+  let last: { data: T; error: { code?: string; message?: string } | null } | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) {
+      await new Promise((r) => setTimeout(r, attempt === 1 ? 300 : 900));
+    }
+    try {
+      last = await fn();
+    } catch (e) {
+      last = {
+        data: null as T,
+        error: { code: 'network', message: e instanceof Error ? e.message : 'fetch' },
+      };
+    }
+    if (!last.error) return last;
+    // أخطاء حتمية (صلاحيات/قيود) إعادة المحاولة مش هتصلّحها
+    const code = last.error.code ?? '';
+    if (/^42|^23|PGRST30|42501/.test(code)) return last;
+  }
+  return last as { data: T; error: { code?: string; message?: string } | null };
 }
 
 // ---------------- كاش ذاكرة (بيتمسح مع إغلاق التطبيق) ----------------
@@ -118,23 +163,44 @@ export function purgeE2EEMemory(): void {
   teamCache.clear();
   secretCache.clear();
   conversationPeerCache.clear();
+  // علامات «اترفع/اتسجل» لازم تتصفّر مع الخروج، وإلا جلسة الدخول
+  // اللي بعدها تتخطى فحص إلغاء الجهاز وحالة المفتاح
+  uploadedPublicKeys.clear();
+  memoryDevices.clear();
 }
 
-async function secureGet(key: string): Promise<string | null> {
+type SecureGetResult =
+  | { status: 'ok'; value: string }
+  | { status: 'absent' }
+  | { status: 'error' };
+
+/** قراءة مفرّقة: غياب القيمة غير فشل القراءة — الخلط بينهم كان
+ *  بيولّد مفتاح جديد فوق مفتاح موجود عند أي خطأ عابر. */
+async function secureGetResult(key: string): Promise<SecureGetResult> {
+  if (Platform.OS === 'web') return { status: 'absent' };
   try {
-    if (Platform.OS === 'web') return null;
-    return await SecureStore.getItemAsync(key);
+    const value = await SecureStore.getItemAsync(key);
+    return value === null ? { status: 'absent' } : { status: 'ok', value };
   } catch {
-    return null;
+    return { status: 'error' };
   }
 }
 
-async function secureSet(key: string, value: string): Promise<void> {
+async function secureGet(key: string): Promise<string | null> {
+  const r = await secureGetResult(key);
+  return r.status === 'ok' ? r.value : null;
+}
+
+/** كتابة موثّقة بالقراءة الراجعة — true بس لو القيمة اتحفظت فعلًا.
+ *  على الويب مفيش تخزين آمن، فبنرجع false بصراحة بدل نجاح كاذب:
+ *  مفتاح خاص مش محفوظ عمره ما يترفع مفتاحه العام للخادم. */
+async function secureSet(key: string, value: string): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
   try {
-    if (Platform.OS === 'web') return;
     await SecureStore.setItemAsync(key, value);
+    return (await SecureStore.getItemAsync(key)) === value;
   } catch {
-    // فشل التخزين الآمن — المفتاح هيفضل في الذاكرة للجلسة دي بس
+    return false;
   }
 }
 
@@ -160,6 +226,10 @@ export async function getMyPublicKey(identityId: string): Promise<string | null>
 export async function ensureMyKeypair(identityId: string): Promise<string | null> {
   if (!identityId) return null;
   try {
+    // فشل قراءة التخزين الآمن ≠ مفيش مفتاح: توليد جديد هنا كان
+    // هيكتب فوق المفتاح الحقيقي ويرفع عام جديد يكسر القديم كله.
+    const stored = await secureGetResult(SK_PREFIX + identityId);
+    if (stored.status === 'error') throw new E2EEError('secure_store_failed');
     const existing = await getMyPublicKey(identityId);
     if (existing) {
       // المفتاح العام لازم يبقى على الخادم برضه (ممكن يكون اتولّد
@@ -176,8 +246,15 @@ export async function ensureMyKeypair(identityId: string): Promise<string | null
       }
       return existing;
     }
+    if (stored.status === 'ok') {
+      // خاص موجود بس تالف الشكل — ما نولّدش فوقه بصمت
+      throw new E2EEError('secure_store_failed');
+    }
     const kp = nacl.box.keyPair();
-    await secureSet(SK_PREFIX + identityId, encodeBase64(kp.secretKey));
+    // الخاص يتحفظ ويتأكد الأول؛ لو الحفظ فشل مفيش عام بيترفع
+    // (عام بلا خاص محفوظ = رسايل بتتشفر لمفتاح ضايع للأبد).
+    const saved = await secureSet(SK_PREFIX + identityId, encodeBase64(kp.secretKey));
+    if (!saved) throw new E2EEError('secure_store_failed');
     const pub = encodeBase64(kp.publicKey);
     const { error } = await supabase
       .from('e2ee_keys')
@@ -185,44 +262,70 @@ export async function ensureMyKeypair(identityId: string): Promise<string | null
     if (error) return pub; // الخاص محفوظ محليًا؛ الرفع هيتعاد المرة الجاية
     uploadedPublicKeys.add(identityId);
     return pub;
-  } catch {
+  } catch (e) {
+    if (e instanceof E2EEError) throw e;
     return null;
   }
 }
 
-/** المفتاح العام لطرف تاني (من جدول e2ee_keys) — null لو لسه معندوش. */
-export async function getPeerPublicKey(identityId: string): Promise<string | null> {
-  if (!identityId) return null;
-  // بلا كاش دائم: مفتاح الطرف ممكن يتغيّر (إعادة تثبيت) في أي لحظة،
-  // والكاش القديم كان سبب تعطّل المحادثات. الجلب طازج كل مرة.
-  try {
-    const { data } = await supabase
+export type PeerKeyResult =
+  | { status: 'ok'; publicKey: string }
+  | { status: 'absent' }
+  | { status: 'error'; serverCode: string | null };
+
+/** مفتاح الطرف القديم مع تمييز صريح: موجود / مش موجود فعلًا /
+ *  الجلب فشل. الخلط بين آخر اتنين هو اللي كان بيقول «معندوش
+ *  مفتاح» لشخص عنده مفتاح عند أي خطأ شبكة/خادم. مع إعادة محاولة. */
+export async function getPeerPublicKeyResult(
+  identityId: string,
+): Promise<PeerKeyResult> {
+  if (!identityId) return { status: 'absent' };
+  const { data, error } = await withFetchRetry(async () =>
+    supabase
       .from('e2ee_keys')
       .select('public_key')
       .eq('identity_id', identityId)
-      .maybeSingle();
-    const pub = (data as { public_key?: string } | null)?.public_key ?? null;
-    return pub;
-  } catch {
-    return null;
-  }
+      .maybeSingle(),
+  );
+  if (error) return { status: 'error', serverCode: error.code ?? null };
+  const pub = (data as { public_key?: string } | null)?.public_key ?? null;
+  return pub ? { status: 'ok', publicKey: pub } : { status: 'absent' };
+}
+
+/** المفتاح العام لطرف تاني — null لو معندوش أو الجلب فشل
+ *  (مسارات الفك بس؛ قرار الإرسال بيستخدم getPeerPublicKeyResult). */
+export async function getPeerPublicKey(identityId: string): Promise<string | null> {
+  const r = await getPeerPublicKeyResult(identityId);
+  return r.status === 'ok' ? r.publicKey : null;
 }
 
 /** true لو الهوية دي حساب فريق DARKLINK (السيرفر هو اللي يعرف —
  *  الفريق بيتعرف بالإيميل اللي فيه ‎+team، والتطبيق مبيشوفش الإيميل). */
 export async function isTeamIdentity(identityId: string): Promise<boolean> {
-  if (!identityId) return false;
-  if (teamCache.has(identityId)) return teamCache.get(identityId) ?? false;
-  try {
-    const { data, error } = await supabase.rpc('is_team_identity', { p_id: identityId });
-    // فشل الجلب ما يتخزنش في الكاش: false مؤقتة من خطأ شبكة كانت
-    // بتفضل لاصقة طول عمر التطبيق وبتعامل حساب الفريق كأنه مش فريق.
-    if (error || typeof data !== 'boolean') return false;
-    teamCache.set(identityId, data);
-    return data;
-  } catch {
-    return false;
+  const r = await isTeamIdentityResult(identityId);
+  return r.status === 'ok' ? r.isTeam : false;
+}
+
+/** نسخة مفرّقة: فشل جلب «ده فريق؟» مش معناه «مش فريق» — القرار
+ *  ده بيحدد التشفير من عدمه، فالفشل لازم يبان كفشل. */
+export async function isTeamIdentityResult(
+  identityId: string,
+): Promise<
+  | { status: 'ok'; isTeam: boolean }
+  | { status: 'error'; serverCode: string | null }
+> {
+  if (!identityId) return { status: 'ok', isTeam: false };
+  if (teamCache.has(identityId)) {
+    return { status: 'ok', isTeam: teamCache.get(identityId) ?? false };
   }
+  const { data, error } = await withFetchRetry(async () =>
+    supabase.rpc('is_team_identity', { p_id: identityId }),
+  );
+  if (error || typeof data !== 'boolean') {
+    return { status: 'error', serverCode: error?.code ?? null };
+  }
+  teamCache.set(identityId, data);
+  return { status: 'ok', isTeam: data };
 }
 
 /** الطرف التاني في محادثة (غير هويتي) — null لو فشل الجلب.
@@ -232,21 +335,34 @@ export async function getConversationPeer(
   conversationId: string,
   myIdentityId: string,
 ): Promise<string | null> {
+  const r = await getConversationPeerResult(conversationId, myIdentityId);
+  return r.status === 'ok' ? r.peerId : null;
+}
+
+/** نسخة مفرّقة مع إعادة محاولة: خطأ جلب الطرف ≠ مفيش طرف/مفتاح. */
+export async function getConversationPeerResult(
+  conversationId: string,
+  myIdentityId: string,
+): Promise<
+  | { status: 'ok'; peerId: string }
+  | { status: 'absent' }
+  | { status: 'error'; serverCode: string | null }
+> {
+  void myIdentityId;
   const cached = conversationPeerCache.get(conversationId);
-  if (cached !== undefined) return cached;
-  try {
-    const { data, error } = await supabase.rpc('conversation_peer_identity', {
+  if (cached) return { status: 'ok', peerId: cached };
+  const { data, error } = await withFetchRetry(async () =>
+    supabase.rpc('conversation_peer_identity', {
       p_conversation: conversationId,
-    });
-    const peer = (data as string | null) ?? null;
-    // الفشل (خطأ أو null) ما يتخزنش: null مخزّنة كانت بتسمم المحادثة
-    // طول عمر التطبيق وكل إرسال بعدها يفشل كأنه مفيش طرف تاني.
-    if (error || !peer) return null;
-    conversationPeerCache.set(conversationId, peer);
-    return peer;
-  } catch {
-    return null;
-  }
+    }),
+  );
+  if (error) return { status: 'error', serverCode: error.code ?? null };
+  const peer = (data as string | null) ?? null;
+  // الفشل (خطأ أو null) ما يتخزنش: null مخزّنة كانت بتسمم المحادثة
+  // طول عمر التطبيق وكل إرسال بعدها يفشل كأنه مفيش طرف تاني.
+  if (!peer) return { status: 'absent' };
+  conversationPeerCache.set(conversationId, peer);
+  return { status: 'ok', peerId: peer };
 }
 
 // ---------------- المفتاح المشترك ----------------
@@ -386,12 +502,39 @@ export async function getConversationE2EEState(
   myIdentityId: string,
   peerId: string | null,
 ): Promise<E2EEChatState> {
-  if (peerId && (await isTeamIdentity(peerId))) {
-    return { mode: 'team', peerHasKey: false };
+  void conversationId;
+  if (peerId) {
+    const team = await isTeamIdentityResult(peerId);
+    if (team.status === 'error') {
+      // ما عرفناش ده فريق ولا لأ — ما نخمّنش «معندوش مفتاح»
+      return {
+        mode: 'no-key',
+        peerHasKey: false,
+        errorCode: 'fetch_failed',
+        serverCode: team.serverCode,
+      };
+    }
+    if (team.isTeam) return { mode: 'team', peerHasKey: false };
   }
-  await ensureMyKeypair(myIdentityId);
-  const myDevice = await ensureMyDevice(myIdentityId).catch(() => null);
-  if (!peerId) return { mode: 'no-key', peerHasKey: false };
+  try {
+    await ensureMyKeypair(myIdentityId);
+  } catch (e) {
+    if (e instanceof E2EEError) {
+      return { mode: 'no-key', peerHasKey: false, errorCode: e.code, serverCode: e.serverCode };
+    }
+    return { mode: 'no-key', peerHasKey: false, errorCode: 'encrypt_failed' };
+  }
+  let myDevice: { deviceId: string; publicKey: string } | null = null;
+  try {
+    myDevice = await ensureMyDevice(myIdentityId);
+  } catch (e) {
+    // جهازي ملغي/التخزين فشل/الجلب فشل: حالة واضحة، مش «الطرف معندوش مفتاح»
+    if (e instanceof E2EEError) {
+      return { mode: 'no-key', peerHasKey: false, errorCode: e.code, serverCode: e.serverCode };
+    }
+    return { mode: 'no-key', peerHasKey: false, errorCode: 'encrypt_failed' };
+  }
+  if (!peerId) return { mode: 'no-key', peerHasKey: false, errorCode: 'fetch_failed' };
   try {
     const { keyChanged } = await resolveRecipients(
       myIdentityId,
@@ -399,8 +542,16 @@ export async function getConversationE2EEState(
       myDevice ?? undefined,
     );
     return { mode: 'encrypted', peerHasKey: true, keyChanged };
-  } catch {
-    return { mode: 'no-key', peerHasKey: false };
+  } catch (e) {
+    if (e instanceof E2EEError) {
+      return {
+        mode: 'no-key',
+        peerHasKey: false,
+        errorCode: e.code,
+        serverCode: e.serverCode,
+      };
+    }
+    return { mode: 'no-key', peerHasKey: false, errorCode: 'encrypt_failed' };
   }
 }
 
@@ -431,7 +582,9 @@ function newDeviceId(): string {
 async function loadMyDevice(identityId: string): Promise<StoredDevice | null> {
   const mem = memoryDevices.get(identityId);
   if (mem) return mem;
-  const raw = await secureGet(DEVICE_PREFIX + identityId);
+  const stored = await secureGetResult(DEVICE_PREFIX + identityId);
+  if (stored.status === 'error') throw new E2EEError('secure_store_failed');
+  const raw = stored.status === 'ok' ? stored.value : null;
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as StoredDevice;
@@ -445,7 +598,13 @@ async function loadMyDevice(identityId: string): Promise<StoredDevice | null> {
   return null;
 }
 
-/** يضمن جهازًا مسجلًا لهذا التثبيت ويرفعه للخادم (مرة لكل جلسة). */
+/** يضمن جهازًا مسجلًا لهذا التثبيت.
+ *  - الخاص يتحفظ ويتأكد قبل أي رفع للعام.
+ *  - جهاز اتلغى (revoked_at) عمره ما يرجع نشط تلقائيًا: الإلغاء
+ *    قرار أمني، وإحياؤه كل جلسة كان بيبطله. بنرمي device_revoked
+ *    والمستخدم يسجّل جهاز جديد صراحة من الإعدادات (قرار واجهة).
+ *  - سقف أجهزة نشطة لكل هوية عند تسجيل جهاز جديد.
+ *  - خطأ جلب حالة الجهاز ≠ الجهاز مش موجود: ما نرفعش أعمى. */
 export async function ensureMyDevice(
   identityId: string,
 ): Promise<{ deviceId: string; publicKey: string }> {
@@ -458,29 +617,80 @@ export async function ensureMyDevice(
       secret: encodeBase64(kp.secretKey),
       label: Platform.OS,
     };
+    const saved = await secureSet(DEVICE_PREFIX + identityId, JSON.stringify(device));
+    if (!saved) throw new E2EEError('secure_store_failed');
     memoryDevices.set(identityId, device);
-    await secureSet(DEVICE_PREFIX + identityId, JSON.stringify(device));
   }
   const publicKey = encodeBase64(
     nacl.box.keyPair.fromSecretKey(decodeBase64(device.secret)).publicKey,
   );
   const sessionKey = `device:${identityId}:${device.deviceId}`;
-  if (!uploadedPublicKeys.has(sessionKey)) {
-    const { error } = await supabase.from('e2ee_devices').upsert(
-      {
-        identity_id: identityId,
-        device_id: device.deviceId,
+  if (uploadedPublicKeys.has(sessionKey)) {
+    return { deviceId: device.deviceId, publicKey };
+  }
+  // حالة الجهاز على الخادم أولًا (مع إعادة محاولة) — قبل أي كتابة
+  const { data: existingRow, error: fetchError } = await withFetchRetry(async () =>
+    supabase
+      .from('e2ee_devices')
+      .select('device_id, revoked_at')
+      .eq('identity_id', identityId)
+      .eq('device_id', device.deviceId)
+      .maybeSingle(),
+  );
+  if (fetchError) throw new E2EEError('fetch_failed', fetchError.code ?? null);
+  const existing = existingRow as { revoked_at: string | null } | null;
+  if (existing?.revoked_at) {
+    // ملغي: ما نلمسش الصف، ما نسجلش بديل تلقائيًا (موبايل مسروق
+    // كان هيرجع يسجل نفسه ويفك الرسايل الجديدة)
+    throw new E2EEError('device_revoked');
+  }
+  if (!existing) {
+    // جهاز جديد على الخادم: سقف الأجهزة النشطة
+    const active = await fetchActiveDevices(identityId);
+    if (active.length >= MAX_ACTIVE_DEVICES_PER_IDENTITY) {
+      throw new E2EEError('too_many_devices');
+    }
+    const { error } = await supabase.from('e2ee_devices').insert({
+      identity_id: identityId,
+      device_id: device.deviceId,
+      public_key: publicKey,
+      label: device.label ?? Platform.OS,
+      last_seen_at: new Date().toISOString(),
+      revoked_at: null,
+    });
+    if (error) {
+      // سباق تسجيل مزدوج: الصف ظهر بين الجلب والإدخال — اتأكد إنه
+      // مش ملغي قبل ما نعتبر نفسنا مسجلين
+      const { data: raced } = await supabase
+        .from('e2ee_devices')
+        .select('revoked_at')
+        .eq('identity_id', identityId)
+        .eq('device_id', device.deviceId)
+        .maybeSingle();
+      const racedRow = raced as { revoked_at: string | null } | null;
+      if (!racedRow) throw new E2EEError('fetch_failed', error.code ?? null);
+      if (racedRow.revoked_at) throw new E2EEError('device_revoked');
+    }
+  } else {
+    // موجود ونشط: تحديث آخر ظهور/المفتاح بشرط لسه مش ملغي —
+    // revoked_at عمره ما بيتصفّر من هنا
+    const { data: updated, error } = await supabase
+      .from('e2ee_devices')
+      .update({
         public_key: publicKey,
         label: device.label ?? Platform.OS,
         last_seen_at: new Date().toISOString(),
-        revoked_at: null,
-      },
-      { onConflict: 'identity_id,device_id' },
-    );
-    // التعليم بعد النجاح بس — فشل الرفع يتعاد مع الإرسال اللي بعده،
-    // وإلا الجهاز الحالي يفضل غايب عن قائمة الخادم طول الجلسة.
-    if (!error) uploadedPublicKeys.add(sessionKey);
+      })
+      .eq('identity_id', identityId)
+      .eq('device_id', device.deviceId)
+      .is('revoked_at', null)
+      .select('device_id');
+    if (error) throw new E2EEError('fetch_failed', error.code ?? null);
+    if (!updated || (updated as unknown[]).length === 0) {
+      throw new E2EEError('device_revoked');
+    }
   }
+  uploadedPublicKeys.add(sessionKey);
   return { deviceId: device.deviceId, publicKey };
 }
 
@@ -500,7 +710,8 @@ export async function getMyDecryptKeys(
   identityId: string,
 ): Promise<Map<string, Uint8Array>> {
   const keys = new Map<string, Uint8Array>();
-  const device = await loadMyDevice(identityId);
+  // خطأ تخزين هنا = فك فاشل واضح للرسالة، مش سقوط قائمة الرسايل
+  const device = await loadMyDevice(identityId).catch(() => null);
   if (device) keys.set(device.deviceId, decodeBase64(device.secret));
   for (const d of await loadRestoredDevices(identityId)) {
     keys.set(d.deviceId, decodeBase64(d.secret));
@@ -524,12 +735,16 @@ export interface E2EEDeviceRow {
 export async function fetchActiveDevices(
   identityId: string,
 ): Promise<E2EEDeviceRow[]> {
-  const { data, error } = await supabase
-    .from('e2ee_devices')
-    .select('device_id, public_key, label, created_at, last_seen_at, revoked_at')
-    .eq('identity_id', identityId)
-    .is('revoked_at', null);
-  if (error) throw new E2EEError('encrypt_failed');
+  const { data, error } = await withFetchRetry(async () =>
+    supabase
+      .from('e2ee_devices')
+      .select('device_id, public_key, label, created_at, last_seen_at, revoked_at')
+      .eq('identity_id', identityId)
+      .is('revoked_at', null)
+      .order('last_seen_at', { ascending: false }),
+  );
+  // خطأ الجلب يبان كخطأ جلب بكود الخادم — مش «مفيش أجهزة/مفتاح»
+  if (error) throw new E2EEError('fetch_failed', error.code ?? null);
   return (data ?? []) as E2EEDeviceRow[];
 }
 
@@ -560,9 +775,18 @@ export async function resolveRecipients(
     deviceId: d.device_id,
     publicKey: d.public_key,
   }));
+  // سقف مستقبلين: أحدث أجهزة نشطة بس (القائمة مرتبة last_seen)
+  const cappedPeer = peerRecipients.slice(0, MAX_ACTIVE_DEVICES_PER_IDENTITY);
+  peerRecipients.length = 0;
+  peerRecipients.push(...cappedPeer);
   let peerLegacyPublicKey: string | null = null;
   if (peerRecipients.length === 0) {
-    peerLegacyPublicKey = await getPeerPublicKey(peerId);
+    const legacy = await getPeerPublicKeyResult(peerId);
+    if (legacy.status === 'error') {
+      // عنده مفتاح قديم ولا لأ؟ ما عرفناش — ده خطأ جلب مش غياب مفتاح
+      throw new E2EEError('fetch_failed', legacy.serverCode);
+    }
+    peerLegacyPublicKey = legacy.status === 'ok' ? legacy.publicKey : null;
     if (peerLegacyPublicKey) {
       peerRecipients.push({
         deviceId: `legacy:${peerId}`,
@@ -579,10 +803,12 @@ export async function resolveRecipients(
   const keyChanged = previous !== null && previous !== fingerprint;
   if (previous !== fingerprint) await secureSet(fpKey, fingerprint);
 
-  const mine: E2EERecipient[] = myDevices.map((d) => ({
-    deviceId: d.device_id,
-    publicKey: d.public_key,
-  }));
+  const mine: E2EERecipient[] = myDevices
+    .slice(0, MAX_ACTIVE_DEVICES_PER_IDENTITY)
+    .map((d) => ({
+      deviceId: d.device_id,
+      publicKey: d.public_key,
+    }));
   const seen = new Set<string>();
   let recipients = [...peerRecipients, ...mine].filter((r) => {
     if (seen.has(r.deviceId)) return false;
@@ -601,7 +827,10 @@ export async function encryptForPeer(
   myIdentityId: string,
   peerId: string,
   plaintext: string,
+  /** ربط الظرف بالمحادثة/المرسل — يمنع نقله لمحادثة تانية */
+  conversationId?: string,
 ): Promise<{ body: string; keyChanged: boolean; encVersion: 1 | 2 }> {
+  const ctx: E2EEEnvelopeContext = { conversationId, senderId: myIdentityId };
   await ensureMyKeypair(myIdentityId);
   const myDevice = await ensureMyDevice(myIdentityId);
   const { recipients, keyChanged, peerLegacyOnly, peerLegacyPublicKey } =
@@ -621,13 +850,14 @@ export async function encryptForPeer(
         peerLegacyPublicKey,
         decodeBase64(identitySecret),
       );
-      return { body: encryptTextV1(secret, plaintext), keyChanged, encVersion: 1 };
+      return { body: encryptTextV1(secret, plaintext, ctx), keyChanged, encVersion: 1 };
     }
     const body = encryptTextV2(
       decodeBase64(device.secret),
       myDevice.publicKey,
       recipients,
       plaintext,
+      ctx,
     );
     return { body, keyChanged, encVersion: 2 };
   } catch (e) {
@@ -645,16 +875,22 @@ export async function decryptEnvelope(
   myIdentityId: string,
   conversationId?: string,
   peerId?: string | null,
+  /** مرسل الرسالة الفعلي لربط الظرف — الافتراضي: peerId أو أنا */
+  senderId?: string | null,
 ): Promise<string | null> {
   const version = envelopeVersion(body);
+  const ctx: E2EEEnvelopeContext = {
+    conversationId,
+    senderId: senderId ?? peerId ?? myIdentityId,
+  };
   if (version === 2) {
-    return decryptTextV2(await getMyDecryptKeys(myIdentityId), body);
+    return decryptTextV2(await getMyDecryptKeys(myIdentityId), body, ctx);
   }
   if (version === 1) {
     if (conversationId) {
       const stored = await secureGet(SECRET_PREFIX + conversationId);
       if (stored) {
-        const plain = decryptTextV1(decodeBase64(stored), body);
+        const plain = decryptTextV1(decodeBase64(stored), body, ctx);
         if (plain !== null) return plain;
       }
     }
@@ -670,7 +906,7 @@ export async function decryptEnvelope(
       const peerPub = await getPeerPublicKey(effectivePeerId);
       if (peerPub) {
         const secret = deriveLegacySecret(peerPub, decodeBase64(identitySecret));
-        return decryptTextV1(secret, body);
+        return decryptTextV1(secret, body, ctx);
       }
     }
     return null;
@@ -681,11 +917,14 @@ export async function decryptEnvelope(
 // ---------------- النسخة الاحتياطية + الأجهزة (إعدادات) ----------------
 
 export async function hasKeyBackup(identityId: string): Promise<boolean> {
-  const { data } = await supabase
-    .from('e2ee_key_backup')
-    .select('identity_id')
-    .eq('identity_id', identityId)
-    .maybeSingle();
+  const { data, error } = await withFetchRetry(async () =>
+    supabase
+      .from('e2ee_key_backup')
+      .select('identity_id')
+      .eq('identity_id', identityId)
+      .maybeSingle(),
+  );
+  if (error) throw new E2EEError('fetch_failed', error.code ?? null);
   return !!data;
 }
 
@@ -707,11 +946,30 @@ export async function createKeyBackup(
       devices.push({ deviceId: d.deviceId, secret: d.secret, label: d.label });
     }
   }
+  const identityStored = await secureGetResult(SK_PREFIX + identityId);
+  if (identityStored.status === 'error') {
+    throw new E2EEError('secure_store_failed');
+  }
   const payload: E2EEBackupPayload = {
     v: 1,
-    identitySecret: await secureGet(SK_PREFIX + identityId),
+    identitySecret: identityStored.status === 'ok' ? identityStored.value : null,
     devices,
   };
+  if (!payload.identitySecret && payload.devices.length === 0) {
+    // نسخة فاضية فوق نسخة سليمة = تدمير الاسترداد بخطأ واحد
+    throw new E2EEError('no_my_key');
+  }
+  // اتأكد إن الخادم بيرد قبل الكتابة فوق النسخة الحالية: خطأ جلب
+  // هنا بيوقف العملية والنسخة القديمة بتفضل زي ما هي.
+  // (إصدارات متعددة للنسخة محتاجة تغيير خادم — موثّق كقرار.)
+  const { error: probeError } = await withFetchRetry(async () =>
+    supabase
+      .from('e2ee_key_backup')
+      .select('identity_id')
+      .eq('identity_id', identityId)
+      .maybeSingle(),
+  );
+  if (probeError) throw new E2EEError('fetch_failed', probeError.code ?? null);
   const blob = encryptBackup(passphrase, payload);
   const { error } = await supabase.from('e2ee_key_backup').upsert({
     identity_id: identityId,
@@ -733,11 +991,15 @@ export async function restoreKeyBackup(
   identityId: string,
   passphrase: string,
 ): Promise<boolean> {
-  const { data } = await supabase
-    .from('e2ee_key_backup')
-    .select('salt, nonce, ciphertext, kdf_iterations')
-    .eq('identity_id', identityId)
-    .maybeSingle();
+  const { data, error: fetchError } = await withFetchRetry(async () =>
+    supabase
+      .from('e2ee_key_backup')
+      .select('salt, nonce, ciphertext, kdf_iterations')
+      .eq('identity_id', identityId)
+      .maybeSingle(),
+  );
+  // خطأ جلب ≠ مفيش نسخة/كلمة سر غلط — يبان كخطأ جلب
+  if (fetchError) throw new E2EEError('fetch_failed', fetchError.code ?? null);
   if (!data) return false;
   const row = data as {
     salt: string;
@@ -752,8 +1014,23 @@ export async function restoreKeyBackup(
     iterations: row.kdf_iterations,
   });
   if (!payload) return false;
+  const current = await loadMyDevice(identityId).catch(() => null);
+  const restored: StoredDevice[] = payload.devices
+    .filter((d) => d.deviceId !== current?.deviceId)
+    .map((d) => ({ deviceId: d.deviceId, secret: d.secret, label: d.label }));
+  // الحفظ المحلي الموثّق الأول كله، وبعدين أي رفع للخادم:
+  // فشل حفظ في النص ما يسيبش عام مرفوع بلا خاص، ولا يدمرش
+  // قائمة المستردة الحالية بنص عملية.
+  if (restored.length > 0) {
+    const savedRestored = await secureSet(
+      RESTORED_PREFIX + identityId,
+      JSON.stringify(restored),
+    );
+    if (!savedRestored) throw new E2EEError('secure_store_failed');
+  }
   if (payload.identitySecret) {
-    await secureSet(SK_PREFIX + identityId, payload.identitySecret);
+    const savedIdentity = await secureSet(SK_PREFIX + identityId, payload.identitySecret);
+    if (!savedIdentity) throw new E2EEError('secure_store_failed');
     const pub = encodeBase64(
       nacl.box.keyPair.fromSecretKey(decodeBase64(payload.identitySecret)).publicKey,
     );
@@ -761,40 +1038,67 @@ export async function restoreKeyBackup(
       .from('e2ee_keys')
       .upsert({ identity_id: identityId, public_key: pub });
   }
-  const current = await loadMyDevice(identityId);
-  const restored: StoredDevice[] = payload.devices
-    .filter((d) => d.deviceId !== current?.deviceId)
-    .map((d) => ({ deviceId: d.deviceId, secret: d.secret, label: d.label }));
-  await secureSet(RESTORED_PREFIX + identityId, JSON.stringify(restored));
+  // إعادة تسجيل الأجهزة المستردة: الملغي يفضل ملغي (سرّه المحلي
+  // بيفك القديم بس)، والسقف بيتحترم، وخطأ جلب جهاز بيعدّيه
+  // بدل ما يصحّيه أعمى.
+  let activeCount = -1;
   for (const d of payload.devices) {
+    const { data: rowData, error: rowError } = await withFetchRetry(async () =>
+      supabase
+        .from('e2ee_devices')
+        .select('revoked_at')
+        .eq('identity_id', identityId)
+        .eq('device_id', d.deviceId)
+        .maybeSingle(),
+    );
+    if (rowError) continue;
+    const existing = rowData as { revoked_at: string | null } | null;
+    if (existing?.revoked_at) continue;
+    if (!existing) {
+      if (activeCount < 0) {
+        activeCount = (await fetchActiveDevices(identityId).catch(() => [])).length;
+      }
+      if (activeCount >= MAX_ACTIVE_DEVICES_PER_IDENTITY) continue;
+      activeCount += 1;
+    }
     const pub = encodeBase64(
       nacl.box.keyPair.fromSecretKey(decodeBase64(d.secret)).publicKey,
     );
-    await supabase.from('e2ee_devices').upsert(
-      {
+    if (existing) {
+      await supabase
+        .from('e2ee_devices')
+        .update({ public_key: pub, last_seen_at: new Date().toISOString() })
+        .eq('identity_id', identityId)
+        .eq('device_id', d.deviceId)
+        .is('revoked_at', null);
+    } else {
+      await supabase.from('e2ee_devices').insert({
         identity_id: identityId,
         device_id: d.deviceId,
         public_key: pub,
         label: d.label ?? null,
         last_seen_at: new Date().toISOString(),
         revoked_at: null,
-      },
-      { onConflict: 'identity_id,device_id' },
-    );
+      });
+    }
   }
   secretCache.clear();
+  uploadedPublicKeys.delete(identityId);
   return true;
 }
 
 export async function listMyDevices(
   identityId: string,
 ): Promise<(E2EEDeviceRow & { isCurrent: boolean })[]> {
-  const current = await loadMyDevice(identityId);
-  const { data } = await supabase
-    .from('e2ee_devices')
-    .select('device_id, public_key, label, created_at, last_seen_at, revoked_at')
-    .eq('identity_id', identityId)
-    .order('created_at', { ascending: true });
+  const current = await loadMyDevice(identityId).catch(() => null);
+  const { data, error } = await withFetchRetry(async () =>
+    supabase
+      .from('e2ee_devices')
+      .select('device_id, public_key, label, created_at, last_seen_at, revoked_at')
+      .eq('identity_id', identityId)
+      .order('created_at', { ascending: true }),
+  );
+  if (error) throw new E2EEError('fetch_failed', error.code ?? null);
   return ((data ?? []) as E2EEDeviceRow[]).map((d) => ({
     ...d,
     isCurrent: d.device_id === current?.deviceId,
@@ -812,21 +1116,68 @@ export async function revokeDevice(
     .eq('identity_id', identityId)
     .eq('device_id', deviceId);
   if (error) throw new Error(error.message);
+  // الجلسة دي لازم تعيد فحص الإلغاء بدل اعتبار الجهاز مسجل
+  uploadedPublicKeys.delete(`device:${identityId}:${deviceId}`);
 }
 
 // ---------------- كاش ملفات الوسائط المفكوكة ----------------
+// ملفات مفكوكة = نص عادي على القرص، فعمرها محدود: ٢٤ ساعة ثم
+// تتمسح وتتفك من جديد عند الحاجة (المشفر الأصلي على الخادم).
+// المسح بيحصل عند الكتابة/الوصول وبمسح دوري للمجلد، وكلها عند
+// تسجيل الخروج (clearDecryptedMediaCache).
 
-const decryptedBlobUrls = new Map<string, string>();
+export const DECRYPTED_MEDIA_TTL_MS = 24 * 60 * 60 * 1000;
+
+const decryptedBlobUrls = new Map<string, { url: string; at: number }>();
+let lastDecryptedSweep = 0;
 
 function decryptedCacheFile(messageId: string, ext: string): File {
-  return new File(Paths.cache, 'e2ee', `${messageId}.${ext}`);
+  // معرّف الرسالة بس اسم ملف — أي رموز مسار تتشال احتياطًا
+  const safe = messageId.replace(/[^A-Za-z0-9_-]/g, '_');
+  const safeExt = ext.replace(/[^A-Za-z0-9]/g, '') || 'bin';
+  return new File(Paths.cache, 'e2ee', `${safe}.${safeExt}`);
+}
+
+/** مسح المفكوك المنتهي (ملفات + Blob URLs) — خفيف ومخنوق زمنيًا. */
+export async function purgeExpiredDecryptedMedia(
+  force = false,
+): Promise<void> {
+  const now = Date.now();
+  if (!force && now - lastDecryptedSweep < 10 * 60 * 1000) return;
+  lastDecryptedSweep = now;
+  for (const [id, entry] of decryptedBlobUrls) {
+    if (now - entry.at > DECRYPTED_MEDIA_TTL_MS) {
+      try {
+        URL.revokeObjectURL(entry.url);
+      } catch {
+        // التجاهل آمن
+      }
+      decryptedBlobUrls.delete(id);
+    }
+  }
+  if (Platform.OS === 'web') return;
+  try {
+    const dir = new Directory(Paths.cache, 'e2ee');
+    if (!dir.exists) return;
+    for (const entry of dir.list()) {
+      try {
+        const modified = (entry as File).modificationTime;
+        // بلا وقت تعديل معروف: ما نمسحش أعمى، الوصول الفردي بيحسم
+        if (modified && now - modified > DECRYPTED_MEDIA_TTL_MS) entry.delete();
+      } catch {
+        // ملف واحد فشل مسحه ما يوقفش الباقي
+      }
+    }
+  } catch {
+    // التجاهل آمن — ملفات الكاش هتتمسح مع الكاش
+  }
 }
 
 /** مسح كل ملفات الوسائط المفكوكة (نص عادي على القرص) — عند تسجيل الخروج. */
 export async function clearDecryptedMediaCache(): Promise<void> {
-  for (const url of decryptedBlobUrls.values()) {
+  for (const entry of decryptedBlobUrls.values()) {
     try {
-      URL.revokeObjectURL(url);
+      URL.revokeObjectURL(entry.url);
     } catch {
       // التجاهل آمن
     }
@@ -844,6 +1195,7 @@ export async function clearDecryptedMediaCache(): Promise<void> {
 /**
  * كتابة بايتات مفكوكة لملف كاش (native) أو Blob URL (web) —
  * بيرجع الـ uri اللي يتعرض/يتشغل منه، أو null لو فشل.
+ * ملف منتهي العمر بيتمسح ويتكتب من جديد بدل ما يعيش للأبد.
  */
 export async function writeDecryptedFile(
   messageId: string,
@@ -851,15 +1203,36 @@ export async function writeDecryptedFile(
   bytes: Uint8Array,
 ): Promise<string | null> {
   try {
+    void purgeExpiredDecryptedMedia();
     if (Platform.OS === 'web') {
       const cached = decryptedBlobUrls.get(messageId);
-      if (cached) return cached;
+      if (cached && Date.now() - cached.at <= DECRYPTED_MEDIA_TTL_MS) {
+        return cached.url;
+      }
+      if (cached) {
+        try {
+          URL.revokeObjectURL(cached.url);
+        } catch {
+          // التجاهل آمن
+        }
+      }
       const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart]));
-      decryptedBlobUrls.set(messageId, url);
+      decryptedBlobUrls.set(messageId, { url, at: Date.now() });
       return url;
     }
     const file = decryptedCacheFile(messageId, ext);
-    if (file.exists && file.size > 0) return file.uri;
+    if (file.exists && (file.size ?? 0) > 0) {
+      const modified = file.modificationTime;
+      if (modified && Date.now() - modified > DECRYPTED_MEDIA_TTL_MS) {
+        try {
+          file.delete();
+        } catch {
+          return null;
+        }
+      } else {
+        return file.uri;
+      }
+    }
     try {
       file.parentDirectory.create();
     } catch {

@@ -187,3 +187,26 @@ export function useIsActiveFeedVideo(id: string): boolean {
     () => false,
   );
 }
+
+// ——— موضع التشغيل المحفوظ ———
+// المشغل النشط واحد بس: غير النشط مصدره null فمفككه محرر
+// وصورته الثابتة (poster) هي اللي باينة. عشان الرجوع للفيديو
+// (تمرير راجع/تبويب/خلفية) يكمل من مكانه بدل ما يبدأ من الصفر،
+// آخر موضع بيتحفظ بالرابط لحد سقف صغير للجلسة.
+const savedPositions = new Map<string, number>();
+const MAX_SAVED_POSITIONS = 60;
+
+export function saveFeedVideoPosition(url: string, sec: number) {
+  if (!url || !Number.isFinite(sec) || sec < 0) return;
+  savedPositions.delete(url);
+  savedPositions.set(url, sec);
+  while (savedPositions.size > MAX_SAVED_POSITIONS) {
+    const oldest = savedPositions.keys().next().value;
+    if (oldest === undefined) break;
+    savedPositions.delete(oldest);
+  }
+}
+
+export function getFeedVideoPosition(url: string): number {
+  return savedPositions.get(url) ?? 0;
+}

@@ -1,6 +1,8 @@
+import { pushOnce } from '../lib/nav';
+import { withTimeout } from '../lib/withTimeout';
+import { LoadError } from '../components/LoadError';
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { Platform, SectionList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Screen, Skeleton } from '../components/ui';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,7 +13,7 @@ import type { AppNotification } from '../lib/types';
 import { registerPushToken, requestNotificationPermission } from '../services/push';
 import {
   fetchNotificationDetails,
-  fetchNotifications,
+  fetchNotificationsResult,
   markAllNotificationsRead,
   type NotificationDetail,
 } from '../services/notifications';
@@ -59,7 +61,7 @@ function NotificationRow({
           accessibilityRole="button"
           accessibilityLabel={actor.name}
           onPress={() =>
-            router.push({ pathname: '/user/[id]', params: { id: actor.id } })
+            pushOnce({ pathname: '/user/[id]', params: { id: actor.id } })
           }>
           <Avatar uri={actor.avatarUrl} name={actor.name} size={46} />
         </IntentionalPressable>
@@ -101,9 +103,21 @@ export default function Notifications() {
   const [items, setItems] = React.useState<AppNotification[]>([]);
   const [details, setDetails] = React.useState<Record<string, NotificationDetail>>({});
   const [loaded, setLoaded] = React.useState(false);
+  const [loadError, setLoadError] = React.useState(false);
   const load = useCallback(async () => {
     if (!me) return;
-    const list = await fetchNotifications(me.id);
+    let list: AppNotification[] = [];
+    try {
+      const res = await withTimeout(
+        fetchNotificationsResult(me.id),
+        10_000,
+        'notifications',
+      );
+      list = res.items;
+      setLoadError(res.error);
+    } catch {
+      setLoadError(true);
+    }
     setItems(list);
     setLoaded(true);
     // الفاعل والمقتطف يوصلوا بعد القائمة — الصف يترسم فوراً ثم يغتني
@@ -217,7 +231,7 @@ export default function Notifications() {
 
   const open = (n: AppNotification) => {
     if (n.type === 'follow_request') {
-      router.push('/follow-requests');
+      pushOnce('/follow-requests');
       return;
     }
     if (n.type === 'follow_accepted') {
@@ -226,14 +240,14 @@ export default function Notifications() {
         details[n.id]?.actor?.id ??
         (typeof n.payload.actor_id === 'string' ? n.payload.actor_id : null);
       if (actorId) {
-        router.push({ pathname: '/user/[id]', params: { id: actorId } });
+        pushOnce({ pathname: '/user/[id]', params: { id: actorId } });
       }
       return;
     }
     const cid = n.payload.conversation_id;
     if ((n.type === 'new_message' || n.type === 'voice_note') && typeof cid === 'string') {
       // via=notification: الشات بيتفتح زي ما هو (الشات اللي الرسالة فيه)
-      router.push({ pathname: '/chat/[id]', params: { id: cid, via: 'notification' } });
+      pushOnce({ pathname: '/chat/[id]', params: { id: cid, via: 'notification' } });
     }
     const pid = n.payload.post_id;
     if (
@@ -244,7 +258,7 @@ export default function Notifications() {
         n.payload.kind === 'post_new') &&
       typeof pid === 'string'
     ) {
-      router.push({ pathname: '/post/[id]', params: { id: pid } });
+      pushOnce({ pathname: '/post/[id]', params: { id: pid } });
     }
     const authorId = n.payload.author_id;
     if (
@@ -254,7 +268,7 @@ export default function Notifications() {
       typeof authorId === 'string'
     ) {
       const sid = n.payload.story_id;
-      router.push({
+      pushOnce({
         pathname: '/story-viewer',
         params:
           typeof sid === 'string'
@@ -317,7 +331,11 @@ export default function Notifications() {
             </View>
           ))}
           {!loaded ? <SkeletonRows /> : null}
-          {loaded && items.length === 0 ? <EmptyState text={t('notifications.empty')} /> : null}
+          {loaded && loadError && items.length === 0 ? (
+            <LoadError compact onRetry={() => void load()} />
+          ) : loaded && items.length === 0 ? (
+            <EmptyState text={t('notifications.empty')} />
+          ) : null}
         </View>
       ) : (
         <SectionList
@@ -325,7 +343,13 @@ export default function Notifications() {
           keyExtractor={(n) => n.id}
           stickySectionHeadersEnabled={false}
           ListEmptyComponent={() =>
-            loaded ? <EmptyState text={t('notifications.empty')} /> : <SkeletonRows />
+            loaded && loadError ? (
+              <LoadError compact onRetry={() => void load()} />
+            ) : loaded ? (
+              <EmptyState text={t('notifications.empty')} />
+            ) : (
+              <SkeletonRows />
+            )
           }
           renderSectionHeader={({ section }) => (
             <Text style={styles.sectionTitle}>{section.title}</Text>

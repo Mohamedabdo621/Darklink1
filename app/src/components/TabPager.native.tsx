@@ -299,7 +299,19 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
               pointerEvents={i === activeIndex ? 'auto' : 'none'}
               style={[
                 styles.page,
-                { width, left: rtl ? -i * width : i * width },
+                {
+                  width,
+                  // موضع فيزيائي بـ translateX مش left: في RTL
+                  // React Native بيبدّل left/right تلقائيًا
+                  // (swapLeftAndRightInRTL) فـ left:-width كانت
+                  // بتبقى right:-width وترمي الصفحات ١-٣ برا
+                  // الشاشة عكس اتجاه الشريط — الرئيسية (صفر) بس
+                  // اللي كانت ظاهرة وباقي التبويبات سودا (#56).
+                  // translateX فيزيائي وما بيتبدّلش أبدًا.
+                  transform: [
+                    { translateX: rtl ? -i * width : i * width },
+                  ],
+                },
               ]}>
               <TabPageActiveProvider active={i === activeIndex}>
                 {page}
@@ -314,7 +326,10 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
 
 const styles = StyleSheet.create({
   root: { flex: 1, overflow: 'hidden' },
-  page: { position: 'absolute', top: 0, bottom: 0 },
+  // left:0 آمنة في الاتجاهين (بتتبدّل right:0 في RTL والعرض
+  // مساوي للحاوية فالموضع صفر في الحالتين) — الإزاحة الحقيقية
+  // من translateX الفيزيائي فوق.
+  page: { position: 'absolute', top: 0, bottom: 0, left: 0 },
 });
 
 export default memo(TabPager);

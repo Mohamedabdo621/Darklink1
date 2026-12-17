@@ -9,6 +9,7 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { AppBackground } from '../components/AppBackground';
 import AppDialog from '../components/AppDialog';
 import { AppLockGate } from '../components/AppLockGate';
+import { AuthGuard } from '../components/AuthGuard';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { WebShell } from '../components/WebShell';
 import UpdateScreen from '../components/UpdateScreen';
@@ -84,6 +85,7 @@ function ThemedRoot() {
       <StatusBar style={resolved === 'light' ? 'dark' : 'light'} />
       {/* WebShell: على الديسكتوب بيحط الشريط الجانبي حوالين الـ Stack؛
           على الموبايل (تطبيق أو ويب) بيعدّي الـ Stack زي ما هو. */}
+      <AuthGuard>
       <WebShell>
         <Stack
           key={directionKey}
@@ -101,6 +103,7 @@ function ThemedRoot() {
           <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
         </Stack>
       </WebShell>
+      </AuthGuard>
       {update?.status === 'optional' && !updateDismissed ? (
         <UpdateScreen info={update} onDismiss={() => setUpdateDismissed(true)} />
       ) : null}

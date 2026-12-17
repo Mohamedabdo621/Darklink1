@@ -14,7 +14,9 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { compressImage } from '../lib/compressImage';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
-import { uploadMedia } from '../lib/mediaStorage';
+import { deleteMedia, uploadMedia } from '../lib/mediaStorage';
+import { sanitizeJpegBytes } from '../services/profile';
+import { shownNameOf } from '../lib/types';
 import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -74,6 +76,13 @@ export default function StoryNew() {
    *  شاشة العارض من الحافة للحافة من غير أي جزء يعدي برّه الشاشة. */
   const screenAspect = winW / winH;
 
+  // لقطة الكاتب الحالية (اسم + مسار أفاتار) مع احترام إعدادات
+  // المشاركة — العرض بيقدّم اللقطة على الحلّ الحي.
+  const authorSnap = {
+    shown_name: shownNameOf(me),
+    author_avatar_url: me.share_photo ? me.avatar_url : null,
+  };
+
   const postText = async () => {
     if (!text.trim()) return;
     setBusy(true);
@@ -82,8 +91,7 @@ export default function StoryNew() {
       type: 'text',
       body: text.trim(),
       audience,
-      shown_name: null,
-      author_avatar_url: null,
+      ...authorSnap,
     });
     setBusy(false);
     if (!error) router.back();
@@ -117,20 +125,30 @@ export default function StoryNew() {
     setBusy(true);
     // ضغط قبل الرفع: أطول ضلع 1080 @ 80% — مع الحفاظ على نسبة الأبعاد.
     const uri = await compressImage(imageUri, { maxSide: 1080, quality: 0.8 });
-    const bytes = await readLocalFileBytes(uri);
-    const stored = await uploadMedia('stories', `${me.id}/${Date.now()}.jpg`, bytes, 'image/jpeg');
+    const raw = await readLocalFileBytes(uri);
+    // تحقق JPEG + إزالة EXIF + حد حجم قبل الرفع
+    const bytes = sanitizeJpegBytes(raw, 5 * 1024 * 1024);
     let ok = false;
-    if (stored) {
-      const { error } = await supabase.from('stories').insert({
-        user_id: me.id,
-        type: 'image',
-        media_path: stored,
-        caption: caption.trim() ? caption.trim() : null,
-        audience,
-        shown_name: null,
-        author_avatar_url: null,
-      });
-      ok = !error;
+    if (bytes) {
+      const stored = await uploadMedia(
+        'stories',
+        `${me.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`,
+        bytes,
+        'image/jpeg',
+      );
+      if (stored) {
+        const { error } = await supabase.from('stories').insert({
+          user_id: me.id,
+          type: 'image',
+          media_path: stored,
+          caption: caption.trim() ? caption.trim() : null,
+          audience,
+          ...authorSnap,
+        });
+        ok = !error;
+        // فشل الإدراج = ملف يتيم في التخزين — يتمسح
+        if (error) await deleteMedia('stories', stored);
+      }
     }
     setBusy(false);
     if (ok) router.back();

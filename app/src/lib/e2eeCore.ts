@@ -13,6 +13,77 @@ export interface E2EEEnvelopeV1 {
   v: 1;
   n: string;
   c: string;
+  /** ربط الظرف بالمحادثة/المرسل (اختياري — أظرف قديمة بلا ربط) */
+  ctx?: E2EEEnvelopeContext;
+  /** وسم تحقق من الربط، base64 — النسخ القديمة تتجاهله وتفك عادي */
+  tag?: string;
+}
+
+/** سياق ربط الظرف: يمنع نقل ظرف مشفر لمحادثة/مرسل آخر (transplant).
+ *  التوافق الخلفي: الحقول إضافية — نسخة 1.0.0 (v1) والتجريبية (v2)
+ *  تتجاهلها وتفك الرسالة، والنسخة الجديدة تتحقق منها إن وُجدت.
+ *  حدّ معروف: مهاجم يقدر يشيل ctx/tag من الظرف فترجع الرسالة
+ *  كظرف قديم بلا ربط؛ الإغلاق الكامل محتاج v3 بمفتاح مشتق من
+ *  السياق + حد أدنى لإصدار التطبيق (قرار Alex، موثّق في التقرير). */
+export interface E2EEEnvelopeContext {
+  conversationId?: string;
+  senderId?: string;
+}
+
+/** سقف أجهزة نشطة لكل هوية (تسجيل جهاز جديد فوقه يترفض محليًا) */
+export const MAX_ACTIVE_DEVICES_PER_IDENTITY = 10;
+/** سقف صلب لمستلمي ظرف واحد — بيحدّ حجم الظرف وتكلفة اللفّ */
+export const MAX_E2EE_RECIPIENTS = 32;
+
+function canonicalContext(ctx: E2EEEnvelopeContext): string {
+  return `darklink-e2ee-ctx-v1|c:${ctx.conversationId ?? ''}|s:${ctx.senderId ?? ''}`;
+}
+
+function contextTag(
+  keyMaterial: Uint8Array,
+  ctx: E2EEEnvelopeContext,
+  ciphertextB64: string,
+): string {
+  const label = decodeUTF8(canonicalContext(ctx));
+  const cipher = decodeBase64(ciphertextB64);
+  const input = new Uint8Array(keyMaterial.length + label.length + cipher.length);
+  input.set(keyMaterial, 0);
+  input.set(label, keyMaterial.length);
+  input.set(cipher, keyMaterial.length + label.length);
+  return encodeBase64(nacl.hash(input).slice(0, 16));
+}
+
+function tagMatches(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** false لو الظرف مربوط بسياق مختلف عن المتوقع، أو الوسم غلط.
+ *  ظرف بلا ربط (قديم) يعدّي — التوافق الخلفي. */
+function contextOk(
+  envCtx: E2EEEnvelopeContext | undefined,
+  envTag: string | undefined,
+  expected: E2EEEnvelopeContext | undefined,
+  keyMaterial: Uint8Array,
+  ciphertextB64: string,
+): boolean {
+  if (!envCtx) return true;
+  if (expected) {
+    if (
+      envCtx.conversationId &&
+      expected.conversationId &&
+      envCtx.conversationId !== expected.conversationId
+    ) return false;
+    if (envCtx.senderId && expected.senderId && envCtx.senderId !== expected.senderId) {
+      return false;
+    }
+    // الظرف مربوط بمحادثة/مرسل والمتصل ما ادّاناش المتوقع أصلًا:
+    // ما نقدرش نتحقق من الوجهة — الوسم وحده بيتحقق تحت.
+  }
+  if (!envTag) return false; // ربط بلا وسم = ظرف معدّل
+  return tagMatches(envTag, contextTag(keyMaterial, envCtx, ciphertextB64));
 }
 
 export interface E2EEWrappedKey {
@@ -31,6 +102,8 @@ export interface E2EEEnvelopeV2 {
   n: string;
   c: string;
   keys: E2EEWrappedKey[];
+  ctx?: E2EEEnvelopeContext;
+  tag?: string;
 }
 
 export interface E2EERecipient {
@@ -65,7 +138,11 @@ export function deriveLegacySecret(
   return nacl.hash(input).slice(0, 32);
 }
 
-export function encryptTextV1(secret: Uint8Array, plaintext: string): string {
+export function encryptTextV1(
+  secret: Uint8Array,
+  plaintext: string,
+  ctx?: E2EEEnvelopeContext,
+): string {
   const nonce = nacl.randomBytes(24);
   const cipher = nacl.box.after(decodeUTF8(plaintext), nonce, secret);
   const env: E2EEEnvelopeV1 = {
@@ -73,13 +150,24 @@ export function encryptTextV1(secret: Uint8Array, plaintext: string): string {
     n: encodeBase64(nonce),
     c: encodeBase64(cipher),
   };
+  // ترتيب الحقول v,n,c أولًا مقصود: نسخة 1.0.0 بتتعرف على الظرف
+  // من البادئة الحرفية {"v":1,"n":" — الحقول الإضافية بعدها آمنة.
+  if (ctx && (ctx.conversationId || ctx.senderId)) {
+    env.ctx = ctx;
+    env.tag = contextTag(secret, ctx, env.c);
+  }
   return JSON.stringify(env);
 }
 
-export function decryptTextV1(secret: Uint8Array, body: string): string | null {
+export function decryptTextV1(
+  secret: Uint8Array,
+  body: string,
+  expectedCtx?: E2EEEnvelopeContext,
+): string | null {
   try {
     const parsed = JSON.parse(body) as E2EEEnvelopeV1;
     if (parsed.v !== 1 || !parsed.n || !parsed.c) return null;
+    if (!contextOk(parsed.ctx, parsed.tag, expectedCtx, secret, parsed.c)) return null;
     const plain = nacl.box.open.after(
       decodeBase64(parsed.c),
       decodeBase64(parsed.n),
@@ -97,8 +185,11 @@ export function encryptTextV2(
   senderPublicKeyB64: string,
   recipients: E2EERecipient[],
   plaintext: string,
+  ctx?: E2EEEnvelopeContext,
 ): string {
   if (recipients.length === 0) throw new Error('e2ee_no_recipients');
+  const uniqueCount = new Set(recipients.map((r) => r.deviceId)).size;
+  if (uniqueCount > MAX_E2EE_RECIPIENTS) throw new Error('e2ee_too_many_recipients');
   const messageKey = nacl.randomBytes(32);
   const nonce = nacl.randomBytes(24);
   const cipher = nacl.secretbox(decodeUTF8(plaintext), nonce, messageKey);
@@ -120,6 +211,10 @@ export function encryptTextV2(
     c: encodeBase64(cipher),
     keys,
   };
+  if (ctx && (ctx.conversationId || ctx.senderId)) {
+    env.ctx = ctx;
+    env.tag = contextTag(messageKey, ctx, env.c);
+  }
   return JSON.stringify(env);
 }
 
@@ -131,6 +226,7 @@ export function encryptTextV2(
 export function decryptTextV2(
   myKeys: Map<string, Uint8Array>,
   body: string,
+  expectedCtx?: E2EEEnvelopeContext,
 ): string | null {
   try {
     const parsed = JSON.parse(body) as E2EEEnvelopeV2;
@@ -148,6 +244,10 @@ export function decryptTextV2(
         secret,
       );
       if (!messageKey) continue;
+      // ظرف منقول لمحادثة/مرسل تاني يترفض هنا حتى لو المفتاح صح
+      if (!contextOk(parsed.ctx, parsed.tag, expectedCtx, messageKey, parsed.c)) {
+        return null;
+      }
       const plain = nacl.secretbox.open(
         decodeBase64(parsed.c),
         decodeBase64(parsed.n),
@@ -270,6 +370,11 @@ export function encryptBackup(
   payload: E2EEBackupPayload,
   iterations = BACKUP_KDF_ITERATIONS,
 ): E2EEBackupBlob {
+  // نسخة فاضية عمرها ما تكتب فوق نسخة سليمة على الخادم
+  if (!payload.identitySecret && payload.devices.length === 0) {
+    throw new Error('e2ee_backup_empty');
+  }
+  if (payload.devices.length > 50) throw new Error('e2ee_backup_too_many_devices');
   const salt = nacl.randomBytes(32);
   const nonce = nacl.randomBytes(24);
   const key = pbkdf2Sha512(passphrase, salt, iterations);
@@ -305,6 +410,23 @@ export function decryptBackup(
     if (!plain) return null;
     const parsed = JSON.parse(encodeUTF8(plain)) as E2EEBackupPayload;
     if (parsed.v !== 1 || !Array.isArray(parsed.devices)) return null;
+    if (parsed.devices.length > 50) return null;
+    // كل سر لازم يبقى مفتاح X25519 صالح الشكل (32 بايت) قبل ما
+    // يلمس التخزين الآمن أو الخادم — نسخة تالفة ما تدمرش الحالية
+    const validSecret = (b64: unknown): boolean => {
+      if (typeof b64 !== 'string') return false;
+      try {
+        return decodeBase64(b64).length === 32;
+      } catch {
+        return false;
+      }
+    };
+    if (parsed.identitySecret !== null && !validSecret(parsed.identitySecret)) return null;
+    for (const d of parsed.devices) {
+      if (!d || typeof d.deviceId !== 'string' || !d.deviceId || !validSecret(d.secret)) {
+        return null;
+      }
+    }
     return parsed;
   } catch {
     return null;

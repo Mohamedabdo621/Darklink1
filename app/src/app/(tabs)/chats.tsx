@@ -1,3 +1,4 @@
+import { pushOnce } from '../../lib/nav';
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   AppState,
@@ -13,6 +14,8 @@ import {
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { deferFocusWork } from '../../lib/deferFocusWork';
+import { useTabPageActive, useTabPageActiveRef } from '../../lib/tabPager';
+import { logError } from '../../services/errorLog';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Avatar } from '../../components/Avatar';
@@ -98,6 +101,9 @@ export default function Chats() {
   const L = (key: string, arText: string, enText: string) =>
     t(key, { defaultValue: ar ? arText : enText });
   const { profile: me, activeIdentityId, identityIds, isMyIdentityId } = useAuth();
+  // الصفحة المعروضة في الـ pager — بوابة جلب التركيز
+  const pageActive = useTabPageActive();
+  const pageActiveRef = useTabPageActiveRef();
   // ويب ديسكتوب: القايمة + الشات جنب بعض (master-detail) بدل الدفع بملء الشاشة
   const isDesktopWeb = useIsDesktopWeb();
   // ارتفاع الشاشة على الويب: الشات ليه سكرول داخلي ثابت (master-detail)
@@ -368,8 +374,9 @@ export default function Chats() {
     lastLoadRef.current = Date.now();
     networkLoadedRef.current = true;
     if (cacheKey) await writeTabCache(cacheKey, built);
-    } catch {
-      // فشل/مهلة التحميل — الصفوف القديمة بتفضل زي ما هي
+    } catch (e) {
+      // فشل/مهلة التحميل — الصفوف القديمة بتفضل، والخطأ بيتسجل
+      void logError(e, 'chats/load');
     } finally {
       loadingRef.current = false;
       // حدث وصل أثناء التحميل — إعادة واحدة صامتة بعده
@@ -388,14 +395,22 @@ export default function Chats() {
     useCallback(
       () =>
         deferFocusWork(() => {
+          // التركيز بيضرب لكل الصفحات المركّبة — المعروضة بس تجلب
+          if (!pageActiveRef.current) return;
           load();
           // الرقم بيتحدث حتى لو القايمة نفسها جاية من الكاش (60 ثانية):
           // القراية حصلت من جوه الشات والكاش لسه فيه الرقم القديم.
           void refreshUnreadCounts();
         }),
-      [load, refreshUnreadCounts],
+      [load, refreshUnreadCounts, pageActiveRef],
     ),
   );
+  // بقت هي المعروضة: اجلب حتى لو تركيز التركيب اتبوّب (أول زيارة
+  // بتنقّل خارجي) — خنق الـ 60 ثانية بيمنع التكرار القريب.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- جلب عند التفعيل، نفس نمط تأثير التركيب
+    if (pageActive) void load();
+  }, [pageActive, load]);
 
   /**
    * ترقيع لحظي لصف محادثة معروفة عند وصول رسالة جديدة — معاينة ووقت
@@ -535,7 +550,7 @@ export default function Chats() {
       // الـ RPC فشل — افتح الشات الموجود لو فيه (مش هنمنع فتح الشات)
       if (item.conversationId) {
         if (isDesktopWeb) setSelectedId(item.conversationId);
-        else router.push({ pathname: '/chat/[id]', params: { id: item.conversationId } });
+        else pushOnce({ pathname: '/chat/[id]', params: { id: item.conversationId } });
       }
       return;
     }
@@ -546,7 +561,7 @@ export default function Chats() {
       ),
     );
     if (isDesktopWeb) setSelectedId(cid);
-    else router.push({ pathname: '/chat/[id]', params: { id: cid } });
+    else pushOnce({ pathname: '/chat/[id]', params: { id: cid } });
   };
 
   /** ديسكتوب: الشات المضمّن اتحلّ لشات تاني — ثبّت الدالة عشان
@@ -825,7 +840,7 @@ export default function Chats() {
         <IntentionalPressable
           hitSlop={6}
           onPress={() =>
-            router.push({
+            pushOnce({
               pathname: '/user/[id]',
               params: { id: item.other?.public_code ?? item.otherId },
             })

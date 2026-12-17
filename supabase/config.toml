@@ -1,5 +1,7 @@
 # إعدادات مشروع DARKLINK على Supabase
-# project_id هو مرجع المشروع الحي (Darklink)
+# ⚠️ project_id ده مرجع مشروع قديم — المشروع الحي الحالي
+# Darklink-launch ومرجعه مش موثق هنا. ممنوع النشر من الإعداد ده
+# قبل تأكيد المرجع الحي. التفاصيل: supabase/FUNCTIONS.md
 project_id = "hffnmnhyjowaqbkgnnnl"
 
 [api]
@@ -37,7 +39,10 @@ otp_expiry = 3600
 
 [storage]
 enabled = true
-file_size_limit = "50MiB"
+# أكبر سقف حاوية (chat-media للبايتات المشفرة) — حدود كل حاوية
+# وMIME في مسودة supabase/drafts/20261218_batch2_storage_media_DRAFT.sql
+# وإعداد المشروع المستضاف لازم يطابق الرقم ده قبل أي تطبيق.
+file_size_limit = "51MiB"
 
 [functions.delete-account]
 verify_jwt = true
@@ -47,3 +52,15 @@ verify_jwt = false
 
 [functions.darklink-ai-chat]
 verify_jwt = true
+
+# أقسام أضيفت محليًا 2026-12-17 لتعكس مصادقة الكود الفعلية
+# (JWT مستخدم في media-sign/support-email، سر مشترك في
+# team-auto-reply) — لم تُنشر.
+[functions.media-sign]
+verify_jwt = true
+
+[functions.support-email]
+verify_jwt = true
+
+[functions.team-auto-reply]
+verify_jwt = false

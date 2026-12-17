@@ -41,7 +41,12 @@ Deno.serve(async (req) => {
   // التحقق من السر المشترك (سرّ Edge Function، لا يُقرأ من app_config)
   const secret = req.headers.get("x-push-secret") ?? "";
   const expected = Deno.env.get("PUSH_SECRET") ?? "";
-  if (!expected || secret !== expected) {
+  // مقارنة ثابتة الزمن — السر ده هو المصادقة الوحيدة للدالة.
+  let diff = secret.length ^ expected.length;
+  for (let i = 0; i < Math.max(secret.length, expected.length); i++) {
+    diff |= (secret.charCodeAt(i) || 0) ^ (expected.charCodeAt(i) || 0);
+  }
+  if (!expected || diff !== 0) {
     return json({ error: "unauthorized" }, 401);
   }
 
@@ -64,16 +69,20 @@ Deno.serve(async (req) => {
   const lang = recipient?.language === "en" ? "en" : "ar";
 
   // صوت الإشعار المختار — قايمة مسموحة (ملفات .wav المحزومة في
-  // التطبيق)؛ أي قيمة برّه القايمة بترجع للافتراضي #4 «الكلاسيك».
-  // القناة لازم تطابق قنوات التطبيق (src/services/push.ts):
-  // darklink-notifications-<رقم الصوت>.
+  // التطبيق، نفس NOTIFICATION_SOUNDS في src/services/push.ts)؛
+  // الأصوات 4/5/6 اتشالت نهائيًا بقرار Alex (2026-12-12) فمش في
+  // القايمة: أي اختيار محفوظ ليها أو قيمة برّه القايمة بيرجع
+  // للافتراضي #7 «بلبل» sound_7_bird.wav.
+  // القناة لازم تطابق قنوات التطبيق: darklink-notifications-<رقم
+  // الصوت>. إنشاء القناة نفسه شغل التطبيق على الجهاز
+  // (setupNotificationChannel في push.ts بينشئ القناة الأساسية +
+  // قناة لكل صوت من السبعة عند بدء التطبيق) — الخادم مبيقدرش
+  // ينشئ قناة أندرويد؛ لو القناة مش موجودة على جهاز قديم،
+  // أندرويد بيحط الإشعار في القناة الافتراضية.
   const SOUND_FILES = [
     "sound_1_calm.wav",
     "sound_2_pop.wav",
     "sound_3_rising.wav",
-    "sound_4_wa_classic.wav",
-    "sound_5_wa_pop.wav",
-    "sound_6_wa_trio.wav",
     "sound_7_bird.wav",
     "sound_8_bell.wav",
     "sound_9_knock.wav",
@@ -83,8 +92,8 @@ Deno.serve(async (req) => {
     (recipient as { notif_sound?: string } | null)?.notif_sound ?? "",
   )
     ? ((recipient as { notif_sound?: string }).notif_sound as string)
-    : "sound_4_wa_classic.wav";
-  const soundNum = soundFile.match(/^sound_(\d+)_/)?.[1] ?? "4";
+    : "sound_7_bird.wav";
+  const soundNum = soundFile.match(/^sound_(\d+)_/)?.[1] ?? "7";
   const channelId = `darklink-notifications-${soundNum}`;
 
   // تفضيلات الإشعارات: لو المستلم عطّل نوع الإشعار ده من الإعدادات،
