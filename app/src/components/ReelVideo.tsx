@@ -76,26 +76,34 @@ export function ReelVideo({
     }, []),
   );
 
-  // ظهور فعلي على الشاشة: قياس دوري خفيف لموضع الإطار أفقيًا
-  // ورأسيًا — صفحة جارة في الـ pager بره الشاشة أفقيًا فمش ظاهرة.
+  // ظهور فعلي على الشاشة: قياس دوري لموضع الإطار أفقيًا ورأسيًا
+  // — صفحة جارة في الـ pager بره الشاشة أفقيًا فمش ظاهرة.
+  // القياس بيشتغل بس لما التشغيل ممكن أصلًا (بوابة مفتوحة
+  // وشاشة مركّزة ومفيش حجز معاينة): فيديوهات تبويب تاني أو تحت
+  // شاشة فوق التبويبات ما بتقيسش كل 450ms على الفاضي — وده كان
+  // بيحصل لكل فيديو مركّب في القائمة مهما كان مكانه. أول ما
+  // التشغيل يبقى ممكن قياس فوري عشان يكمل من نفس الموضع على
+  // طول بدل انتظار الدورة الجاية.
+  const visibleRef = useRef(false);
   const checkVisible = useCallback(() => {
     wrapRef.current?.measureInWindow((x, y, w, h) => {
       const win = Dimensions.get('window');
-      setVisible(
-        y + h > 80 && y < win.height - 80 && x + w > 80 && x < win.width - 80,
-      );
+      const next =
+        y + h > 80 && y < win.height - 80 && x + w > 80 && x < win.width - 80;
+      // نفس القيمة = مفيش setState ولا ريندر
+      if (next !== visibleRef.current) {
+        visibleRef.current = next;
+        setVisible(next);
+      }
     });
   }, []);
+  const mayPlay = gateOpen && focused && !held;
   useEffect(() => {
+    if (!mayPlay) return;
     checkVisible();
     const id = setInterval(checkVisible, 450);
     return () => clearInterval(id);
-  }, [checkVisible]);
-  // الرجوع للتبويب: قياس فوري بدل انتظار الدورة الجاية عشان
-  // يكمل من نفس الموضع على طول.
-  useEffect(() => {
-    if (gateOpen) checkVisible();
-  }, [gateOpen, checkVisible]);
+  }, [mayPlay, checkVisible]);
 
   const canPlay = visible && focused && gateOpen && !held;
   // السرعة الفعلية: 2x بس أثناء الضغط والتشغيل — قفل البوابة
@@ -103,12 +111,19 @@ export function ReelVideo({
   // يرجّعش سرعة من غير ضغطة جديدة.
   const effectiveSpeed2x = speed2x && canPlay;
 
+  const longPressActive = useRef(false);
+
   // إيقاف فوري متزامن من البوابة لحظة مغادرة التبويب/الخلفية،
   // مع تصفير السرعة — الكتم والموضع ما بيتمسوش.
   useEffect(
     () =>
       registerFeedVideoPause(pageIndex, () => {
-        setSpeed2x(false);
+        // قفل البوابة بينده كل المشغلات المسجلة — مفيش setState
+        // للي سرعته أصلًا 1x
+        if (longPressActive.current) {
+          longPressActive.current = false;
+          setSpeed2x(false);
+        }
         try {
           player.playbackRate = 1;
           player.pause();
@@ -135,13 +150,21 @@ export function ReelVideo({
     }
   }, [player, canPlay, muted, effectiveSpeed2x]);
 
+  const durationRef = useRef(0);
   useEventListener(player, 'sourceLoad', ({ duration: d }) => {
-    if (d > 0) setDuration(d);
+    if (d > 0 && d !== durationRef.current) {
+      durationRef.current = d;
+      setDuration(d);
+    }
   });
   useEventListener(player, 'timeUpdate', ({ currentTime }) => {
     const d = player.duration || 0;
     if (d > 0) {
-      setDuration(d);
+      // المدة ثابتة: ما نبعتهاش setState مع كل تحديث تقدّم
+      if (d !== durationRef.current) {
+        durationRef.current = d;
+        setDuration(d);
+      }
       setProgress(Math.min(1, currentTime / d));
     }
   });
@@ -149,7 +172,6 @@ export function ReelVideo({
   // ── الإيماءات ──────────────────────────────────────────────────
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const gestureCancelled = useRef(false);
-  const longPressActive = useRef(false);
   // onPressOut بييجي قبل onPress، فعلامة كتم الضغطة بعد الطويلة
   // لازم تعيش لحد onPress نفسه ما يستهلكها.
   const suppressNextPress = useRef(false);

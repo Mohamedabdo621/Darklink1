@@ -118,15 +118,20 @@ export function registerFeedVideoPause(
   };
 }
 
+// اشتراك ثابت على مستوى الوحدة: كل فيديو تغذية بيستخدم الهوك
+// ده، واشتراك جديد مع كل ريندر (تحديث تقدّم التشغيل مثلًا) كان
+// بيفك ويربط المستمع كل مرة على الفاضي.
+function subscribeGate(onChange: () => void): () => void {
+  gateListeners.add(onChange);
+  return () => {
+    gateListeners.delete(onChange);
+  };
+}
+
 /** هل بوابة التشغيل مفتوحة لصفحة التبويب دي دلوقتي؟ (نسخة React) */
 export function useFeedVideoGateOpen(pageIndex: number | null): boolean {
   return useSyncExternalStore(
-    (onChange) => {
-      gateListeners.add(onChange);
-      return () => {
-        gateListeners.delete(onChange);
-      };
-    },
+    subscribeGate,
     () => gateOpenFor(pageIndex),
     () => false,
   );

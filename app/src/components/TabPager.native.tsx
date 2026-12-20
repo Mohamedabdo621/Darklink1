@@ -3,7 +3,9 @@ import React, {
   memo,
   useCallback,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { Keyboard, View } from 'react-native';
@@ -48,12 +50,15 @@ import {
 //   الاتجاه ‎-1 في العربي (الصفحة التالية على الشمال، السحب
 //   يمين يجيبها) و ‎+1 في الإنجليزي.
 
-function PagerPage({
+// memo: عناصر الصفحات ثابتة من الـ layout، فريندر الـ pager
+// (تبديل صفحة/قفل كاروسيل) ما يعيدش ريندر الصفحات نفسها.
+const PagerPage = memo(function PagerPage({
   index,
   progress,
   pageWidth,
   rtl,
   isCurrent,
+  hidden,
   children,
 }: {
   index: number;
@@ -61,16 +66,21 @@ function PagerPage({
   pageWidth: SharedValue<number>;
   rtl: boolean;
   isCurrent: boolean;
+  /** بعيدة عن المستقرة والقادمة: بره شجرة الرسم، حالتها محفوظة */
+  hidden: boolean;
   children: React.ReactNode;
 }) {
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        translateX:
-          (rtl ? -1 : 1) * (index - progress.value) * pageWidth.value,
-      },
-    ],
-  }));
+  const animatedStyle = useAnimatedStyle(
+    () => ({
+      transform: [
+        {
+          translateX:
+            (rtl ? -1 : 1) * (index - progress.value) * pageWidth.value,
+        },
+      ],
+    }),
+    [index, rtl],
+  );
   return (
     <Reanimated.View
       // الصفحة الحالية بس تستقبل لمس وقارئ شاشة؛ الجيران باينين
@@ -88,28 +98,49 @@ function PagerPage({
           start: 0,
           width: '100%',
           zIndex: isCurrent ? 1 : 0,
+          // بديل offscreenPageLimit=1 بتاع الـ pager الناتيف قبل
+          // #59: الصفحة البعيدة بتخرج من شجرة الرسم والتخطيط
+          // (display:none) فما تستهلكش رسم/تركيب كل فريم، لكن
+          // مكوّناتها وحالتها وموضع تمريرها في React والناتيف
+          // بيفضلوا موجودين ويرجعوا زي ما هما لما تقرب.
+          display: hidden ? 'none' : 'flex',
         },
         animatedStyle,
       ]}>
       {children}
     </Reanimated.View>
   );
-}
+});
 
 const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
-  { initialPage, rtl, scrollEnabled, onPageProgress, onPageSelected, children },
+  { initialPage, rtl, scrollEnabled, progress, onPageStateChange, onPageSelected, children },
   ref,
 ) {
   const count = children.length;
   const maxPage = Math.max(0, count - 1);
   // initialPage للتركيب الأول بس (زي الـ pager الناتيف): تبديل
   // المسار أثناء التركيب بييجي من setPage في الـ layout.
-  const [currentPage, setCurrentPage] = useState(() =>
-    Math.min(Math.max(initialPage, 0), maxPage),
-  );
-  const progress = useSharedValue(
-    Math.min(Math.max(initialPage, 0), maxPage),
-  );
+  const mountPageRef = useRef(Math.min(Math.max(initialPage, 0), maxPage));
+  const [currentPage, setCurrentPage] = useState(() => mountPageRef.current);
+  // نافذة الرسم: الصفحة المستقرة وجيرانها بس اللي في شجرة الرسم
+  // (زي offscreenPageLimit=1 قبل #59 — الأربع صفحات مرسومين دايمًا
+  // كانوا بيستهلكوا رسم/تركيب كل فريم حتى تحت الشاشات اللي فوق
+  // التبويبات، وده التهنيج). أثناء قفزة بعيدة النافذة بتتوسع
+  // لجيران القادمة كمان فصفحات العبور بتفضل باينة؛ النقلة
+  // المجاورة ما بتوسّعش (شوف expandIncoming تحت).
+  const [settledPage, setSettledPage] = useState(() => mountPageRef.current);
+  const [incomingPage, setIncomingPage] = useState<number | null>(null);
+  const incomingRef = useRef<number | null>(null);
+  // التقدّم نفسه قيمة مشتركة من الـ layout (الكبسولة بتقراها على
+  // UI thread مباشرة). عند التركيب بس بنثبّتها على صفحة البداية
+  // قبل أول رسم — الرجوع من شاشة المجتمع بيركّب الـ pager من
+  // جديد، والقيمة القديمة ما ينفعش تظهر ولو فريم واحد. بعد كده
+  // الـ pager هو اللي بيحرّكها (سحب/setPage) والـ layout ما
+  // بيكتبهاش على الناتيف.
+  useLayoutEffect(() => {
+    cancelAnimation(progress);
+    progress.value = mountPageRef.current;
+  }, [progress]);
   const pageWidth = useSharedValue(0);
   const touchStartX = useSharedValue(0);
   const touchStartY = useSharedValue(0);
@@ -120,33 +151,80 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
 
   // دوال JS ثابتة — الـ worklets بتناديها بـ runOnJS بس، عمرها
   // ما بتتنادى مباشرة من جوه worklet.
-  const reportProgress = useCallback(
-    (value: number) => onPageProgress(value),
-    [onPageProgress],
+  // settled = ‎-1 يعني لسه بيتحرك (بوابة الفيديو مقفولة).
+  const reportState = useCallback(
+    (nearestPage: number, settled: number) =>
+      onPageStateChange(nearestPage, settled >= 0 ? settled : null),
+    [onPageStateChange],
   );
+  // بداية سحبة جديدة (ممكن تقاطع استقرار شغال): نافذة الرسم
+  // تتمركز على أقرب صفحة عشان جيرانها يكونوا جاهزين لو السحبة
+  // كمّلت للي بعدها. لو بنقاطع قفزة بعيدة (النافذة موسّعة
+  // لصفحات العبور) ما نضيّقهاش — صفحة في طريق الرجوع ممكن
+  // تبقى مخفية وهي داخلة الشاشة.
+  const expandWindowForDrag = useCallback((page: number) => {
+    setSettledPage((prev) => (Math.abs(page - prev) <= 1 ? page : prev));
+  }, []);
   const reportSelected = useCallback(
     (index: number) => {
       setCurrentPage(index);
+      incomingRef.current = index;
+      setIncomingPage(index);
       onPageSelected(index);
+      // الإفلات حصل والتقدّم مستقر بالظبط أصلًا (سحبة رجعت
+      // لصفحتها): مفيش حركة جاية تبلّغ الاستقرار، فنبلّغه هنا
+      // عشان بوابة الفيديو تفتح. لو لسه بينزلق، التبليغ بييجي
+      // من رد فعل التقدّم عند الوصول.
+      if (Math.abs(progress.value - index) < 0.001) {
+        onPageStateChange(index, index);
+      }
     },
-    [onPageSelected],
+    [onPageSelected, onPageStateChange, progress],
   );
+  // الانزلاق خلص فعلًا: النافذة تضيق على المستقرة الجديدة.
+  // لو انزلاق أحدث بدأ في النص، علامته هو اللي تفضل.
+  const markSettled = useCallback((index: number) => {
+    if (incomingRef.current !== index) return;
+    incomingRef.current = null;
+    setIncomingPage(null);
+    setSettledPage(index);
+  }, []);
   const dismissKeyboard = useCallback(() => {
     Keyboard.dismiss();
   }, []);
 
-  // الكبسولة في الشريط مربوطة بالتقدّم المستمر: أي تغيير
-  // (سحب/استقرار/setPage) بيتبعت للـ layout مقصوصًا 0..آخر.
+  // الكبسولة مربوطة بقيمة التقدّم المشتركة نفسها على UI thread،
+  // فمفيش أي عبور لخيط JS أثناء الحركة. العبور بيحصل بس لما
+  // حالة منفصلة تتغيّر فعلًا: أقرب صفحة اتبدّلت (الأيقونة
+  // النشطة)، أو البوابة قفلت (سيبنا الصفحة المستقرة بأكتر من
+  // 0.02) أو فتحت (استقرينا بالظبط). بين العتبتين الحالة بتفضل
+  // زي ما هي (hysteresis زي السلوك القديم بالظبط) — سحبة صغيرة
+  // ورجوع ما يقفلوش البوابة أصلًا.
+  const lastNearest = useSharedValue(mountPageRef.current);
+  const lastGate = useSharedValue(mountPageRef.current);
+  // الصفحة اللي الانزلاق رايح لها (‎-1 أثناء السحب نفسه):
+  // البوابة تفتح بس عند الاستقرار عليها هي، فقفزة بعيدة تعدّي
+  // برقم صفحة عبور بالظبط ما تشغّلش فيديوهاتها لحظة.
+  const settleTarget = useSharedValue(mountPageRef.current);
   useAnimatedReaction(
     () => progress.value,
-    (current, previous) => {
-      if (previous === null || Math.abs(current - previous) > 0.0005) {
-        runOnJS(reportProgress)(
-          Math.min(Math.max(current, 0), maxPage),
-        );
+    (current) => {
+      const clamped = Math.min(Math.max(current, 0), maxPage);
+      const nearest = Math.round(clamped);
+      const distance = Math.abs(clamped - nearest);
+      let gate = lastGate.value;
+      if (distance > 0.02) {
+        gate = -1;
+      } else if (distance < 0.001 && nearest === settleTarget.value) {
+        gate = nearest;
+      }
+      if (nearest !== lastNearest.value || gate !== lastGate.value) {
+        lastNearest.value = nearest;
+        lastGate.value = gate;
+        runOnJS(reportState)(nearest, gate);
       }
     },
-    [reportProgress, maxPage],
+    [reportState, maxPage, progress, lastNearest, lastGate, settleTarget],
   );
 
   // تنقّل برمجي (ضغطة تبويب/رابط خارجي) على خيط JS: صاحب
@@ -155,17 +233,23 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
   const setPageFromJs = useCallback(
     (index: number, animated: boolean) => {
       const target = Math.min(Math.max(Math.round(index), 0), maxPage);
+      settleTarget.value = target;
       setCurrentPage(target);
-      /* eslint-disable react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها */
       if (animated) {
-        progress.value = withTiming(target, { duration: 340 });
+        incomingRef.current = target;
+        setIncomingPage(target);
+        progress.value = withTiming(target, { duration: 340 }, (finished) => {
+          if (finished) runOnJS(markSettled)(target);
+        });
       } else {
         cancelAnimation(progress);
         progress.value = target;
+        incomingRef.current = null;
+        setIncomingPage(null);
+        setSettledPage(target);
       }
-      /* eslint-enable react-hooks/immutability */
     },
-    [maxPage, progress],
+    [maxPage, progress, markSettled, settleTarget],
   );
   useImperativeHandle(ref, () => ({
     setPage: (index: number) => setPageFromJs(index, true),
@@ -173,7 +257,6 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
       setPageFromJs(index, false),
   }));
 
-  /* eslint-disable react-hooks/immutability -- قيم مشتركة للإيماءة، الكتابة من الـ worklets مقصودة (نفس نمط TabSwipe) */
   const pan = useMemo(
     () =>
       Gesture.Pan()
@@ -224,7 +307,10 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
           dragActivated.value = true;
           dragSettled.value = false;
           cancelAnimation(progress);
+          settleTarget.value = -1;
           dragStartProgress.value = progress.value;
+          // نافذة الرسم تتمركز على أقرب صفحة قبل ما السحبة تتحرك
+          runOnJS(expandWindowForDrag)(Math.round(progress.value));
           // زي keyboardDismissMode="on-drag" في الـ pager القديم
           runOnJS(dismissKeyboard)();
         })
@@ -266,7 +352,10 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
             base + 1,
             maxPage,
           );
-          progress.value = withTiming(target, { duration: 280 });
+          settleTarget.value = target;
+          progress.value = withTiming(target, { duration: 280 }, (finished) => {
+            if (finished) runOnJS(markSettled)(target);
+          });
           runOnJS(reportSelected)(target);
         })
         .onFinalize((_e, success) => {
@@ -281,7 +370,10 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
               base + 1,
               maxPage,
             );
-            progress.value = withTiming(target, { duration: 280 });
+            settleTarget.value = target;
+          progress.value = withTiming(target, { duration: 280 }, (finished) => {
+              if (finished) runOnJS(markSettled)(target);
+            });
             runOnJS(reportSelected)(target);
           }
           dragActivated.value = false;
@@ -291,6 +383,8 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
       rtl,
       maxPage,
       reportSelected,
+      markSettled,
+      expandWindowForDrag,
       dismissKeyboard,
       progress,
       pageWidth,
@@ -300,11 +394,19 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
       dragStartProgress,
       dragActivated,
       dragSettled,
+      settleTarget,
     ],
   );
-  /* eslint-enable react-hooks/immutability */
 
   const visiblePage = Math.min(Math.max(currentPage, 0), maxPage);
+  // توسيع النافذة لجيران القادمة مطلوب بس في قفزة بعيدة (صفحات
+  // العبور لازم تبان). في نقلة مجاورة النافذة الحالية مغطية
+  // الصفحتين أصلًا، والتوسيع كان بيُظهر صفحة بعيدة (تخطيط قائمة
+  // كاملة) في نص أنيميشن الاستقرار — تهنيجة مع كل سحبة. الصفحة
+  // البعيدة بتظهر بعد الاستقرار الكامل (markSettled) وهي بره
+  // الشاشة، جاهزة للسحبة اللي بعدها.
+  const expandIncoming =
+    incomingPage !== null && Math.abs(incomingPage - settledPage) > 1;
   return (
     <GestureDetector gesture={pan}>
       <View
@@ -312,7 +414,6 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
         onLayout={(e) => {
           const width = e.nativeEvent.layout.width;
           if (width > 0 && width !== pageWidth.value) {
-            // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
             pageWidth.value = width;
           }
         }}>
@@ -323,7 +424,13 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
             progress={progress}
             pageWidth={pageWidth}
             rtl={rtl}
-            isCurrent={index === visiblePage}>
+            isCurrent={index === visiblePage}
+            hidden={
+              Math.abs(index - settledPage) > 1 &&
+              (!expandIncoming ||
+                incomingPage === null ||
+                Math.abs(index - incomingPage) > 1)
+            }>
             {child}
           </PagerPage>
         ))}

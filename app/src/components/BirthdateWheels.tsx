@@ -12,8 +12,13 @@ import {
   StyleSheet,
   Text,
   View,
-  type GestureResponderEvent,
 } from 'react-native';
+import {
+  Gesture,
+  GestureDetector,
+  GestureHandlerRootView,
+} from 'react-native-gesture-handler';
+import { runOnJS } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../contexts/ThemeContext';
@@ -36,6 +41,18 @@ import { fonts, radius, spacing } from '../theme';
  *   منزلقًا لآخر يوم صحيح. لو رجعت لشهر أطول بيرجع يومك الأصلي.
  * - القيمة اللي بتطلع دايمًا تاريخ حقيقي مقيّد، فالحفظ ما يقدرش
  *   يبعت ٣١ فبراير أبدًا.
+ * - السحب بـ Gesture Handler (Pan) مش Responder عادي: في إنشاء
+ *   الحساب العجلات جوه ScrollView رأسي، وأندرويد بيخطف السحب
+ *   الرأسي للصفحة (terminate) مهما رجّعنا false في
+ *   onResponderTerminationRequest، فالعجلة ما كانتش بتسحب أصلًا
+ *   والصفحة هي اللي بتتحرك. الـ Pan بيمنع اعتراض الأب من أول
+ *   لمسة. وGestureHandlerRootView حوالين العجلات نفسها عشان
+ *   السحب يشتغل كمان جوه Modal ورقة تعديل البروفايل (جذر
+ *   التطبيق بره الـ Modal ما بيوصلهاش على أندرويد).
+ * - ترتيب الأعمدة يوم/شهر/سنة بترتيب القراءة: في العربي الصف
+ *   بينعكس تلقائيًا فيبقى يوم يمين، شهر نص، سنة شمال؛ وفي
+ *   الإنجليزي يوم شمال، شهر نص، سنة يمين — وسطر التاريخ تحت
+ *   بنفس الترتيب يوم/شهر/سنة، فمفيش تداخل اتجاهات.
  */
 
 export interface BirthdateValue {
@@ -192,13 +209,15 @@ interface WheelState {
   prevPropIndex: number;
   dragging: boolean;
   pendingGrant: boolean;
-  grantPageY: number;
-  lastPageY: number;
+  /** آخر إزاحة صباع وصلت قبل ما stopAnimation يرد — بتتطبق فورًا بعده */
+  latestTranslationY: number;
   startPos: number;
-  startPageY: number;
   moved: number;
-  samples: { t: number; pos: number }[];
-  pendingRelease: { locationY: number; terminated: boolean } | null;
+  pendingRelease: {
+    locationY: number;
+    terminated: boolean;
+    velocityY: number;
+  } | null;
   anim: Animated.CompositeAnimation | null;
 }
 
@@ -237,12 +256,9 @@ function Wheel({
     prevPropIndex: index,
     dragging: false,
     pendingGrant: false,
-    grantPageY: 0,
-    lastPageY: 0,
+    latestTranslationY: 0,
     startPos: index * ITEM,
-    startPageY: 0,
     moved: 0,
-    samples: [],
     pendingRelease: null,
     anim: null,
   });
@@ -353,7 +369,7 @@ function Wheel({
   );
 
   const processRelease = useCallback(
-    (locationY: number, terminated: boolean) => {
+    (locationY: number, terminated: boolean, velocityY: number) => {
       stateRef.current.dragging = false;
       if (!terminated && stateRef.current.moved <= 6) {
         // دوسة على رقم: ينزلق للنص (مقيّد بالنطاق المسموح)
@@ -362,15 +378,11 @@ function Wheel({
         springTo(nearest + offset, 0, true);
         return;
       }
-      // زخم من آخر ~١١٠ms من عينات السحب، وإسقاط لمكان ما الاحتكاك
-      // كان هيوصّله، وبعدين نابض لأقرب رقم مسموح بنفس السرعة.
-      let velocity = 0;
-      const samples = stateRef.current.samples;
-      if (!terminated && samples.length > 1) {
-        const a = samples[0];
-        const b = samples[samples.length - 1];
-        if (b.t > a.t) velocity = (b.pos - a.pos) / ((b.t - a.t) / 1000);
-      }
+      // زخم من سرعة الصباع عند الإفلات (Gesture Handler بيحسبها،
+      // وبتتصفّر لو الصباع وقف قبل ما يسيب)، وإسقاط لمكان ما
+      // الاحتكاك كان هيوصّله، وبعدين نابض لأقرب رقم مسموح بنفس
+      // السرعة. إشارة السرعة معكوسة: الصباع طالع = الموضع بيزيد.
+      let velocity = terminated ? 0 : -velocityY;
       velocity = Math.max(-2600, Math.min(2600, velocity));
       if (Math.abs(velocity) < 40 || propsRef.current.reduceMotion) {
         velocity = 0;
@@ -382,76 +394,109 @@ function Wheel({
     [springTo],
   );
 
-  const onGrant = (e: GestureResponderEvent) => {
-    const pageY = e.nativeEvent.pageY;
+  // تطبيق إزاحة الصباع من نقطة اللمس الأولى — ١:١ بالضبط،
+  // بمقاومة مطاطية ناعمة بره النطاق المسموح (اليوم الأكبر من
+  // الشهر بيبان بس ما بيستقرش)
+  const applyMove = useCallback(
+    (translationY: number) => {
+      stateRef.current.latestTranslationY = translationY;
+      stateRef.current.moved = Math.max(
+        stateRef.current.moved,
+        Math.abs(translationY),
+      );
+      if (stateRef.current.pendingGrant) return;
+      const minPos = propsRef.current.minIndex * ITEM;
+      const maxPos = propsRef.current.maxIndex * ITEM;
+      let p = stateRef.current.startPos - translationY;
+      const rubber = (d: number) => 90 * (1 - Math.exp(-d / 90));
+      if (p < minPos) p = minPos - rubber(minPos - p);
+      else if (p > maxPos) p = maxPos + rubber(p - maxPos);
+      stateRef.current.currentPos = p;
+      pos.setValue(p);
+      // اختيار حي أثناء السحب: التاريخ والعمر يتحدثوا مع الصباع
+      const idx = clampIndex(Math.round(p / ITEM));
+      if (idx !== stateRef.current.targetIndex) {
+        stateRef.current.targetIndex = idx;
+        emitIndex(idx);
+      }
+    },
+    [clampIndex, emitIndex, pos],
+  );
+
+  const handleGrant = useCallback(() => {
     stateRef.current.dragging = true;
     stateRef.current.pendingGrant = true;
     stateRef.current.pendingRelease = null;
-    stateRef.current.grantPageY = pageY;
-    stateRef.current.lastPageY = pageY;
+    stateRef.current.latestTranslationY = 0;
     stateRef.current.moved = 0;
-    stateRef.current.samples = [];
     // إمساك العجلة وهي بتنزلق: نوقف النابض وناخد موضعها الحالي
-    // الحقيقي من الناتيف، فالسحب يكمل من مكانها بلا قفزة.
+    // الحقيقي من الناتيف، فالسحب يكمل من مكانها بلا قفزة. أي
+    // حركة وصلت قبل الرد بتتطبق فورًا من نقطة اللمس الأولى.
     pos.stopAnimation((v) => {
       stateRef.current.currentPos = v;
       stateRef.current.startPos = v;
-      stateRef.current.startPageY = stateRef.current.lastPageY;
-      stateRef.current.samples = [{ t: Date.now(), pos: v }];
       stateRef.current.pendingGrant = false;
       const pending = stateRef.current.pendingRelease;
       stateRef.current.pendingRelease = null;
-      if (pending) processRelease(pending.locationY, pending.terminated);
+      if (pending) {
+        processRelease(pending.locationY, pending.terminated, pending.velocityY);
+      } else if (stateRef.current.latestTranslationY !== 0) {
+        applyMove(stateRef.current.latestTranslationY);
+      }
     });
-  };
+  }, [applyMove, pos, processRelease]);
 
-  const onMove = (e: GestureResponderEvent) => {
-    const pageY = e.nativeEvent.pageY;
-    stateRef.current.lastPageY = pageY;
-    stateRef.current.moved = Math.max(stateRef.current.moved, Math.abs(pageY - stateRef.current.grantPageY));
-    if (stateRef.current.pendingGrant) return;
-    const dy = pageY - stateRef.current.startPageY;
-    const minPos = propsRef.current.minIndex * ITEM;
-    const maxPos = propsRef.current.maxIndex * ITEM;
-    let p = stateRef.current.startPos - dy; // ١:١ مع الصباع
-    // مقاومة مطاطية ناعمة بره النطاق المسموح (اليوم الأكبر من الشهر
-    // بيبان بس ما بيستقرش)
-    const rubber = (d: number) => 90 * (1 - Math.exp(-d / 90));
-    if (p < minPos) p = minPos - rubber(minPos - p);
-    else if (p > maxPos) p = maxPos + rubber(p - maxPos);
-    stateRef.current.currentPos = p;
-    pos.setValue(p);
-    const now = Date.now();
-    stateRef.current.samples.push({ t: now, pos: p });
-    while (stateRef.current.samples.length > 2 && now - stateRef.current.samples[0].t > 110) {
-      stateRef.current.samples.shift();
-    }
-    // اختيار حي أثناء السحب: التاريخ والعمر يتحدثوا مع الصباع
-    const idx = clampIndex(Math.round(p / ITEM));
-    if (idx !== stateRef.current.targetIndex) {
-      stateRef.current.targetIndex = idx;
-      emitIndex(idx);
-    }
-  };
+  const handleRelease = useCallback(
+    (locationY: number, velocityY: number) => {
+      if (stateRef.current.pendingGrant) {
+        stateRef.current.pendingRelease = {
+          locationY,
+          terminated: false,
+          velocityY,
+        };
+        return;
+      }
+      processRelease(locationY, false, velocityY);
+    },
+    [processRelease],
+  );
 
-  const onRelease = (e: GestureResponderEvent) => {
+  const handleTerminate = useCallback(() => {
     if (stateRef.current.pendingGrant) {
       stateRef.current.pendingRelease = {
-        locationY: e.nativeEvent.locationY,
-        terminated: false,
+        locationY: HEIGHT / 2,
+        terminated: true,
+        velocityY: 0,
       };
       return;
     }
-    processRelease(e.nativeEvent.locationY, false);
-  };
+    processRelease(HEIGHT / 2, true, 0);
+  }, [processRelease]);
 
-  const onTerminate = () => {
-    if (stateRef.current.pendingGrant) {
-      stateRef.current.pendingRelease = { locationY: HEIGHT / 2, terminated: true };
-      return;
-    }
-    processRelease(HEIGHT / 2, true);
-  };
+  // Pan من أول لمسة (minDistance 0): بيمنع ScrollView الصفحة من
+  // خطف السحب الرأسي، والدوسة القصيرة بتفضل دوسة تمركز. الدوال
+  // ثابتة وبتقرأ من refs، فإعادة الرندر أثناء السحب ما تقطعوش.
+  /* eslint-disable react-hooks/refs -- المعالجات ثابتة وبتقرأ refs
+     وقت اللمس بس، مش وقت الرندر */
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!disabled)
+        .minDistance(0)
+        .shouldCancelWhenOutside(false)
+        .onBegin(() => {
+          runOnJS(handleGrant)();
+        })
+        .onUpdate((e) => {
+          runOnJS(applyMove)(e.translationY);
+        })
+        .onEnd((e, success) => {
+          if (success) runOnJS(handleRelease)(e.y, e.velocityY);
+          else runOnJS(handleTerminate)();
+        }),
+    [applyMove, disabled, handleGrant, handleRelease, handleTerminate],
+  );
+  /* eslint-enable react-hooks/refs */
 
   const trackY = pos.interpolate({
     inputRange: [0, 1],
@@ -465,57 +510,53 @@ function Wheel({
   });
 
   return (
-    <View
-      style={{ flex, height: HEIGHT, overflow: 'hidden' }}
-      accessible
-      accessibilityRole="adjustable"
-      accessibilityLabel={label}
-      accessibilityValue={{ text: String(value) }}
-      accessibilityState={{ disabled }}
-      accessibilityActions={[
-        { name: 'increment' },
-        { name: 'decrement' },
-      ]}
-      onAccessibilityAction={(e) => {
-        if (disabled || stateRef.current.dragging) return;
-        // القيم نازلة: زيادة الرقم = فهرس أصغر
-        const step = e.nativeEvent.actionName === 'increment' ? -1 : 1;
-        springTo(stateRef.current.targetIndex + step, 0, true);
-      }}
-      onStartShouldSetResponder={() => !disabled}
-      onResponderTerminationRequest={() => false}
-      onResponderGrant={onGrant}
-      onResponderMove={onMove}
-      onResponderRelease={onRelease}
-      onResponderTerminate={onTerminate}>
-      <Animated.View
-        pointerEvents="none"
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={{ transform: [{ translateY: trackY }] }}>
-        {values.map((v, i) => (
-          <WheelItem key={v} value={v} index={i} pos={pos} color={colors.muted} />
-        ))}
-      </Animated.View>
-      {/* طبقة الشريط: نفس الأرقام بيضاء، مقصوصة على الشريط بالضبط */}
+    <GestureDetector gesture={pan}>
       <View
-        pointerEvents="none"
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={styles.bandClip}>
-        <Animated.View style={{ transform: [{ translateY: bandY }] }}>
+        style={{ flex, height: HEIGHT, overflow: 'hidden' }}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={label}
+        accessibilityValue={{ text: String(value) }}
+        accessibilityState={{ disabled }}
+        accessibilityActions={[
+          { name: 'increment' },
+          { name: 'decrement' },
+        ]}
+        onAccessibilityAction={(e) => {
+          if (disabled || stateRef.current.dragging) return;
+          // القيم نازلة: زيادة الرقم = فهرس أصغر
+          const step = e.nativeEvent.actionName === 'increment' ? -1 : 1;
+          springTo(stateRef.current.targetIndex + step, 0, true);
+        }}>
+        <Animated.View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{ transform: [{ translateY: trackY }] }}>
           {values.map((v, i) => (
-            <WheelItem
-              key={v}
-              value={v}
-              index={i}
-              pos={pos}
-              color={colors.onPrimary}
-            />
+            <WheelItem key={v} value={v} index={i} pos={pos} color={colors.muted} />
           ))}
         </Animated.View>
+        {/* طبقة الشريط: نفس الأرقام بيضاء، مقصوصة على الشريط بالضبط */}
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={styles.bandClip}>
+          <Animated.View style={{ transform: [{ translateY: bandY }] }}>
+            {values.map((v, i) => (
+              <WheelItem
+                key={v}
+                value={v}
+                index={i}
+                pos={pos}
+                color={colors.onPrimary}
+              />
+            ))}
+          </Animated.View>
+        </View>
       </View>
-    </View>
+    </GestureDetector>
   );
 }
 
@@ -648,77 +689,81 @@ export function BirthdateWheels({
       {/* التسميات بنفس حشو الصندوق وفجواته — مركز كل تسمية فوق مركز
           عجلتها بالضبط */}
       <View style={styles.labels}>
-        <Text style={[styles.label, { flex: 1.35, color: colors.muted }]}>
-          {t('completeProfile.year')}
-        </Text>
         <Text style={[styles.label, { flex: 1, color: colors.muted }]}>
           {t('completeProfile.day')}
         </Text>
         <Text style={[styles.label, { flex: 1, color: colors.muted }]}>
           {t('completeProfile.month')}
         </Text>
+        <Text style={[styles.label, { flex: 1.35, color: colors.muted }]}>
+          {t('completeProfile.year')}
+        </Text>
       </View>
       <View style={[styles.box, { backgroundColor: colors.glass }]}>
-        <View
-          style={[styles.wheels, disabled && styles.wheelsDisabled]}
-          pointerEvents={disabled ? 'none' : 'auto'}>
-          <LinearGradient
-            colors={[colors.primary, colors.accent]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={styles.band}
-            pointerEvents="none"
-          />
-          <Wheel
-            values={years}
-            value={value.year}
-            minIndex={0}
-            maxIndex={years.length - 1}
-            onChange={handleYear}
-            flex={1.35}
-            label={t('completeProfile.year')}
-            disabled={disabled}
-            colors={colors}
-            reduceMotion={reduceMotion}
-          />
-          <Wheel
-            values={DAYS}
-            value={value.day}
-            minIndex={31 - maxDay}
-            maxIndex={30}
-            onChange={handleDay}
-            flex={1}
-            label={t('completeProfile.day')}
-            disabled={disabled}
-            colors={colors}
-            reduceMotion={reduceMotion}
-          />
-          <Wheel
-            values={MONTHS}
-            value={value.month}
-            minIndex={0}
-            maxIndex={11}
-            onChange={handleMonth}
-            flex={1}
-            label={t('completeProfile.month')}
-            disabled={disabled}
-            colors={colors}
-            reduceMotion={reduceMotion}
-          />
-          <LinearGradient
-            colors={[fadeColor, 'transparent']}
-            style={styles.fadeTop}
-            pointerEvents="none"
-          />
-          <LinearGradient
-            colors={['transparent', fadeColor]}
-            style={styles.fadeBottom}
-            pointerEvents="none"
-          />
-        </View>
+        {/* جذر خاص بالعجلات: السحب يشتغل جوه ScrollView إنشاء
+            الحساب وجوه Modal ورقة تعديل البروفايل على السواء */}
+        <GestureHandlerRootView>
+          <View
+            style={[styles.wheels, disabled && styles.wheelsDisabled]}
+            pointerEvents={disabled ? 'none' : 'auto'}>
+            <LinearGradient
+              colors={[colors.primary, colors.accent]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.band}
+              pointerEvents="none"
+            />
+            <Wheel
+              values={DAYS}
+              value={value.day}
+              minIndex={31 - maxDay}
+              maxIndex={30}
+              onChange={handleDay}
+              flex={1}
+              label={t('completeProfile.day')}
+              disabled={disabled}
+              colors={colors}
+              reduceMotion={reduceMotion}
+            />
+            <Wheel
+              values={MONTHS}
+              value={value.month}
+              minIndex={0}
+              maxIndex={11}
+              onChange={handleMonth}
+              flex={1}
+              label={t('completeProfile.month')}
+              disabled={disabled}
+              colors={colors}
+              reduceMotion={reduceMotion}
+            />
+            <Wheel
+              values={years}
+              value={value.year}
+              minIndex={0}
+              maxIndex={years.length - 1}
+              onChange={handleYear}
+              flex={1.35}
+              label={t('completeProfile.year')}
+              disabled={disabled}
+              colors={colors}
+              reduceMotion={reduceMotion}
+            />
+            <LinearGradient
+              colors={[fadeColor, 'transparent']}
+              style={styles.fadeTop}
+              pointerEvents="none"
+            />
+            <LinearGradient
+              colors={['transparent', fadeColor]}
+              style={styles.fadeBottom}
+              pointerEvents="none"
+            />
+          </View>
+        </GestureHandlerRootView>
       </View>
       <Text style={[styles.dateLine, { color: colors.text }]}>
-        {value.year} / {value.day} / {value.month}
+        {value.day} / {value.month} / {value.year}
       </Text>
       <View style={[styles.ageCapsule, { backgroundColor: colors.glass }]}>
         <Text style={[styles.ageText, { color: colors.text }]}>

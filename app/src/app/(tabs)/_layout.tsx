@@ -70,52 +70,116 @@ const TABS = [
   { name: 'profile', href: '/(tabs)/profile', icon: 'person-outline', iconFocused: 'person', labelKey: 'tabs.profile' },
 ] as const;
 
-const TabButton = forwardRef<
-  any,
-  TabTriggerSlotProps & { icon: string; iconFocused: string; label: string; badge?: number; active: boolean; onTabPress?: () => void }
->(function TabButton({ icon, iconFocused, label, badge, active, onTabPress, isFocused: _isFocused, ...props }, ref) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  return (
-    <Pressable
-      ref={ref}
-      {...props}
-      accessibilityState={{ selected: active }}
-      onPress={(e) => {
-        Haptics.selectionAsync().catch(() => {});
-        // الـ pager يتحرك الأول (انزلاق ناتيف)، وبعدين التنقّل
-        // بالمسار يثبّت الحالة — الاتنين لنفس الهدف فمفيش قفزة.
-        onTabPress?.();
-        props.onPress?.(e);
-      }}
-      style={({ pressed }) => [
-        styles.tab,
-        // رد فعل الدوسة محسوس: انكماش بسيط + شفافية لحظية
-        pressed ? styles.tabPressed : null,
-      ]}>
-      <View style={styles.iconWrap}>
-        <Ionicons
-          name={(active ? iconFocused : icon) as never}
-          size={22}
-          color={active ? colors.tabActiveFg : colors.muted}
-        />
-        {badge != null && badge > 0 ? (
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
-          </View>
-        ) : null}
-      </View>
-      <Text
-        style={[
-          styles.label,
-          active ? styles.labelActive : null,
-          { color: active ? colors.tabActiveFg : colors.muted },
+// memo + أنماط/ألوان جاية من الـ layout: ريندر الشريط (شارة
+// اتغيّرت/إخفاء) ما يعيدش ريندر الأزرار اللي حالتها ما اتغيّرتش،
+// ومفيش StyleSheet.create منفصل لكل زر.
+const TabButton = memo(
+  forwardRef<
+    any,
+    TabTriggerSlotProps & {
+      icon: string;
+      iconFocused: string;
+      label: string;
+      badge?: number;
+      active: boolean;
+      colors: ThemeColors;
+      styles: ReturnType<typeof makeStyles>;
+      onTabPress?: () => void;
+    }
+  >(function TabButton(
+    { icon, iconFocused, label, badge, active, colors, styles, onTabPress, isFocused: _isFocused, ...props },
+    ref,
+  ) {
+    return (
+      <Pressable
+        ref={ref}
+        {...props}
+        accessibilityState={{ selected: active }}
+        onPress={(e) => {
+          Haptics.selectionAsync().catch(() => {});
+          // الـ pager يتحرك الأول (انزلاق ناتيف)، وبعدين التنقّل
+          // بالمسار يثبّت الحالة — الاتنين لنفس الهدف فمفيش قفزة.
+          onTabPress?.();
+          props.onPress?.(e);
+        }}
+        style={({ pressed }) => [
+          styles.tab,
+          // رد فعل الدوسة محسوس: انكماش بسيط + شفافية لحظية
+          pressed ? styles.tabPressed : null,
         ]}>
-        {label}
-      </Text>
-    </Pressable>
+        <View style={styles.iconWrap}>
+          <Ionicons
+            name={(active ? iconFocused : icon) as never}
+            size={22}
+            color={active ? colors.tabActiveFg : colors.muted}
+          />
+          {badge != null && badge > 0 ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
+            </View>
+          ) : null}
+        </View>
+        <Text
+          style={[
+            styles.label,
+            active ? styles.labelActive : null,
+            { color: active ? colors.tabActiveFg : colors.muted },
+          ]}>
+          {label}
+        </Text>
+      </Pressable>
+    );
+  }),
+);
+
+// غلاف إخفاء/إظهار الشريط معزول في مكوّن صغير: تبديل الإخفاء
+// أثناء التمرير بيعيد ريندر الغلاف بس، مش الـ layout كله ولا
+// أزرار التبويبات (الأطفال عنصر ثابت من الـ layout فبيتخطّوا).
+// الشريط عايم فوق المحتوى (absolute) وبيختفي مع التمرير لتحت
+// ويرجع مع الطلوع (زي Nova): الحركة انزلاق + شفافية بس على
+// الناتيف (useNativeDriver)، من غير أي تغيير في ارتفاع الحاوية
+// — المحتوى ثابت المقاس فمفيش نطة ارتفاع ولا إعادة تخطيط.
+function TabBarShell({
+  bottomMargin,
+  children,
+}: {
+  bottomMargin: number;
+  children: React.ReactNode;
+}) {
+  const tabBarHidden = useTabBarHidden();
+  const [tabBarAnim] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    Animated.timing(tabBarAnim, {
+      toValue: tabBarHidden ? 0 : 1,
+      duration: 220,
+      useNativeDriver: true,
+    }).start();
+  }, [tabBarHidden, tabBarAnim]);
+  return (
+    <Animated.View
+      pointerEvents={tabBarHidden ? 'none' : 'auto'}
+      style={{
+        // عايم فوق المحتوى: موضع مطلق ثابت المقاس،
+        // الإخفاء انزلاق لتحت بس — بلا نطة ارتفاع
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 10,
+        opacity: tabBarAnim,
+        transform: [
+          {
+            translateY: tabBarAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [56 + bottomMargin + 24, 0],
+            }),
+          },
+        ],
+      }}>
+      {children}
+    </Animated.View>
   );
-});
+}
 
 export default function TabsLayout() {
   const { colors, resolved } = useTheme();
@@ -140,19 +204,6 @@ export default function TabsLayout() {
     () => makeStyles(colors, bottomMargin),
     [colors, bottomMargin],
   );
-  // الشريط عايم فوق المحتوى (absolute) وبيختفي مع التمرير لتحت
-  // ويرجع مع الطلوع (زي Nova): الحركة انزلاق + شفافية بس،
-  // من غير أي تغيير في ارتفاع الحاوية — المحتوى ثابت المقاس
-  // فمفيش نطة ارتفاع ولا إعادة تخطيط للصفحات وهي بتتسحب.
-  const tabBarHidden = useTabBarHidden();
-  const [tabBarAnim] = useState(() => new Animated.Value(1));
-  useEffect(() => {
-    Animated.timing(tabBarAnim, {
-      toValue: tabBarHidden ? 0 : 1,
-      duration: 220,
-      useNativeDriver: true,
-    }).start();
-  }, [tabBarHidden, tabBarAnim]);
   // تبديل التبويب بيظهر الشريط دايمًا — شاشة لسه مبلّغتش (محادثات/
   // بحث على الموبايل، الليست بتاعتهم خاصة ومفيش مكوّن مشترك
   // يبلّغ عنهم) مينفعش تستقبل شريط مختفي من الشاشة اللي قبلها.
@@ -161,8 +212,9 @@ export default function TabsLayout() {
     showTabBar();
   }, [pathname]);
   // كبسولة التبويب النشط مربوطة بموضع الصفحات نفسه: pageProgress
-  // تقدّم منطقي مستمر (0..3) بييجي من onPageScroll بتاع الـ pager
-  // لحظة بلحظة، فالكبسولة بتمشي مع إصبعك بالظبط — في العربي
+  // تقدّم منطقي مستمر (0..3) قيمة مشتركة بيكتبها الـ pager على
+  // UI thread والكبسولة بتقراها مباشرة، فبتمشي مع إصبعك بالظبط
+  // من غير عبور لخيط JS مع كل فريم — في العربي
   // أول تبويب (الرئيسية) على اليمين فالكبسولة بتتحرك شمال مع
   // تقدّم الصفحات، وفي الإنجليزي العكس. على الويب (مفيش pager)
   // نفس القيمة بتتحرك بأنيميشن عند تبديل التبويب.
@@ -191,7 +243,7 @@ export default function TabsLayout() {
   const visualRef = useRef(visualTabIndex);
   // مزامنة النشط البصري مع المسار أثناء الرندر (نمط React
   // المعتمد بدل setState جوه effect) — السحب بيحرّكه بعد كده
-  // من onPageProgress لحد ما المسار يستقر على صفحة جديدة.
+  // من onPageStateChange لحد ما المسار يستقر على صفحة جديدة.
   const [syncedActive, setSyncedActive] = useState(activeTabIndex);
   if (activeTabIndex >= 0 && activeTabIndex !== syncedActive) {
     setSyncedActive(activeTabIndex);
@@ -215,19 +267,22 @@ export default function TabsLayout() {
   };
   const capsuleFrom = slotX(0);
   const capsuleTo = slotX(TABS.length - 1);
-  const capsuleStyle = useAnimatedStyle(() => ({
-    opacity: capsuleOpacity.value,
-    transform: [
-      {
-        translateX: interpolate(
-          pageProgress.value,
-          [0, TABS.length - 1],
-          [capsuleFrom, capsuleTo],
-          'clamp',
-        ),
-      },
-    ],
-  }));
+  const capsuleStyle = useAnimatedStyle(
+    () => ({
+      opacity: capsuleOpacity.value,
+      transform: [
+        {
+          translateX: interpolate(
+            pageProgress.value,
+            [0, TABS.length - 1],
+            [capsuleFrom, capsuleTo],
+            'clamp',
+          ),
+        },
+      ],
+    }),
+    [capsuleFrom, capsuleTo],
+  );
   useEffect(() => {
     // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
     capsuleOpacity.value = withTiming(activeTabIndex >= 0 ? 1 : 0, {
@@ -246,10 +301,14 @@ export default function TabsLayout() {
       // تنقّل خارجي لتبويب (رابط/زر من شاشة تانية) والـ pager
       // واقف على صفحة تانية: حرّكه بنفس الانزلاق الناتيف.
       // مغادرة الصفحة الحالية: بوابة الفيديو تقفل فورًا وتفتح
-      // عند الاستقرار على الهدف (onPageSelected).
+      // عند الاستقرار على الهدف (onPageStateChange).
       setFeedVideoGateTab(null);
       currentPageRef.current = activeTabIndex;
       pagerRef.current?.setPage(activeTabIndex);
+    } else if (Math.abs(pageProgress.value - activeTabIndex) < 0.001) {
+      // المسار وصل بعد ما الـ pager استقر فعلًا (تنقّل اتأخر عن
+      // حدث الاستقرار): البوابة تفتح هنا بدل ما تفضل مقفولة.
+      setFeedVideoGateTab(activeTabIndex);
     }
   }, [activeTabIndex, usePager, pageProgress, capsuleOpacity]);
   // رجوع الـ pager بعد شاشة المجتمع: بيتركّب من جديد على صفحة
@@ -293,7 +352,7 @@ export default function TabsLayout() {
       // المستقرة: مفيش حدث استقرار جاي يفتح البوابة، فتتفتح هنا
       // عشان فيديوهات التغذية تكمل من موضعها. الرجوع لتبويب
       // مختلف بيعدّي على انزلاق الـ pager وبوابته بتفتح عند
-      // الوصول من onPageProgress زي ما هي.
+      // الوصول من onPageStateChange زي ما هي.
       setFeedVideoGateTab(activeTabIndex);
     }
   }, [activeTabIndex, usePager]);
@@ -303,31 +362,35 @@ export default function TabsLayout() {
     pathnameRef.current = pathname;
     usePagerRef.current = usePager;
   }, [pathname, usePager]);
-  const onPageProgress = useCallback(
-    (progress: number) => {
+  // حالة منفصلة من الـ pager، بتتبعت بس لما تتغيّر (عبور نص
+  // صفحة/قفل بوابة/استقرار) — مش مع كل فريم حركة. الكبسولة
+  // نفسها على قيمة التقدّم المشتركة بره خيط JS خالص.
+  const onPageStateChange = useCallback(
+    (nearestPage: number, settledPage: number | null) => {
       // بوابة فيديو التغذية (بند 7): أول ما السحبة تسيب الصفحة
       // المستقرة البوابة تقفل فورًا (الفيديو يقف في نفس اللحظة)،
       // وما تفتحش غير لما الـ pager يستقر على صفحة بالظبط —
-      // مرور عابر بصفحة في النص ما يشغّلش فيديوهاتها.
-      const nearestPage = Math.round(progress);
-      if (Math.abs(progress - nearestPage) > 0.02) {
+      // مرور عابر بصفحة في النص ما يشغّلش فيديوهاتها. الاستقرار
+      // تحت شاشة فوق التبويبات ما يفتحش البوابة (المسار مش تبويب).
+      if (
+        settledPage !== null &&
+        pathnameRef.current.endsWith(`/${TABS[settledPage].name}`)
+      ) {
+        setFeedVideoGateTab(settledPage);
+      } else {
         setFeedVideoGateTab(null);
-      } else if (Math.abs(progress - nearestPage) < 0.001) {
-        setFeedVideoGateTab(nearestPage);
       }
-      // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
-      pageProgress.value = progress;
-      const nearest = Math.round(progress);
-      if (nearest !== visualRef.current) {
-        visualRef.current = nearest;
-        setVisualTabIndex(nearest);
+      if (nearestPage !== visualRef.current) {
+        visualRef.current = nearestPage;
+        setVisualTabIndex(nearestPage);
       }
     },
-    [pageProgress],
+    [],
   );
   const onPageSelected = useCallback((index: number) => {
-    // استقرار على تبويب = بوابة فيديوهاته تفتح (تكمل من موضعها)
-    setFeedVideoGateTab(index);
+    // البوابة ما تفتحش هنا: ده لحظة إفلات الإصبع والانزلاق لسه
+    // شغال — الفتح عند الاستقرار الفعلي من onPageStateChange،
+    // فالفيديو يكمل من موضعه لما الصفحة توصل مش وهي بتتزحلق.
     if (
       index === currentPageRef.current &&
       pathnameRef.current.endsWith(`/${TABS[index].name}`)
@@ -348,6 +411,12 @@ export default function TabsLayout() {
       pagerRef.current?.setPage(index);
     }
   }, []);
+  // معالج ثابت لكل تبويب: أزرار memo ما يعيدوش ريندر عشان
+  // closure جديدة مع كل ريندر للشريط.
+  const tabPressHandlers = useMemo(
+    () => TABS.map((_, index) => () => onTabPress(index)),
+    [onTabPress],
+  );
   // عناصر الصفحات ثابتة مرة واحدة: ريندر الشريط ما يبنيش الشاشات
   // من جديد ولا يمرّر أطفال جداد للـ pager.
   // كل صفحة مغلفة برقمها: فيديو التغذية يعرف صفحته وبوابة
@@ -460,7 +529,8 @@ export default function TabsLayout() {
               initialPage={activeTabIndex}
               rtl={rtl}
               scrollEnabled={!carouselLocked}
-              onPageProgress={onPageProgress}
+              progress={pageProgress}
+              onPageStateChange={onPageStateChange}
               onPageSelected={onPageSelected}>
               {pagerPages}
             </TabPager>
@@ -474,68 +544,55 @@ export default function TabsLayout() {
           </TabPageProvider>
         )}
         {isDesktopWeb ? null : (
-          <Animated.View
-            pointerEvents={tabBarHidden ? 'none' : 'auto'}
-            style={{
-              // عايم فوق المحتوى: موضع مطلق ثابت المقاس،
-              // الإخفاء انزلاق لتحت بس — بلا نطة ارتفاع
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              bottom: 0,
-              zIndex: 10,
-              opacity: tabBarAnim,
-              transform: [
-                {
-                  translateY: tabBarAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [56 + bottomMargin + 24, 0],
-                  }),
-                },
-              ],
-            }}>
-          <TabList
-            style={styles.bar}
-            onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}>
-            {/* بلور خفيف ورا الأيقونات فوق لون الشريط شبه المعتم
-                (حبة عايمة زي المعاينة المعتمدة). */}
-            <BlurView
-              intensity={resolved === 'light' ? 40 : 50}
-              tint={resolved === 'light' ? 'light' : 'dark'}
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
-            />
-            {/* كبسولة النشط المنزلقة — فوق البلور وتحت الأيقونات */}
-            {barWidth > 0 ? (
-              <Reanimated.View
+          <TabBarShell bottomMargin={bottomMargin}>
+            <TabList
+              style={styles.bar}
+              onLayout={(e) => {
+                const width = e.nativeEvent.layout.width;
+                // نفس العرض = مفيش ريندر (onLayout ممكن يتكرر)
+                setBarWidth((prev) => (prev === width ? prev : width));
+              }}>
+              {/* بلور خفيف ورا الأيقونات فوق لون الشريط شبه المعتم
+                  (حبة عايمة زي المعاينة المعتمدة). */}
+              <BlurView
+                intensity={resolved === 'light' ? 40 : 50}
+                tint={resolved === 'light' ? 'light' : 'dark'}
                 pointerEvents="none"
-                style={[styles.capsule, { width: capsuleWidth }, capsuleStyle]}
+                style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}
               />
-            ) : null}
-            {TABS.map((tab, tabIndex) => (
-              <TabTrigger
-                key={tab.name}
-                name={tab.name}
-                href={tab.href}
-                asChild>
-                <TabButton
-                  active={tabIndex === visualTabIndex}
-                  onTabPress={() => onTabPress(tabIndex)}
-                  icon={tab.icon}
-                  iconFocused={tab.iconFocused}
-                  label={t(tab.labelKey)}
-                  badge={
-                    tab.name === 'chats'
-                      ? unreadChats
-                      : tab.name === 'profile'
-                        ? followRequests
-                        : 0
-                  }
+              {/* كبسولة النشط المنزلقة — فوق البلور وتحت الأيقونات */}
+              {barWidth > 0 ? (
+                <Reanimated.View
+                  pointerEvents="none"
+                  style={[styles.capsule, { width: capsuleWidth }, capsuleStyle]}
                 />
-              </TabTrigger>
-            ))}
-          </TabList>
-          </Animated.View>
+              ) : null}
+              {TABS.map((tab, tabIndex) => (
+                <TabTrigger
+                  key={tab.name}
+                  name={tab.name}
+                  href={tab.href}
+                  asChild>
+                  <TabButton
+                    active={tabIndex === visualTabIndex}
+                    colors={colors}
+                    styles={styles}
+                    onTabPress={tabPressHandlers[tabIndex]}
+                    icon={tab.icon}
+                    iconFocused={tab.iconFocused}
+                    label={t(tab.labelKey)}
+                    badge={
+                      tab.name === 'chats'
+                        ? unreadChats
+                        : tab.name === 'profile'
+                          ? followRequests
+                          : 0
+                    }
+                  />
+                </TabTrigger>
+              ))}
+            </TabList>
+          </TabBarShell>
         )}
       </Tabs>
     </View>

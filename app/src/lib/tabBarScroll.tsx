@@ -53,17 +53,16 @@ export function showTabBar() {
   setHidden(false);
 }
 
+// اشتراك ثابت: مفيش فك/ربط مستمع مع كل ريندر للشريط.
+function subscribeHidden(onChange: () => void): () => void {
+  listeners.add(onChange);
+  return () => {
+    listeners.delete(onChange);
+  };
+}
+
 export function useTabBarHidden(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      listeners.add(onChange);
-      return () => {
-        listeners.delete(onChange);
-      };
-    },
-    () => hidden,
-    () => false,
-  );
+  return useSyncExternalStore(subscribeHidden, () => hidden, () => false);
 }
 
 type TabBarScrollViewProps = Pick<

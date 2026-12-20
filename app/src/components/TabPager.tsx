@@ -1,5 +1,6 @@
 import React, { forwardRef, useImperativeHandle } from 'react';
 import { View } from 'react-native';
+import type { SharedValue } from 'react-native-reanimated';
 
 // DARKLINK — واجهة تنقّل التبويبات بالسحب (pager)
 // الناتيف: TabPager.native.tsx (pager مخصص بقفل اتجاه مبكر).
@@ -17,8 +18,18 @@ export interface TabPagerProps {
   /** اتجاه الواجهة — الصفحة صفر على اليمين في العربي */
   rtl: boolean;
   scrollEnabled: boolean;
-  /** تقدّم منطقي مستمر 0..عدد-1 (منه الكبسولة بتتحرك مع الإصبع) */
-  onPageProgress: (progress: number) => void;
+  /**
+   * تقدّم منطقي مستمر 0..عدد-1 على UI thread، ملك الـ layout:
+   * الـ pager بيكتب فيه أثناء السحب/الاستقرار والكبسولة بتقراه
+   * مباشرة في نفس الفريم — مفيش عبور لخيط JS مع كل فريم.
+   */
+  progress: SharedValue<number>;
+  /**
+   * حالة منفصلة بس، بتتبعت لما تتغيّر فعلًا (مش كل فريم):
+   * أقرب صفحة (للأيقونة النشطة)، والصفحة المستقرة تمامًا أو
+   * null أثناء الحركة (لبوابة تشغيل الفيديو).
+   */
+  onPageStateChange: (nearestPage: number, settledPage: number | null) => void;
   onPageSelected: (index: number) => void;
   children: React.ReactNode[];
 }

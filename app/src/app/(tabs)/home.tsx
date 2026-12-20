@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { AccessibilityInfo, Animated, Easing, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ScrollViewProps, type ViewStyle } from 'react-native';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { AccessibilityInfo, Animated, Easing, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { deferFocusWork } from '../../lib/deferFocusWork';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,16 +7,21 @@ import { Ionicons } from '@expo/vector-icons';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
 import { Logo, Screen } from '../../components/ui';
-import { Skeleton, SkeletonPost } from '../../components/Skeleton';
+import { Skeleton } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import { IntentionalPressable } from '../../components/IntentionalPressable';
 import { StoryRing } from '../../components/StoryRing';
-import PostCard from '../../components/PostCard';
+import HomeFeedList from '../../components/HomeFeedList';
 import CreateSheet from '../../components/CreateSheet';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fetchTimeline } from '../../services/timeline';
+import {
+  clearSeenState,
+  fetchFeedPage,
+  startFeedSession,
+} from '../../services/feed';
 import { useAuth } from '../../contexts/AuthContext';
 import { shownNameOf, type Post, type PublicProfile, type Story } from '../../lib/types';
 import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
@@ -208,37 +212,232 @@ export default function Home() {
 
   // فيد المجتمع على الرئيسية: هيدر خفيف ← ستوري ← منشورات فورًا
   // (ترتيب معتمد 2026-12-15) بتحميل لا نهائي على سكرول الصفحة.
+  //
+  // نظام 8/8/4: جلسة ثابتة من الخادم (start_feed_session) أول 20
+  // فيها 8 جديدة/8 أقوى/4 استكشاف متداخلة، وصفحات تالية 20 من نفس
+  // اللقطة بـ Cursor، وعند نفاد اللقطة جلسة جديدة بتكمّل تحت
+  // (المرئي في كولداون 24 ساعة، وعند نفاد الجديد الخادم بيرجع
+  // لأقدم مرئي) — بلا نهاية. الجلسة بتتبدأ عند الفتح/السحب
+  // للتحديث بس: الرجوع من التعليقات أو تبديل التبويب مبيعملهاش
+  // إعادة تحميل، فموضع التمرير والترتيب ثابتين. عند فشل الـ RPC
+  // رجوع آمن للتايم لاين القديم (fetchTimeline) بنفس الصفحات.
   const [feedPosts, setFeedPosts] = useState<Post[]>([]);
   const [feedBusy, setFeedBusy] = useState(false);
   const [feedDone, setFeedDone] = useState(false);
   const [feedLoaded, setFeedLoaded] = useState(false);
   const feedLoadingRef = useRef(false);
-  const loadFeed = useCallback(async (before?: string) => {
-    if (feedLoadingRef.current) return;
-    feedLoadingRef.current = true;
-    setFeedBusy(true);
-    try {
-      const rows = await fetchTimeline(before, 'all', null);
-      if (rows.length < 20) setFeedDone(true);
-      setFeedPosts((prev) => (before ? [...prev, ...rows] : rows));
-      setFeedLoaded(true);
-    } finally {
-      setFeedBusy(false);
-      feedLoadingRef.current = false;
-    }
-  }, []);
-  // الرئيسية هي التايم لاين (معتمد 2026-12-15): الفيد بيتحمّل ويتعرض
-  // على الموبايل والويب زي بعض — نفس الجلب الحالي، عرض بس.
+  const feedPostsRef = useRef<Post[]>([]);
   useEffect(() => {
-    void loadFeed();
-  }, [loadFeed]);
-  useWebWindowScrollEndReached(
-    useCallback(() => {
-      if (feedDone || feedBusy || feedPosts.length === 0) return;
-      void loadFeed(feedPosts[feedPosts.length - 1]?.created_at);
-    }, [feedDone, feedBusy, feedPosts, loadFeed]),
-    Platform.OS === 'web',
+    feedPostsRef.current = feedPosts;
+  }, [feedPosts]);
+  /** جلسة اللقطة الحالية وموضع الصفحة الجاية فيها */
+  const feedSessionRef = useRef<{
+    sessionId: string;
+    cursor: number | null;
+  } | null>(null);
+  /** وضع التراجع للتايم لاين القديم (فشل RPC عند البدء) */
+  const feedTimelineModeRef = useRef(false);
+  /** وقت بدء جلسة الفتح/التحديث — مرجع كشف «المنشور تواً» */
+  const feedSnapshotAtRef = useRef(0);
+  /** بوستي المنشور تواً: الوحيد من بوستاتي اللي بيظهر في الفيد */
+  const justPublishedIdRef = useRef<string | null>(null);
+
+  const appendFeedPosts = useCallback((rows: Post[]): number => {
+    const seen = new Set(feedPostsRef.current.map((x) => x.id));
+    const fresh = rows.filter((x) => !seen.has(x.id));
+    if (fresh.length) {
+      feedPostsRef.current = [...feedPostsRef.current, ...fresh];
+      setFeedPosts(feedPostsRef.current);
+    }
+    return fresh.length;
+  }, []);
+
+  /** جلسة جديدة + أول صفحة منها. append=false تستبدل القائمة
+   *  (فتح/تحديث)، وtrue تكمّل تحتها (نفاد اللقطة — بلا نهاية).
+   *  بترجع عدد البوستات الجديدة فعليًا، أو -1 عند فشل الـ RPC. */
+  const startSessionPage = useCallback(
+    async (append: boolean): Promise<number> => {
+      const session = await startFeedSession(justPublishedIdRef.current);
+      if (!session) return -1;
+      const page = await fetchFeedPage(session.sessionId, 0);
+      if (!page) return -1;
+      if (!append && page.posts.length === 0) return -1;
+      feedSessionRef.current = {
+        sessionId: session.sessionId,
+        cursor: page.nextCursor,
+      };
+      feedTimelineModeRef.current = false;
+      if (!append) {
+        feedSnapshotAtRef.current = Date.now();
+        feedPostsRef.current = page.posts;
+        setFeedPosts(page.posts);
+        return page.posts.length;
+      }
+      return appendFeedPosts(page.posts);
+    },
+    [appendFeedPosts],
   );
+
+  const loadFeed = useCallback(
+    async (reset = false) => {
+      if (feedLoadingRef.current) return;
+      feedLoadingRef.current = true;
+      setFeedBusy(true);
+      try {
+        if (reset) {
+          const added = await startSessionPage(false);
+          if (added >= 0) {
+            // بلا نهاية: حتى لو اللقطة قصيرة، النفاد بيفتح جلسة
+            // جديدة من loadMoreFeed وهناك بس بيتقرر الانتهاء.
+            setFeedDone(false);
+            setFeedLoaded(true);
+            return;
+          }
+          // فشل RPC: رجوع آمن للتايم لاين القديم من الأول
+          feedSessionRef.current = null;
+          feedTimelineModeRef.current = true;
+          feedSnapshotAtRef.current = Date.now();
+          const rows = await fetchTimeline(undefined, 'all', null);
+          feedPostsRef.current = rows;
+          setFeedPosts(rows);
+          setFeedDone(rows.length < 20);
+          setFeedLoaded(true);
+          return;
+        }
+        // صفحة تالية
+        if (feedTimelineModeRef.current || !feedSessionRef.current) {
+          const last =
+            feedPostsRef.current[feedPostsRef.current.length - 1];
+          if (!last) {
+            setFeedDone(true);
+            return;
+          }
+          const rows = await fetchTimeline(last.created_at, 'all', null);
+          appendFeedPosts(rows);
+          if (rows.length < 20) setFeedDone(true);
+          return;
+        }
+        const current = feedSessionRef.current;
+        if (current.cursor !== null) {
+          const page = await fetchFeedPage(current.sessionId, current.cursor);
+          if (!page) {
+            // الجلسة انتهت/فشلت في النص: منكمّلش بترتيب مخلوط —
+            // اللي ظاهر يفضل، والسحب للتحديث يبدأ جلسة جديدة.
+            feedSessionRef.current = null;
+            setFeedDone(true);
+            return;
+          }
+          feedSessionRef.current = {
+            sessionId: current.sessionId,
+            cursor: page.nextCursor,
+          };
+          appendFeedPosts(page.posts);
+          return;
+        }
+        // اللقطة خلصت: جلسة جديدة تكمّل تحت (المرئي في الكولداون،
+        // والخادم بيرجع لأقدم مرئي عند نفاد الجديد). لو الجلسة
+        // الجديدة كلها مكرر/فاضية بنقف بدل حلقة جلسات فاضية.
+        let added = await startSessionPage(true);
+        let guard = 0;
+        while (
+          added === 0 &&
+          feedSessionRef.current?.cursor != null &&
+          guard < 3
+        ) {
+          guard += 1;
+          const cur: { sessionId: string; cursor: number | null } =
+            feedSessionRef.current;
+          if (cur.cursor === null) break;
+          const page = await fetchFeedPage(cur.sessionId, cur.cursor);
+          if (!page) break;
+          feedSessionRef.current = {
+            sessionId: cur.sessionId,
+            cursor: page.nextCursor,
+          };
+          added = appendFeedPosts(page.posts);
+        }
+        if (added <= 0) setFeedDone(true);
+      } finally {
+        setFeedBusy(false);
+        feedLoadingRef.current = false;
+      }
+    },
+    [appendFeedPosts, startSessionPage],
+  );
+
+  const loadMoreFeed = useCallback(() => {
+    if (feedDone || feedBusy || !feedLoaded || feedPosts.length === 0)
+      return;
+    void loadFeed(false);
+  }, [feedDone, feedBusy, feedLoaded, feedPosts.length, loadFeed]);
+
+  // معالجات ثابتة لبطاقات البوستات — عشان React.memo في PostCard
+  // يشتغل فعلًا ومفيش بطاقة تترسم من غير سبب
+  const onPostChanged = useCallback((updated: Post) => {
+    setFeedPosts((prev) =>
+      prev.map((x) => (x.id === updated.id ? updated : x)),
+    );
+  }, []);
+  const onPostDeleted = useCallback((deletedId: string) => {
+    setFeedPosts((prev) => prev.filter((x) => x.id !== deletedId));
+  }, []);
+  const onOpenComments = useCallback((post: Post) => {
+    router.push({ pathname: '/post/[id]', params: { id: post.id } });
+  }, []);
+
+  // كشف «المنشور تواً»: بوستاتي مخفية من الفيد خادميًا إلا اللي
+  // اتنشر بعد بدء الجلسة (نشر من أي شاشة: compose/ريلز/إعادة نشر).
+  // عند الرجوع للرئيسية بنبص على أحدث بوست ليّا — لو أجدد من
+  // الجلسة (بهامش 5 دقائق لفرق الساعات/إعادة فتح سريعة) بيظهر في
+  // الأول فورًا وبيتبعت للخادم في الجلسة الجاية عشان يفضل ظاهر
+  // بعد السحب للتحديث. مخنوق كل 5 ثواني كحد أقصى.
+  const lastJustPublishedCheckRef = useRef(0);
+  const checkJustPublished = useCallback(async () => {
+    if (!feedSnapshotAtRef.current) return;
+    const now = Date.now();
+    if (now - lastJustPublishedCheckRef.current < 5000) return;
+    lastJustPublishedCheckRef.current = now;
+    const rows = await fetchTimeline(undefined, 'mine', null);
+    const top = rows[0];
+    if (!top) return;
+    const created = Date.parse(top.created_at);
+    if (
+      Number.isNaN(created) ||
+      created < feedSnapshotAtRef.current - 5 * 60_000
+    )
+      return;
+    justPublishedIdRef.current = top.id;
+    if (feedPostsRef.current.some((x) => x.id === top.id)) return;
+    feedPostsRef.current = [top, ...feedPostsRef.current];
+    setFeedPosts(feedPostsRef.current);
+  }, []);
+
+  // أول تحميل عند توفّر البروفايل، وإعادة عند تبديل الحساب بس —
+  // مش عند كل تركيز/رجوع (موضع التمرير والترتيب ثابتين).
+  const feedOwnerRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!profile?.id || feedOwnerRef.current === profile.id) return;
+    const switched = feedOwnerRef.current !== null;
+    feedOwnerRef.current = profile.id;
+    if (switched) {
+      clearSeenState();
+      justPublishedIdRef.current = null;
+      setFeedLoaded(false);
+    }
+    void loadFeed(true).then(() => checkJustPublished());
+  }, [profile?.id, loadFeed, checkJustPublished]);
+
+  useFocusEffect(
+    useCallback(
+      () =>
+        deferFocusWork(() => {
+          void checkJustPublished();
+        }),
+      [checkJustPublished],
+    ),
+  );
+
+  useWebWindowScrollEndReached(loadMoreFeed, Platform.OS === 'web');
 
   // سحب للتحديث: بيجدد الستوري/الإشعارات والفيد مع بعض، بمهلة
   // قصوى عشان مؤشر التحديث ميفضلش معلق لو طلب شبكة وقف.
@@ -248,7 +447,7 @@ export default function Home() {
     setFeedDone(false);
     try {
       await withTimeout(
-        Promise.all([load(true), loadFeed()]),
+        Promise.all([load(true), loadFeed(true)]),
         REFRESH_TIMEOUT_MS,
         'refresh',
       );
@@ -373,11 +572,22 @@ export default function Home() {
     <TabSwipe current="home">
       {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ الهيدر والستوري بهوامشهما */}
       <Screen edgeToEdge>
-      <HomeScroll
+      <HomeFeedList
+        posts={feedPosts}
+        feedLoaded={feedLoaded}
+        feedBusy={feedBusy}
+        currentUserId={activeIdentityId}
+        isAdmin={profile.is_admin}
+        onChanged={onPostChanged}
+        onDeleted={onPostDeleted}
+        onOpenComments={onOpenComments}
+        onEndReached={loadMoreFeed}
         onScrollY={handleScrollY}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-        }>
+        }
+        header={
+          <>
         <View
           style={[
             styles.header,
@@ -513,45 +723,9 @@ export default function Home() {
             ))}
         </ScrollView>
         )}
-
-        <View>
-            {!feedLoaded ? (
-              <>
-                <SkeletonPost />
-                <SkeletonPost />
-              </>
-            ) : (
-              feedPosts.map((post) => (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  currentUserId={activeIdentityId}
-                  isAdmin={profile.is_admin}
-                  onChanged={(updated) =>
-                    setFeedPosts((prev) =>
-                      prev.map((p) => (p.id === updated.id ? updated : p)),
-                    )
-                  }
-                  onDeleted={(deletedId) =>
-                    setFeedPosts((prev) =>
-                      prev.filter((p) => p.id !== deletedId),
-                    )
-                  }
-                  onOpenComments={(p) =>
-                    router.push({
-                      pathname: '/post/[id]',
-                      params: { id: p.id },
-                    })
-                  }
-                />
-              ))
-            )}
-            {feedBusy && feedLoaded ? <SkeletonPost /> : null}
-          </View>
-        {/* مساحة سفلية: الشريط عايم فوق المحتوى، ومن غيرها آخر
-            العناصر بتقعد تحته. */}
-        <View style={{ height: 96 }} />
-      </HomeScroll>
+          </>
+        }
+      />
       {/* Nova عايمة في الرئيسية فقط — أصغر وأنزل قرب التابات،
           وبتختفي مع التمرير لتحت وترجع مع الطلوع */}
       <Animated.View
@@ -600,34 +774,6 @@ export default function Home() {
     </Screen>
       <CreateSheet visible={createOpen} onClose={() => setCreateOpen(false)} />
     </TabSwipe>
-  );
-}
-
-/** سكرول الرئيسية: على الموبايل ScrollView برصد موضع التمرير (عشان
- *  Nova)، وعلى الويب View في تدفق المستند زي WebPageScroll بالظبط
- *  (الصفحة نفسها بتسكرول وبيترصد من النافذة). */
-function HomeScroll({
-  children,
-  onScrollY,
-  refreshControl,
-}: {
-  children: React.ReactNode;
-  onScrollY: (y: number) => void;
-  refreshControl?: ScrollViewProps['refreshControl'];
-}) {
-  if (Platform.OS === 'web') {
-    return <View>{children}</View>;
-  }
-  return (
-    <KeyboardAwareScrollView
-      bottomOffset={24}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-      refreshControl={refreshControl}
-      scrollEventThrottle={16}
-      onScroll={(e) => onScrollY(e.nativeEvent.contentOffset.y)}>
-      {children}
-    </KeyboardAwareScrollView>
   );
 }
 
