@@ -24,7 +24,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { createPost, fetchPost, postMediaUrl } from '../services/timeline';
 import { avatarSignedUrl } from '../services/profile';
 import type { Post } from '../lib/types';
-import { fonts, radius, spacing } from '../theme';
+import { fonts, radius, spacing, withAlpha } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -391,7 +391,7 @@ export default function ComposePost() {
             style={busy ? { opacity: 0.5 } : undefined}>
             {publishActive ? (
               <LinearGradient
-                colors={['#7C3AED', '#A855F7']}
+                colors={[colors.primary, colors.accent]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={[styles.publishPill, styles.publishPillOn]}>
@@ -659,7 +659,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     gap: 5,
-    backgroundColor: 'rgba(124, 58, 237, 0.16)',
+    backgroundColor: withAlpha(colors.primary, 0.16),
     borderRadius: radius.full,
     paddingHorizontal: 11,
     paddingVertical: 3,

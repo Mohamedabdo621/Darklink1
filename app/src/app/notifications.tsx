@@ -153,6 +153,8 @@ export default function Notifications() {
         return t('notifications.photoFrom', { name });
       if (details[n.id]?.mediaKind === 'video')
         return t('notifications.videoFrom', { name });
+      if (details[n.id]?.mediaKind === 'post')
+        return t('notifications.postFrom', { name });
       if (n.type === 'new_message') return t('notifications.messageFrom', { name });
       if (n.type === 'follow_request') return t('privacy.wantsToFollowYou', { name });
       if (n.type === 'follow_accepted') return t('privacy.followRequestAccepted', { name });

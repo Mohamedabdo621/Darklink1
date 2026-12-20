@@ -1,15 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
@@ -18,11 +14,21 @@ import { useTranslation } from 'react-i18next';
 import { appAlert } from '../lib/dialog';
 import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
 import { Avatar } from '../components/Avatar';
+import {
+  BirthdateWheels,
+  ageOfBirthdate,
+  birthdateChangeText,
+  birthdateIso,
+  parseBirthdateIso,
+  type BirthdateChangeState,
+  type BirthdateValue,
+} from '../components/BirthdateWheels';
 import { Logo, NeonButton, NeonInput, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import type { Profile } from '../lib/types';
 import {
   avatarSignedUrl,
+  fetchBirthdateChangesLeft,
   suggestDisplayNames,
   updateMyProfile,
   uploadAvatar,
@@ -35,148 +41,6 @@ import type { ThemeColors } from '../theme';
 
 type Gender = 'male' | 'female' | 'prefer_not_to_say';
 
-function calcAge(birth: Date): number {
-  const now = new Date();
-  let age = now.getFullYear() - birth.getFullYear();
-  const m = now.getMonth() - birth.getMonth();
-  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) age -= 1;
-  return age;
-}
-
-/** يحوّل يوم/شهر/سنة لتاريخ ISO — ويرجع null لو التاريخ مش حقيقي */
-function parseBirthdate(
-  day: string,
-  month: string,
-  year: string,
-): string | null {
-  const d = Number(day);
-  const m = Number(month);
-  const y = Number(year);
-  const now = new Date();
-  if (!day || !month || !year) return null;
-  if (d < 1 || d > 31 || m < 1 || m > 12 || y < 1900 || y > now.getFullYear()) {
-    return null;
-  }
-  const date = new Date(y, m - 1, d);
-  if (
-    date.getDate() !== d ||
-    date.getMonth() !== m - 1 ||
-    date.getFullYear() !== y
-  ) {
-    return null;
-  }
-  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-}
-
-const WHEEL_ITEM = 56;
-const WHEEL_HEIGHT = 280;
-const WHEEL_PAD = (WHEEL_HEIGHT - WHEEL_ITEM) / 2;
-
-/** عجلة تاريخ تتلف بالإصبع — القيمة المختارة في النص دايمًا */
-function DateWheel({
-  values,
-  value,
-  onChange,
-  flex,
-  colors,
-  label,
-}: {
-  values: number[];
-  value: number;
-  onChange: (v: number) => void;
-  flex: number;
-  colors: ThemeColors;
-  label: string;
-}) {
-  const listRef = useRef<FlatList<number>>(null);
-  const index = Math.max(0, values.indexOf(value));
-  const lastIndex = useRef(index);
-
-  // مزامنة خارجية (مثلًا اليوم اتقيّد بأيام الشهر) — من غير ما نحارب لف المستخدم
-  useEffect(() => {
-    if (index !== lastIndex.current) {
-      lastIndex.current = index;
-      listRef.current?.scrollToOffset({
-        offset: index * WHEEL_ITEM,
-        animated: true,
-      });
-    }
-  }, [index]);
-
-  const settle = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const y = e.nativeEvent.contentOffset.y;
-    const idx = Math.max(
-      0,
-      Math.min(values.length - 1, Math.round(y / WHEEL_ITEM)),
-    );
-    lastIndex.current = idx;
-    if (values[idx] !== value) onChange(values[idx]);
-    if (Math.abs(y - idx * WHEEL_ITEM) > 1) {
-      listRef.current?.scrollToOffset({
-        offset: idx * WHEEL_ITEM,
-        animated: true,
-      });
-    }
-  };
-
-  return (
-    <FlatList
-      ref={listRef}
-      data={values}
-      keyExtractor={(v) => String(v)}
-      style={{ flex, height: WHEEL_HEIGHT }}
-      contentContainerStyle={{ paddingVertical: WHEEL_PAD }}
-      showsVerticalScrollIndicator={false}
-      snapToInterval={WHEEL_ITEM}
-      decelerationRate="fast"
-      nestedScrollEnabled
-      initialScrollIndex={index}
-      getItemLayout={(_, i) => ({
-        length: WHEEL_ITEM,
-        offset: WHEEL_ITEM * i,
-        index: i,
-      })}
-      onMomentumScrollEnd={settle}
-      onScrollEndDrag={settle}
-      accessibilityLabel={label}
-      renderItem={({ item, index: i }) => {
-        const selected = item === value;
-        return (
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={() => {
-              lastIndex.current = i;
-              onChange(item);
-              listRef.current?.scrollToOffset({
-                offset: i * WHEEL_ITEM,
-                animated: true,
-              });
-            }}
-            style={wheelStyles.item}>
-            <Text
-              style={[
-                wheelStyles.itemText,
-                { color: colors.faint },
-                selected && {
-                  color: colors.text,
-                  fontSize: 25,
-                  fontWeight: '900',
-                },
-              ]}>
-              {item}
-            </Text>
-          </TouchableOpacity>
-        );
-      }}
-    />
-  );
-}
-
-const wheelStyles = StyleSheet.create({
-  item: { height: WHEEL_ITEM, alignItems: 'center', justifyContent: 'center' },
-  itemText: { fontSize: 21, fontWeight: '700' },
-});
-
 export default function CompleteProfile() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -188,16 +52,15 @@ export default function CompleteProfile() {
 
   const [step, setStep] = useState(0);
   const [displayName, setDisplayName] = useState(profile?.display_name ?? '');
-  const nowYear = new Date().getFullYear();
-  const [day, setDay] = useState(
-    () => Number(profile?.birthdate?.split('-')[2]) || 1,
+  const [birth, setBirth] = useState<BirthdateValue>(
+    () =>
+      parseBirthdateIso(profile?.birthdate) ?? {
+        day: 1,
+        month: 1,
+        year: new Date().getFullYear() - 20,
+      },
   );
-  const [month, setMonth] = useState(
-    () => Number(profile?.birthdate?.split('-')[1]) || 1,
-  );
-  const [year, setYear] = useState(
-    () => Number(profile?.birthdate?.split('-')[0]) || nowYear - 20,
-  );
+  const [changesLeft, setChangesLeft] = useState<number | null>(null);
   const [gender, setGender] = useState<Gender | null>(
     (profile?.gender as Gender | null) ?? null,
   );
@@ -219,27 +82,45 @@ export default function CompleteProfile() {
     }
   }, [profile?.avatar_url]);
 
-  const birthIso = parseBirthdate(String(day), String(month), String(year));
-  const age = birthIso ? calcAge(new Date(birthIso)) : 0;
+  // التاريخ المحفوظ ممكن يوصل بعد أول رندر (الجلب لسه شغال): أول مرة
+  // يظهر بنزامن العجلات عليه منزلقة، وبعد ما المستخدم يلمسها اختياره
+  // هو الحكم وما يتكتبش فوقه.
+  const [birthTouched, setBirthTouched] = useState(false);
+  const [syncedBirthIso, setSyncedBirthIso] = useState<string | null>(null);
+  if (profile?.birthdate && syncedBirthIso !== profile.birthdate) {
+    setSyncedBirthIso(profile.birthdate);
+    if (!birthTouched) {
+      const saved = parseBirthdateIso(profile.birthdate);
+      if (saved) setBirth(saved);
+    }
+  }
+
+  // مرة التغيير الوحيدة من الخادم — أول ضبط حر، وبعده تغيير واحد
+  // إجمالًا ثم قفل. null (جلب فشل) ما يقفلش؛ الخادم بيحكم عند الحفظ.
+  const profileId = profile?.id;
+  useEffect(() => {
+    if (!profileId) return;
+    let live = true;
+    fetchBirthdateChangesLeft().then((left) => {
+      if (live && left !== null) setChangesLeft(left);
+    });
+    return () => {
+      live = false;
+    };
+  }, [profileId]);
+
+  const savedBirthIso = profile?.birthdate ?? null;
+  const age = ageOfBirthdate(birth);
   const under16 = age < 16;
-  const under18 = birthIso ? age < 18 : false;
-  const years = useMemo(
-    () => Array.from({ length: 81 }, (_, i) => nowYear - i),
-    [nowYear],
-  );
-  const days = useMemo(
-    () => Array.from({ length: 31 }, (_, i) => 31 - i),
-    [],
-  );
-  const months = useMemo(
-    () => Array.from({ length: 12 }, (_, i) => 12 - i),
-    [],
-  );
-  // اليوم يتقيّد بعدد أيام الشهر المختار (٣٠ في فبراير يرجع لآخر يوم صحيح)
-  const clampDay = (y: number, m: number) => {
-    const maxDay = new Date(y, m, 0).getDate();
-    if (day > maxDay) setDay(maxDay);
-  };
+  const under18 = age < 18;
+  const birthLocked = !!savedBirthIso && changesLeft === 0;
+  const changeState: BirthdateChangeState = !savedBirthIso
+    ? 'first'
+    : birthLocked
+      ? 'locked'
+      : changesLeft === null
+        ? 'unknown'
+        : 'one';
   // تحت ١٨ خاص دايمًا (الخادم بيفرضها كمان) — الاختيار اليدوي للبالغ بس
   const isPrivate = under18 ? true : (isPrivateChoice ?? false);
 
@@ -302,12 +183,8 @@ export default function CompleteProfile() {
         setSuggestions([]);
       }
       setNameErr('');
-      const iso = parseBirthdate(String(day), String(month), String(year));
-      if (!iso) {
-        setBirthErr(t('completeProfile.birthdateInvalid'));
-        return;
-      }
-      if (calcAge(new Date(iso)) < 16) {
+      // العجلات بتطلع تاريخ حقيقي مقيّد دايمًا — الباقي بوابة ١٦+
+      if (ageOfBirthdate(birth) < 16) {
         setBirthErr('');
         setUnderage(true);
         return;
@@ -321,17 +198,25 @@ export default function CompleteProfile() {
 
   const save = async () => {
     if (!profile) return;
-    const iso = parseBirthdate(String(day), String(month), String(year));
-    if (!iso) {
+    if (ageOfBirthdate(birth) < 16) {
       setStep(0);
-      setBirthErr(t('completeProfile.birthdateInvalid'));
+      setUnderage(true);
+      return;
+    }
+    const iso = birthdateIso(birth);
+    if (birthLocked && iso !== savedBirthIso) {
+      // مقفول والتاريخ اتحرك (ما بيحصلش من الواجهة) — نرجع للمحفوظ
+      // وما نحفظش حاجة على أساس تاريخ مرفوض.
+      const saved = parseBirthdateIso(savedBirthIso);
+      if (saved) setBirth(saved);
+      setStep(0);
+      setBirthErr(birthdateChangeText('locked', !!ar));
       return;
     }
     setBusy(true);
     const fields: Partial<Profile> = {
       display_name: displayName.trim() || null,
       identity_mode: 'public' as const,
-      birthdate: iso,
       gender: gender ?? null,
       bio: bio.trim() || null,
       interests,
@@ -340,9 +225,21 @@ export default function CompleteProfile() {
       discoverability: isPrivate ? 'direct' : 'all',
       last_seen_audience: 'friends',
     } as Partial<Profile>;
+    // التاريخ بيتبعت بس لو اتغير فعلًا (أو أول ضبط): الحفظ من غير
+    // تغيير ما يستهلكش مرة التغيير ولا يصطدم بالقفل.
+    if (iso !== savedBirthIso) fields.birthdate = iso;
     const res = await updateMyProfile(profile.id, fields);
     setBusy(false);
     if (!res.ok) {
+      if (res.reason === 'birthdate_change_limit') {
+        // الخادم قفلها (مرة التغيير كانت مستخدمة) — نرجع للمحفوظ ونقفل
+        setChangesLeft(0);
+        const saved = parseBirthdateIso(savedBirthIso);
+        if (saved) setBirth(saved);
+        setStep(0);
+        setBirthErr(birthdateChangeText('locked', !!ar));
+        return;
+      }
       if (res.taken) {
         // سباق: الاسم اتاخد بعد التحقق المسبق — نرجع لخطوة الاسم
         setStep(0);
@@ -353,6 +250,7 @@ export default function CompleteProfile() {
       appAlert(t('common.error'), t('common.error'));
       return;
     }
+    if (savedBirthIso && iso !== savedBirthIso) setChangesLeft(0);
     // مننتقلش للرئيسية غير بعد ما إعادة جلب الملف تنجح — لو فشلت
     // المستخدم يفضل هنا ويقدر يدوس "إنهاء" تاني بدل ما يدخل بملف قديم.
     const ok = await refreshProfile();
@@ -489,88 +387,23 @@ export default function CompleteProfile() {
             <Text style={[styles.sectionTitle, { marginTop: spacing.lg }]}>
               {t('completeProfile.birthdate')}
             </Text>
-            <Text
-              style={[
-                styles.dateLine,
-                { textAlign: ar ? 'right' : 'left' },
-              ]}>
-              {year}  {day}  {month}
-            </Text>
-            <View style={styles.wheelLabels}>
-              <Text style={[styles.wheelLabel, { flex: 1.35 }]}>
-                {t('completeProfile.year')}
-              </Text>
-              <Text style={[styles.wheelLabel, { flex: 1 }]}>
-                {t('completeProfile.day')}
-              </Text>
-              <Text style={[styles.wheelLabel, { flex: 1 }]}>
-                {t('completeProfile.month')}
-              </Text>
-            </View>
-            <View style={styles.wheels}>
-              <View style={styles.wheelBand} pointerEvents="none" />
-              <DateWheel
-                values={years}
-                value={year}
-                onChange={(v) => {
-                  setYear(v);
-                  clampDay(v, month);
-                  setBirthErr('');
-                }}
-                flex={1.35}
-                colors={colors}
-                label={t('completeProfile.year')}
-              />
-              <DateWheel
-                values={days}
-                value={day}
-                onChange={(v) => {
-                  setDay(Math.min(v, new Date(year, month, 0).getDate()));
-                  setBirthErr('');
-                }}
-                flex={1}
-                colors={colors}
-                label={t('completeProfile.day')}
-              />
-              <DateWheel
-                values={months}
-                value={month}
-                onChange={(v) => {
-                  setMonth(v);
-                  clampDay(year, v);
-                  setBirthErr('');
-                }}
-                flex={1}
-                colors={colors}
-                label={t('completeProfile.month')}
-              />
-              <LinearGradient
-                colors={[colors.bg, 'transparent']}
-                style={styles.wheelFadeTop}
-                pointerEvents="none"
-              />
-              <LinearGradient
-                colors={['transparent', colors.bg]}
-                style={styles.wheelFadeBottom}
-                pointerEvents="none"
-              />
-            </View>
-            <Text style={styles.ageText}>
-              {ar ? 'عمرك ' : 'You are '}
-              <Text style={{ color: colors.primaryBright, fontSize: 26 }}>
-                {age}
-              </Text>
-              {ar ? ' سنة' : ' years old'}
-            </Text>
-            {under16 ? (
-              <Text style={styles.under16Text}>
-                {t('completeProfile.underage')}
-              </Text>
-            ) : null}
+            <BirthdateWheels
+              value={birth}
+              onChange={(v) => {
+                setBirth(v);
+                setBirthTouched(true);
+                setBirthErr('');
+              }}
+              disabled={birthLocked}
+              fadeColor={colors.bg}
+              changeState={changeState}
+            />
             {birthErr ? (
               <Text style={styles.errorText}>{birthErr}</Text>
             ) : null}
-            <Text style={styles.hint}>{t('completeProfile.birthdateHint')}</Text>
+            <Text style={[styles.hint, { marginTop: spacing.md }]}>
+              {t('completeProfile.birthdateHint')}
+            </Text>
 
             <Text style={[styles.sectionTitle, { marginTop: spacing.lg }]}>
               {t('completeProfile.gender')} ({t('common.optional')})
@@ -786,64 +619,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     lineHeight: 20,
     width: '100%',
     flexShrink: 1,
-  },
-  dateLine: {
-    color: colors.primaryBright,
-    fontSize: 17,
-    fontWeight: '700',
-    writingDirection: 'ltr',
-    marginBottom: spacing.lg,
-  },
-  wheelLabels: { flexDirection: 'row', gap: 12, marginBottom: spacing.sm },
-  wheelLabel: {
-    color: colors.muted,
-    fontSize: fonts.sizes.sm,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  wheels: { flexDirection: 'row', gap: 12, position: 'relative' },
-  wheelBand: {
-    position: 'absolute',
-    top: '50%',
-    marginTop: -WHEEL_ITEM / 2,
-    start: 0,
-    end: 0,
-    height: WHEEL_ITEM,
-    borderRadius: 18,
-    backgroundColor: colors.tabActiveBg,
-    borderWidth: 1.5,
-    borderColor: colors.tabActiveBorder,
-    zIndex: 2,
-  },
-  wheelFadeTop: {
-    position: 'absolute',
-    top: 0,
-    start: 0,
-    end: 0,
-    height: 70,
-    zIndex: 3,
-  },
-  wheelFadeBottom: {
-    position: 'absolute',
-    bottom: 0,
-    start: 0,
-    end: 0,
-    height: 70,
-    zIndex: 3,
-  },
-  ageText: {
-    color: colors.text,
-    fontSize: 19,
-    fontWeight: '800',
-    textAlign: 'center',
-    marginTop: spacing.lg,
-  },
-  under16Text: {
-    color: colors.danger,
-    fontSize: fonts.sizes.md,
-    fontWeight: '800',
-    textAlign: 'center',
-    marginTop: spacing.md,
   },
   errorText: { color: colors.danger, fontSize: fonts.sizes.sm, marginTop: -spacing.sm },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

@@ -66,6 +66,16 @@ export async function updateMyProfile(
   return { ok: true };
 }
 
+/** مرات تغيير تاريخ الميلاد الباقية (الخادم، migration 20261217192000):
+ *  أول ضبط حر ولا يستهلك، الحفظ من غير تغيير لا يستهلك، وبعد تغيير
+ *  واحد إجمالًا بيقفل. بيرجع ١ أو ٠، وnull لو الجلب فشل (الواجهة
+ *  ما تقفلش على null — الخادم هو الحكم عند الحفظ). */
+export async function fetchBirthdateChangesLeft(): Promise<number | null> {
+  const { data, error } = await supabase.rpc('birthdate_changes_left');
+  if (error || typeof data !== 'number') return null;
+  return data;
+}
+
 /** هل الاسم المعروض متاح؟ (غير اسم المستخدم نفسه — الـ RPC بيستثنيه) */
 export async function isDisplayNameAvailable(name: string): Promise<boolean> {
   const { data, error } = await supabase.rpc('is_display_name_available', {

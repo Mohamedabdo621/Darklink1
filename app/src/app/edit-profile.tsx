@@ -1,14 +1,5 @@
-import React, { useEffect, useRef, useState, useMemo } from 'react';
-import {
-  FlatList,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import React, { useEffect, useState, useMemo } from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../lib/direction';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { appAlert } from '../lib/dialog';
@@ -20,6 +11,16 @@ import { NeonInput, Screen, Skeleton, ToggleRow } from '../components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
+import {
+  BirthdateWheels,
+  ageOfBirthdate,
+  birthdateChangeText,
+  birthdateIso,
+  clampBirthdate,
+  parseBirthdateIso,
+  type BirthdateChangeState,
+  type BirthdateValue,
+} from '../components/BirthdateWheels';
 import { SmoothSheet } from '../components/SmoothSheet';
 import { useAuth } from '../contexts/AuthContext';
 import type {
@@ -33,6 +34,7 @@ import { supabase } from '../lib/supabase';
 import { fetchFollowers, fetchFollowing } from '../services/timeline';
 import {
   avatarSignedUrl,
+  fetchBirthdateChangesLeft,
   suggestDisplayNames,
   updateMyProfile,
   uploadAvatar,
@@ -60,170 +62,8 @@ export default function EditProfile() {
   return <EditProfileForm key={profile.id} profile={profile} />;
 }
 
-function calcAge(birth: Date): number {
-  const now = new Date();
-  let age = now.getFullYear() - birth.getFullYear();
-  const m = now.getMonth() - birth.getMonth();
-  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) age -= 1;
-  return age;
-}
-
-/** يحوّل يوم/شهر/سنة لتاريخ ISO — ويرجع null لو التاريخ مش حقيقي (نفس complete-profile) */
-function parseBirthdate(
-  day: string,
-  month: string,
-  year: string,
-): string | null {
-  const d = Number(day);
-  const m = Number(month);
-  const y = Number(year);
-  const now = new Date();
-  if (!day || !month || !year) return null;
-  if (d < 1 || d > 31 || m < 1 || m > 12 || y < 1900 || y > now.getFullYear()) {
-    return null;
-  }
-  const date = new Date(y, m - 1, d);
-  if (
-    date.getDate() !== d ||
-    date.getMonth() !== m - 1 ||
-    date.getFullYear() !== y
-  ) {
-    return null;
-  }
-  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-}
-
 const MONTHS_AR = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const MONTHS_EN = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-const WHEEL_ITEM = 56;
-const WHEEL_HEIGHT = 280;
-const WHEEL_PAD = (WHEEL_HEIGHT - WHEEL_ITEM) / 2;
-
-/** عجلة تاريخ تتلف بالإصبع — القيمة المختارة في النص دايمًا (نفس complete-profile) */
-function DateWheel({
-  values,
-  value,
-  onChange,
-  flex,
-  colors,
-  label,
-}: {
-  values: number[];
-  value: number;
-  onChange: (v: number) => void;
-  flex: number;
-  colors: ThemeColors;
-  label: string;
-}) {
-  const listRef = useRef<FlatList<number>>(null);
-  const index = Math.max(0, values.indexOf(value));
-  const lastIndex = useRef(index);
-
-  // مزامنة خارجية (مثلًا اليوم اتقيّد بأيام الشهر) — من غير ما نحارب لف المستخدم
-  useEffect(() => {
-    if (index !== lastIndex.current) {
-      lastIndex.current = index;
-      listRef.current?.scrollToOffset({
-        offset: index * WHEEL_ITEM,
-        animated: true,
-      });
-    }
-  }, [index]);
-
-  const settle = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const y = e.nativeEvent.contentOffset.y;
-    const idx = Math.max(
-      0,
-      Math.min(values.length - 1, Math.round(y / WHEEL_ITEM)),
-    );
-    lastIndex.current = idx;
-    if (values[idx] !== value) onChange(values[idx]);
-    if (Math.abs(y - idx * WHEEL_ITEM) > 1) {
-      listRef.current?.scrollToOffset({
-        offset: idx * WHEEL_ITEM,
-        animated: true,
-      });
-    }
-  };
-
-  return (
-    <FlatList
-      ref={listRef}
-      data={values}
-      keyExtractor={(v) => String(v)}
-      style={{ flex, height: WHEEL_HEIGHT }}
-      contentContainerStyle={{ paddingVertical: WHEEL_PAD }}
-      showsVerticalScrollIndicator={false}
-      snapToInterval={WHEEL_ITEM}
-      decelerationRate={0.995}
-      nestedScrollEnabled
-      initialScrollIndex={index}
-      getItemLayout={(_, i) => ({
-        length: WHEEL_ITEM,
-        offset: WHEEL_ITEM * i,
-        index: i,
-      })}
-      onMomentumScrollEnd={settle}
-      onScrollEndDrag={(e) => {
-        // لو في زخم، سيب العجلة تكمل وتستقر في onMomentumScrollEnd
-        if (Math.abs(e.nativeEvent.velocity?.y ?? 0) < 0.4) settle(e);
-      }}
-      onScroll={(e) => {
-        // اختيار حي أثناء السحب — العمر والتاريخ يتحدثوا مع الإصبع
-        const y = e.nativeEvent.contentOffset.y;
-        const idx = Math.max(
-          0,
-          Math.min(values.length - 1, Math.round(y / WHEEL_ITEM)),
-        );
-        if (idx !== lastIndex.current) {
-          lastIndex.current = idx;
-          if (values[idx] !== value) onChange(values[idx]);
-        }
-      }}
-      scrollEventThrottle={16}
-      accessibilityLabel={label}
-      renderItem={({ item, index: i }) => {
-        const selected = item === value;
-        const dist = Math.abs(i - index);
-        return (
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={() => {
-              lastIndex.current = i;
-              onChange(item);
-              listRef.current?.scrollToOffset({
-                offset: i * WHEEL_ITEM,
-                animated: true,
-              });
-            }}
-            style={wheelStyles.item}>
-            <Text
-              style={[
-                wheelStyles.itemText,
-                {
-                  color: colors.faint,
-                  opacity: dist === 0 ? 1 : dist === 1 ? 0.55 : dist === 2 ? 0.32 : 0.18,
-                  fontSize: dist === 0 ? 25 : dist === 1 ? 21 : 19,
-                },
-                selected && {
-                  color: '#ffffff',
-                  fontWeight: '900',
-                },
-              ]}>
-              {item}
-            </Text>
-          </TouchableOpacity>
-        );
-      }}
-    />
-  );
-}
-
-const wheelStyles = StyleSheet.create({
-  item: { height: WHEEL_ITEM, alignItems: 'center', justifyContent: 'center' },
-  itemText: { fontSize: 21, fontWeight: '700' },
-});
-
 function Segmented<T extends string>({
   label,
   value,
@@ -297,52 +137,53 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   const [readReceipts, setReadReceipts] = useState(profile.read_receipts ?? true);
   const [showVisitors, setShowVisitors] = useState(profile.show_visitors ?? false);
   const [closeFriends, setCloseFriends] = useState<string[]>(profile.close_friends ?? []);
-  // تاريخ الميلاد بالعجلات (سنة/يوم/شهر زي complete-profile) —
+  // تاريخ الميلاد بالعجلات الموحدة (نفس complete-profile بالضبط) —
   // يبدأ من المحفوظ، وبيتحفظ مع باقي الملف بنفس مسار updateMyProfile.
-  const nowYear = new Date().getFullYear();
-  const [day, setDay] = useState(
-    () => Number(profile.birthdate?.split('-')[2]) || 1,
-  );
-  const [month, setMonth] = useState(
-    () => Number(profile.birthdate?.split('-')[1]) || 1,
-  );
-  const [year, setYear] = useState(
-    () => Number(profile.birthdate?.split('-')[0]) || nowYear - 20,
+  // الخادم: أول ضبط حر، تغيير واحد إجمالًا، الحفظ من غير تغيير لا
+  // يستهلك، وبعدها قفل.
+  const [birth, setBirth] = useState<BirthdateValue>(
+    () =>
+      parseBirthdateIso(profile.birthdate) ?? {
+        day: 1,
+        month: 1,
+        year: new Date().getFullYear() - 20,
+      },
   );
   const [birthErr, setBirthErr] = useState('');
-  // ورقة تاريخ الميلاد: مسودة منفصلة، «تمام» يطبّقها والحفظ على الخادم
-  // هو اللي بيحسب مرة من مرتين الشهر.
+  // ورقة تاريخ الميلاد: مسودة منفصلة، «تمام» يطبّقها على الشاشة
+  // والحفظ على الخادم هو اللي بيحسب مرة التغيير الوحيدة.
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [dDay, setDDay] = useState(day);
-  const [dMonth, setDMonth] = useState(month);
-  const [dYear, setDYear] = useState(year);
+  const [draft, setDraft] = useState<BirthdateValue>(birth);
+  // كل فتح للورقة جلسة عجلات جديدة من المحفوظ — اليوم المطلوب
+  // (٣١ مثلًا) ما يفضلش عالق من جلسة مسودة سابقة ما اتحفظتش.
+  const [sheetSession, setSheetSession] = useState(0);
   const [changesLeft, setChangesLeft] = useState<number | null>(null);
   useEffect(() => {
     let live = true;
-    supabase.rpc('birthdate_changes_left').then(({ data, error }) => {
-      if (live && !error && typeof data === 'number') setChangesLeft(data);
+    fetchBirthdateChangesLeft().then((left) => {
+      if (live && left !== null) setChangesLeft(left);
     });
-    return () => { live = false; };
+    return () => {
+      live = false;
+    };
   }, []);
   const openSheet = () => {
-    setDDay(day); setDMonth(month); setDYear(year);
+    setDraft(birth);
+    setSheetSession((n) => n + 1);
     setSheetOpen(true);
   };
   // القفل ناعم دايمًا من SmoothSheet: بتنزل منزلقة لتحت
   const closeSheet = () => setSheetOpen(false);
-  const years = useMemo(
-    () => Array.from({ length: 81 }, (_, i) => nowYear - i),
-    [nowYear],
-  );
-  const days = useMemo(() => Array.from({ length: 31 }, (_, i) => 31 - i), []);
-  const months = useMemo(() => Array.from({ length: 12 }, (_, i) => 12 - i), []);
-  const draftIso = parseBirthdate(String(dDay), String(dMonth), String(dYear));
-  const draftAge = draftIso ? calcAge(new Date(draftIso)) : 0;
-  const clampDraftDay = (y: number, m: number) => {
-    const maxDay = new Date(y, m, 0).getDate();
-    if (dDay > maxDay) setDDay(maxDay);
-  };
-  const birthLocked = !!profile.birthdate && changesLeft === 0;
+  const draftAge = ageOfBirthdate(draft);
+  const savedBirthIso = profile.birthdate ?? null;
+  const birthLocked = !!savedBirthIso && changesLeft === 0;
+  const changeState: BirthdateChangeState = !savedBirthIso
+    ? 'first'
+    : birthLocked
+      ? 'locked'
+      : changesLeft === null
+        ? 'unknown'
+        : 'one';
   const [friends, setFriends] = useState<FollowUser[]>([]);
   const [friendAvatars, setFriendAvatars] = useState<Record<string, string | null>>({});
   useEffect(() => {
@@ -405,17 +246,22 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       return;
     }
     setUsernameErr('');
-    // تاريخ الميلاد: لازم تاريخ حقيقي والعمر ١٦+ (نفس قاعدة complete-profile)
-    const iso = parseBirthdate(String(day), String(month), String(year));
-    if (!iso) {
-      setBirthErr(t('completeProfile.birthdateInvalid'));
-      return;
-    }
-    if (calcAge(new Date(iso)) < 16) {
+    // العجلات بتطلع تاريخ حقيقي مقيّد دايمًا — الباقي بوابة ١٦+
+    // (نفس قاعدة complete-profile)
+    const iso = birthdateIso(birth);
+    if (ageOfBirthdate(birth) < 16) {
       setBirthErr(t('completeProfile.underage'));
       return;
     }
     setBirthErr('');
+    const birthChanged = iso !== savedBirthIso;
+    if (birthLocked && birthChanged) {
+      // مقفول والتاريخ اتحرك (ما بيحصلش من الواجهة): نرجع للمحفوظ
+      // ونكمل حفظ باقي الملف من غير ما نبعت تاريخ مرفوض.
+      const saved = parseBirthdateIso(savedBirthIso);
+      if (saved) setBirth(saved);
+      setBirthErr(birthdateChangeText('locked', !!ar));
+    }
     const dname = displayName.trim();
     if (dname) {
       // الاسم المعروض ميتكررش — تحقق مسبق قبل الحفظ
@@ -439,20 +285,25 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     }
     setNameErr('');
     setBusy(true);
-    const res = await updateMyProfile(profile.id, {
+    const fields: Partial<Profile> = {
       display_name: displayName.trim() || null,
       username: uname || null,
       bio: bio.trim() || null,
       interests,
-      birthdate: iso,
-    });
+    };
+    // التاريخ بيتبعت بس لو اتغير فعلًا (أو أول ضبط) ومش مقفول: الحفظ
+    // من غير تغيير ما يستهلكش مرة التغيير ولا يصطدم بالقفل.
+    if (birthChanged && !birthLocked) fields.birthdate = iso;
+    const res = await updateMyProfile(profile.id, fields);
     setBusy(false);
     if (!res.ok) {
       if (res.reason === 'birthdate_change_limit') {
-        setBirthErr(ar
-          ? 'غيّرت تاريخ ميلادك مرتين الشهر ده — تقدر تغيّره تاني من أول الشهر الجاي'
-          : 'You changed your birthdate twice this month — you can change it again next month');
+        // مرة التغيير الوحيدة كانت مستخدمة: نقفل ونرجع للمحفوظ،
+        // فحفظ باقي الملف بعدها ما يتعطلش بالتاريخ.
+        setBirthErr(birthdateChangeText('locked', !!ar));
         setChangesLeft(0);
+        const saved = parseBirthdateIso(savedBirthIso);
+        if (saved) setBirth(saved);
       } else if (res.taken) {
         if (res.takenField === 'display_name') {
           setNameErr(t('misc.nameTaken'));
@@ -463,6 +314,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       } else appAlert(t('common.error'), t('common.error'));
       return;
     }
+    if (savedBirthIso && birthChanged && !birthLocked) setChangesLeft(0);
     await refreshProfile();
     appAlert(t('common.success'), t('editProfile.saved'));
     router.back();
@@ -581,7 +433,8 @@ function EditProfileForm({ profile }: { profile: Profile }) {
           disabled={birthLocked}
           onPress={openSheet}>
           <Text style={styles.birthRowDate}>
-            {day} {(ar ? MONTHS_AR : MONTHS_EN)[month - 1]} {year}
+            {birth.day} {(ar ? MONTHS_AR : MONTHS_EN)[birth.month - 1]}{' '}
+            {birth.year}
           </Text>
           <Ionicons
             name={isAppRTL() ? 'chevron-back' : 'chevron-forward'}
@@ -590,25 +443,14 @@ function EditProfileForm({ profile }: { profile: Profile }) {
           />
         </TouchableOpacity>
         <View style={styles.birthMeta}>
-          <View style={styles.birthDots}>
-            {[0, 1].map((i) => (
-              <View
-                key={i}
-                style={[
-                  styles.birthDot,
-                  changesLeft !== null && i < changesLeft && styles.birthDotOn,
-                ]}
-              />
-            ))}
-          </View>
+          <View
+            style={[
+              styles.birthDot,
+              birthLocked ? styles.birthDotOff : styles.birthDotOn,
+            ]}
+          />
           <Text style={styles.birthMetaText}>
-            {birthLocked
-              ? ar
-                ? 'خلصت مرتين الشهر ده — تقدر تغيّره تاني من أول الشهر الجاي'
-                : 'Both changes used this month — you can change it again next month'
-              : changesLeft === 1
-                ? ar ? 'فاضل لك مرة واحدة الشهر ده' : 'One change left this month'
-                : ar ? 'تقدر تغيّره مرتين في الشهر' : 'You can change it twice a month'}
+            {birthdateChangeText(changeState, !!ar)}
           </Text>
         </View>
         {birthErr ? <Text style={styles.errorText}>{birthErr}</Text> : null}
@@ -620,72 +462,20 @@ function EditProfileForm({ profile }: { profile: Profile }) {
           dragHandleOnly
           sheetStyle={styles.sheet}>
               <Text style={styles.sheetTitle}>{t('completeProfile.birthdate')}</Text>
-              <View style={styles.sheetNote}>
-                <View style={styles.birthDotOn} />
-                <Text style={styles.sheetNoteText}>
-                  {ar
-                    ? 'التغيير بيتحسب لما تحفظ — مرتين بس في الشهر'
-                    : 'A change counts when you save — twice a month only'}
-                </Text>
-              </View>
-              <View style={styles.wheelLabels}>
-                <Text style={[styles.wheelLabel, { flex: 1.35 }]}>{t('completeProfile.year')}</Text>
-                <Text style={[styles.wheelLabel, { flex: 1 }]}>{t('completeProfile.day')}</Text>
-                <Text style={[styles.wheelLabel, { flex: 1 }]}>{t('completeProfile.month')}</Text>
-              </View>
-              <View style={styles.wheelsBox}>
-                <View style={styles.wheels}>
-                  <LinearGradient
-                    colors={[colors.primary, colors.accent]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
-                    style={styles.wheelBand}
-                    pointerEvents="none"
-                  />
-                  <DateWheel
-                    values={years}
-                    value={dYear}
-                    onChange={(v) => { setDYear(v); clampDraftDay(v, dMonth); }}
-                    flex={1.35}
-                    colors={colors}
-                    label={t('completeProfile.year')}
-                  />
-                  <DateWheel
-                    values={days}
-                    value={dDay}
-                    onChange={(v) => setDDay(Math.min(v, new Date(dYear, dMonth, 0).getDate()))}
-                    flex={1}
-                    colors={colors}
-                    label={t('completeProfile.day')}
-                  />
-                  <DateWheel
-                    values={months}
-                    value={dMonth}
-                    onChange={(v) => { setDMonth(v); clampDraftDay(dYear, v); }}
-                    flex={1}
-                    colors={colors}
-                    label={t('completeProfile.month')}
-                  />
-                  <LinearGradient colors={[colors.sheet, 'transparent']} style={styles.wheelFadeTop} pointerEvents="none" />
-                  <LinearGradient colors={['transparent', colors.sheet]} style={styles.wheelFadeBottom} pointerEvents="none" />
-                </View>
-              </View>
-              <View style={styles.ageCapsule}>
-                <Text style={styles.ageText}>
-                  {ar ? 'عمرك ' : 'You are '}
-                  <Text style={{ color: colors.primaryBright, fontSize: 22 }}>{draftAge}</Text>
-                  {ar ? ' سنة' : ' years old'}
-                </Text>
-              </View>
-              {draftAge < 16 ? (
-                <Text style={styles.under16Text}>{t('completeProfile.underage')}</Text>
-              ) : null}
+              <BirthdateWheels
+                key={sheetSession}
+                value={draft}
+                onChange={setDraft}
+                disabled={birthLocked}
+                fadeColor={colors.sheet}
+                changeState={changeState}
+              />
               <TouchableOpacity
                 style={[styles.sheetDone, draftAge < 16 && { opacity: 0.45 }]}
                 activeOpacity={0.85}
                 disabled={draftAge < 16}
                 onPress={() => {
-                  setDay(dDay); setMonth(dMonth); setYear(dYear);
+                  setBirth(clampBirthdate(draft));
                   setBirthErr('');
                   closeSheet();
                 }}>
@@ -956,49 +746,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 6,
     backgroundColor: colors.glass,
   },
-  wheelLabels: { flexDirection: 'row', gap: 12, marginBottom: spacing.sm },
-  wheelLabel: {
-    color: colors.muted,
-    fontSize: fonts.sizes.sm,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  wheels: { flexDirection: 'row', gap: 12, position: 'relative' },
-  wheelBand: {
-    position: 'absolute',
-    top: '50%',
-    marginTop: -WHEEL_ITEM / 2,
-    start: 0,
-    end: 0,
-    height: WHEEL_ITEM,
-    borderRadius: 18,
-    backgroundColor: colors.tabActiveBg,
-    borderWidth: 1.5,
-    borderColor: colors.tabActiveBorder,
-    zIndex: 0,
-  },
-  wheelFadeTop: {
-    position: 'absolute',
-    top: 0,
-    start: 0,
-    end: 0,
-    height: 70,
-    zIndex: 3,
-  },
-  wheelFadeBottom: {
-    position: 'absolute',
-    bottom: 0,
-    start: 0,
-    end: 0,
-    height: 70,
-    zIndex: 3,
-  },
-  ageText: {
-    color: colors.text,
-    fontSize: 17,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
   birthRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1016,15 +763,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.sm,
     marginBottom: spacing.md,
   },
-  birthDots: { flexDirection: 'row', gap: 6 },
-  birthDot: {
-    width: 8, height: 8, borderRadius: 4,
-    backgroundColor: colors.glassStrong,
-  },
-  birthDotOn: {
-    width: 8, height: 8, borderRadius: 4,
-    backgroundColor: colors.primary,
-  },
+  birthDot: { width: 10, height: 10, borderRadius: 5 },
+  birthDotOn: { backgroundColor: colors.accent },
+  birthDotOff: { borderWidth: 2, borderColor: colors.faint },
   birthMetaText: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
   sheet: {
     backgroundColor: colors.sheet,
@@ -1033,30 +774,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     paddingBottom: spacing.xl,
+    // العجلات + التاريخ + العمر + تمام لازم يكفوا في شاشة قصيرة
+    maxHeight: '94%',
   },
   sheetTitle: {
     color: colors.text, fontSize: fonts.sizes.lg,
     fontWeight: fonts.weights.bold, textAlign: 'center',
     marginBottom: spacing.md,
-  },
-  sheetNote: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
-    justifyContent: 'center', marginBottom: spacing.lg,
-  },
-  sheetNoteText: { color: colors.muted, fontSize: fonts.sizes.sm },
-  wheelsBox: {
-    backgroundColor: colors.glass,
-    borderRadius: 24,
-    paddingHorizontal: spacing.sm,
-    overflow: 'hidden',
-  },
-  ageCapsule: {
-    alignSelf: 'center',
-    backgroundColor: colors.glass,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 8,
-    marginTop: spacing.lg,
   },
   sheetDone: {
     backgroundColor: colors.primary,
@@ -1067,13 +791,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.lg,
   },
   sheetDoneText: { color: colors.onPrimary, fontSize: fonts.sizes.md, fontWeight: '800' },
-  under16Text: {
-    color: colors.danger,
-    fontSize: fonts.sizes.md,
-    fontWeight: '800',
-    textAlign: 'center',
-    marginTop: spacing.md,
-  },
   errorText: {
     color: colors.danger,
     fontSize: fonts.sizes.sm,

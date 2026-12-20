@@ -191,7 +191,24 @@ export interface Story {
   author_avatar_url?: string | null;
 }
 
-export type MessageType = 'text' | 'image' | 'video' | 'file' | 'voice';
+export type MessageType = 'text' | 'image' | 'video' | 'file' | 'voice' | 'post';
+
+/** معاينة منشور مشترك داخل الشات — بترجع من get_shared_post بس لو
+ *  المستلم يقدر يشوف المنشور دلوقتي؛ غير المتاح بيرجع null فبيتعرض
+ *  «المنشور ده مش متاح» من غير أي بيانات عنه. */
+export interface SharedPostPreview {
+  id: string;
+  author_id: string;
+  shown_name: string;
+  username: string | null;
+  avatar_url: string | null;
+  body: string | null;
+  media_path: string | null;
+  media_type: 'image' | 'video' | 'voice' | null;
+  voice_duration: number | null;
+  media?: { media_path: string; media_type: string; position: number }[];
+  created_at: string;
+}
 
 /** معاينة مختصرة للرسالة الأصلية عند الرد عليها (اقتباس) */
 export interface ReplyPreview {
@@ -202,6 +219,8 @@ export interface ReplyPreview {
   is_deleted: boolean;
   /** الاقتباس من رسالة مرة واحدة: بيظهر كوصف بس، من غير محتوى */
   view_once?: boolean;
+  /** الاقتباس من كارت منشور مشترك */
+  shared_post_id?: string | null;
 }
 
 export interface Message {
@@ -223,6 +242,10 @@ export interface Message {
   waveform?: number[] | null;
   /** الستوري اللي الرد ده عليها (رد ستوري) — null للرسايل العادية */
   story_id?: string | null;
+  /** المنشور المشترك (type='post' بس) — null لغيره، وبيبقى null
+   *  خادميًا لو المنشور اتحذف (on delete set null) فالكارت بيظهر
+   *  «المنشور ده مش متاح». body هنا تعليق اختياري من اللي شارك. */
+  shared_post_id?: string | null;
   /** وقت آخر تعديل — null لو لم تُعدَّل (عمود اختياري حتى تطبيق الـ migration) */
   edited_at?: string | null;
   /** رسالة مرة واحدة (صورة/فويس): بتتفتح مرة عند المستلم وبعدها

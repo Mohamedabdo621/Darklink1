@@ -58,7 +58,7 @@ export interface NotificationDetail {
   /** أول جزء من نص الرسالة/التعليق/المنشور، أو null إن لم يتوفر */
   excerpt: string | null;
   /** نوع الوسيط إن لم يكن نصاً (صورة/فيديو/صوت) لعرض وصف صادق */
-  mediaKind: 'image' | 'video' | 'voice' | null;
+  mediaKind: 'image' | 'video' | 'voice' | 'post' | null;
 }
 
 function str(v: unknown): string | null {
@@ -222,6 +222,7 @@ export async function fetchNotificationDetails(
             if (msg.type === 'voice') detail.mediaKind = 'voice';
             else if (msg.type === 'image') detail.mediaKind = 'image';
             else if (msg.type === 'video') detail.mediaKind = 'video';
+            else if (msg.type === 'post') detail.mediaKind = 'post';
             else if (msg.type === 'text' && !msg.is_deleted) {
               // فك محلي على الجهاز — النص الصريح لا يغادر الجهاز
               const dec = await decryptMessageRow(

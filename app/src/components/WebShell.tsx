@@ -23,7 +23,7 @@ import {
   WEB_SIDEBAR_WIDTH,
   useIsDesktopWeb,
 } from '../lib/useWebLayout';
-import { fonts, radius, spacing, type ThemeColors } from '../theme';
+import { fonts, radius, spacing, withAlpha, type ThemeColors } from '../theme';
 
 /**
  * غلاف الويب (ويب بس — على الموبايل بيرجّع الأطفال زي ما هم من غير أي تغيير):
@@ -85,19 +85,24 @@ function titleForPath(pathname: string, t: (key: string) => string): string {
   return 'DARKLINK';
 }
 
-const WEB_CSS = `
+// CSS الويب من لوحة الثيم الحالي (لون التركيز والسكرولبار بيتبدلوا مع الثيم)
+function webCss(colors: ThemeColors): string {
+  const thumb = withAlpha(colors.muted, 0.45);
+  const thumbHover = withAlpha(colors.muted, 0.7);
+  return `
 html, body { overscroll-behavior-y: none; }
 body { overflow-x: hidden; }
-* { scrollbar-width: thin; scrollbar-color: rgba(155, 151, 179, 0.45) transparent; }
+* { scrollbar-width: thin; scrollbar-color: ${thumb} transparent; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: rgba(155, 151, 179, 0.45); border-radius: 8px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(155, 151, 179, 0.7); }
+::-webkit-scrollbar-thumb { background: ${thumb}; border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: ${thumbHover}; }
 ::-webkit-scrollbar-track { background: transparent; }
-:focus-visible { outline: 2px solid #7C3AED; outline-offset: 2px; border-radius: 6px; }
+:focus-visible { outline: 2px solid ${colors.primary}; outline-offset: 2px; border-radius: 6px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 `;
+}
 
 /** زر شريط جانبي مع hover على الويب — onHoverIn/Out هما الطريقة
  *  المكتوبة في أنواع RN 0.88 (حالة hovered مش موجودة في
@@ -137,16 +142,18 @@ export function WebShell({ children }: { children: React.ReactNode }) {
   const { height: winH } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
-  // CSS الويب: مرة واحدة بس، على الويب بس
+  // CSS الويب: على الويب بس، وبيتحدّث مع تبديل الثيم
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     if (typeof document === 'undefined') return;
-    if (document.getElementById('darklink-web-style')) return;
-    const el = document.createElement('style');
-    el.id = 'darklink-web-style';
-    el.textContent = WEB_CSS;
-    document.head.appendChild(el);
-  }, []);
+    let el = document.getElementById('darklink-web-style');
+    if (!el) {
+      el = document.createElement('style');
+      el.id = 'darklink-web-style';
+      document.head.appendChild(el);
+    }
+    el.textContent = webCss(colors);
+  }, [colors]);
 
   // عنوان الصفحة حسب الشاشة — ويب بس
   useEffect(() => {

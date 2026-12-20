@@ -11,7 +11,14 @@ import {
   uploadMedia,
   uploadMediaWithProgress,
 } from '../lib/mediaStorage';
-import type { Conversation, Message, MessageType, ReplyPreview, Story } from '../lib/types';
+import type {
+  Conversation,
+  Message,
+  MessageType,
+  ReplyPreview,
+  SharedPostPreview,
+  Story,
+} from '../lib/types';
 
 // ---------------- مراسلة فورية نص عادي ----------------
 // قرار Alex 2026-12-18: مكتبة التشفير متشالة مؤقتًا، والرسائل
@@ -281,7 +288,9 @@ export async function fetchReplyPreviews(
   if (!unique.length) return map;
   const { data } = await supabase
     .from('messages')
-    .select('id, conversation_id, sender_id, type, body, is_deleted, enc_version, view_once')
+    .select(
+      'id, conversation_id, sender_id, type, body, is_deleted, enc_version, view_once, shared_post_id',
+    )
     .in('id', unique);
   const rows = (data ?? []) as (ReplyPreview & {
     conversation_id?: string;
@@ -518,6 +527,67 @@ export async function sendTextMessage(
   });
 }
 
+/** مشاركة منشور/فيديو ككارت جوه الشات (type='post' + shared_post_id) —
+ *  بلا رابط موقع أبدًا. التعليق الاختياري بيروح في body وبيتعرض تحت
+ *  الكارت. الخادم بيرفضها في طلبات الرسائل المعلقة (نص بس) ولو
+ *  المرسل مش قادر يشوف المنشور أصلًا. */
+export async function sendSharedPostMessage(
+  conversationId: string,
+  senderId: string,
+  postId: string,
+  caption?: string | null,
+) {
+  return insertMessage(conversationId, senderId, {
+    type: 'post',
+    body: caption?.trim() ? caption.trim().slice(0, 500) : null,
+    enc_version: 0,
+    shared_post_id: postId,
+    reply_to_id: null,
+  });
+}
+
+/** حالة طلب الرسائل لمحادثة — ورقة المشاركة بتفحصها قبل إرسال كارت
+ *  منشور عشان المعلّق/المرفوض ميتضربش في رفض خادمي صامت. */
+export async function fetchConversationRequestState(
+  conversationId: string,
+): Promise<'accepted' | 'pending' | 'declined' | null> {
+  const { data, error } = await supabase
+    .from('conversations')
+    .select('request_state')
+    .eq('id', conversationId)
+    .maybeSingle();
+  if (error || !data) return null;
+  const state = (data as { request_state?: string }).request_state;
+  return state === 'pending' || state === 'declined' ? state : 'accepted';
+}
+
+/** كاش معاينة المنشور المشترك (دقيقة) — إعادة رسم الفقاعات/التنقل
+ *  رايح جاي مبيضربش الخادم كل مرة، والانتهاء القصير بيخلي حذف
+ *  المنشور أو تحوّله لخاص يبان بسرعة كـ«مش متاح». */
+const sharedPostCache = new Map<
+  string,
+  { at: number; value: SharedPostPreview | null }
+>();
+
+/** معاينة كارت المنشور المشترك من get_shared_post — null لو المنشور
+ *  محذوف/مخفي/خاص مش متابَع/محظور (الواجهة تعرض «المنشور ده مش
+ *  متاح» بلا أي بيانات عنه). */
+export async function fetchSharedPost(
+  postId: string,
+): Promise<SharedPostPreview | null> {
+  const hit = sharedPostCache.get(postId);
+  if (hit && Date.now() - hit.at < 60_000) return hit.value;
+  const { data, error } = await supabase.rpc('get_shared_post', {
+    p_post_id: postId,
+  });
+  const value =
+    !error && data && typeof data === 'object'
+      ? (data as SharedPostPreview)
+      : null;
+  sharedPostCache.set(postId, { at: Date.now(), value });
+  return value;
+}
+
 /** رفع ملف وسائط/صوت عادي إلى bucket خاص بمسار {conversation}/{sender}/... */
 export async function uploadChatFile(
   bucket: 'chat-media' | 'voice-notes',
@@ -693,7 +763,13 @@ export async function deleteViewOnceStorage(result: {
 export async function softDeleteMessage(messageId: string): Promise<boolean> {
   const { error } = await supabase
     .from('messages')
-    .update({ is_deleted: true, body: null, media_path: null, thumbnail_path: null })
+    .update({
+      is_deleted: true,
+      body: null,
+      media_path: null,
+      thumbnail_path: null,
+      shared_post_id: null,
+    })
     .eq('id', messageId);
   return !error;
 }

@@ -40,7 +40,7 @@ import {
   sendMediaMessage,
   uploadChatFile,
 } from '../services/chat';
-import { fonts, spacing } from '../theme';
+import { fonts, spacing, withAlpha } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -629,8 +629,8 @@ const makeStyles = (colors: ThemeColors) =>
       justifyContent: 'center',
     },
     glassBtnLit: {
-      backgroundColor: 'rgba(124,58,237,0.55)',
-      borderColor: 'rgba(196,181,253,0.6)',
+      backgroundColor: withAlpha(colors.primary, 0.55),
+      borderColor: withAlpha(colors.primaryPale, 0.6),
     },
     flashBadge: {
       position: 'absolute',

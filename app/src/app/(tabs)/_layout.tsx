@@ -39,7 +39,11 @@ import {
 } from '../../lib/tabBarScroll';
 import type { ThemeColors } from '../../theme';
 import TabPager, { type TabPagerHandle } from '../../components/TabPager';
-import { TabPagerProvider } from '../../lib/tabPager';
+import {
+  TabPagerProvider,
+  TabPageProvider,
+  setFeedVideoGateTab,
+} from '../../lib/tabPager';
 import { useTabSwipeLocked } from '../../lib/tabSwipeLock';
 import Home from './home';
 import Chats from './chats';
@@ -164,7 +168,14 @@ export default function TabsLayout() {
   // نفس القيمة بتتحرك بأنيميشن عند تبديل التبويب.
   // شاشة مش في الشريط (المجتمع) = مفيش كبسولة.
   const activeTabIndex = TABS.findIndex((tab) => pathname.endsWith(`/${tab.name}`));
-  const usePager = Platform.OS !== 'web' && activeTabIndex >= 0;
+  // الـ pager بيفضل مركّب طول ما إحنا على الناتيف، حتى لو شاشة فوق
+  // التبويبات مفتوحة (تعليقات/بروفايل/إشعارات): المسار بيخرج من
+  // التبويبات (activeTabIndex = ‎-1) لكن الصفحات الأربع لازم تفضل
+  // حية تحتها — لو الـ pager اتفك واتركّب عند الرجوع، التغذية
+  // بترجع بتحميل من الصفر وموضع التمرير بيضيع. المجتمع بس هو اللي
+  // بيترسم بـ TabSlot بدل الـ pager (شاشة تبويب مخفية حقيقية).
+  const isTimelineRoute = /(^|\/)(?:\(tabs\)\/)?timeline$/.test(pathname);
+  const usePager = Platform.OS !== 'web' && !isTimelineRoute;
   const rtl = isAppRTL();
   const [barWidth, setBarWidth] = useState(0);
   // تقدّم الصفحات وشفافية الكبسولة على UI thread (Reanimated):
@@ -234,6 +245,9 @@ export default function TabsLayout() {
     } else if (currentPageRef.current !== activeTabIndex) {
       // تنقّل خارجي لتبويب (رابط/زر من شاشة تانية) والـ pager
       // واقف على صفحة تانية: حرّكه بنفس الانزلاق الناتيف.
+      // مغادرة الصفحة الحالية: بوابة الفيديو تقفل فورًا وتفتح
+      // عند الاستقرار على الهدف (onPageSelected).
+      setFeedVideoGateTab(null);
       currentPageRef.current = activeTabIndex;
       pagerRef.current?.setPage(activeTabIndex);
     }
@@ -245,11 +259,44 @@ export default function TabsLayout() {
   useEffect(() => {
     if (usePager && !pagerMountedRef.current && activeTabIndex >= 0) {
       currentPageRef.current = activeTabIndex;
+      // الـ pager اتركّب مستقرًا على التبويب الحالي: بوابته تفتح
+      setFeedVideoGateTab(activeTabIndex);
       // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
       pageProgress.value = activeTabIndex;
     }
     pagerMountedRef.current = usePager;
   }, [usePager, activeTabIndex, pageProgress]);
+  // مزامنة بوابة فيديو التغذية مع المسار: شاشة بره التبويبات
+  // (مجتمع/بروفايل مستخدم فوق التبويبات) = مفيش تبويب نشط
+  // ففيديوهات التبويبات تقف فورًا؛ ويب (بلا pager) = التبويب
+  // الحالي هو النشط. على الناتيف مع الـ pager الفتح/القفل من
+  // أحداث الـ pager نفسها (سحبة/استقرار/تركيب) مش من هنا —
+  // وإلا البوابة تفتح للهدف وهو لسه بينزلق.
+  // صفحة الـ pager وقت مغادرة التبويبات لشاشة فوقها — عشان نعرف
+  // عند الرجوع هل رجعنا لنفس الصفحة المستقرة ولا لتبويب تاني
+  // لسه بينزلق (currentPageRef بيتحرّك بدري مع طلب الانزلاق).
+  const pageBeforeOverlayRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (activeTabIndex < 0) {
+      if (pageBeforeOverlayRef.current === null) {
+        pageBeforeOverlayRef.current = currentPageRef.current;
+      }
+      setFeedVideoGateTab(null);
+      return;
+    }
+    const pageBeforeOverlay = pageBeforeOverlayRef.current;
+    pageBeforeOverlayRef.current = null;
+    if (!usePager) {
+      setFeedVideoGateTab(activeTabIndex);
+    } else if (pageBeforeOverlay === activeTabIndex) {
+      // رجوع من شاشة فوق التبويبات (تعليقات مثلًا) لنفس الصفحة
+      // المستقرة: مفيش حدث استقرار جاي يفتح البوابة، فتتفتح هنا
+      // عشان فيديوهات التغذية تكمل من موضعها. الرجوع لتبويب
+      // مختلف بيعدّي على انزلاق الـ pager وبوابته بتفتح عند
+      // الوصول من onPageProgress زي ما هي.
+      setFeedVideoGateTab(activeTabIndex);
+    }
+  }, [activeTabIndex, usePager]);
   const pathnameRef = useRef(pathname);
   const usePagerRef = useRef(usePager);
   useEffect(() => {
@@ -258,6 +305,16 @@ export default function TabsLayout() {
   }, [pathname, usePager]);
   const onPageProgress = useCallback(
     (progress: number) => {
+      // بوابة فيديو التغذية (بند 7): أول ما السحبة تسيب الصفحة
+      // المستقرة البوابة تقفل فورًا (الفيديو يقف في نفس اللحظة)،
+      // وما تفتحش غير لما الـ pager يستقر على صفحة بالظبط —
+      // مرور عابر بصفحة في النص ما يشغّلش فيديوهاتها.
+      const nearestPage = Math.round(progress);
+      if (Math.abs(progress - nearestPage) > 0.02) {
+        setFeedVideoGateTab(null);
+      } else if (Math.abs(progress - nearestPage) < 0.001) {
+        setFeedVideoGateTab(nearestPage);
+      }
       // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
       pageProgress.value = progress;
       const nearest = Math.round(progress);
@@ -269,6 +326,8 @@ export default function TabsLayout() {
     [pageProgress],
   );
   const onPageSelected = useCallback((index: number) => {
+    // استقرار على تبويب = بوابة فيديوهاته تفتح (تكمل من موضعها)
+    setFeedVideoGateTab(index);
     if (
       index === currentPageRef.current &&
       pathnameRef.current.endsWith(`/${TABS[index].name}`)
@@ -283,25 +342,38 @@ export default function TabsLayout() {
   const onTabPress = useCallback((index: number) => {
     showTabBar();
     if (usePagerRef.current && index !== currentPageRef.current) {
+      // مغادرة التبويب الحالي: فيديوهاته تقف فورًا قبل الانزلاق
+      setFeedVideoGateTab(null);
       currentPageRef.current = index;
       pagerRef.current?.setPage(index);
     }
   }, []);
   // عناصر الصفحات ثابتة مرة واحدة: ريندر الشريط ما يبنيش الشاشات
   // من جديد ولا يمرّر أطفال جداد للـ pager.
+  // كل صفحة مغلفة برقمها: فيديو التغذية يعرف صفحته وبوابة
+  // التشغيل تقارنها بالتبويب النشط (الصفحات حية مع بعض و
+  // useFocusEffect مش بيـblur بينهم).
   const pagerPages = useMemo(
     () => [
       <View key="home" style={{ flex: 1 }} collapsable={false}>
-        <HomePage />
+        <TabPageProvider index={0}>
+          <HomePage />
+        </TabPageProvider>
       </View>,
       <View key="chats" style={{ flex: 1 }} collapsable={false}>
-        <ChatsPage />
+        <TabPageProvider index={1}>
+          <ChatsPage />
+        </TabPageProvider>
       </View>,
       <View key="discover" style={{ flex: 1 }} collapsable={false}>
-        <DiscoverPage />
+        <TabPageProvider index={2}>
+          <DiscoverPage />
+        </TabPageProvider>
       </View>,
       <View key="profile" style={{ flex: 1 }} collapsable={false}>
-        <ProfilePage />
+        <TabPageProvider index={3}>
+          <ProfilePage />
+        </TabPageProvider>
       </View>,
     ],
     [],
@@ -394,8 +466,12 @@ export default function TabsLayout() {
             </TabPager>
           </TabPagerProvider>
         ) : (
-          // ويب + شاشة المجتمع المخفية: المسار العادي زي ما كان
-          <TabSlot />
+          // ويب + شاشة المجتمع المخفية: المسار العادي زي ما كان،
+          // مغلف برقم التبويب الحالي (أو null للمجتمع) عشان بوابة
+          // فيديو التغذية تعرف الصفحة دي تبع أنهي تبويب.
+          <TabPageProvider index={activeTabIndex >= 0 ? activeTabIndex : null}>
+            <TabSlot />
+          </TabPageProvider>
         )}
         {isDesktopWeb ? null : (
           <Animated.View

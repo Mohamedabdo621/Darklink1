@@ -1,4 +1,5 @@
-// DARKLINK — نظام الثيمات (داكن أسود / فاتح أبيض) — الافتراضي داكن
+// DARKLINK — نظام الثيمات: عائلتان («ليل هادي» / «أزرق ملكي»)،
+// كل واحدة داكن+فاتح — الافتراضي ليل هادي الداكن.
 // الاختيار يتحفظ محليًا (AsyncStorage) ويُزامَن مع profiles.theme_preference
 // عشان يتبع المستخدم على أي جهاز. لو العمود لسه مش موجود في القاعدة
 // (قبل تطبيق الـ migration) المزامنة بتفشل بصمت والاختيار المحلي بيكفي.
@@ -17,14 +18,18 @@ import { supabase } from '../lib/supabase';
 import {
   darkColors,
   fonts,
-  lightColors,
+  themePalettes,
   type ResolvedMode,
   type ThemeColors,
+  type ThemeFamily,
   type ThemeMode,
 } from '../theme';
 import { useAuth } from './AuthContext';
 
 const THEME_STORAGE_KEY = 'darklink:theme-preference';
+/** عائلة الثيم محلية بس — عمود الخادم theme_preference بيحمل
+ *  الداكن/الفاتح فقط، ومفيش تغيير خادم في البند ده. */
+const FAMILY_STORAGE_KEY = 'darklink:theme-family';
 const FONT_STORAGE_KEY = 'darklink:font-size';
 export const WALLPAPER_KEY = 'darklink:chat-wallpaper';
 // مرة واحدة: خلفية الشات القديمة كانت ممكن تفضل محبوسة على 'dark' فالشات
@@ -78,10 +83,13 @@ function isFontSize(v: string | null | undefined): v is FontSize {
 
 interface ThemeState {
   mode: ThemeMode;
+  /** عائلة الثيم: ليل هادي / أزرق ملكي */
+  family: ThemeFamily;
   resolved: ResolvedMode;
   colors: ThemeColors;
   ready: boolean;
   setMode: (m: ThemeMode) => Promise<void>;
+  setFamily: (f: ThemeFamily) => Promise<void>;
   fontSize: FontSize;
   fontScale: number;
   setFontSize: (s: FontSize) => Promise<void>;
@@ -89,10 +97,12 @@ interface ThemeState {
 
 const Ctx = createContext<ThemeState>({
   mode: 'dark',
+  family: 'calm',
   resolved: 'dark',
   colors: darkColors,
   ready: false,
   setMode: async () => {},
+  setFamily: async () => {},
   fontSize: 'medium',
   fontScale: 1,
   setFontSize: async () => {},
@@ -104,11 +114,16 @@ function isThemeMode(v: string | null | undefined): v is ThemeMode {
   return v === 'light' || v === 'dark';
 }
 
+function isThemeFamily(v: string | null | undefined): v is ThemeFamily {
+  return v === 'calm' || v === 'royal';
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
   // الافتراضي داكن (أسود) لأي مستخدم جديد من غير اختيار محفوظ —
   // على الويب والموبايل زي بعض.
   const [mode, setModeState] = useState<ThemeMode>('dark');
+  const [family, setFamilyState] = useState<ThemeFamily>('calm');
   const [fontSize, setFontSizeState] = useState<FontSize>('medium');
   const [ready, setReady] = useState(false);
   const localChoiceRef = useRef<boolean | null>(null);
@@ -137,6 +152,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         }
       } catch {
         localChoiceRef.current = false;
+      }
+      try {
+        const fam = await AsyncStorage.getItem(FAMILY_STORAGE_KEY);
+        if (isThemeFamily(fam)) setFamilyState(fam);
+      } catch {
+        // تجاهل — ليل هادي الافتراضي
       }
       try {
         const fs = await AsyncStorage.getItem(FONT_STORAGE_KEY);
@@ -183,6 +204,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     [profileId],
   );
 
+  const setFamily = useCallback(async (f: ThemeFamily) => {
+    setFamilyState(f);
+    try {
+      await AsyncStorage.setItem(FAMILY_STORAGE_KEY, f);
+    } catch {
+      // التخزين المحلي غير متاح — الاختيار يفضل للجلسة الحالية
+    }
+  }, []);
+
   const setFontSize = useCallback(async (s: FontSize) => {
     setFontSizeState(s);
     applyFontScale(FONT_SCALES[s]);
@@ -202,14 +232,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // الألوان نفسها متغيرتش.
   const colors: ThemeColors = useMemo(() => {
     void fontScale;
-    return {
-      ...(resolved === 'light' ? lightColors : darkColors),
-    };
-  }, [resolved, fontScale]);
+    return { ...themePalettes[family][resolved] };
+  }, [family, resolved, fontScale]);
 
   const value = useMemo<ThemeState>(
-    () => ({ mode, resolved, colors, ready, setMode, fontSize, fontScale, setFontSize }),
-    [mode, resolved, colors, ready, setMode, fontSize, fontScale, setFontSize],
+    () => ({ mode, family, resolved, colors, ready, setMode, setFamily, fontSize, fontScale, setFontSize }),
+    [mode, family, resolved, colors, ready, setMode, setFamily, fontSize, fontScale, setFontSize],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -277,7 +277,7 @@ export default function UserProfile() {
               }
             }}>
             <LinearGradient
-              colors={['#7C3AED', '#A855F7']}
+              colors={[colors.primary, colors.accent]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.avatarRing}>

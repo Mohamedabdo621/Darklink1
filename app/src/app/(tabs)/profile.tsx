@@ -23,7 +23,7 @@ import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
 import { useFollowRequestsCount } from '../../lib/useFollowRequestsCount';
-import { fonts, spacing } from '../../theme';
+import { fonts, spacing, withAlpha } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -149,7 +149,7 @@ export default function ProfileTab() {
               }
             }}>
             <LinearGradient
-              colors={['#7C3AED', '#A855F7']}
+              colors={[colors.primary, colors.accent]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.avatarRing}>
@@ -260,7 +260,7 @@ export default function ProfileTab() {
             {myLevel.next_at ? (
               <View style={styles.levelBarBg}>
                 <LinearGradient
-                  colors={['#7C3AED', '#A855F7']}
+                  colors={[colors.primary, colors.accent]}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                   style={[
@@ -458,7 +458,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: 11,
     marginTop: 14,
     marginHorizontal: spacing.md,
-    backgroundColor: 'rgba(124, 58, 237, 0.10)',
+    backgroundColor: withAlpha(colors.primary, 0.1),
     borderRadius: 18,
     paddingVertical: 14,
     paddingHorizontal: 17,
@@ -511,7 +511,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: 11,
     marginTop: 14,
     marginHorizontal: spacing.md,
-    backgroundColor: 'rgba(124, 58, 237, 0.10)',
+    backgroundColor: withAlpha(colors.primary, 0.1),
     borderRadius: 18,
     paddingVertical: 14,
     paddingHorizontal: 17,

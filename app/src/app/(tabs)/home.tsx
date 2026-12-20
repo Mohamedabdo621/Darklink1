@@ -588,7 +588,7 @@ export default function Home() {
             onPress={() => router.push('/ai-chat')}
             accessibilityLabel="Nova">
             <LinearGradient
-              colors={['#A855F7', '#7C3AED']}
+              colors={[colors.accent, colors.primary]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.novaFab}>

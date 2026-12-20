@@ -19,14 +19,20 @@ import { fonts, radius, spacing } from '../theme';
 import type { FollowUser, Post } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
 import { fetchFollowers, fetchFollowing } from '../services/timeline';
-import { getOrCreateConversation, sendTextMessage } from '../services/chat';
+import {
+  fetchConversationRequestState,
+  getOrCreateConversation,
+  sendSharedPostMessage,
+} from '../services/chat';
 import { appAlert } from '../lib/dialog';
 
 /**
  * ورقة «ابعتها لحد» زي إنستجرام (قرار Alex 2026-12-16): سهم الإرسال
  * بيفتح قائمة الناس (اللي بتابعهم + متابعينك)، تختار واحد أو أكتر،
- * رسالة اختيارية، والإرسال بيبعت رابط المنشور في الشات ويفتح أول
- * محادثة. الإغلاق بلمس بره — بلا صف إلغاء.
+ * رسالة اختيارية، والإرسال بيبعت المنشور ككارت معاينة جوه الشات
+ * (type='post' — بلا رابط موقع أبدًا) ويفتح أول محادثة وصلها.
+ * طلبات الرسائل المعلقة نص بس: الكارت مبيتبعتش ليها وبيتقال للمستخدم
+ * صراحة بدل رفض خادمي صامت. الإغلاق بلمس بره — بلا صف إلغاء.
  */
 export function SharePostSheet({
   post,
@@ -98,14 +104,24 @@ export function SharePostSheet({
   const doSend = async () => {
     if (selected.size === 0 || sending) return;
     setSending(true);
-    const link = `https://darklinkeg.vercel.app/post/${post.id}`;
-    const body = message.trim() ? `${message.trim()}\n${link}` : link;
     let firstConversation: string | null = null;
     let sent = 0;
+    let pendingBlocked = 0;
     for (const userId of selected) {
       const cid = await getOrCreateConversation(userId);
       if (!cid) continue;
-      const res = await sendTextMessage(cid, currentUserId, body);
+      // طلب معلّق/مرفوض: نص بس — الكارت مبيتبعتش ولا بيتحول لرابط
+      const state = await fetchConversationRequestState(cid);
+      if (state !== 'accepted') {
+        pendingBlocked += 1;
+        continue;
+      }
+      const res = await sendSharedPostMessage(
+        cid,
+        currentUserId,
+        post.id,
+        message.trim() || null,
+      );
       if (res) {
         sent += 1;
         if (!firstConversation) firstConversation = cid;
@@ -113,10 +129,18 @@ export function SharePostSheet({
     }
     setSending(false);
     if (sent === 0) {
-      appAlert(t('common.error'), t('timeline.shareSendFailed'));
+      appAlert(
+        t('common.error'),
+        pendingBlocked > 0
+          ? t('timeline.sharePendingTextOnly')
+          : t('timeline.shareSendFailed'),
+      );
       return;
     }
     onClose();
+    if (pendingBlocked > 0) {
+      appAlert(t('timeline.share'), t('timeline.sharePendingPartial'));
+    }
     if (firstConversation) {
       const cid = firstConversation;
       // فتح الشات بعد ما الورقة تنزل بنعومة

@@ -46,8 +46,9 @@ import {
   toggleSavePost,
   votePoll,
 } from '../services/timeline';
-import { fonts, radius, spacing } from '../theme';
+import { fonts, radius, spacing, withAlpha } from '../theme';
 import { setTabSwipeLocked } from '../lib/tabSwipeLock';
+import { registerFeedVideoPause, useTabPageIndex } from '../lib/tabPager';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -135,6 +136,22 @@ function NaturalVideo({
   // أثناء تجهيز فيديو للنشر المصدر null فالمفكك يتحرر للمحرك
   const held = useVideoPreviewsHeld();
   const player = useVideoPlayer(held ? null : url);
+  // بند 7: مغادرة التبويب/الخلفية توقف فيديو الكاروسيل فورًا
+  // وتصفّر سرعته — الاستئناف من أدواته الناتيف زي ما هو (مفيش
+  // تشغيل تلقائي هنا أصلًا، فمفيش استئناف تلقائي يزاحمها).
+  const pageIndex = useTabPageIndex();
+  useEffect(
+    () =>
+      registerFeedVideoPause(pageIndex, () => {
+        try {
+          player.playbackRate = 1;
+          player.pause();
+        } catch {
+          // المشغل اتفك — تجاهل
+        }
+      }),
+    [pageIndex, player],
+  );
   const [measured, setMeasured] = useState<
     { url: string; ratio: number } | undefined
   >(undefined);
@@ -465,6 +482,14 @@ export default function PostCard({
     [liked, burst, doLike, openViewer],
   );
 
+  // ضغطتين على فيديو التغذية = قلب فقط (بند 2): نفس سلوك
+  // الضغطتين على الصورة من غير فتح عارض أبدًا — والضغطة
+  // الواحدة على الفيديو لا تعمل شيئًا (إيماءات ReelVideo).
+  const handleVideoDoubleTap = useCallback(() => {
+    burst();
+    if (!liked) doLike();
+  }, [liked, burst, doLike]);
+
   /** إعادة نشر فورية: متفائلة محليًا، والخادم بيأكد العدّاد.
    *  السهمين أبيض وخطهم أتخن عند التفعيل — بلا ألوان (قرار Alex). */
   const doRepost = useCallback(async () => {
@@ -716,12 +741,12 @@ export default function PostCard({
                     }
                     setTabSwipeLocked(false);
                   }}
-                  renderItem={({ item, index }) => (
-                    <TouchableOpacity
-                      activeOpacity={1}
-                      onPress={() => handlePhotoPress(index)}
-                      style={{ width: carouselWidth || undefined }}>
-                      {item.type === 'video' ? (
+                  renderItem={({ item, index }) =>
+                    item.type === 'video' ? (
+                      // فيديو الكاروسيل بلا غلاف ضغطة: لا دخول
+                      // بضغطة واحدة نهائيًا (بند 2)، وأدواته
+                      // الناتيف هي صاحبة اللمس.
+                      <View style={{ width: carouselWidth || undefined }}>
                         <NaturalVideo
                           url={item.url}
                           frameRatio={frameRatioFor(carouselFirstRatio)}
@@ -729,7 +754,12 @@ export default function PostCard({
                             index === 0 ? setCarouselFirstRatio : undefined
                           }
                         />
-                      ) : (
+                      </View>
+                    ) : (
+                      <TouchableOpacity
+                        activeOpacity={1}
+                        onPress={() => handlePhotoPress(index)}
+                        style={{ width: carouselWidth || undefined }}>
                         <NaturalImage
                           uri={item.url}
                           frameRatio={frameRatioFor(carouselFirstRatio)}
@@ -737,9 +767,9 @@ export default function PostCard({
                             index === 0 ? setCarouselFirstRatio : undefined
                           }
                         />
-                      )}
-                    </TouchableOpacity>
-                  )}
+                      </TouchableOpacity>
+                    )
+                  }
                 />
                 <View style={styles.carouselDots}>
                   {visibleMedia.map((_, i) => (
@@ -751,16 +781,24 @@ export default function PostCard({
                 </View>
               </View>
             ) : visibleMedia.length === 1 ? (
-              <TouchableOpacity
-                activeOpacity={1}
-                onPress={() => handlePhotoPress(0)}
-                style={styles.mediaBleed}>
-                {visibleMedia[0].type === 'video' ? (
-                  <ReelVideo url={visibleMedia[0].url} />
-                ) : (
+              visibleMedia[0].type === 'video' ? (
+                // فيديو التغذية إيماءاته عنده (بند 2): ضغطتين قلب
+                // فقط، طويلة 2x، وواحدة لا شيء — بلا غلاف ضغطة
+                // يفتح عارض.
+                <View style={styles.mediaBleed}>
+                  <ReelVideo
+                    url={visibleMedia[0].url}
+                    onDoubleTap={handleVideoDoubleTap}
+                  />
+                </View>
+              ) : (
+                <TouchableOpacity
+                  activeOpacity={1}
+                  onPress={() => handlePhotoPress(0)}
+                  style={styles.mediaBleed}>
                   <NaturalImage uri={visibleMedia[0].url} />
-                )}
-              </TouchableOpacity>
+                </TouchableOpacity>
+              )
             ) : (
               <>
                 {mediaUrl && post.media_type === 'image' ? (
@@ -772,12 +810,9 @@ export default function PostCard({
                   </TouchableOpacity>
                 ) : null}
                 {mediaUrl && post.media_type === 'video' ? (
-                  <TouchableOpacity
-                    activeOpacity={1}
-                    onPress={() => handlePhotoPress(0)}
-                    style={styles.mediaBleed}>
-                    <ReelVideo url={mediaUrl} />
-                  </TouchableOpacity>
+                  <View style={styles.mediaBleed}>
+                    <ReelVideo url={mediaUrl} onDoubleTap={handleVideoDoubleTap} />
+                  </View>
                 ) : null}
               </>
             )}
@@ -1050,7 +1085,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     bottom: 0,
     // شريط نسبة التصويت بيبدأ من بداية السطر (يمين في العربي)
     start: 0,
-    backgroundColor: 'rgba(124,58,237,0.20)',
+    backgroundColor: withAlpha(colors.primary, 0.2),
     // صريح تحت النص — من غيره الطبقة بتعتمد على ترتيب الإخوات بس
     zIndex: 0,
   },
