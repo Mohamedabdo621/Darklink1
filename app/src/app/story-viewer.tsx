@@ -53,6 +53,8 @@ import { avatarSignedUrl } from '../services/profile';
 import { fetchPublicProfile } from '../services/social';
 import { getOrCreateConversation, sendTextMessage } from '../services/chat';
 import { fonts, radius, spacing } from '../theme';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
+import { VideoPlaceholder } from '../components/VideoPlaceholder';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -62,7 +64,15 @@ const STORY_MS = 5000;
 
 /** ستوري فيديو ملء الشاشة — يشتغل بصوت ويقف مع إيقاف الستوري،
  *  ومدته الحقيقية بتتبلغ لشريط التقدم. */
-function StoryVideo({ url, paused, onDuration }: { url: string; paused: boolean; onDuration: (sec: number) => void }) {
+function StoryVideo(props: { url: string; paused: boolean; onDuration: (sec: number) => void }) {
+  // الفيديو متوقف مؤقتًا: عنصر نائب بملء الشاشة، بلا مشغّل.
+  if (!VIDEO_ENABLED) {
+    return <VideoPlaceholder style={StyleSheet.absoluteFill} />;
+  }
+  return <StoryVideoPlayer {...props} />;
+}
+
+function StoryVideoPlayer({ url, paused, onDuration }: { url: string; paused: boolean; onDuration: (sec: number) => void }) {
   const player = useVideoPlayer(url, (p) => {
     p.loop = false;
     p.play();
@@ -198,7 +208,10 @@ export default function StoryViewer() {
 
   useEffect(() => {
     let live = true;
-    if (current?.type === 'image' || current?.type === 'video') {
+    if (
+      current?.type === 'image' ||
+      (VIDEO_ENABLED && current?.type === 'video')
+    ) {
       storySignedUrl(current.media_path).then((u) => {
         if (!live) return;
         setMediaUrl(u);
@@ -310,7 +323,7 @@ export default function StoryViewer() {
       return;
     }
     const storyMs =
-      current.type === 'video'
+      VIDEO_ENABLED && current.type === 'video'
         ? Math.max(1000, (current.duration_sec ?? (videoDur?.id === current.id ? videoDur.sec : 60)) * 1000)
         : STORY_MS;
     const remaining = Math.max(200, (1 - barValueRef.current) * storyMs);
@@ -479,9 +492,9 @@ export default function StoryViewer() {
       </View>
 
       {current.type === 'video' ? (
-        mediaUrl ? (
+        mediaUrl || !VIDEO_ENABLED ? (
           <StoryVideo
-            url={mediaUrl}
+            url={mediaUrl ?? ''}
             paused={paused}
             onDuration={(sec) => setVideoDur({ id: current.id, sec })}
           />

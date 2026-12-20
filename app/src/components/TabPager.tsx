@@ -1,6 +1,7 @@
 import React, { forwardRef, useImperativeHandle } from 'react';
 import { View } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
+import { useTheme } from '../contexts/ThemeContext';
 
 // DARKLINK — واجهة تنقّل التبويبات بالسحب (pager)
 // الناتيف: TabPager.native.tsx (pager مخصص بقفل اتجاه مبكر).
@@ -42,8 +43,15 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
     setPage: () => {},
     setPageWithoutAnimation: () => {},
   }));
+  const { colors } = useTheme();
   const page = children[Math.min(Math.max(initialPage, 0), children.length - 1)];
-  return <View style={{ flex: 1 }}>{page}</View>;
+  // نفس قاعدة الناتيف: صفحة معتمة بلون الخلفية ومقصوصة على
+  // حدودها، حتى لو البديل ده اترندر على الويب في أي وقت.
+  return (
+    <View style={{ flex: 1, overflow: 'hidden', backgroundColor: colors.bg }}>
+      {page}
+    </View>
+  );
 });
 
 export default TabPager;

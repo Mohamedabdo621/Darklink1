@@ -10,6 +10,7 @@ import {
   uploadMediaWithProgress,
 } from '../lib/mediaStorage';
 import type { FollowRequest, FollowUser, Post, PostComment } from '../lib/types';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 export type TimelineFilter = 'all' | 'friends' | 'saved' | 'mine' | 'tag' | 'foryou';
 
@@ -79,6 +80,10 @@ export async function createPost(
   /** نسبة رفع الوسائط 0..1 — لو اتبعتت الرفع بيبقى بـ XHR مع تقدم حي */
   onUploadProgress?: (ratio: number) => void,
 ): Promise<{ ok: boolean; id?: string; reason?: string }> {
+  // الفيديو متوقف مؤقتًا (featureFlags): لا نشر فيديو/ريلز من أي مسار
+  if (!VIDEO_ENABLED && mediaType === 'video') {
+    return { ok: false, reason: 'video_disabled' };
+  }
   const { data: session } = await supabase.auth.getSession();
   const uid = session.session?.user.id;
   if (!uid) return { ok: false, reason: 'not_authenticated' };
@@ -141,7 +146,12 @@ export async function createPost(
     if (mediaPath) {
       await deleteMedia('post-media', mediaPath);
     }
-    return { ok: false, reason: 'error' };
+    // الخادم بيرمي الاستثناءات دي كرسالة خطأ — نترجمها لسبب حقيقي
+    // بدل رسالة عامة توحي إن المشكلة في النت.
+    const msg = error.message ?? '';
+    const known = ['daily_limit', 'bad_poll', 'not_authenticated', 'bad_body'];
+    const reason = known.find((k) => msg.includes(k)) ?? 'error';
+    return { ok: false, reason };
   }
   const result = data as { ok: boolean; id?: string; reason?: string };
   if (!result.ok && mediaPath) {

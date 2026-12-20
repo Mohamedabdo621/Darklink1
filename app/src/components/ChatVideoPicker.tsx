@@ -27,6 +27,7 @@ import {
 import { PreviewVideo, TrimBar } from './VideoTrim';
 import { OnceIcon } from './OnceIcon';
 import { isAppRTL } from '../lib/direction';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 export interface ChatVideoSelection {
   uri: string;
@@ -91,7 +92,8 @@ export function ChatVideoPicker({
   };
 
   useEffect(() => {
-    if (!visible) return;
+    // الفيديو متوقف مؤقتًا: لا تحميل معرض فيديو أصلًا
+    if (!visible || !VIDEO_ENABLED) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setViewOnce(false);
     if (initial) {
@@ -152,7 +154,7 @@ export function ChatVideoPicker({
   const previewH = Math.round(winW * 1.05);
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible && VIDEO_ENABLED} animationType="slide" onRequestClose={onClose}>
       <View style={[styles.root, { paddingTop: insets.top }]}>
         <View style={styles.header}>
           <TouchableOpacity

@@ -33,6 +33,8 @@ import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
 import { PreviewVideo, TrimBar } from '../components/VideoTrim';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
+import { VideoPlaceholder } from '../components/VideoPlaceholder';
 
 /**
  * نشر — الصفحة التانية: قص + تعليق + نشر.
@@ -79,7 +81,7 @@ export default function CreateMediaTrim() {
 
   // شريط إطارات القص — ١٠ لقطات موزعة على مدة المصدر
   useEffect(() => {
-    if (!isVideo || !localUri || duration <= 0) return;
+    if (!VIDEO_ENABLED || !isVideo || !localUri || duration <= 0) return;
     let live = true;
     const times = Array.from({ length: 10 }, (_, i) =>
       Math.max(0, Math.floor(((duration * 1000) / 10) * i)),
@@ -108,6 +110,7 @@ export default function CreateMediaTrim() {
     durationSec?: number,
   ): Promise<boolean> => {
     if (!me) return false;
+    if (!VIDEO_ENABLED && kind === 'video') return false;
     const bytes = await readLocalFileBytes(uri);
     const stored = await uploadMediaWithProgress(
       'stories',
@@ -136,6 +139,8 @@ export default function CreateMediaTrim() {
 
   const publish = async () => {
     if (!localUri || !me || busy) return;
+    // الفيديو متوقف مؤقتًا: لا نشر فيديو/ريلز/ستوري فيديو من هنا
+    if (!VIDEO_ENABLED && isVideo) return;
     // مرحلة التجهيز (قص/ضغط) منفصلة عن مرحلة الرفع في رسالة الخطأ
     let phase: 'prepare' | 'upload' = isVideo ? 'prepare' : 'upload';
     try {
@@ -218,7 +223,9 @@ export default function CreateMediaTrim() {
       <View style={{ flex: 1 }}>
         <View style={[styles.preview, { height: previewH, flexShrink: 1, minHeight: 160 }]}>
           {localUri ? (
-            isVideo ? (
+            isVideo && !VIDEO_ENABLED ? (
+              <VideoPlaceholder style={StyleSheet.absoluteFill} />
+            ) : isVideo ? (
               <PreviewVideo
                 uri={localUri}
                 start={trimRange.start}
@@ -231,7 +238,7 @@ export default function CreateMediaTrim() {
             )
           ) : null}
         </View>
-        {isVideo ? (
+        {isVideo && VIDEO_ENABLED ? (
           <TrimBar
             duration={duration}
             range={trimRange}
@@ -251,8 +258,11 @@ export default function CreateMediaTrim() {
         <View style={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.md }}>
           {photoAsPost ? <Text style={styles.hint}>{t('reels.photoAsPost')}</Text> : null}
           <TouchableOpacity
-            style={[styles.publish, !!busy && styles.publishOff]}
-            disabled={!!busy || !localUri}
+            style={[
+              styles.publish,
+              (!!busy || (!VIDEO_ENABLED && isVideo)) && styles.publishOff,
+            ]}
+            disabled={!!busy || !localUri || (!VIDEO_ENABLED && isVideo)}
             onPress={() => void publish()}>
             {busy === 'upload' ? (
               // نسبة التحميل بس — الرقم لوحده زي فقاعة فيديو الشات

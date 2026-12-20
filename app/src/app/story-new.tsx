@@ -16,6 +16,7 @@ import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { uploadMedia } from '../lib/mediaStorage';
 import { fonts, spacing } from '../theme';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -75,7 +76,10 @@ export default function StoryNew() {
   const screenAspect = winW / winH;
 
   const postText = async () => {
-    if (!text.trim()) return;
+    if (!text.trim()) {
+      appAlert(t('common.error'), t('timeline.empty'));
+      return;
+    }
     setBusy(true);
     const { error } = await supabase.from('stories').insert({
       user_id: me.id,
@@ -97,7 +101,7 @@ export default function StoryNew() {
       mediaTypes: ['images'],
       // إطار القص بنفس نسبة الشاشة — اللي بيتقص هنا هو اللي هيتنشر.
       allowsEditing: true,
-      aspect: [Math.round(winW), Math.round(winH)],
+      aspect: [9, 16],
       quality: 0.85,
     });
     if (res.canceled || !res.assets[0]) return;
@@ -115,6 +119,7 @@ export default function StoryNew() {
   const postImage = async () => {
     if (!imageUri) return;
     setBusy(true);
+    try {
     // ضغط قبل الرفع: أطول ضلع 1080 @ 80% — مع الحفاظ على نسبة الأبعاد.
     const uri = await compressImage(imageUri, { maxSide: 1080, quality: 0.8 });
     const bytes = await readLocalFileBytes(uri);
@@ -132,9 +137,13 @@ export default function StoryNew() {
       });
       ok = !error;
     }
-    setBusy(false);
     if (ok) router.back();
     else appAlert(t('common.error'), t('common.error'));
+    } catch {
+      appAlert(t('common.error'), t('common.error'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const cancelImage = () => {
@@ -234,6 +243,7 @@ export default function StoryNew() {
       <View style={{ gap: spacing.sm, paddingBottom: spacing.md }}>
         {audienceRow(false)}
         <NeonButton title={t('stories.post')} onPress={postText} loading={busy} />
+        {VIDEO_ENABLED ? (
         <NeonButton
           title={t('reels.videoStory')}
           icon="videocam-outline"
@@ -248,6 +258,7 @@ export default function StoryNew() {
           loading={busy}
           variant="ghost"
         />
+        ) : null}
         <NeonButton
           title={t('stories.imageStory')}
           icon="image-outline"

@@ -24,6 +24,7 @@ import {
   type VideoDestination,
 } from '../lib/videoProcess';
 import { PreviewVideo } from '../components/VideoTrim';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 type Asset = MediaLibrary.Asset;
 
@@ -44,7 +45,8 @@ export default function CreateMedia() {
   const { width: winW } = useWindowDimensions();
   const params = useLocalSearchParams<{ destination?: string; audience?: string }>();
   const [dest, setDest] = useState<VideoDestination>(
-    params.destination === 'story' ? 'story' : 'reel',
+    // الفيديو متوقف مؤقتًا: الوجهة الوحيدة هنا ستوري صورة
+    !VIDEO_ENABLED || params.destination === 'story' ? 'story' : 'reel',
   );
   /** جمهور الستوري: الكل أو المقربون بس — بيبدأ بالاختيار اللي جاي
    *  من شاشة الستوري (params.audience) عشان «مقربون» ما تضيعش
@@ -60,19 +62,24 @@ export default function CreateMedia() {
   useEffect(() => {
     let live = true;
     (async () => {
-      const perm = await MediaLibrary.requestPermissionsAsync(false, ['photo', 'video']);
+      const perm = await MediaLibrary.requestPermissionsAsync(
+        false,
+        VIDEO_ENABLED ? ['photo', 'video'] : ['photo'],
+      );
       if (!perm.granted) {
         if (live) setDenied(true);
         return;
       }
       const page = await MediaLibrary.getAssetsAsync({
         first: 120,
-        mediaType: ['photo', 'video'],
+        mediaType: VIDEO_ENABLED ? ['photo', 'video'] : ['photo'],
         sortBy: [['creationTime', false]],
       });
       if (!live) return;
       setAssets(page.assets);
-      const firstVideo = page.assets.find((a) => a.mediaType === 'video');
+      const firstVideo = VIDEO_ENABLED
+        ? page.assets.find((a) => a.mediaType === 'video')
+        : undefined;
       setSelected(firstVideo ?? page.assets[0] ?? null);
     })().catch(() => {
       if (live) setDenied(true);
@@ -140,7 +147,7 @@ export default function CreateMedia() {
 
       {/* اختيار الوجهة */}
       <View style={styles.destRow}>
-        {(['reel', 'story'] as VideoDestination[]).map((d) => (
+        {((VIDEO_ENABLED ? ['reel', 'story'] : ['story']) as VideoDestination[]).map((d) => (
           <TouchableOpacity
             key={d}
             style={[styles.destChip, dest === d && styles.destChipOn]}

@@ -42,6 +42,8 @@ import {
   type ChatVideoSelection,
 } from '../../components/ChatVideoPicker';
 import { processVideo } from '../../lib/videoProcess';
+import { VIDEO_ENABLED } from '../../lib/featureFlags';
+import { VideoPlaceholder } from '../../components/VideoPlaceholder';
 import { useVideoPreviewsHeld } from '../../lib/videoPreviewHold';
 import { logError } from '../../services/errorLog';
 import { Avatar } from '../../components/Avatar';
@@ -241,7 +243,13 @@ function isEmojiOnly(text: string): boolean {
 }
 
 /** معاينة فيديو قبل الإرسال: تشغيل صامت متكرر جوه بطاقة المعاينة */
-function PreviewVideo({ uri, style }: { uri: string; style: StyleProp<ViewStyle> }) {
+function PreviewVideo(props: { uri: string; style: StyleProp<ViewStyle> }) {
+  // الفيديو متوقف مؤقتًا: عنصر نائب، بلا مشغّل معاينة.
+  if (!VIDEO_ENABLED) return <VideoPlaceholder style={props.style} />;
+  return <PreviewVideoPlayer {...props} />;
+}
+
+function PreviewVideoPlayer({ uri, style }: { uri: string; style: StyleProp<ViewStyle> }) {
   // أثناء تجهيز الفيديو نفسه المصدر null فالمفكك يتحرر للمحرك،
   // والفقاعة بتعرض النسبة فوق خلفية غامقة لحد ما يخلص
   const held = useVideoPreviewsHeld();
@@ -256,7 +264,19 @@ function PreviewVideo({ uri, style }: { uri: string; style: StyleProp<ViewStyle>
 
 /** فيديو مرة واحدة بملء الشاشة: بيشتغل مرة، والانتهاء بيقفل
  *  (والإغلاق اليدوي متاح طول العرض) — بلا تحميل ولا حفظ */
-function ViewOnceVideo({
+function ViewOnceVideo(props: {
+  uri: string;
+  onFinished: () => void;
+}) {
+  // الفيديو متوقف مؤقتًا: عنصر نائب (والفتح نفسه محروس قبل أي
+  // استهلاك لمرة واحدة في openViewOnce).
+  if (!VIDEO_ENABLED) {
+    return <VideoPlaceholder style={{ flex: 1, width: '100%' }} />;
+  }
+  return <ViewOnceVideoPlayer {...props} />;
+}
+
+function ViewOnceVideoPlayer({
   uri,
   onFinished,
 }: {
@@ -1715,6 +1735,9 @@ export default function ChatScreen({
    *  already_viewed/expired حالة نهائية بلا محتوى. */
   const openViewOnce = useCallback(
     async (m: Message) => {
+      // الفيديو متوقف مؤقتًا: لا تفتح فيديو مرة واحدة أصلًا، عشان
+      // ما يستهلكش الفتحة الوحيدة ولا يتمسح من غير ما يتشاف.
+      if (!VIDEO_ENABLED && m.type === 'video') return;
       if (!m.view_once || isMyIdentityId(m.sender_id)) return;
       if (viewOnceBusyId) return;
       const retry = viewOnceRetryRef.current.get(m.id);
@@ -1884,12 +1907,14 @@ export default function ChatScreen({
   );
 
   const handleMediaPress = useCallback(
-    (url: string, kind: 'image' | 'video') =>
+    (url: string, kind: 'image' | 'video') => {
+      if (!VIDEO_ENABLED && kind === 'video') return;
       router.push({
         pathname: '/media-viewer',
         // منع التحميل مفعّل في الشات — العارض يعرض من غير تحميل
         params: { url, type: kind, downloadable: mediaDlBlocked ? '0' : '1' },
-      }),
+      });
+    },
     [mediaDlBlocked],
   );
   const handleLoadMedia = useCallback(
@@ -2040,6 +2065,7 @@ export default function ChatScreen({
 
   const runVideoUpload = useCallback(
     async (item: UploadingVideo) => {
+      if (!VIDEO_ENABLED) return;
       const { sel } = item;
       const targetId = conversationId;
       let phase: 'prepare' | 'upload' = 'prepare';
@@ -2143,6 +2169,7 @@ export default function ChatScreen({
 
   const sendChatVideo = useCallback(
     (sel: ChatVideoSelection) => {
+      if (!VIDEO_ENABLED) return;
       setVideoPickerOpen(false);
       setVideoPickerInitial(null);
       if (!canSendText || textOnly) return;
@@ -2478,6 +2505,7 @@ export default function ChatScreen({
     isVideo: boolean,
     viewOnce = false,
   ): Promise<boolean> => {
+    if (!VIDEO_ENABLED && isVideo) return false;
     if (!canSendText || textOnly) return false;
     const replyId = replyTo?.id ?? null;
     const targetId = await resolveSendTarget();
@@ -2568,6 +2596,7 @@ export default function ChatScreen({
     if (!canSendText || textOnly) return;
     // فيديو من المعرض: معرضنا بمعاينة كبيرة وشبكة ثم قص — مش منتقي النظام
     if (kind === 'videos') {
+      if (!VIDEO_ENABLED) return;
       setVideoPickerInitial(null);
       setVideoPickerOpen(true);
       return;
@@ -2575,12 +2604,14 @@ export default function ChatScreen({
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) return;
     const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: kind === 'both' ? ['images', 'videos'] : [kind],
+      mediaTypes:
+        VIDEO_ENABLED && kind === 'both' ? ['images', 'videos'] : ['images'],
       quality: 0.85,
     });
     if (res.canceled || !res.assets[0]) return;
     const asset = res.assets[0];
     if (asset.type === 'video') {
+      if (!VIDEO_ENABLED) return;
       // فيديو من معرض الصور: نفس شاشة القص ومرة واحدة
       setVideoPickerInitial({
         uri: asset.uri,
@@ -3312,6 +3343,7 @@ export default function ChatScreen({
                 </View>
                 <Text style={styles.attachOptionLabel}>{t('chat.attachCamera')}</Text>
               </TouchableOpacity>
+              {VIDEO_ENABLED ? (
               <TouchableOpacity
                 style={styles.attachOption}
                 onPress={() => void onAttach('videos')}
@@ -3321,11 +3353,12 @@ export default function ChatScreen({
                 </View>
                 <Text style={styles.attachOptionLabel}>{t('chat.attachVideo')}</Text>
               </TouchableOpacity>
+              ) : null}
             </View>
       </SmoothSheet>
 
       <ChatVideoPicker
-        visible={videoPickerOpen}
+        visible={videoPickerOpen && VIDEO_ENABLED}
         initial={videoPickerInitial}
         onClose={() => {
           setVideoPickerOpen(false);
@@ -4424,7 +4457,7 @@ const MessageBubble = React.memo(function MessageBubble({
         live = false;
       };
     }
-    if ((m.type === 'image' || m.type === 'video') && m.media_path) {
+    if ((m.type === 'image' || (VIDEO_ENABLED && m.type === 'video')) && m.media_path) {
       // المشفرة بتتفك لملف محلي، والعادية رابط موقّع زي قبل كده.
       decryptedMediaUri(m, myId).then((u) => {
         if (live) setMediaUrl(u);
@@ -4952,7 +4985,11 @@ const MessageBubble = React.memo(function MessageBubble({
                     />
                   ) : null}
                   <View style={styles.videoPlayBadge}>
-                    <Ionicons name="play" size={26} color={colors.white} />
+                    <Ionicons
+                      name={VIDEO_ENABLED ? 'play' : 'videocam-off-outline'}
+                      size={26}
+                      color={colors.white}
+                    />
                   </View>
                   <Text style={styles.videoOverlay}>{t('chats.video')}</Text>
                   {mediaCaption ? null : (

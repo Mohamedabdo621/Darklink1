@@ -22,6 +22,8 @@ import { spacing } from '../theme';
 import { isAppRTL } from '../lib/direction';
 import { formatClock } from '../lib/videoProcess';
 import { useVideoPreviewsHeld } from '../lib/videoPreviewHold';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
+import { VideoPlaceholder } from './VideoPlaceholder';
 
 /**
  * معاينة فيديو بصوت مكررة — في المعرض فوق أثناء الاختيار (الصوت
@@ -29,7 +31,20 @@ import { useVideoPreviewsHeld } from '../lib/videoPreviewHold';
  * للكتم، والدوس على المعاينة يوقف/يشغّل، وبتقف لما الشاشة تخرج
  * من التركيز (مثلاً «التالي» لصفحة القص) عشان صوتين ما يشتغلوش.
  */
-export function PreviewVideo({
+export function PreviewVideo(props: {
+  uri: string;
+  start?: number;
+  end?: number;
+  style: StyleProp<ViewStyle>;
+  /** صورة ثابتة بتظهر أثناء تحرير المفكك لتجهيز فيديو للنشر */
+  posterUri?: string | null;
+}) {
+  // الفيديو متوقف مؤقتًا: لا معاينة ولا مشغّل في أي مسار نشر/قص.
+  if (!VIDEO_ENABLED) return <VideoPlaceholder style={props.style} />;
+  return <PreviewVideoPlayer {...props} />;
+}
+
+function PreviewVideoPlayer({
   uri,
   start = 0,
   end,
@@ -40,7 +55,6 @@ export function PreviewVideo({
   start?: number;
   end?: number;
   style: StyleProp<ViewStyle>;
-  /** صورة ثابتة بتظهر أثناء تحرير المفكك لتجهيز فيديو للنشر */
   posterUri?: string | null;
 }) {
   const { i18n } = useTranslation();

@@ -26,6 +26,8 @@ import { NeonButton } from './ui';
 import { Avatar } from './Avatar';
 import VoiceBubble from './VoiceBubble';
 import { ReelVideo } from './ReelVideo';
+import { VideoPlaceholder } from './VideoPlaceholder';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
 import { SharePostSheet } from './SharePostSheet';
 import { appAlert, appPrompt } from '../lib/dialog';
 import { loadDataSaver } from '../lib/dataSaver';
@@ -123,7 +125,27 @@ const BODY_TRUNCATE_CHARS = 300;
  * frameRatio مفروضة من الكاروسيل (نسبة أول عنصر)؛ من غيرها نسبة
  * الفيديو نفسه، وقبل القياس الإطار الافتراضي 4:5.
  */
-function NaturalVideo({
+function NaturalVideo(props: {
+  url: string;
+  frameRatio?: number;
+  onNaturalRatio?: (ratio: number) => void;
+}) {
+  // الفيديو متوقف مؤقتًا: عنصر نائب بنفس إطار الكاروسيل،
+  // والمشغّل لا يُركّب أصلًا فلا تحميل ولا تشغيل.
+  if (!VIDEO_ENABLED) {
+    return (
+      <VideoPlaceholder
+        style={{
+          width: '100%',
+          aspectRatio: props.frameRatio ?? frameRatioFor(undefined),
+        }}
+      />
+    );
+  }
+  return <NaturalVideoPlayer {...props} />;
+}
+
+function NaturalVideoPlayer({
   url,
   frameRatio,
   onNaturalRatio,
@@ -316,7 +338,11 @@ export default function PostCard({
   useEffect(() => {
     let alive = true;
     // وضع توفير البيانات: متنزلش صورة البوست إلا لما المستخدم يدوس عليها
-    if (post.media_path && (!dataSaver || imgLoaded)) {
+    if (
+      post.media_path &&
+      (VIDEO_ENABLED || post.media_type !== 'video') &&
+      (!dataSaver || imgLoaded)
+    ) {
       postMediaUrl(post.media_path).then((u) => {
         if (alive) setMediaUrl(u);
       });
@@ -354,13 +380,19 @@ export default function PostCard({
     return () => {
       alive = false;
     };
-  }, [post.id, post.media_path, post.repost_media_path, post.repost_media_type, post.author_avatar_url, post.avatar_url, dataSaver, imgLoaded]);
+  }, [post.id, post.media_path, post.media_type, post.repost_media_path, post.repost_media_type, post.author_avatar_url, post.avatar_url, dataSaver, imgLoaded]);
 
   // توقيع روابط الوسائط المتعددة — بنفس شرط توفير البيانات زي الصورة الواحدة
   useEffect(() => {
     let alive = true;
     if (mediaList.length > 0 && (!dataSaver || imgLoaded)) {
-      Promise.all(mediaList.map((m) => postMediaUrl(m.path))).then((urls) => {
+      Promise.all(
+        mediaList.map((m) =>
+          !VIDEO_ENABLED && m.type === 'video'
+            ? Promise.resolve(null)
+            : postMediaUrl(m.path),
+        ),
+      ).then((urls) => {
         if (alive) setMediaUrls(urls);
       });
     }
@@ -373,10 +405,21 @@ export default function PostCard({
   // عشان ميطلعش صفحة سوداء، ولو مفيش ولا صورة بتحمل مفيش منطقة وسائط أصلًا.
   const visibleMedia = useMemo(
     () =>
-      mediaUrls
-        .map((url, i) => ({ url, type: mediaList[i]?.type ?? null }))
+      mediaList
+        .map((m, i) => ({
+          // فيديو قديم أثناء التعطيل: مكان محفوظ في الكاروسيل
+          // بعنصر نائب، من غير رابط موقّع ولا تحميل.
+          url:
+            mediaUrls[i] ??
+            (!VIDEO_ENABLED &&
+            m.type === 'video' &&
+            (dataSaver || mediaUrls.length === mediaList.length)
+              ? `video-paused-${i}`
+              : null),
+          type: m.type ?? null,
+        }))
         .filter((m): m is { url: string; type: string | null } => !!m.url),
-    [mediaUrls, mediaList],
+    [mediaUrls, mediaList, dataSaver],
   );
 
   // عناصر عارض الصور (صور + فيديو بس — الفويس مالوش عارض)
@@ -809,9 +852,13 @@ export default function PostCard({
                     <NaturalImage uri={mediaUrl} />
                   </TouchableOpacity>
                 ) : null}
-                {mediaUrl && post.media_type === 'video' ? (
+                {post.media_type === 'video' &&
+                (VIDEO_ENABLED ? !!mediaUrl : true) ? (
                   <View style={styles.mediaBleed}>
-                    <ReelVideo url={mediaUrl} onDoubleTap={handleVideoDoubleTap} />
+                    <ReelVideo
+                      url={mediaUrl ?? ''}
+                      onDoubleTap={handleVideoDoubleTap}
+                    />
                   </View>
                 ) : null}
               </>
@@ -909,7 +956,12 @@ export default function PostCard({
           </View>
         ) : null}
 
-        {(post.media_path || mediaList.length > 0) && dataSaver && !imgLoaded ? (
+        {(post.media_path || mediaList.length > 0) &&
+        dataSaver &&
+        !imgLoaded &&
+        (VIDEO_ENABLED ||
+          mediaList.some((m) => m.type !== 'video') ||
+          (mediaList.length === 0 && post.media_type !== 'video')) ? (
           <TouchableOpacity
             style={styles.tapToLoad}
             onPress={() => setImgLoaded(true)}>

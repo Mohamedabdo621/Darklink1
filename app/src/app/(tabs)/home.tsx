@@ -658,24 +658,29 @@ export default function Home() {
           contentContainerStyle={{ gap: spacing.md, paddingVertical: 2, paddingHorizontal: spacing.md }}>
           {/* "قصتي": لو عندي ستوريهات الدوس عليها يفتح الستوري بتاعي (وضع المالك)،
               ولو مفيش يفتح إنشاء قصة جديدة — وعلامة + بتضيف قصة جديدة على طول */}
-          <TouchableOpacity
-            style={styles.storyItem}
-            onPress={() =>
-              myGroup
-                ? router.push({
-                    pathname: '/story-viewer',
-                    params: { userId: profile.id },
-                  })
-                : router.push('/story-new')
-            }>
+          <View style={styles.storyItem}>
+            {/* الحلقة والـ+ أخوات مش متداخلين: Touchable جوه Touchable
+                على أندرويد كان بيخلي دوسة الـ+ تفتح العارض بدل إنشاء
+                ستوري جديدة. */}
             <View>
-              {myGroup ? (
-                <StoryRing uri={avatar} name={name} size={72} seen={false} />
-              ) : (
-                <Avatar uri={avatar} name={name} size={72} />
-              )}
+              <TouchableOpacity
+                onPress={() =>
+                  myGroup
+                    ? router.push({
+                        pathname: '/story-viewer',
+                        params: { userId: profile.id },
+                      })
+                    : router.push('/story-new')
+                }>
+                {myGroup ? (
+                  <StoryRing uri={avatar} name={name} size={72} seen={false} />
+                ) : (
+                  <Avatar uri={avatar} name={name} size={72} />
+                )}
+              </TouchableOpacity>
               <TouchableOpacity
                 style={styles.storyPlus}
+                hitSlop={12}
                 onPress={() => router.push('/story-new')}>
                 <Text style={{ color: colors.onPrimary, fontSize: 13, fontWeight: '700' }}>
                   +
@@ -687,7 +692,7 @@ export default function Home() {
               onPress={() => router.navigate('/(tabs)/profile')}>
               <Text style={styles.storyLabel}>{t('home.yourStory')}</Text>
             </IntentionalPressable>
-          </TouchableOpacity>
+          </View>
           {storyGroups
             .filter((g) => !g.mine)
             .map((g) => (

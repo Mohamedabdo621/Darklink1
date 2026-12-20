@@ -422,30 +422,46 @@ export default function TabsLayout() {
   // كل صفحة مغلفة برقمها: فيديو التغذية يعرف صفحته وبوابة
   // التشغيل تقارنها بالتبويب النشط (الصفحات حية مع بعض و
   // useFocusEffect مش بيـblur بينهم).
+  // غلاف كل صفحة معتم ومقصوص (تداخل الصفحات 2026-12-20): نفس
+  // colors.bg بتاع AppBackground فالشكل المستقر ما يتغيّرش،
+  // لكن الصفحة الجاية ما تبانش من فراغات الحالية أثناء السحبة
+  // ولا فيض (ظل/عنصر عايم) يعدّي لجارته. الاعتماد على
+  // colors.bg بس: تبديل الثيم يعيد بناء الغلافات، والشاشات
+  // memo بلا props فما يعيدوش ريندر. الـ pager نفسه بيحط نفس
+  // الخلفية والقصّ على طبقة الإزاحة — طبقتين مقصودتين.
+  const pageWrapStyle = useMemo(
+    () =>
+      ({
+        flex: 1,
+        overflow: 'hidden',
+        backgroundColor: colors.bg,
+      }) as const,
+    [colors.bg],
+  );
   const pagerPages = useMemo(
     () => [
-      <View key="home" style={{ flex: 1 }} collapsable={false}>
+      <View key="home" style={pageWrapStyle} collapsable={false}>
         <TabPageProvider index={0}>
           <HomePage />
         </TabPageProvider>
       </View>,
-      <View key="chats" style={{ flex: 1 }} collapsable={false}>
+      <View key="chats" style={pageWrapStyle} collapsable={false}>
         <TabPageProvider index={1}>
           <ChatsPage />
         </TabPageProvider>
       </View>,
-      <View key="discover" style={{ flex: 1 }} collapsable={false}>
+      <View key="discover" style={pageWrapStyle} collapsable={false}>
         <TabPageProvider index={2}>
           <DiscoverPage />
         </TabPageProvider>
       </View>,
-      <View key="profile" style={{ flex: 1 }} collapsable={false}>
+      <View key="profile" style={pageWrapStyle} collapsable={false}>
         <TabPageProvider index={3}>
           <ProfilePage />
         </TabPageProvider>
       </View>,
     ],
-    [],
+    [pageWrapStyle],
   );
   // الويب: الصفحة نفسها بتسكرول في كل التبويبات (بما فيها
   // المحادثات والبحث)، فبنرصد سكرول النافذة هنا مرة واحدة.
@@ -552,10 +568,15 @@ export default function TabsLayout() {
                 // نفس العرض = مفيش ريندر (onLayout ممكن يتكرر)
                 setBarWidth((prev) => (prev === width ? prev : width));
               }}>
-              {/* بلور خفيف ورا الأيقونات فوق لون الشريط شبه المعتم
-                  (حبة عايمة زي المعاينة المعتمدة). */}
+              {/* بلور مخفّف ورا الأيقونات فوق لون الشريط شبه
+                  المعتم أصلًا (alpha ‏0.92/0.94، فالشكل ما
+                  يتغيّرش عمليًا) — تخفيف 2026-12-20: 40/50 ←
+                  24/28. على أندرويد blurMethod الافتراضي 'none'
+                  (طبقة شفافة بلا بلور حقيقي ولا تكلفته)، فالتخفيف
+                  بيفرق على iOS/الويب بس، وممنوع dimezis هنا
+                  لأنه هيضيف تكلفة بلور حقيقي فوق صفحات بتتحرك. */}
               <BlurView
-                intensity={resolved === 'light' ? 40 : 50}
+                intensity={resolved === 'light' ? 24 : 28}
                 tint={resolved === 'light' ? 'light' : 'dark'}
                 pointerEvents="none"
                 style={[StyleSheet.absoluteFill, { borderRadius: radius.full }]}

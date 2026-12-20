@@ -17,6 +17,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { downloadMedia, fileNameFromPath } from '../lib/mediaDownload';
 import * as ScreenCapture from 'expo-screen-capture';
 import { appAlert } from '../lib/dialog';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
+import { VideoPlaceholder } from '../components/VideoPlaceholder';
 
 type ViewerItem = { url: string; type: string };
 
@@ -52,7 +54,15 @@ function parseItems(params: { url?: string; type?: string; photos?: string }): V
 }
 
 /** فيديو داخل العارض — بيتشغل لما يبقى الصورة النشطة بس */
-function ViewerVideo({ url, active }: { url: string; active: boolean }) {
+function ViewerVideo(props: { url: string; active: boolean }) {
+  // الفيديو متوقف مؤقتًا: عنصر نائب بملء العارض، بلا مشغّل.
+  if (!VIDEO_ENABLED) {
+    return <VideoPlaceholder style={styles.media} />;
+  }
+  return <ViewerVideoPlayer {...props} />;
+}
+
+function ViewerVideoPlayer({ url, active }: { url: string; active: boolean }) {
   const player = useVideoPlayer(url, (p) => {
     p.loop = true; // شاشة كاملة: يعيد نفسه زي الريلز
   });
@@ -185,13 +195,16 @@ export default function MediaViewer() {
   }, [index, items.length]);
   const [activeIndex, setActiveIndex] = useState(startIndex);
   const item = items[activeIndex] ?? null;
+  // أثناء تعطيل الفيديو لا زر تحميل لعنصر فيديو قديم
+  const showDownload =
+    canDownload && (VIDEO_ENABLED || item?.type !== 'video');
 
   const goNext = () => setActiveIndex((cur) => Math.min(items.length - 1, cur + 1));
   const goPrev = () => setActiveIndex((cur) => Math.max(0, cur - 1));
 
   /** تنزيل الصورة/الفيديو الحالي إلى المعرض (أو تحميله على الويب) */
   const onDownload = async () => {
-    if (!canDownload || !item?.url) return;
+    if (!showDownload || !item?.url) return;
     const clean = item.url.split('?')[0];
     const result = await downloadMedia(item.url, fileNameFromPath(clean));
     if (result === 'ok') appAlert(t('common.success'), t('chat.downloaded'));
@@ -220,7 +233,7 @@ export default function MediaViewer() {
           </Text>
         </View>
       ) : null}
-      {canDownload ? (
+      {showDownload ? (
         <GlassIconButton
           name="download-outline"
           size={22}

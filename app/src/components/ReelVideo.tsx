@@ -15,6 +15,8 @@ import { useFocusEffect } from 'expo-router';
 import { formatClock } from '../lib/videoProcess';
 import { useTheme } from '../contexts/ThemeContext';
 import { useVideoPreviewsHeld } from '../lib/videoPreviewHold';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
+import { VideoPlaceholder } from './VideoPlaceholder';
 import {
   registerFeedVideoPause,
   useFeedVideoGateOpen,
@@ -40,7 +42,21 @@ const LONG_PRESS_MS = 350;
 const DOUBLE_TAP_MS = 300;
 const MOVE_CANCEL_PX = 10;
 
-export function ReelVideo({
+export function ReelVideo(props: {
+  url: string;
+  onDoubleTap?: () => void;
+}) {
+  // الفيديو متوقف مؤقتًا (featureFlags): عنصر نائب هادئ بنفس إطار
+  // 4:5، والمشغّل نفسه لا يُركّب أصلًا فلا تحميل ولا تشغيل.
+  if (!VIDEO_ENABLED) {
+    return (
+      <VideoPlaceholder style={{ width: '100%', aspectRatio: 4 / 5 }} />
+    );
+  }
+  return <ReelVideoPlayer {...props} />;
+}
+
+function ReelVideoPlayer({
   url,
   onDoubleTap,
 }: {

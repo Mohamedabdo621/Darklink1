@@ -18,6 +18,7 @@ import type { SharedPostPreview } from '../lib/types';
 import { fetchSharedPost } from '../services/chat';
 import { avatarSignedUrl } from '../services/profile';
 import { postMediaUrl } from '../services/timeline';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 /**
  * كارت منشور/فيديو مشترك جوه الشات (بند 3): معاينة من get_shared_post
@@ -150,11 +151,17 @@ export function SharedPostCard({
           ) : (
             <View style={[styles.media, styles.mediaPlaceholder]}>
               <Ionicons
-                name={mediaType === 'video' ? 'videocam-outline' : 'image-outline'}
+                name={
+                  mediaType === 'video'
+                    ? VIDEO_ENABLED
+                      ? 'videocam-outline'
+                      : 'videocam-off-outline'
+                    : 'image-outline'
+                }
                 size={26}
                 color={mutedColor}
               />
-              {mediaType === 'video' ? (
+              {mediaType === 'video' && VIDEO_ENABLED ? (
                 <View style={styles.playBadge}>
                   <Ionicons name="play" size={22} color={colors.white} />
                 </View>

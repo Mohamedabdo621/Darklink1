@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 /**
  * ورقة «+»: منشور / ريلز / ستوري — بلا صف إلغاء.
@@ -30,10 +31,12 @@ export default function CreateSheet({
   const close = (then?: () => void) => {
     onClose();
     // التنقل بعد ما الورقة تنزل بنعومة
-    if (then) setTimeout(then, 300);
+    // بعد اكتمال نزول الورقة وفكّ الـ Modal (340ms) — التنقل وهي
+    // لسه مفتوحة كان بيضيع تحتها على أندرويد فشاشة النشر ما تفتحش.
+    if (then) setTimeout(then, 420);
   };
 
-  const rows: {
+  const allRows: {
     key: string;
     icon: React.ComponentProps<typeof Ionicons>['name'];
     label: string;
@@ -59,6 +62,10 @@ export default function CreateSheet({
       go: () => router.push('/story-new'),
     },
   ];
+  // الفيديو متوقف مؤقتًا: صف «ريلز» مخفي، والمنشور/الستوري باقيان.
+  const rows = VIDEO_ENABLED
+    ? allRows
+    : allRows.filter((r) => r.key !== 'reel');
 
   return (
     <SmoothSheet visible={visible} onClose={() => close()} sheetStyle={styles.sheet}>

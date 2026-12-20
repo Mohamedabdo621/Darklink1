@@ -204,8 +204,9 @@ export default function ComposePost() {
   }, [profile?.avatar_url]);
   // زر النشر بينوّر أول ما يبقى فيه نص أو مرفق أو استطلاع (عرض بس —
   // منطق النشر والتحقق في submit زي ما هو بالظبط)
-  const publishActive =
-    body.trim().length > 0 || imageUris.length > 0 || !!mediaUri || pollOn;
+  // الخادم (create_post) بيشترط نصًا حتى مع صورة/فويس، فالزر بينوّر
+  // بالنص بس — قبل كده كان بينوّر بالصورة وبعدين يرفض النشر.
+  const publishActive = body.trim().length > 0;
 
   const clearMedia = () => {
     setImageUris([]);
@@ -328,7 +329,9 @@ export default function ComposePost() {
     }
     const poll = pollOn ? { question: pollQuestion.trim(), options } : null;
     setBusy(true);
-    const res =
+    let res: { ok: boolean; reason?: string };
+    try {
+      res =
       imageUris.length > 1
         ? await submitMulti(poll)
         : await createPost(
@@ -340,6 +343,9 @@ export default function ComposePost() {
             repostId,
             activeIdentityId,
           );
+    } catch {
+      res = { ok: false, reason: 'error' };
+    }
     setBusy(false);
     if (res.ok) {
       appAlert(

@@ -3,6 +3,7 @@ import { withTimeout } from '../lib/withTimeout';
 import { logError } from './errorLog';
 import i18n from '../i18n';
 import { supabase } from '../lib/supabase';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
 import {
@@ -655,6 +656,8 @@ export async function sendMediaMessage(
   /** تعليق اختياري كنص عادي */
   caption?: string | null,
 ) {
+  // الفيديو متوقف مؤقتًا (featureFlags): لا إرسال فيديو من أي مسار
+  if (!VIDEO_ENABLED && type === 'video') return null;
   const trimmedCaption = caption?.trim() ? caption.trim().slice(0, 500) : null;
   return insertMessage(conversationId, senderId, {
     type,

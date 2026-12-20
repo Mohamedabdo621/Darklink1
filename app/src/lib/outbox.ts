@@ -7,6 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import { appAlert } from './dialog';
 import i18n from '../i18n';
+import { VIDEO_ENABLED } from './featureFlags';
 import type { Message } from './types';
 import {
   clearChatSendError,
@@ -309,6 +310,10 @@ export async function flushOutbox(): Promise<void> {
   try {
     const items = (await loadOutbox()).sort((a, b) => a.createdAt - b.createdAt);
     for (const item of items) {
+      // الفيديو متوقف مؤقتًا: فيديو معلّق من قبل التعطيل يفضل مركون
+      // في الطابور كما هو (بلا حذف وبلا استهلاك محاولات) لحد ما
+      // الفيديو يرجع، وباقي الرسايل بتكمل عادي.
+      if (!VIDEO_ENABLED && item.type === 'video') continue;
       // مركون بعد استنفاد المحاولات — اتنبّه عنه قبل كده، مستني المستخدم
       if (item.attempts >= MAX_ATTEMPTS) continue;
       let msg: Message | null = null;

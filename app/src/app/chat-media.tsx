@@ -23,6 +23,8 @@ import { decryptedMediaUri, fetchConversationMedia } from '../services/chat';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import type { Message } from '../lib/types';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
+import { VideoPlaceholder } from '../components/VideoPlaceholder';
 
 /** منع تحميل الوسائط — نفس قاعدة شاشة الشات بالظبط: العلم العام
  *  أو قائمة المحظور عنهم. قراءة العلم بس كانت بتسيب التحميل شغال
@@ -70,7 +72,7 @@ export default function ChatMedia() {
       const map: Record<string, string> = {};
       await Promise.all(
         msgs.map(async (m) => {
-          if (m.media_path) {
+          if (m.media_path && (VIDEO_ENABLED || m.type !== 'video')) {
             // المشفرة بتتفك لملف محلي، والعادية رابط موقّع زي قبل كده.
             const u = await decryptedMediaUri(m, activeIdentityId);
             if (u) map[m.id] = u;
@@ -114,6 +116,8 @@ export default function ChatMedia() {
 
   const open = useCallback(
     (m: Message) => {
+      // الفيديو متوقف مؤقتًا: بلاطة الفيديو عنصر نائب لا يفتح عارضًا
+      if (!VIDEO_ENABLED && m.type === 'video') return;
       const url = urls[m.id];
       if (!url) return;
       router.push({
@@ -171,7 +175,9 @@ export default function ChatMedia() {
           contentContainerStyle={styles.grid}
           renderItem={({ item }) => (
             <TouchableOpacity style={styles.tile} onPress={() => open(item)}>
-              {urls[item.id] ? (
+              {!VIDEO_ENABLED && item.type === 'video' ? (
+                <VideoPlaceholder compact style={styles.thumb} />
+              ) : urls[item.id] ? (
                 <Image
                   source={{ uri: urls[item.id] }}
                   style={styles.thumb}
@@ -180,7 +186,7 @@ export default function ChatMedia() {
               ) : (
                 <View style={[styles.thumb, styles.tileLoading]} />
               )}
-              {item.type === 'video' ? (
+              {item.type === 'video' && VIDEO_ENABLED ? (
                 <View style={styles.playBadge}>
                   <Ionicons name="play" size={22} color={colors.white} />
                 </View>

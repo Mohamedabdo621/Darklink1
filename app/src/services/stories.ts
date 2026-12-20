@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
 import type { PublicProfile, Story, StoryAudience } from '../lib/types';
+import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 // ---------------- الستوري ----------------
 
@@ -81,6 +82,8 @@ export async function createVideoStory(
   durationSec?: number,
   audience: StoryAudience = 'all',
 ): Promise<boolean> {
+  // الفيديو متوقف مؤقتًا (featureFlags): لا ستوري فيديو من أي مسار
+  if (!VIDEO_ENABLED) return false;
   const path = `${myId}/${Date.now()}.mp4`;
   const bytes = await readLocalFileBytes(localUri);
   const stored = await uploadMedia('stories', path, bytes, 'video/mp4');

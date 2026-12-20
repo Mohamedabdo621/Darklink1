@@ -20,6 +20,7 @@ import Reanimated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import type { TabPagerHandle, TabPagerProps } from './TabPager';
+import { useTheme } from '../contexts/ThemeContext';
 import {
   PAGER_DIRECTION_LOCK_DISTANCE,
   PAGER_DIRECTION_LOCK_RATIO,
@@ -49,6 +50,14 @@ import {
 //   translateX = اتجاه × (رقم الصفحة − التقدّم) × العرض،
 //   الاتجاه ‎-1 في العربي (الصفحة التالية على الشمال، السحب
 //   يمين يجيبها) و ‎+1 في الإنجليزي.
+// - كل صفحة معتمة (colors.bg) ومقصوصة overflow:hidden والحاوية
+//   كذلك، فمفيش صفحة تبان من فراغات جارتها أثناء السحبة.
+// - تجميد غير الحالية: البعيدة display:none (بره الرسم والتخطيط
+//   وحالتها محفوظة)، والجارة بلا لمس/قارئ شاشة وفيديوهاتها
+//   مقفولة ببوابة التبويب — لكنها بتفضل مرسومة عشان السحبة
+//   تكشفها فورًا، واشتراكاتها الحية شغالة (فورية المحادثات/
+//   الشارات). تجميدها كليًا (Activity/react-freeze) كان هيكشف
+//   شريط فاضي أول السحبة ويفكّ الاشتراكات ويربطها كل تبديلة.
 
 // memo: عناصر الصفحات ثابتة من الـ layout، فريندر الـ pager
 // (تبديل صفحة/قفل كاروسيل) ما يعيدش ريندر الصفحات نفسها.
@@ -59,6 +68,7 @@ const PagerPage = memo(function PagerPage({
   rtl,
   isCurrent,
   hidden,
+  bgColor,
   children,
 }: {
   index: number;
@@ -68,6 +78,8 @@ const PagerPage = memo(function PagerPage({
   isCurrent: boolean;
   /** بعيدة عن المستقرة والقادمة: بره شجرة الرسم، حالتها محفوظة */
   hidden: boolean;
+  /** خلفية معتمة بلون خلفية التطبيق نفسه (colors.bg) */
+  bgColor: string;
   children: React.ReactNode;
 }) {
   const animatedStyle = useAnimatedStyle(
@@ -98,6 +110,16 @@ const PagerPage = memo(function PagerPage({
           start: 0,
           width: '100%',
           zIndex: isCurrent ? 1 : 0,
+          // تداخل الصفحات (2026-12-20): كل صفحة معتمة ومقصوصة
+          // على حدودها. الصفحات كانت شفافة (الخلفية من الـ root)
+          // ومتراكبة absolute، فأثناء السحبة الصفحة الجاية كانت
+          // بتبان من فراغات الحالية قبل ما توصل مكانها، وأي ظل/
+          // عنصر عايم بيفيض بره حدود صفحته كان بيلطّخ الجارة.
+          // اللون هو colors.bg نفسه بتاع AppBackground، فالمستقرة
+          // شكلها ما يتغيّرش مليمتر، والقصّ بيحبس الفيض جوه
+          // الصفحة. الشيتات/الحوارات Modal بره الشجرة دي أصلًا.
+          backgroundColor: bgColor,
+          overflow: 'hidden',
           // بديل offscreenPageLimit=1 بتاع الـ pager الناتيف قبل
           // #59: الصفحة البعيدة بتخرج من شجرة الرسم والتخطيط
           // (display:none) فما تستهلكش رسم/تركيب كل فريم، لكن
@@ -116,6 +138,8 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
   { initialPage, rtl, scrollEnabled, progress, onPageStateChange, onPageSelected, children },
   ref,
 ) {
+  // لون خلفية الصفحات المعتمة — بيتبدّل مع الثيم (داكن/فاتح/ملكي)
+  const { colors } = useTheme();
   const count = children.length;
   const maxPage = Math.max(0, count - 1);
   // initialPage للتركيب الأول بس (زي الـ pager الناتيف): تبديل
@@ -410,7 +434,10 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
   return (
     <GestureDetector gesture={pan}>
       <View
-        style={{ flex: 1, overflow: 'hidden' }}
+        // الحاوية نفسها معتمة ومقصوصة: أي شريط يبان لحظة بين
+        // صفحتين (تقريب إزاحة/مقاومة طرف) يبقى لون الخلفية
+        // السادة، مش الصفحة اللي وراها ولا فراغ شفاف.
+        style={{ flex: 1, overflow: 'hidden', backgroundColor: colors.bg }}
         onLayout={(e) => {
           const width = e.nativeEvent.layout.width;
           if (width > 0 && width !== pageWidth.value) {
@@ -425,6 +452,7 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
             pageWidth={pageWidth}
             rtl={rtl}
             isCurrent={index === visiblePage}
+            bgColor={colors.bg}
             hidden={
               Math.abs(index - settledPage) > 1 &&
               (!expandIncoming ||
