@@ -179,48 +179,64 @@ interface ReactionRow {
   emoji: string;
 }
 
-/** تجميع تفاعلات مجموعة رسائل: خريطة message_id -> ملخصات */
+/**
+ * تجميع تفاعلات مجموعة رسائل: خريطة message_id -> ملخصات.
+ * بترجع null لو الجلب فشل — المستدعي لازم يسيب المعروض زي ما هو،
+ * مش يصفّره كأن مفيش تفاعلات (فشل شبكة لحظي كان بيمسح الكبسولة).
+ * التجميع بشخص-شخص: تفاعل واحد لكل شخص على الرسالة مهما وصلت
+ * صفوف مكررة، وترتيب ثابت حسب REACTION_EMOJIS عشان الكبسولة
+ * ما تقلبش ترتيبها بين جلب وجلب.
+ */
 export async function fetchReactions(
   messageIds: string[],
   myId: string,
-): Promise<Record<string, { emoji: string; count: number; mine: boolean }[]>> {
+): Promise<Record<string, { emoji: string; count: number; mine: boolean }[]> | null> {
   const out: Record<string, { emoji: string; count: number; mine: boolean }[]> = {};
   if (!messageIds.length) return out;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('message_reactions')
     .select('message_id, user_id, emoji')
     .in('message_id', messageIds);
-  const byMsg = new Map<string, ReactionRow[]>();
+  if (error) return null;
+  const byMsg = new Map<string, Map<string, string>>();
   for (const r of (data ?? []) as ReactionRow[]) {
-    const arr = byMsg.get(r.message_id) ?? [];
-    arr.push(r);
-    byMsg.set(r.message_id, arr);
+    const byUser = byMsg.get(r.message_id) ?? new Map<string, string>();
+    byUser.set(r.user_id, r.emoji);
+    byMsg.set(r.message_id, byUser);
   }
-  for (const [mid, rows] of byMsg) {
+  for (const [mid, byUser] of byMsg) {
     const byEmoji = new Map<string, { count: number; mine: boolean }>();
-    for (const r of rows) {
-      const cur = byEmoji.get(r.emoji) ?? { count: 0, mine: false };
+    for (const [userId, emoji] of byUser) {
+      const cur = byEmoji.get(emoji) ?? { count: 0, mine: false };
       cur.count += 1;
-      if (r.user_id === myId) cur.mine = true;
-      byEmoji.set(r.emoji, cur);
+      if (userId === myId) cur.mine = true;
+      byEmoji.set(emoji, cur);
     }
-    out[mid] = [...byEmoji.entries()].map(([emoji, v]) => ({
-      emoji,
-      count: v.count,
-      mine: v.mine,
-    }));
+    out[mid] = [...byEmoji.entries()]
+      .map(([emoji, v]) => ({ emoji, count: v.count, mine: v.mine }))
+      .sort(
+        (a, b) =>
+          REACTION_EMOJIS.indexOf(a.emoji as (typeof REACTION_EMOJIS)[number]) -
+          REACTION_EMOJIS.indexOf(b.emoji as (typeof REACTION_EMOJIS)[number]),
+      );
   }
   return out;
 }
 
-/** إضافة/تغيير/إزالة تفاعلي على رسالة (نفس الإيموجي = إزالة) */
-export async function toggleReaction(
+/**
+ * تثبيت تفاعلي على رسالة بقيمة مطلقة: إيموجي = ده تفاعلي (upsert
+ * على المفتاح message_id+user_id فبيستبدل القديم، واحد لكل شخص)،
+ * null = إزالة. القيمة المطلقة مقصودة: قرار الإزالة/التبديل بيتحسب
+ * عند الضغطة من أحدث نية محلية، والكتابة نفسها ما تعتمدش على حالة
+ * قديمة — فحتى لو وصلت متأخرة ما ترجّعش تفاعل أقدم فوق الأحدث
+ * (المستدعي بيسلسل كتابات نفس الرسالة بترتيب الضغطات).
+ */
+export async function setMyReaction(
   messageId: string,
   myId: string,
-  emoji: string,
-  myCurrent: string | null,
+  emoji: string | null,
 ): Promise<boolean> {
-  if (myCurrent === emoji) {
+  if (emoji === null) {
     const { error } = await supabase
       .from('message_reactions')
       .delete()

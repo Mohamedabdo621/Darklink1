@@ -1,109 +1,63 @@
-// DARKLINK — منطق اتجاه سحبة تبويبات الـ pager (بند 2026-12-20/1)
+// DARKLINK — منطق تقدّم صفحات الـ pager الأصلي (2026-12-27)
 //
-// القاعدة المعتمدة: التمرير العمودي بميلة جانبية بسيطة لا يبدّل
-// التبويب أبدًا. التبديل فقط بسحبة أفقية مقصودة، واتجاه اللمسة
-// يتقفل مبكرًا عند أول قرار:
-//   أفقي  ⇔  |dx| ≥ 24  و  |dx| > 1.73 × |dy|
-// (زاوية أضيق من ~30° عن الأفقي). لو وصل |dx| لـ24 من غير ما
-// يحقق النسبة، أو وصل |dy| لـ24 قبلها، اللمسة عمودية لباقي
-// عمرها — حتى لو مال الإصبع جانبيًا بعد كده في نفس اللمسة.
+// السحب نفسه بقى ملك react-native-pager-view الناتيف (Compose
+// على أندرويد / TabView على iOS): هو اللي بيقفل الاتجاه، فالتمرير
+// العمودي بميلة جانبية ما يبدّلش التبويب، والسحبة الأفقية
+// الواضحة تبدّل صفحة واحدة وتستقر عليها بنعومة ناتيف. مفيش
+// إيماءة يدوية هنا ولا في TabPager.native.tsx بعد كده.
 //
-// الملف ده نقي (بلا React Native) عشان يتختبر بـ node مباشرة
-// (scripts/tab-pager-direction.test.mjs). الـ worklets في
-// TabPager.native.tsx بتكرّر نفس الحساب inline بنفس الثوابت
-// المستوردة من هنا — ممنوع استدعاء دوال JS عادية من جوه worklet
-// (كراش تاريخي: animateTo)، فأي تعديل هنا لازم ينعكس هناك.
+// اللي فاضل عندنا حساب واحد بس: تحويل حدث onPageScroll الناتيف
+// (position + offset) لتقدّم منطقي 0..عدد-1 تقراه الكبسولة على
+// UI thread في نفس الفريم:
+// - أندرويد (LTR وRTL): position/offset منطقيين أصلًا بترتيب
+//   التبويبات (الرئيسية=0)، فالتقدّم = position + offset.
+// - iOS في RTL: position بيتحسب من الشمال فيزيائيًا، بينما
+//   setPage/onPageSelected بترتيب القراءة (الرئيسية=0 على
+//   اليمين)، فلازم مرآة: التقدّم = (عدد-1) − (position+offset).
+// - القصّ على [0, عدد-1] دايمًا: أي overscroll/تقريب عند
+//   الطرفين ما يهربش بالكبسولة بره الشريط.
+//
+// الملف نقي (بلا React Native) عشان يتختبر بـ node مباشرة
+// (scripts/tab-pager-direction.test.mjs). الـ worklet في
+// TabPager.native.tsx بيكرّر نفس الحساب inline — ممنوع استدعاء
+// دوال JS عادية من جوه worklet (كراش تاريخي)، فأي تعديل هنا
+// لازم ينعكس هناك والعكس.
 
-/** مسافة قفل الاتجاه المبكر (نقطة) */
-export const PAGER_DIRECTION_LOCK_DISTANCE = 24;
-/** نسبة الهيمنة الأفقية المطلوبة عند القفل */
-export const PAGER_DIRECTION_LOCK_RATIO = 1.73;
-/** مقاومة السحب بعد أول/آخر صفحة */
-export const PAGER_EDGE_RESISTANCE = 0.35;
-/** سرعة إفلات (نقطة/ثانية) تعتبر فلينج لصفحة واحدة */
-export const PAGER_FLING_VELOCITY = 500;
-
-export type PagerDirectionDecision = 'pending' | 'horizontal' | 'vertical';
-
-/**
- * قرار اتجاه لمسة واحدة من إزاحتها الكلية عن نقطة البداية.
- * 'pending' = لسه ما وصلتش لمسافة القفل، اللمسة ما تلمسش حاجة
- * (الضغطة والتمرير العمودي يعدّوا زي ما هما).
- */
-export function decidePagerDirection(
-  dx: number,
-  dy: number,
-): PagerDirectionDecision {
-  const absX = Math.abs(dx);
-  const absY = Math.abs(dy);
-  if (absX >= PAGER_DIRECTION_LOCK_DISTANCE) {
-    return absX > PAGER_DIRECTION_LOCK_RATIO * absY
-      ? 'horizontal'
-      : 'vertical';
-  }
-  if (absY >= PAGER_DIRECTION_LOCK_DISTANCE) return 'vertical';
-  return 'pending';
+/** قصّ رقم صفحة على المجال الصحيح لعدد الصفحات. */
+export function clampPagerPage(index: number, count: number): number {
+  if (count <= 0) return 0;
+  return Math.min(Math.max(Math.round(index), 0), count - 1);
 }
 
 /**
- * تقدّم الصفحات المنطقي (0..count-1) أثناء سحبة أفقية مقفولة.
- * activationDx هي إزاحة لحظة القفل: بتتخصم عشان الصفحة ما تنطّش
- * 24 نقطة أول ما الإيماءة تتفعّل. في العربي السحب يمين (+dx)
- * يقدّم للتبويب التالي، وفي الإنجليزي السحب شمال (-dx).
- * السحبة الواحدة تحرّك المجاورة فقط: التقدّم مقصوص على
- * [صفحة البداية −1، +1] مهما طالت السحبة، فصفحة أبعد ما
- * تتكشفش أبدًا في نفس اللمسة. بعد الطرفين (أول/آخر صفحة)
- * المقاومة بتخفف الإزاحة بدل ما تقطعها فجأة.
+ * التقدّم المنطقي المستمر من حدث onPageScroll الناتيف.
+ * mirror=true على iOS RTL بس (position فيزيائي من الشمال).
  */
-export function dragPagerProgress(
-  startProgress: number,
-  translationX: number,
-  activationDx: number,
-  pageWidth: number,
-  rtl: boolean,
+export function pagerProgressFromScroll(
+  position: number,
+  offset: number,
   count: number,
+  mirror: boolean,
 ): number {
-  if (pageWidth <= 0 || count <= 0) return startProgress;
-  const effectiveDx = translationX - activationDx;
-  const raw = rtl
-    ? startProgress + effectiveDx / pageWidth
-    : startProgress - effectiveDx / pageWidth;
-  const base = Math.round(startProgress);
-  const neighborClamped = Math.min(Math.max(raw, base - 1), base + 1);
-  const max = count - 1;
-  if (neighborClamped < 0) return neighborClamped * PAGER_EDGE_RESISTANCE;
-  if (neighborClamped > max) {
-    return max + (neighborClamped - max) * PAGER_EDGE_RESISTANCE;
-  }
-  return neighborClamped;
+  if (count <= 0) return 0;
+  const raw = position + offset;
+  const logical = mirror ? count - 1 - raw : raw;
+  return Math.min(Math.max(logical, 0), count - 1);
+}
+
+/** أقرب صفحة لتقدّم مستمر — للأيقونة النشطة أثناء السحب. */
+export function nearestPagerPage(progress: number, count: number): number {
+  return clampPagerPage(progress, count);
 }
 
 /**
- * صفحة الاستقرار عند الإفلات: فلينج سريع يروح صفحة في اتجاهه،
- * غير كده أقرب صفحة — وبحد أقصى صفحة واحدة عن صفحة بداية
- * السحبة في الحالتين (سحبة = نقلة). velocityX فيزيائية
- * (موجبة = يمين) زي ما بتيجي من الإيماءة.
+ * الصفحة المستقرة لو التقدّم واقف عليها بالظبط (لبوابة تشغيل
+ * الفيديو)، أو null وهو لسه بيتحرك بين صفحتين.
  */
-export function settlePagerTarget(
+export function settledPagerPage(
   progress: number,
-  velocityX: number,
-  pageWidth: number,
-  rtl: boolean,
   count: number,
-  startPage: number,
-): number {
-  const max = Math.max(0, count - 1);
-  if (pageWidth <= 0) return Math.min(Math.max(startPage, 0), max);
-  const logicalVelocityX = rtl ? velocityX : -velocityX;
-  let target: number;
-  if (Math.abs(velocityX) >= PAGER_FLING_VELOCITY) {
-    target =
-      logicalVelocityX > 0
-        ? Math.floor(progress) + 1
-        : Math.ceil(progress) - 1;
-  } else {
-    target = Math.round(progress);
-  }
-  const base = Math.round(startPage);
-  return Math.min(Math.max(target, base - 1, 0), base + 1, max);
+): number | null {
+  const nearest = nearestPagerPage(progress, count);
+  return Math.abs(progress - nearest) < 0.001 ? nearest : null;
 }

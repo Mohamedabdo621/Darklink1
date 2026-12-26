@@ -14,15 +14,17 @@ import { useTranslation } from 'react-i18next';
 import { appAlert } from '../lib/dialog';
 import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
 import { Avatar } from '../components/Avatar';
+import { BirthdatePicker } from '../components/BirthdatePicker';
 import {
-  BirthdateWheels,
+  MIN_AGE,
   ageOfBirthdate,
   birthdateChangeText,
   birthdateIso,
+  defaultBirthdate,
   parseBirthdateIso,
   type BirthdateChangeState,
   type BirthdateValue,
-} from '../components/BirthdateWheels';
+} from '../lib/birthdate';
 import { Logo, NeonButton, NeonInput, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import type { Profile } from '../lib/types';
@@ -53,12 +55,7 @@ export default function CompleteProfile() {
   const [step, setStep] = useState(0);
   const [displayName, setDisplayName] = useState(profile?.display_name ?? '');
   const [birth, setBirth] = useState<BirthdateValue>(
-    () =>
-      parseBirthdateIso(profile?.birthdate) ?? {
-        day: 1,
-        month: 1,
-        year: new Date().getFullYear() - 20,
-      },
+    () => parseBirthdateIso(profile?.birthdate) ?? defaultBirthdate(),
   );
   const [changesLeft, setChangesLeft] = useState<number | null>(null);
   const [gender, setGender] = useState<Gender | null>(
@@ -83,7 +80,7 @@ export default function CompleteProfile() {
   }, [profile?.avatar_url]);
 
   // التاريخ المحفوظ ممكن يوصل بعد أول رندر (الجلب لسه شغال): أول مرة
-  // يظهر بنزامن العجلات عليه منزلقة، وبعد ما المستخدم يلمسها اختياره
+  // يظهر بنزامن المنتقي عليه، وبعد ما المستخدم يختار بنفسه اختياره
   // هو الحكم وما يتكتبش فوقه.
   const [birthTouched, setBirthTouched] = useState(false);
   const [syncedBirthIso, setSyncedBirthIso] = useState<string | null>(null);
@@ -111,7 +108,7 @@ export default function CompleteProfile() {
 
   const savedBirthIso = profile?.birthdate ?? null;
   const age = ageOfBirthdate(birth);
-  const under16 = age < 16;
+  const under16 = age < MIN_AGE;
   const under18 = age < 18;
   const birthLocked = !!savedBirthIso && changesLeft === 0;
   const changeState: BirthdateChangeState = !savedBirthIso
@@ -183,8 +180,9 @@ export default function CompleteProfile() {
         setSuggestions([]);
       }
       setNameErr('');
-      // العجلات بتطلع تاريخ حقيقي مقيّد دايمًا — الباقي بوابة ١٦+
-      if (ageOfBirthdate(birth) < 16) {
+      // المنتقي مقيّد ببوابة ١٦+ وبيطلع تاريخ حقيقي دايمًا — والتحقق
+      // هنا حارس تاني لو التاريخ المحفوظ نفسه تحت ١٦.
+      if (ageOfBirthdate(birth) < MIN_AGE) {
         setBirthErr('');
         setUnderage(true);
         return;
@@ -198,7 +196,7 @@ export default function CompleteProfile() {
 
   const save = async () => {
     if (!profile) return;
-    if (ageOfBirthdate(birth) < 16) {
+    if (ageOfBirthdate(birth) < MIN_AGE) {
       setStep(0);
       setUnderage(true);
       return;
@@ -387,7 +385,7 @@ export default function CompleteProfile() {
             <Text style={[styles.sectionTitle, { marginTop: spacing.lg }]}>
               {t('completeProfile.birthdate')}
             </Text>
-            <BirthdateWheels
+            <BirthdatePicker
               value={birth}
               onChange={(v) => {
                 setBirth(v);
@@ -395,7 +393,6 @@ export default function CompleteProfile() {
                 setBirthErr('');
               }}
               disabled={birthLocked}
-              fadeColor={colors.bg}
               changeState={changeState}
             />
             {birthErr ? (

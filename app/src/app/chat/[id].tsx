@@ -89,8 +89,8 @@ import {
   sendMediaMessage,
   sendVoiceMessage,
   deleteMessageForEveryone,
+  setMyReaction,
   toggleConversationFlag,
-  toggleReaction,
   uploadChatFile,
 } from '../../services/chat';
 import { dismissNotificationsForConversation } from '../../services/push';
@@ -125,6 +125,37 @@ const REC_AXIS_LOCK_PX = 10;
 const REC_AXIS_RELEASE_PX = 8;
 /** مصفوفة تفاعلات فارغة ثابتة — عشان الـ prop ما يتغيرش مع كل ريندر */
 const EMPTY_REACTIONS: { emoji: string; count: number; mine: boolean }[] = [];
+type ReactionSummary = { emoji: string; count: number; mine: boolean };
+/**
+ * ملخص التفاعلات بعد تثبيت تفاعلي أنا على قيمة مطلقة (null = إزالة):
+ * مساهمتي القديمة بتتشال من أي مكان ظهرت فيه (واحد لكل شخص حتى لو
+ * الحالة فيها بقايا)، والجديد بيتحط مكانه — بترتيب REACTION_EMOJIS
+ * الثابت نفسه اللي fetchReactions بترجع بيه، فالكبسولة ما تقلبش.
+ */
+function withMyReaction(
+  current: ReactionSummary[],
+  target: string | null,
+): ReactionSummary[] {
+  const next: ReactionSummary[] = [];
+  for (const r of current) {
+    const count = r.count - (r.mine ? 1 : 0);
+    if (count > 0) next.push({ emoji: r.emoji, count, mine: false });
+  }
+  if (target !== null) {
+    const ex = next.find((r) => r.emoji === target);
+    if (ex) {
+      ex.count += 1;
+      ex.mine = true;
+    } else {
+      next.push({ emoji: target, count: 1, mine: true });
+    }
+  }
+  return next.sort(
+    (a, b) =>
+      REACTION_EMOJIS.indexOf(a.emoji as (typeof REACTION_EMOJIS)[number]) -
+      REACTION_EMOJIS.indexOf(b.emoji as (typeof REACTION_EMOJIS)[number]),
+  );
+}
 /** كلامنا (نص رسائلنا) أبيض واضح صريح — بلا شفافية ولا لون ثيم */
 const MINE_TEXT = '#ffffff';
 /** قياس الفقاعة الحقيقي على الشاشة لحظة الضغطة المطولة — منه بتترسم
@@ -438,9 +469,75 @@ export default function ChatScreen({
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const inputRef = useRef<any>(null);
   const swipeRefs = useRef(new Map<string, { close: () => void }>());
-  const [reactions, setReactions] = useState<
-    Record<string, { emoji: string; count: number; mine: boolean }[]>
-  >({});
+  const [reactions, setReactions] = useState<Record<string, ReactionSummary[]>>({});
+  /**
+   * حماية التفاعلات من رجوع القديم فوق الجديد (لايك ثم ضحك كان
+   * بيرجع لايك لوحده): كل حدث realtime كان بيجلب ملخص الرسالة
+   * ويكتبه فوق الحالة من غير أي ترتيب، فجلبة بدأت قبل التبديل
+   * وخلصت بعده كانت بترجّع التفاعل القديم نهائيًا ومفيش حدث
+   * بعدها يصلّحه. الحل من الجذر بأربع قطع:
+   * ١) نية محلية لكل رسالة (أحدث قيمة اخترتها + رقم تسلسل بيزيد
+   *    مع كل ضغطة وكل كتابة تخلص) — أي جلبة بدأت قبل آخر تغيير
+   *    نية نتيجتها لقطة قديمة وبتترمي.
+   * ٢) رقم تسلسل لكل جلبة رسالة — الأحدث بدءًا بس هي اللي تطبّق،
+   *    فجلبتين متداخلتين ما يخلصوش بترتيب معكوس فوق بعض.
+   * ٣) كتابات نفس الرسالة متسلسلة بترتيب الضغطات وبقيم مطلقة —
+   *    الخادم نفسه ما يستقبلش القديم بعد الجديد.
+   * ٤) صدى تفاعلي أنا من realtime بيتم تجاهله (المتفائل معروض
+   *    أصلًا) — ومزامنة الحقيقة بتحصل مرة واحدة بعد آخر كتابة.
+   */
+  const reactionsRef = useRef<Record<string, ReactionSummary[]>>({});
+  const reactionIntentRef = useRef(
+    new Map<string, { emoji: string | null; seq: number }>(),
+  );
+  const reactionFetchSeqRef = useRef(new Map<string, number>());
+  const reactionWriteChainRef = useRef(new Map<string, Promise<void>>());
+  const reactionWritePendingRef = useRef(new Map<string, number>());
+  /** تطبيق ملخص رسالة واحدة — المرجع هو المصدر المتزامن والحالة
+   *  مراية ليه، فالضغطات المتتالية تقرا أحدث قيمة مش نسخة ريندر */
+  const applyReactionSummary = useCallback(
+    (messageId: string, summary: ReactionSummary[]) => {
+      const next = { ...reactionsRef.current, [messageId]: summary };
+      reactionsRef.current = next;
+      setReactions(next);
+    },
+    [],
+  );
+  /**
+   * جلب ملخص رسالة وتطبيقه بحارس التسلسل. بترجع true لو اتطبّق.
+   * النتيجة بتترمي لو: بدأت جلبة أحدث لنفس الرسالة، أو النية
+   * المحلية اتغيرت أثناء الجلب (ضغطة/كتابة خلصت — اللقطة أقدم من
+   * آخر اختيار)، أو الجلب نفسه فشل (المعروض يفضل زي ما هو).
+   * اللي رمى النتيجة مش بيضيّع مزامنة: الجلبة الأحدث أو تأكيد
+   * آخر كتابة بيجيب الحقيقة كاملة بعدها.
+   */
+  const refreshReactions = useCallback(
+    async (messageId: string): Promise<boolean> => {
+      const fetchSeq = (reactionFetchSeqRef.current.get(messageId) ?? 0) + 1;
+      reactionFetchSeqRef.current.set(messageId, fetchSeq);
+      const intentSeqAtStart = reactionIntentRef.current.get(messageId)?.seq ?? 0;
+      const fresh = await fetchReactions([messageId], activeIdentityId);
+      if (!fresh) return false;
+      if (reactionFetchSeqRef.current.get(messageId) !== fetchSeq) return false;
+      if ((reactionIntentRef.current.get(messageId)?.seq ?? 0) !== intentSeqAtStart)
+        return false;
+      const summary = fresh[messageId] ?? [];
+      // مفيش كتابة محلية في الطريق: النية تتبع حقيقة الخادم (تغيير
+      // من جهاز تاني مثلًا) عشان الضغطة الجاية تحسب التبديل/الإزالة صح
+      if (!reactionWritePendingRef.current.get(messageId)) {
+        const intent = reactionIntentRef.current.get(messageId);
+        if (intent) {
+          reactionIntentRef.current.set(messageId, {
+            emoji: summary.find((r) => r.mine)?.emoji ?? null,
+            seq: intent.seq,
+          });
+        }
+      }
+      applyReactionSummary(messageId, summary);
+      return true;
+    },
+    [activeIdentityId, applyReactionSummary],
+  );
   const [actionMsg, setActionMsg] = useState<Message | null>(null);
   /** وضع طبقة الرسالة: قائمة كاملة (ضغطة طويلة) أو شريط تفاعل بس
    *  (ضغطتين على الرسالة أو دوس كبسولة التفاعل — زي واتساب) */
@@ -1188,7 +1285,38 @@ export default function ChatScreen({
     setMessages(visible);
     loadStoryInfo(visible);
     void loadPinned();
-    setReactions(await fetchReactions(visible.map((m) => m.id), activeIdentityId));
+    // جلبة التفاعلات الجماعية بحارس التسلسل نفسه: رسالة اتبدّل
+    // تفاعلها (أو بدأت لها جلبة أحدث) أثناء الجلب ما تتكتبش فوقها
+    // لقطة أقدم من اختيارها — التحميل عند كل رجوع للشات كان يقدر
+    // يرجّع التفاعل القديم بنفس طريقة صدى realtime. وفشل الجلب
+    // يسيب المعروض زي ما هو بدل تصفيره.
+    const intentSeqsAtStart = new Map(
+      [...reactionIntentRef.current].map(([id, v]) => [id, v.seq]),
+    );
+    const fetchSeqsAtStart = new Map(reactionFetchSeqRef.current);
+    const freshReactions = await fetchReactions(
+      visible.map((m) => m.id),
+      activeIdentityId,
+    );
+    if (freshReactions) {
+      const next = { ...reactionsRef.current };
+      for (const m of visible) {
+        if (
+          (reactionIntentRef.current.get(m.id)?.seq ?? 0) !==
+          (intentSeqsAtStart.get(m.id) ?? 0)
+        )
+          continue;
+        if (
+          (reactionFetchSeqRef.current.get(m.id) ?? 0) !==
+          (fetchSeqsAtStart.get(m.id) ?? 0)
+        )
+          continue;
+        if (reactionWritePendingRef.current.get(m.id)) continue;
+        next[m.id] = freshReactions[m.id] ?? [];
+      }
+      reactionsRef.current = next;
+      setReactions(next);
+    }
     // علامات القراءة مقفولة عندي أو المحادثة لسه طلب — القراءة متتبعتش
     if (
       (me as { read_receipts?: boolean }).read_receipts !== false &&
@@ -1522,15 +1650,30 @@ export default function ChatScreen({
         'postgres_changes',
         { event: '*', schema: 'public', table: 'message_reactions' },
         async (payload) => {
-          const row = (payload.new ?? payload.old) as { message_id?: string };
+          const row = (payload.new ?? payload.old) as {
+            message_id?: string;
+            user_id?: string;
+            emoji?: string;
+          };
           if (!row?.message_id) return;
-          const fresh = await fetchReactions([row.message_id], activeIdentityId);
-          // إزالة آخر تفاعل: fetchReactions بترجع {} فالدمج العادي
-          // كان بيسيب الكبسولة القديمة — بنصفّر الرسالة صراحة
-          setReactions((prev) => ({
-            ...prev,
-            [row.message_id as string]: fresh[row.message_id as string] ?? [],
-          }));
+          // صدى تفاعلي أنا: المتفائل معروض أصلًا، وجلبة الصدى هي
+          // اللي كانت بترجّع القديم فوق الجديد لو خلصت متأخرة.
+          // المطابق للنية = مفيش جديد؛ والمختلف ولسه فيه كتابة
+          // أحدث في الطريق = صدى أقدم، وتأكيد آخر كتابة هيزامن.
+          // المختلف ومفيش كتابة معلّقة = تغيير من جهاز تاني،
+          // فبيتزامن من الخادم بالحارس العادي.
+          if (row.user_id === activeIdentityId) {
+            const intent = reactionIntentRef.current.get(row.message_id);
+            const echoed =
+              payload.eventType === 'DELETE' ? null : (row.emoji ?? null);
+            if (intent && intent.emoji === echoed) return;
+            if (intent && reactionWritePendingRef.current.get(row.message_id))
+              return;
+          }
+          // تفاعل الطرف التاني (أو جهازي التاني): مزامنة محروسة —
+          // إزالة آخر تفاعل بترجع ملخص فاضي فالكبسولة تختفي،
+          // وأي لقطة أقدم من آخر اختيار محلي بتترمي
+          await refreshReactions(row.message_id);
         },
       )
       .subscribe();
@@ -1539,7 +1682,7 @@ export default function ChatScreen({
       supabase.removeChannel(rChannel);
       channelRef.current = null;
     };
-  }, [conversationId, me, activeIdentityId, isMyIdentityId, loadStoryInfo, t]);
+  }, [conversationId, me, activeIdentityId, isMyIdentityId, loadStoryInfo, refreshReactions, t]);
 
   // ---------- دوال ثابتة (useCallback/useMemo) قبل الإرجاع المبكر —
   // عشان الكتابة ما تعيدش رسم كل فقاعة: صفوف القائمة memo والـ props
@@ -1616,35 +1759,88 @@ export default function ChatScreen({
     [isMyIdentityId, otherScopedName, t],
   );
 
+  /**
+   * ضغطة تفاعل (نص/صورة/فويس — نفس المسار): نفس الإيموجي = إزالة،
+   * غيره = تبديل فوري، واحد لكل شخص. القرار بيتحسب من أحدث نية
+   * محلية مش من حالة ريندر قديمة، والمتفائل بيظهر في نفس اللحظة،
+   * والكتابة بقيمة مطلقة ومتسلسلة ورا كتابات نفس الرسالة بترتيب
+   * الضغطات — فلا الخادم ولا العرض يرجعوا لاختيار أقدم.
+   */
   const onReact = useCallback(
-    async (m: Message, emoji: string) => {
+    (m: Message, emoji: string) => {
       if (!me) return;
-      const myCurrent = reactions[m.id]?.find((r) => r.mine)?.emoji ?? null;
-      // تحديث متفائل
-      setReactions((prev) => {
-        const cur = (prev[m.id] ?? []).map((r) => ({ ...r }));
-        const mineIdx = cur.findIndex((r) => r.mine);
-        if (mineIdx >= 0) {
-          cur[mineIdx].count -= 1;
-          if (cur[mineIdx].count <= 0) cur.splice(mineIdx, 1);
-        }
-        if (myCurrent !== emoji) {
-          const ex = cur.find((r) => r.emoji === emoji);
-          if (ex) {
-            ex.count += 1;
-            ex.mine = true;
-          } else cur.push({ emoji, count: 1, mine: true });
-        }
-        return { ...prev, [m.id]: cur };
+      const intent = reactionIntentRef.current.get(m.id);
+      const myCurrent = intent
+        ? intent.emoji
+        : (reactionsRef.current[m.id]?.find((r) => r.mine)?.emoji ?? null);
+      const target = myCurrent === emoji ? null : emoji;
+      reactionIntentRef.current.set(m.id, {
+        emoji: target,
+        seq: (intent?.seq ?? 0) + 1,
       });
+      // تحديث متفائل فوري من أحدث ملخص معروف
+      applyReactionSummary(
+        m.id,
+        withMyReaction(reactionsRef.current[m.id] ?? [], target),
+      );
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      const ok = await toggleReaction(m.id, activeIdentityId, emoji, myCurrent);
-      if (!ok) {
-        const fresh = await fetchReactions([m.id], activeIdentityId);
-        setReactions((prev) => ({ ...prev, [m.id]: fresh[m.id] ?? [] }));
-      }
+      reactionWritePendingRef.current.set(
+        m.id,
+        (reactionWritePendingRef.current.get(m.id) ?? 0) + 1,
+      );
+      const prevChain =
+        reactionWriteChainRef.current.get(m.id) ?? Promise.resolve();
+      const run = prevChain.then(async () => {
+        let ok = false;
+        try {
+          ok = await setMyReaction(m.id, activeIdentityId, target);
+        } catch {
+          ok = false;
+        }
+        // الكتابة خلصت: أي لقطة جلب بدأت قبل لحظة التثبيت دي بقت
+        // قديمة حتى لو النية ما اتغيرتش — رفع التسلسل بيرميها
+        const curIntent = reactionIntentRef.current.get(m.id);
+        if (curIntent) {
+          reactionIntentRef.current.set(m.id, {
+            emoji: curIntent.emoji,
+            seq: curIntent.seq + 1,
+          });
+        }
+        const pendingLeft =
+          (reactionWritePendingRef.current.get(m.id) ?? 1) - 1;
+        if (pendingLeft > 0) {
+          reactionWritePendingRef.current.set(m.id, pendingLeft);
+          // فيه اختيار أحدث ورا الكتابة دي — تأكيده هو اللي هيزامن،
+          // ومزامنة وسيطة هنا كانت ممكن تكتب فوق متفائله
+          return;
+        }
+        reactionWritePendingRef.current.delete(m.id);
+        // آخر كتابة: مزامنة واحدة محروسة مع حقيقة الخادم (تأكيد
+        // النجاح وعدّ الطرف التاني، أو الرجوع لما في الخادم عند الفشل)
+        const applied = await refreshReactions(m.id);
+        if (!ok && !applied) {
+          // الكتابة فشلت والمزامنة فشلت/اترمّت: رجّع مساهمتي لما
+          // كانت عليه قبل الضغطة دي لو النية لسه هي نفس الاختيار —
+          // المعروض ما يفضلش واعد بحاجة الخادم ما خدهاش
+          const latest = reactionIntentRef.current.get(m.id);
+          if (latest && latest.emoji === target) {
+            reactionIntentRef.current.set(m.id, {
+              emoji: myCurrent,
+              seq: latest.seq + 1,
+            });
+            applyReactionSummary(
+              m.id,
+              withMyReaction(reactionsRef.current[m.id] ?? [], myCurrent),
+            );
+          }
+        }
+      });
+      reactionWriteChainRef.current.set(
+        m.id,
+        run.catch(() => {}),
+      );
     },
-    [me, activeIdentityId, reactions],
+    [me, activeIdentityId, applyReactionSummary, refreshReactions],
   );
 
   const startReply = useCallback((m: Message) => {
@@ -3482,6 +3678,9 @@ export default function ChatScreen({
                           key={e}
                           style={[styles.emojiBtn, active && styles.emojiBtnActive]}
                           onPress={() => {
+                            // onReact بيقرا refs النية/التسلسل — معالج
+                            // ضغطة (مش ريندر) فالقراءة آمنة ومقصودة
+                            // eslint-disable-next-line react-hooks/refs
                             onReact(actionMsg, e);
                             closeAction();
                           }}>

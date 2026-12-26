@@ -4,7 +4,7 @@ import type { SharedValue } from 'react-native-reanimated';
 import { useTheme } from '../contexts/ThemeContext';
 
 // DARKLINK — واجهة تنقّل التبويبات بالسحب (pager)
-// الناتيف: TabPager.native.tsx (pager مخصص بقفل اتجاه مبكر).
+// الناتيف: TabPager.native.tsx (react-native-pager-view الأصلي).
 // الويب: الملف ده — الـ layout أصلًا بيستخدم TabSlot على الويب،
 // فده مجرد بديل آمن لو اترندر (بيعرض الصفحة الابتدائية بس) عشان
 // حزمة الويب ما تستوردش مكوّن ناتيف مش موجود عندها.

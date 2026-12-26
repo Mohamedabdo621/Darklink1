@@ -4,135 +4,64 @@ import React, {
   useCallback,
   useImperativeHandle,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react';
-import { Keyboard, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Platform, View } from 'react-native';
+import PagerView, {
+  type PageScrollStateChangedNativeEvent,
+  type PagerViewOnPageScrollEvent,
+  type PagerViewOnPageSelectedEvent,
+} from 'react-native-pager-view';
 import Reanimated, {
   cancelAnimation,
   runOnJS,
   useAnimatedReaction,
-  useAnimatedStyle,
+  useEvent,
   useSharedValue,
-  withTiming,
-  type SharedValue,
 } from 'react-native-reanimated';
 import type { TabPagerHandle, TabPagerProps } from './TabPager';
 import { useTheme } from '../contexts/ThemeContext';
-import {
-  PAGER_DIRECTION_LOCK_DISTANCE,
-  PAGER_DIRECTION_LOCK_RATIO,
-  PAGER_EDGE_RESISTANCE,
-  PAGER_FLING_VELOCITY,
-} from '../lib/tabPagerDirection';
+import { clampPagerPage } from '../lib/tabPagerDirection';
 
-// DARKLINK — pager التبويبات الأربعة على الناتيف (بند 2026-12-20/1)
+// DARKLINK — pager التبويبات الأربعة الأصلي (2026-12-27)
 //
-// ليه مخصص مش react-native-pager-view: الـ pager الناتيف ما
-// بيتيحش قفل اتجاه اللمسة بالعتبة المعتمدة، فالتمرير العمودي
-// بميلة جانبية كان بيبدّل التبويب. هنا الإيماءة بتتفعّل يدويًا
-// (manualActivation) بس لما الاتجاه يتقفل أفقيًا مبكرًا:
-//   |dx| ≥ 24 و |dx| > 1.73 × |dy|
-// غير كده الإيماءة بتفشل لباقي اللمسة: الضغطة العادية والتمرير
-// العمودي ما يتلمسوش خالص (الصفحات ما بتتحركش مليمتر).
+// السحب ملك react-native-pager-view الناتيف نفسه (الموجودة في
+// الحزم 9.0.7، متوافقة مع RN 0.88: Compose HorizontalPager على
+// أندرويد وSwiftUI TabView على iOS) بدل إيماءة Pan اليدوية
+// المتذبذبة اللي كانت هنا. الناتيف هو اللي بيحسم كل حاجة:
+// - قفل الاتجاه: التمرير العمودي بميلة جانبية يفضل عمودي وما
+//   يبدّلش التبويب، والسحبة الأفقية الواضحة تبدّل صفحة واحدة
+//   وتستقر عليها بانزلاق ناتيف — بلا تداخل ولا تكرار صفحات،
+//   لأن موضع كل صفحة محسوب ناتيف مش transform يدوي.
+// - المجاورة فقط جاهزة: offscreenPageLimit=1 بيخلي الصفحة
+//   الحالية وجيرانها في شجرة الرسم، والبعيدة بره الرسم
+//   والتخطيط لكن مكوّناتها وحالتها وموضع تمريرها محفوظين في
+//   React ويرجعوا زي ما هما لما تقرب.
+// - صفحات معتمة مقصوصة: كل صفحة مغلفة بـ colors.bg و
+//   overflow:hidden (والـ layout بيحط نفس الغلاف جوه)، فمفيش
+//   صفحة تبان من فراغات جارتها أثناء السحبة.
+// - الكبسولة مربوطة بنفس موضع الصفحة على UI thread: حدث
+//   onPageScroll بيتلقط بـ useEvent worklet (الطريقة الموثقة
+//   في الحزمة نفسها) وبيكتب progress المشتركة في نفس الفريم
+//   اللي الصفحة اتحركت فيه — مفيش عبور لخيط JS مع كل فريم،
+//   فالكبسولة ما تتأخرش عن الصفحة ولا تتذبذب وراها. العبور
+//   لخيط JS بس لما حالة منفصلة تتغيّر (أقرب صفحة/استقرار).
+// - عربي/إنجليزي: layoutDirection صريح من لغة التطبيق
+//   (الرئيسية على اليمين في العربي والسحب يمين يجيب اللي
+//   بعدها، والعكس في الإنجليزي). على iOS RTL رقم position في
+//   حدث السحب بيتحسب من الشمال فيزيائيًا فيتعكس في الـ worklet
+//   لترتيب القراءة (مرآة pagerProgressFromScroll في
+//   lib/tabPagerDirection.ts — ممنوع استدعاء دالة JS عادية
+//   من جوه worklet، كراش تاريخي، فالحساب inline هنا).
+// - رجوع التعليقات لنفس المكان: الـ layout بيخلي الـ pager
+//   مركّب تحت الشاشات اللي فوق التبويبات، والحزمة بتحافظ على
+//   تركيب الصفحات ومواضع تمريرها عبر تغطية الشاشة ورجوعها.
 //
-// تحذيرات تاريخية ملتزم بيها حرفيًا:
-// - ممنوع استدعاء أي دالة JS عادية من جوه worklet (كراش أي
-//   ضغطة سابقًا). كل حسابات الـ worklets inline تحت، والعبور
-//   لخيط JS بس بـ runOnJS لدوال ثابتة معرّفة بره الإيماءة.
-//   نفس المنطق نقي ومختبَر في lib/tabPagerDirection.ts — أي
-//   تعديل هناك ينعكس هنا والعكس.
-// - ممنوع إزاحة الصفحات بـ left/right: في RTL بتتبدّل فالصفحات
-//   بتطلع سوداء/بره الشاشة. كل صفحة مثبّتة ملء الحاوية
-//   (start: 0 + عرض 100%) وإزاحتها transform فيزيائي بس:
-//   translateX = اتجاه × (رقم الصفحة − التقدّم) × العرض،
-//   الاتجاه ‎-1 في العربي (الصفحة التالية على الشمال، السحب
-//   يمين يجيبها) و ‎+1 في الإنجليزي.
-// - كل صفحة معتمة (colors.bg) ومقصوصة overflow:hidden والحاوية
-//   كذلك، فمفيش صفحة تبان من فراغات جارتها أثناء السحبة.
-// - تجميد غير الحالية: البعيدة display:none (بره الرسم والتخطيط
-//   وحالتها محفوظة)، والجارة بلا لمس/قارئ شاشة وفيديوهاتها
-//   مقفولة ببوابة التبويب — لكنها بتفضل مرسومة عشان السحبة
-//   تكشفها فورًا، واشتراكاتها الحية شغالة (فورية المحادثات/
-//   الشارات). تجميدها كليًا (Activity/react-freeze) كان هيكشف
-//   شريط فاضي أول السحبة ويفكّ الاشتراكات ويربطها كل تبديلة.
+// كاروسيل صور ماسك السحبة = scrollEnabled واقف من الـ layout،
+// والضغطات والتمرير العمودي جوه الصفحة يعدّوا عادي.
 
-// memo: عناصر الصفحات ثابتة من الـ layout، فريندر الـ pager
-// (تبديل صفحة/قفل كاروسيل) ما يعيدش ريندر الصفحات نفسها.
-const PagerPage = memo(function PagerPage({
-  index,
-  progress,
-  pageWidth,
-  rtl,
-  isCurrent,
-  hidden,
-  bgColor,
-  children,
-}: {
-  index: number;
-  progress: SharedValue<number>;
-  pageWidth: SharedValue<number>;
-  rtl: boolean;
-  isCurrent: boolean;
-  /** بعيدة عن المستقرة والقادمة: بره شجرة الرسم، حالتها محفوظة */
-  hidden: boolean;
-  /** خلفية معتمة بلون خلفية التطبيق نفسه (colors.bg) */
-  bgColor: string;
-  children: React.ReactNode;
-}) {
-  const animatedStyle = useAnimatedStyle(
-    () => ({
-      transform: [
-        {
-          translateX:
-            (rtl ? -1 : 1) * (index - progress.value) * pageWidth.value,
-        },
-      ],
-    }),
-    [index, rtl],
-  );
-  return (
-    <Reanimated.View
-      // الصفحة الحالية بس تستقبل لمس وقارئ شاشة؛ الجيران باينين
-      // أثناء السحبة بس ما يسرقوش ضغطة ولا تمرير.
-      pointerEvents={isCurrent ? 'auto' : 'none'}
-      accessibilityElementsHidden={!isCurrent}
-      importantForAccessibility={
-        isCurrent ? 'auto' : 'no-hide-descendants'
-      }
-      style={[
-        {
-          position: 'absolute',
-          top: 0,
-          bottom: 0,
-          start: 0,
-          width: '100%',
-          zIndex: isCurrent ? 1 : 0,
-          // تداخل الصفحات (2026-12-20): كل صفحة معتمة ومقصوصة
-          // على حدودها. الصفحات كانت شفافة (الخلفية من الـ root)
-          // ومتراكبة absolute، فأثناء السحبة الصفحة الجاية كانت
-          // بتبان من فراغات الحالية قبل ما توصل مكانها، وأي ظل/
-          // عنصر عايم بيفيض بره حدود صفحته كان بيلطّخ الجارة.
-          // اللون هو colors.bg نفسه بتاع AppBackground، فالمستقرة
-          // شكلها ما يتغيّرش مليمتر، والقصّ بيحبس الفيض جوه
-          // الصفحة. الشيتات/الحوارات Modal بره الشجرة دي أصلًا.
-          backgroundColor: bgColor,
-          overflow: 'hidden',
-          // بديل offscreenPageLimit=1 بتاع الـ pager الناتيف قبل
-          // #59: الصفحة البعيدة بتخرج من شجرة الرسم والتخطيط
-          // (display:none) فما تستهلكش رسم/تركيب كل فريم، لكن
-          // مكوّناتها وحالتها وموضع تمريرها في React والناتيف
-          // بيفضلوا موجودين ويرجعوا زي ما هما لما تقرب.
-          display: hidden ? 'none' : 'flex',
-        },
-        animatedStyle,
-      ]}>
-      {children}
-    </Reanimated.View>
-  );
-});
+const AnimatedPagerView = Reanimated.createAnimatedComponent(PagerView);
 
 const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
   { initialPage, rtl, scrollEnabled, progress, onPageStateChange, onPageSelected, children },
@@ -143,93 +72,57 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
   const count = children.length;
   const maxPage = Math.max(0, count - 1);
   // initialPage للتركيب الأول بس (زي الـ pager الناتيف): تبديل
-  // المسار أثناء التركيب بييجي من setPage في الـ layout.
-  const mountPageRef = useRef(Math.min(Math.max(initialPage, 0), maxPage));
-  const [currentPage, setCurrentPage] = useState(() => mountPageRef.current);
-  // نافذة الرسم: الصفحة المستقرة وجيرانها بس اللي في شجرة الرسم
-  // (زي offscreenPageLimit=1 قبل #59 — الأربع صفحات مرسومين دايمًا
-  // كانوا بيستهلكوا رسم/تركيب كل فريم حتى تحت الشاشات اللي فوق
-  // التبويبات، وده التهنيج). أثناء قفزة بعيدة النافذة بتتوسع
-  // لجيران القادمة كمان فصفحات العبور بتفضل باينة؛ النقلة
-  // المجاورة ما بتوسّعش (شوف expandIncoming تحت).
-  const [settledPage, setSettledPage] = useState(() => mountPageRef.current);
-  const [incomingPage, setIncomingPage] = useState<number | null>(null);
-  const incomingRef = useRef<number | null>(null);
+  // المسار أثناء التركيب بييجي من setPage في الـ layout. القصّ
+  // بيحمي من ‎-1 لما الـ pager يتركّب وشاشة فوق التبويبات مفتوحة.
+  const mountPageRef = useRef(clampPagerPage(initialPage, count));
+  const pagerRef = useRef<PagerView>(null);
+  // الصفحة المختارة حاليًا — لقارئ الشاشة بس (الحالية تتقرأ
+  // والجيران لأ)، وبتتحدّث في لحظات منفصلة مش مع كل فريم.
+  const [selectedPage, setSelectedPage] = useState(() => mountPageRef.current);
   // التقدّم نفسه قيمة مشتركة من الـ layout (الكبسولة بتقراها على
   // UI thread مباشرة). عند التركيب بس بنثبّتها على صفحة البداية
   // قبل أول رسم — الرجوع من شاشة المجتمع بيركّب الـ pager من
   // جديد، والقيمة القديمة ما ينفعش تظهر ولو فريم واحد. بعد كده
-  // الـ pager هو اللي بيحرّكها (سحب/setPage) والـ layout ما
-  // بيكتبهاش على الناتيف.
+  // حدث السحب الناتيف هو اللي بيكتبها، والـ layout ما بيكتبهاش
+  // على الناتيف.
   useLayoutEffect(() => {
     cancelAnimation(progress);
     progress.value = mountPageRef.current;
   }, [progress]);
-  const pageWidth = useSharedValue(0);
-  const touchStartX = useSharedValue(0);
-  const touchStartY = useSharedValue(0);
-  const activationDx = useSharedValue(0);
-  const dragStartProgress = useSharedValue(0);
-  const dragActivated = useSharedValue(false);
-  const dragSettled = useSharedValue(false);
 
-  // دوال JS ثابتة — الـ worklets بتناديها بـ runOnJS بس، عمرها
-  // ما بتتنادى مباشرة من جوه worklet.
+  // iOS RTL بس: position في حدث السحب فيزيائي من الشمال.
+  const mirrorScroll = Platform.OS === 'ios' && rtl;
+
+  // الكبسولة: حدث السحب الناتيف على UI thread مباشرة.
+  // الحساب مرآة inline لـ pagerProgressFromScroll.
+  const pageScrollHandler = useEvent<PagerViewOnPageScrollEvent>(
+    (event) => {
+      'worklet';
+      if (!event.eventName.endsWith('onPageScroll')) return;
+      const raw = event.position + event.offset;
+      const logical = mirrorScroll ? maxPage - raw : raw;
+      progress.value = Math.min(Math.max(logical, 0), maxPage);
+    },
+    ['onPageScroll'],
+    true,
+  );
+
+  // حالة منفصلة لخيط JS بس لما تتغيّر فعلًا: أقرب صفحة اتبدّلت
+  // (الأيقونة النشطة)، أو بوابة الفيديو قفلت (سيبنا الصفحة
+  // المستقرة بأكتر من 0.02) أو فتحت (استقرينا بالظبط على هدف
+  // الاستقرار). بين العتبتين الحالة بتفضل زي ما هي (hysteresis)
+  // — سحبة صغيرة ورجوع ما يقفلوش البوابة أصلًا. هدف الاستقرار
+  // ‎-1 أثناء السحب نفسه، فمرور عابر برقم صفحة عبور في قفزة
+  // بعيدة ما يشغّلش فيديوهاتها لحظة.
+  const lastNearest = useSharedValue(mountPageRef.current);
+  const lastGate = useSharedValue(mountPageRef.current);
+  const settleTarget = useSharedValue(mountPageRef.current);
   // settled = ‎-1 يعني لسه بيتحرك (بوابة الفيديو مقفولة).
   const reportState = useCallback(
     (nearestPage: number, settled: number) =>
       onPageStateChange(nearestPage, settled >= 0 ? settled : null),
     [onPageStateChange],
   );
-  // بداية سحبة جديدة (ممكن تقاطع استقرار شغال): نافذة الرسم
-  // تتمركز على أقرب صفحة عشان جيرانها يكونوا جاهزين لو السحبة
-  // كمّلت للي بعدها. لو بنقاطع قفزة بعيدة (النافذة موسّعة
-  // لصفحات العبور) ما نضيّقهاش — صفحة في طريق الرجوع ممكن
-  // تبقى مخفية وهي داخلة الشاشة.
-  const expandWindowForDrag = useCallback((page: number) => {
-    setSettledPage((prev) => (Math.abs(page - prev) <= 1 ? page : prev));
-  }, []);
-  const reportSelected = useCallback(
-    (index: number) => {
-      setCurrentPage(index);
-      incomingRef.current = index;
-      setIncomingPage(index);
-      onPageSelected(index);
-      // الإفلات حصل والتقدّم مستقر بالظبط أصلًا (سحبة رجعت
-      // لصفحتها): مفيش حركة جاية تبلّغ الاستقرار، فنبلّغه هنا
-      // عشان بوابة الفيديو تفتح. لو لسه بينزلق، التبليغ بييجي
-      // من رد فعل التقدّم عند الوصول.
-      if (Math.abs(progress.value - index) < 0.001) {
-        onPageStateChange(index, index);
-      }
-    },
-    [onPageSelected, onPageStateChange, progress],
-  );
-  // الانزلاق خلص فعلًا: النافذة تضيق على المستقرة الجديدة.
-  // لو انزلاق أحدث بدأ في النص، علامته هو اللي تفضل.
-  const markSettled = useCallback((index: number) => {
-    if (incomingRef.current !== index) return;
-    incomingRef.current = null;
-    setIncomingPage(null);
-    setSettledPage(index);
-  }, []);
-  const dismissKeyboard = useCallback(() => {
-    Keyboard.dismiss();
-  }, []);
-
-  // الكبسولة مربوطة بقيمة التقدّم المشتركة نفسها على UI thread،
-  // فمفيش أي عبور لخيط JS أثناء الحركة. العبور بيحصل بس لما
-  // حالة منفصلة تتغيّر فعلًا: أقرب صفحة اتبدّلت (الأيقونة
-  // النشطة)، أو البوابة قفلت (سيبنا الصفحة المستقرة بأكتر من
-  // 0.02) أو فتحت (استقرينا بالظبط). بين العتبتين الحالة بتفضل
-  // زي ما هي (hysteresis زي السلوك القديم بالظبط) — سحبة صغيرة
-  // ورجوع ما يقفلوش البوابة أصلًا.
-  const lastNearest = useSharedValue(mountPageRef.current);
-  const lastGate = useSharedValue(mountPageRef.current);
-  // الصفحة اللي الانزلاق رايح لها (‎-1 أثناء السحب نفسه):
-  // البوابة تفتح بس عند الاستقرار عليها هي، فقفزة بعيدة تعدّي
-  // برقم صفحة عبور بالظبط ما تشغّلش فيديوهاتها لحظة.
-  const settleTarget = useSharedValue(mountPageRef.current);
   useAnimatedReaction(
     () => progress.value,
     (current) => {
@@ -251,31 +144,80 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
     [reportState, maxPage, progress, lastNearest, lastGate, settleTarget],
   );
 
-  // تنقّل برمجي (ضغطة تبويب/رابط خارجي) على خيط JS: صاحب
-  // الطلب مسؤول عن المسار، فمفيش onPageSelected من هنا —
-  // دي بتتبعت بس لما سحبة تستقر على صفحة.
+  // أول onPageSelected بعد التركيب بييجي من الـ pager نفسه
+  // لصفحة البداية — ده مش تنقّل، وما ينفعش يبلّغ الـ layout
+  // (لو شاشة فوق التبويبات مفتوحة كان هينقّل المسار غصب).
+  const initialSelectedPendingRef = useRef(true);
+  const handlePageSelected = useCallback(
+    (event: PagerViewOnPageSelectedEvent) => {
+      const page = clampPagerPage(event.nativeEvent.position, count);
+      const isInitialEmission = initialSelectedPendingRef.current;
+      initialSelectedPendingRef.current = false;
+      settleTarget.value = page;
+      setSelectedPage(page);
+      if (Math.abs(progress.value - page) < 0.001) {
+        // واقفين عليها بالظبط (استقرار كامل أو نقلة بلا حركة):
+        // بوابة الفيديو تفتح هنا لو حدث idle ما جاش بعدها.
+        reportState(page, page);
+      }
+      if (isInitialEmission && page === mountPageRef.current) return;
+      onPageSelected(page);
+    },
+    [count, onPageSelected, progress, reportState, settleTarget],
+  );
+
+  const handleScrollStateChanged = useCallback(
+    (event: PageScrollStateChangedNativeEvent) => {
+      const state = event.nativeEvent.pageScrollState;
+      if (state === 'dragging') {
+        // إصبع مسك الصفحة: مفيش هدف استقرار لحد ما يسيب،
+        // والبوابة تقفل أول ما يبعد عن المستقرة (رد الفعل فوق).
+        settleTarget.value = -1;
+        initialSelectedPendingRef.current = false;
+      } else if (state === 'idle') {
+        // الناتيف بيبعت onPageScroll أخير بـ offset صفر قبل
+        // idle، فالتقدّم واقف على صفحة بالظبط — نثبّته ونبلّغ
+        // الاستقرار (بيغطي السحبة اللي رجعت لصفحتها من غير
+        // onPageSelected جديد).
+        const page = clampPagerPage(progress.value, count);
+        settleTarget.value = page;
+        progress.value = page;
+        setSelectedPage(page);
+        reportState(page, page);
+      }
+      // settling: الانزلاق شغال، الاستقرار بييجي مع idle.
+    },
+    [count, progress, reportState, settleTarget],
+  );
+
+  // تنقّل برمجي (دوس تبويب من لحظة اللمس/رابط خارجي): الانزلاق
+  // ناتيف والكبسولة بتتبعه من حدث السحب نفسه، فمفيش أنيميشن
+  // يدوي ينافسه. صاحب الطلب مسؤول عن المسار، فمفيش
+  // onPageSelected من هنا — دي بتتبعت من الناتيف عند الاستقرار
+  // والـ layout بيطابقها بمساره.
   const setPageFromJs = useCallback(
     (index: number, animated: boolean) => {
-      const target = Math.min(Math.max(Math.round(index), 0), maxPage);
+      const target = clampPagerPage(index, count);
+      initialSelectedPendingRef.current = false;
       settleTarget.value = target;
-      setCurrentPage(target);
+      setSelectedPage(target);
       if (animated) {
-        incomingRef.current = target;
-        setIncomingPage(target);
-        // دوس فوري: انزلاق قصير (النموذج المعتمد 200ms) — الصفحة
-        // والكبسولة بيوصلوا بسرعة من غير ما الحركة تبقى قفزة.
-        progress.value = withTiming(target, { duration: 220 }, (finished) => {
-          if (finished) runOnJS(markSettled)(target);
-        });
+        if (Math.abs(progress.value - target) < 0.001) {
+          // أصلًا واقفين عليها: مفيش حركة جاية تبلّغ الاستقرار،
+          // فنبلّغه هنا عشان بوابة الفيديو ما تفضلش مقفولة.
+          reportState(target, target);
+        } else {
+          // مغادرة الصفحة الحالية: البوابة تقفل من دلوقتي.
+          reportState(clampPagerPage(progress.value, count), -1);
+        }
+        pagerRef.current?.setPage(target);
       } else {
-        cancelAnimation(progress);
+        pagerRef.current?.setPageWithoutAnimation(target);
         progress.value = target;
-        incomingRef.current = null;
-        setIncomingPage(null);
-        setSettledPage(target);
+        reportState(target, target);
       }
     },
-    [maxPage, progress, markSettled, settleTarget],
+    [count, progress, reportState, settleTarget],
   );
   useImperativeHandle(ref, () => ({
     setPage: (index: number) => setPageFromJs(index, true),
@@ -283,192 +225,47 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
       setPageFromJs(index, false),
   }));
 
-  const pan = useMemo(
-    () =>
-      Gesture.Pan()
-        // كاروسيل صور ماسك السحبة = الإيماءة واقفة تمامًا
-        // (scrollEnabled من الـ layout)، والضغطات والتمرير جوه
-        // الصفحة يعدّوا عادي.
-        .enabled(scrollEnabled)
-        .manualActivation(true)
-        .maxPointers(1)
-        .onTouchesDown((e) => {
-          if (dragActivated.value || e.numberOfTouches > 1) return;
-          const touch = e.allTouches[0];
-          if (!touch) return;
-          touchStartX.value = touch.absoluteX;
-          touchStartY.value = touch.absoluteY;
-          activationDx.value = 0;
-          dragSettled.value = false;
-        })
-        .onTouchesMove((e, stateManager) => {
-          // قفل الاتجاه المبكر — حساب inline بس (مرآة
-          // decidePagerDirection في lib/tabPagerDirection.ts).
-          if (dragActivated.value) return;
-          if (e.numberOfTouches > 1) {
-            stateManager.fail();
-            return;
-          }
-          const touch = e.allTouches[0];
-          if (!touch) return;
-          const dx = touch.absoluteX - touchStartX.value;
-          const dy = touch.absoluteY - touchStartY.value;
-          const absX = Math.abs(dx);
-          const absY = Math.abs(dy);
-          if (absX >= PAGER_DIRECTION_LOCK_DISTANCE) {
-            if (absX > PAGER_DIRECTION_LOCK_RATIO * absY) {
-              activationDx.value = dx;
-              stateManager.activate();
-            } else {
-              // ميلة جانبية في تمرير عمودي: اللمسة دي عمودية
-              // لباقي عمرها، مهما مال الإصبع بعد كده.
-              stateManager.fail();
-            }
-          } else if (absY >= PAGER_DIRECTION_LOCK_DISTANCE) {
-            stateManager.fail();
-          }
-          // غير كده pending: ما لمسناش حاجة لسه.
-        })
-        .onStart(() => {
-          dragActivated.value = true;
-          dragSettled.value = false;
-          cancelAnimation(progress);
-          settleTarget.value = -1;
-          dragStartProgress.value = progress.value;
-          // نافذة الرسم تتمركز على أقرب صفحة قبل ما السحبة تتحرك
-          runOnJS(expandWindowForDrag)(Math.round(progress.value));
-          // زي keyboardDismissMode="on-drag" في الـ pager القديم
-          runOnJS(dismissKeyboard)();
-        })
-        .onUpdate((e) => {
-          // مرآة dragPagerProgress: خصم إزاحة لحظة القفل عشان
-          // الصفحة ما تنطّش، قصّ على المجاورة فقط مهما طالت
-          // السحبة، ومقاومة بعد الطرفين.
-          const width = pageWidth.value;
-          if (width <= 0) return;
-          const effectiveDx = e.translationX - activationDx.value;
-          const raw = rtl
-            ? dragStartProgress.value + effectiveDx / width
-            : dragStartProgress.value - effectiveDx / width;
-          const base = Math.round(dragStartProgress.value);
-          const clamped = Math.min(Math.max(raw, base - 1), base + 1);
-          if (clamped < 0) {
-            progress.value = clamped * PAGER_EDGE_RESISTANCE;
-          } else if (clamped > maxPage) {
-            progress.value =
-              maxPage + (clamped - maxPage) * PAGER_EDGE_RESISTANCE;
-          } else {
-            progress.value = clamped;
-          }
-        })
-        .onEnd((e) => {
-          if (dragSettled.value) return;
-          dragSettled.value = true;
-          // مرآة settlePagerTarget: فلينج = صفحة في اتجاهه،
-          // غير كده أقرب صفحة، وبحد أقصى نقلة واحدة.
-          const width = pageWidth.value;
-          const base = Math.round(dragStartProgress.value);
-          let target = Math.round(progress.value);
-          if (width > 0 && Math.abs(e.velocityX) >= PAGER_FLING_VELOCITY) {
-            const logicalVelocityX = rtl ? e.velocityX : -e.velocityX;
-            target =
-              logicalVelocityX > 0
-                ? Math.floor(progress.value) + 1
-                : Math.ceil(progress.value) - 1;
-          }
-          target = Math.min(
-            Math.max(target, base - 1, 0),
-            base + 1,
-            maxPage,
-          );
-          settleTarget.value = target;
-          progress.value = withTiming(target, { duration: 280 }, (finished) => {
-            if (finished) runOnJS(markSettled)(target);
-          });
-          runOnJS(reportSelected)(target);
-        })
-        .onFinalize((_e, success) => {
-          // إلغاء بعد التفعيل (مكالمة/قفل كاروسيل/إصبع تاني):
-          // الصفحة تستقر على الأقرب، ما تتسابش مزاحة أبدًا.
-          // فشل قبل التفعيل (ضغطة/عمودي) = ما نعملش أي حاجة.
-          if (dragActivated.value && !success && !dragSettled.value) {
-            dragSettled.value = true;
-            const base = Math.round(dragStartProgress.value);
-            const target = Math.min(
-              Math.max(Math.round(progress.value), base - 1, 0),
-              base + 1,
-              maxPage,
-            );
-            settleTarget.value = target;
-          progress.value = withTiming(target, { duration: 280 }, (finished) => {
-              if (finished) runOnJS(markSettled)(target);
-            });
-            runOnJS(reportSelected)(target);
-          }
-          dragActivated.value = false;
-        }),
-    [
-      scrollEnabled,
-      rtl,
-      maxPage,
-      reportSelected,
-      markSettled,
-      expandWindowForDrag,
-      dismissKeyboard,
-      progress,
-      pageWidth,
-      touchStartX,
-      touchStartY,
-      activationDx,
-      dragStartProgress,
-      dragActivated,
-      dragSettled,
-      settleTarget,
-    ],
-  );
-
-  const visiblePage = Math.min(Math.max(currentPage, 0), maxPage);
-  // توسيع النافذة لجيران القادمة مطلوب بس في قفزة بعيدة (صفحات
-  // العبور لازم تبان). في نقلة مجاورة النافذة الحالية مغطية
-  // الصفحتين أصلًا، والتوسيع كان بيُظهر صفحة بعيدة (تخطيط قائمة
-  // كاملة) في نص أنيميشن الاستقرار — تهنيجة مع كل سحبة. الصفحة
-  // البعيدة بتظهر بعد الاستقرار الكامل (markSettled) وهي بره
-  // الشاشة، جاهزة للسحبة اللي بعدها.
-  const expandIncoming =
-    incomingPage !== null && Math.abs(incomingPage - settledPage) > 1;
   return (
-    <GestureDetector gesture={pan}>
-      <View
-        // الحاوية نفسها معتمة ومقصوصة: أي شريط يبان لحظة بين
-        // صفحتين (تقريب إزاحة/مقاومة طرف) يبقى لون الخلفية
-        // السادة، مش الصفحة اللي وراها ولا فراغ شفاف.
-        style={{ flex: 1, overflow: 'hidden', backgroundColor: colors.bg }}
-        onLayout={(e) => {
-          const width = e.nativeEvent.layout.width;
-          if (width > 0 && width !== pageWidth.value) {
-            pageWidth.value = width;
+    <AnimatedPagerView
+      ref={pagerRef}
+      // الحاوية نفسها معتمة ومقصوصة: أي شريط يبان لحظة بين
+      // صفحتين يبقى لون الخلفية السادة، مش فراغ شفاف.
+      style={{ flex: 1, overflow: 'hidden', backgroundColor: colors.bg }}
+      initialPage={mountPageRef.current}
+      layoutDirection={rtl ? 'rtl' : 'ltr'}
+      orientation="horizontal"
+      scrollEnabled={scrollEnabled}
+      // المجاورة فقط جاهزة في الرسم، والبعيدة بره الرسم مع حفظ
+      // حالتها — أربع صفحات مرسومين دايمًا كانوا التهنيج.
+      offscreenPageLimit={1}
+      pageMargin={0}
+      overScrollMode="never"
+      overdrag={false}
+      keyboardDismissMode="on-drag"
+      onPageScroll={pageScrollHandler}
+      onPageSelected={handlePageSelected}
+      onPageScrollStateChanged={handleScrollStateChanged}>
+      {children.map((child, index) => (
+        <View
+          key={React.isValidElement(child) && child.key != null ? child.key : index}
+          collapsable={false}
+          // الصفحة الحالية بس لقارئ الشاشة؛ الجارة باينة أثناء
+          // السحبة بس ما تتقراش. اللمس للناتيف يحسمه (هو صاحب
+          // السحبة)، فمفيش pointerEvents يدوي ينافسه.
+          accessibilityElementsHidden={index !== selectedPage}
+          importantForAccessibility={
+            index === selectedPage ? 'auto' : 'no-hide-descendants'
           }
-        }}>
-        {children.map((child, index) => (
-          <PagerPage
-            key={index}
-            index={index}
-            progress={progress}
-            pageWidth={pageWidth}
-            rtl={rtl}
-            isCurrent={index === visiblePage}
-            bgColor={colors.bg}
-            hidden={
-              Math.abs(index - settledPage) > 1 &&
-              (!expandIncoming ||
-                incomingPage === null ||
-                Math.abs(index - incomingPage) > 1)
-            }>
-            {child}
-          </PagerPage>
-        ))}
-      </View>
-    </GestureDetector>
+          style={{
+            width: '100%',
+            height: '100%',
+            overflow: 'hidden',
+            backgroundColor: colors.bg,
+          }}>
+          {child}
+        </View>
+      ))}
+    </AnimatedPagerView>
   );
 });
 

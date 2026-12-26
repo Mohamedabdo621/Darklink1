@@ -11,17 +11,17 @@ import { NeonInput, Screen, Skeleton, ToggleRow } from '../components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
+import { BirthdatePicker } from '../components/BirthdatePicker';
 import {
-  BirthdateWheels,
+  MIN_AGE,
   ageOfBirthdate,
   birthdateChangeText,
   birthdateIso,
-  clampBirthdate,
+  defaultBirthdate,
   parseBirthdateIso,
   type BirthdateChangeState,
   type BirthdateValue,
-} from '../components/BirthdateWheels';
-import { SmoothSheet } from '../components/SmoothSheet';
+} from '../lib/birthdate';
 import { useAuth } from '../contexts/AuthContext';
 import type {
   Discoverability,
@@ -62,8 +62,6 @@ export default function EditProfile() {
   return <EditProfileForm key={profile.id} profile={profile} />;
 }
 
-const MONTHS_AR = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
-const MONTHS_EN = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 function Segmented<T extends string>({
   label,
   value,
@@ -137,26 +135,15 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   const [readReceipts, setReadReceipts] = useState(profile.read_receipts ?? true);
   const [showVisitors, setShowVisitors] = useState(profile.show_visitors ?? false);
   const [closeFriends, setCloseFriends] = useState<string[]>(profile.close_friends ?? []);
-  // تاريخ الميلاد بالعجلات الموحدة (نفس complete-profile بالضبط) —
-  // يبدأ من المحفوظ، وبيتحفظ مع باقي الملف بنفس مسار updateMyProfile.
+  // تاريخ الميلاد بالمنتقي الأصلي الموحد (نفس complete-profile
+  // بالضبط) — يبدأ من المحفوظ، واختيار تاريخ جديد بيطبق على الشاشة
+  // بس، وبيتحفظ مع باقي الملف بنفس مسار updateMyProfile.
   // الخادم: أول ضبط حر، تغيير واحد إجمالًا، الحفظ من غير تغيير لا
   // يستهلك، وبعدها قفل.
   const [birth, setBirth] = useState<BirthdateValue>(
-    () =>
-      parseBirthdateIso(profile.birthdate) ?? {
-        day: 1,
-        month: 1,
-        year: new Date().getFullYear() - 20,
-      },
+    () => parseBirthdateIso(profile.birthdate) ?? defaultBirthdate(),
   );
   const [birthErr, setBirthErr] = useState('');
-  // ورقة تاريخ الميلاد: مسودة منفصلة، «تمام» يطبّقها على الشاشة
-  // والحفظ على الخادم هو اللي بيحسب مرة التغيير الوحيدة.
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [draft, setDraft] = useState<BirthdateValue>(birth);
-  // كل فتح للورقة جلسة عجلات جديدة من المحفوظ — اليوم المطلوب
-  // (٣١ مثلًا) ما يفضلش عالق من جلسة مسودة سابقة ما اتحفظتش.
-  const [sheetSession, setSheetSession] = useState(0);
   const [changesLeft, setChangesLeft] = useState<number | null>(null);
   useEffect(() => {
     let live = true;
@@ -167,14 +154,6 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       live = false;
     };
   }, []);
-  const openSheet = () => {
-    setDraft(birth);
-    setSheetSession((n) => n + 1);
-    setSheetOpen(true);
-  };
-  // القفل ناعم دايمًا من SmoothSheet: بتنزل منزلقة لتحت
-  const closeSheet = () => setSheetOpen(false);
-  const draftAge = ageOfBirthdate(draft);
   const savedBirthIso = profile.birthdate ?? null;
   const birthLocked = !!savedBirthIso && changesLeft === 0;
   const changeState: BirthdateChangeState = !savedBirthIso
@@ -246,10 +225,10 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       return;
     }
     setUsernameErr('');
-    // العجلات بتطلع تاريخ حقيقي مقيّد دايمًا — الباقي بوابة ١٦+
-    // (نفس قاعدة complete-profile)
+    // المنتقي مقيّد ببوابة ١٦+ وبيطلع تاريخ حقيقي دايمًا — والتحقق
+    // هنا حارس تاني (نفس قاعدة complete-profile)
     const iso = birthdateIso(birth);
-    if (ageOfBirthdate(birth) < 16) {
+    if (ageOfBirthdate(birth) < MIN_AGE) {
       setBirthErr(t('completeProfile.underage'));
       return;
     }
@@ -427,62 +406,17 @@ function EditProfileForm({ profile }: { profile: Profile }) {
         <Text style={[styles.title, { marginTop: spacing.xl }]}>
           {t('completeProfile.birthdate')}
         </Text>
-        <TouchableOpacity
-          style={[styles.birthRow, birthLocked && { opacity: 0.55 }]}
-          activeOpacity={0.75}
+        <BirthdatePicker
+          value={birth}
+          onChange={(v) => {
+            setBirth(v);
+            setBirthErr('');
+          }}
           disabled={birthLocked}
-          onPress={openSheet}>
-          <Text style={styles.birthRowDate}>
-            {birth.day} {(ar ? MONTHS_AR : MONTHS_EN)[birth.month - 1]}{' '}
-            {birth.year}
-          </Text>
-          <Ionicons
-            name={isAppRTL() ? 'chevron-back' : 'chevron-forward'}
-            size={18}
-            color={colors.faint}
-          />
-        </TouchableOpacity>
-        <View style={styles.birthMeta}>
-          <View
-            style={[
-              styles.birthDot,
-              birthLocked ? styles.birthDotOff : styles.birthDotOn,
-            ]}
-          />
-          <Text style={styles.birthMetaText}>
-            {birthdateChangeText(changeState, !!ar)}
-          </Text>
-        </View>
+          changeState={changeState}
+        />
         {birthErr ? <Text style={styles.errorText}>{birthErr}</Text> : null}
         <Text style={styles.hint}>{t('completeProfile.birthdateHint')}</Text>
-
-        <SmoothSheet
-          visible={sheetOpen}
-          onClose={closeSheet}
-          dragHandleOnly
-          sheetStyle={styles.sheet}>
-              <Text style={styles.sheetTitle}>{t('completeProfile.birthdate')}</Text>
-              <BirthdateWheels
-                key={sheetSession}
-                value={draft}
-                onChange={setDraft}
-                disabled={birthLocked}
-                fadeColor={colors.sheet}
-                changeState={changeState}
-              />
-              <TouchableOpacity
-                style={[styles.sheetDone, draftAge < 16 && { opacity: 0.45 }]}
-                activeOpacity={0.85}
-                disabled={draftAge < 16}
-                onPress={() => {
-                  setBirth(clampBirthdate(draft));
-                  setBirthErr('');
-                  closeSheet();
-                }}>
-                <Text style={styles.sheetDoneText}>{ar ? 'تمام' : 'Done'}</Text>
-              </TouchableOpacity>
-        </SmoothSheet>
-
 
         <Text style={[styles.title, { marginTop: spacing.xl }]}>{t('editProfile.privacy')}</Text>
         <View>
@@ -746,51 +680,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 6,
     backgroundColor: colors.glass,
   },
-  birthRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.glass,
-    borderRadius: 20,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 16,
-  },
-  birthRowDate: { color: colors.text, fontSize: 17, fontWeight: '800' },
-  birthMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  birthDot: { width: 10, height: 10, borderRadius: 5 },
-  birthDotOn: { backgroundColor: colors.accent },
-  birthDotOff: { borderWidth: 2, borderColor: colors.faint },
-  birthMetaText: { color: colors.muted, fontSize: fonts.sizes.sm, flex: 1 },
-  sheet: {
-    backgroundColor: colors.sheet,
-    borderTopStartRadius: 28,
-    borderTopEndRadius: 28,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.xl,
-    // العجلات + التاريخ + العمر + تمام لازم يكفوا في شاشة قصيرة
-    maxHeight: '94%',
-  },
-  sheetTitle: {
-    color: colors.text, fontSize: fonts.sizes.lg,
-    fontWeight: fonts.weights.bold, textAlign: 'center',
-    marginBottom: spacing.md,
-  },
-  sheetDone: {
-    backgroundColor: colors.primary,
-    borderRadius: radius.full,
-    minHeight: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: spacing.lg,
-  },
-  sheetDoneText: { color: colors.onPrimary, fontSize: fonts.sizes.md, fontWeight: '800' },
   errorText: {
     color: colors.danger,
     fontSize: fonts.sizes.sm,
