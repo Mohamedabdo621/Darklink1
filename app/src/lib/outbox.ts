@@ -73,6 +73,23 @@ async function saveOutbox(items: OutboxItem[]): Promise<void> {
   }
 }
 
+/** قفل تسلسلي لقراءة/كتابة الطابور: إرسالين سريعين ورا بعض
+ *  (أو إدخال أثناء تفريغ شغال) كانوا ممكن يقرأوا نفس القائمة
+ *  والكتابة التانية تمسح الأولى — الرسالة تضيع بصمت. كل تعديل
+ *  بيعدّي هنا في دوره، والإرسال نفسه بره القفل. */
+let mutateChain: Promise<unknown> = Promise.resolve();
+function mutateOutbox<T>(
+  fn: (items: OutboxItem[]) => { items: OutboxItem[]; result: T },
+): Promise<T> {
+  const run = mutateChain.then(async () => {
+    const { items, result } = fn(await loadOutbox());
+    await saveOutbox(items);
+    return result;
+  });
+  mutateChain = run.catch(() => {});
+  return run;
+}
+
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let foregroundHooked = false;
 
@@ -105,17 +122,17 @@ export async function enqueueOutbox(
     createdAt: Date.now(),
     attempts: 0,
   };
-  const items = await loadOutbox();
-  items.push(full);
-  await saveOutbox(items);
+  await mutateOutbox((items) => ({ items: [...items, full], result: null }));
   // إعادة محاولة تلقائية بعد ٥ ثوانٍ حتى لو مفيش فتح شات/تغيّر شبكة
   scheduleOutboxRetry(0);
   return full;
 }
 
 export async function removeOutbox(localId: string): Promise<void> {
-  const items = await loadOutbox();
-  await saveOutbox(items.filter((i) => i.localId !== localId));
+  await mutateOutbox((items) => ({
+    items: items.filter((i) => i.localId !== localId),
+    result: null,
+  }));
 }
 
 export async function loadOutboxFor(
@@ -167,12 +184,12 @@ export function onOutboxRateLimited(fn: OutboxRateLimitedListener): () => void {
 
 /** إعادة محاولة عنصر معلّق يدويًا (بتصفّر عداد المحاولات وبتبعت القائمة). */
 export async function retryOutboxItem(localId: string): Promise<void> {
-  const items = await loadOutbox();
-  await saveOutbox(
-    items.map((i) =>
+  await mutateOutbox((items) => ({
+    items: items.map((i) =>
       i.localId === localId ? { ...i, attempts: 0, lastError: null } : i,
     ),
-  );
+    result: null,
+  }));
   rateLimitNotified = false;
   await flushOutbox();
 }
@@ -307,9 +324,19 @@ export async function flushOutbox(): Promise<void> {
   hookForegroundFlush();
   if (flushing) return;
   flushing = true;
+  // عناصر اتحاولت في الجولة دي — عشان رسالة تدخل أثناء التفريغ
+  // تتبعت في نفس الجولة فورًا (مش تستنى مؤقت إعادة المحاولة)،
+  // واللي فشل ما يتعادش في حلقة لا نهائية.
+  const attempted = new Set<string>();
   try {
-    const items = (await loadOutbox()).sort((a, b) => a.createdAt - b.createdAt);
+    for (;;) {
+    const items = (await loadOutbox())
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .filter((i) => !attempted.has(i.localId));
+    if (!items.length) break;
+    let stopped = false;
     for (const item of items) {
+      attempted.add(item.localId);
       // الفيديو متوقف مؤقتًا: فيديو معلّق من قبل التعطيل يفضل مركون
       // في الطابور كما هو (بلا حذف وبلا استهلاك محاولات) لحد ما
       // الفيديو يرجع، وباقي الرسايل بتكمل عادي.
@@ -328,18 +355,22 @@ export async function flushOutbox(): Promise<void> {
         // والرسالة بتفضل في مكانها لحد ما المستخدم يعيد المحاولة.
         if (isRateLimitError(err)) {
           notifyRateLimited(item);
+          // إعادة تلقائية بعد دقيقة (حد الدقيقة بيعدّي) بدل ما
+          // الرسالة تستنى فتح الشات/رجوع المقدمة — التنبيه مرة واحدة
+          scheduleOutboxRetry(2);
+          stopped = true;
           break;
         }
         const next = item.attempts + 1;
-        const all = await loadOutbox();
         const failedItem: OutboxItem = {
           ...item,
           attempts: Math.min(next, MAX_ATTEMPTS),
           lastError: err,
         };
-        await saveOutbox(
-          all.map((i) => (i.localId === item.localId ? failedItem : i)),
-        );
+        await mutateOutbox((all) => ({
+          items: all.map((i) => (i.localId === item.localId ? failedItem : i)),
+          result: null,
+        }));
         if (next >= MAX_ATTEMPTS) {
           notifyFailed(failedItem);
           continue;
@@ -350,6 +381,7 @@ export async function flushOutbox(): Promise<void> {
           !err || /network|fetch|timeout|timed out|connection/i.test(err);
         if (networkish) {
           scheduleOutboxRetry(next);
+          stopped = true;
           break;
         }
         // خطأ خادم/تشفير غير شبكي: ما يحبسش الطابور كله — كمّل للي بعده
@@ -360,6 +392,8 @@ export async function flushOutbox(): Promise<void> {
       await removeOutbox(item.localId);
       rateLimitNotified = false;
       listeners.forEach((fn) => fn(msg as Message, item.localId));
+    }
+    if (stopped) break;
     }
   } finally {
     flushing = false;

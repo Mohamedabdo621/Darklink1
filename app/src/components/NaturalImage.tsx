@@ -51,10 +51,18 @@ export function frameRatioFor(_naturalRatio?: number): number {
 
 export function NaturalImage({
   uri,
+  cacheKey,
   onNaturalRatio,
   style,
 }: {
   uri: string;
+  /**
+   * مفتاح كاش ثابت (مسار الوسائط) بدل الرابط الموقّع المتغيّر:
+   * من غيره كل رابط موقّع جديد = مفتاح جديد فالصورة بتتنزّل من
+   * الأول رغم إنها في كاش القرص. الخلفية المموّهة بتشارك نفس
+   * المفتاح (نفس البيانات، التمويه عند الرسم بس).
+   */
+  cacheKey?: string;
   /**
    * مهجورة: الإطار بقى ثابت 4:5 دايمًا، فأي نسبة مفروضة من
    * برّه (كاروسيل PostCard) بتتجاهل. باقية في النوع بس عشان
@@ -71,8 +79,9 @@ export function NaturalImage({
   const [measured, setMeasured] = useState<
     { uri: string; ratio: number } | undefined
   >(undefined);
+  const ratioKey = cacheKey ?? uri;
   const naturalRatio =
-    measured?.uri === uri ? measured.ratio : mediaRatioCache.get(uri);
+    measured?.uri === uri ? measured.ratio : mediaRatioCache.get(ratioKey);
   // فراغ فعلي حوالين الصورة؟ بس ساعتها نرندر الخلفية المموهة.
   // قبل القياس مفيش خلفية (لون الثيم بس)، وصورة 4:5 بالضبط
   // بتملأ الإطار فمفيش فراغ يتعبّى أصلًا.
@@ -98,7 +107,7 @@ export function NaturalImage({
               هنا للخلفية بس، الصورة الأصلية تحتها contain كاملة.
               scale بيخفي حافة التمويه الشفافة عند الأطراف. */}
           <Image
-            source={{ uri }}
+            source={{ uri, cacheKey }}
             style={{
               position: 'absolute',
               top: 0,
@@ -111,7 +120,11 @@ export function NaturalImage({
             contentFit="cover"
             blurRadius={40}
             cachePolicy="memory-disk"
-            recyclingKey={`${uri}#backdrop`}
+            // الخلفية تجميلية: أولوية منخفضة فالصورة الأصلية
+            // تسبقها في طابور التحميل/الفك
+            priority="low"
+            allowDownscaling
+            recyclingKey={`${ratioKey}#backdrop`}
             transition={150}
             pointerEvents="none"
           />
@@ -130,16 +143,19 @@ export function NaturalImage({
         </>
       ) : null}
       <Image
-        source={{ uri }}
+        source={{ uri, cacheKey }}
         style={{ width: '100%', height: '100%', borderRadius: 0 }}
         contentFit="contain"
         cachePolicy="memory-disk"
-        recyclingKey={uri}
+        // فكّ على مقاس الإطار (مصغّرة عند العرض) بدل الأصل كامل
+        // الدقة في الذاكرة — صريح هنا عشان ما يتشالش بالغلط
+        allowDownscaling
+        recyclingKey={ratioKey}
         onLoad={(e) => {
           const { width, height } = e.source;
           if (width > 0 && height > 0) {
             const r = width / height;
-            mediaRatioCache.set(uri, r);
+            mediaRatioCache.set(ratioKey, r);
             setMeasured({ uri, ratio: r });
             onNaturalRatio?.(r);
           }

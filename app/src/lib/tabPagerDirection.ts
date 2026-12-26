@@ -50,7 +50,10 @@ export function decidePagerDirection(
  * activationDx هي إزاحة لحظة القفل: بتتخصم عشان الصفحة ما تنطّش
  * 24 نقطة أول ما الإيماءة تتفعّل. في العربي السحب يمين (+dx)
  * يقدّم للتبويب التالي، وفي الإنجليزي السحب شمال (-dx).
- * بعد الطرفين المقاومة بتخفف الإزاحة بدل ما تقطعها فجأة.
+ * السحبة الواحدة تحرّك المجاورة فقط: التقدّم مقصوص على
+ * [صفحة البداية −1، +1] مهما طالت السحبة، فصفحة أبعد ما
+ * تتكشفش أبدًا في نفس اللمسة. بعد الطرفين (أول/آخر صفحة)
+ * المقاومة بتخفف الإزاحة بدل ما تقطعها فجأة.
  */
 export function dragPagerProgress(
   startProgress: number,
@@ -65,10 +68,14 @@ export function dragPagerProgress(
   const raw = rtl
     ? startProgress + effectiveDx / pageWidth
     : startProgress - effectiveDx / pageWidth;
+  const base = Math.round(startProgress);
+  const neighborClamped = Math.min(Math.max(raw, base - 1), base + 1);
   const max = count - 1;
-  if (raw < 0) return raw * PAGER_EDGE_RESISTANCE;
-  if (raw > max) return max + (raw - max) * PAGER_EDGE_RESISTANCE;
-  return raw;
+  if (neighborClamped < 0) return neighborClamped * PAGER_EDGE_RESISTANCE;
+  if (neighborClamped > max) {
+    return max + (neighborClamped - max) * PAGER_EDGE_RESISTANCE;
+  }
+  return neighborClamped;
 }
 
 /**

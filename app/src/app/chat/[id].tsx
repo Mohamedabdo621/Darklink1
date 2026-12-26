@@ -77,7 +77,6 @@ import {
   fetchReplyPreview,
   fetchStoryPreviews,
   getChatE2EEState,
-  isE2EEError,
   getLastChatSendError,
   hideMessageForMe,
   isRawEnvelopeBody,
@@ -88,7 +87,6 @@ import {
   rateLimitMessage,
   REACTION_EMOJIS,
   sendMediaMessage,
-  sendTextMessage,
   sendVoiceMessage,
   deleteMessageForEveryone,
   toggleConversationFlag,
@@ -776,7 +774,11 @@ export default function ChatScreen({
       appAlert(t('common.error'), t('chat.offlineNotice'));
       return;
     }
-    if (!online) {
+    if (!viewOnce) {
+      // ظهور فوري + إرسال خلفية: الفقاعة المعلّقة بتظهر لحظيًا
+      // (بموجتها ومدتها)، والرفع والإدخال بيحصلوا في الخلفية من
+      // الطابور — أونلاين أو أوفلاين بنفس المسار، وإعادة الإرسال
+      // التلقائية عند رجوع النت من بنية الطابور الحالية.
       const item = await enqueueOutbox({
         conversationId: targetId,
         senderId: activeIdentityId,
@@ -789,9 +791,11 @@ export default function ChatScreen({
       });
       setPending((prev) => [item, ...prev]);
       setReplyTo(null);
+      void flushOutbox();
       return;
     }
-    setSending(true);
+    // مرة واحدة بس: مسار مباشر (مبتتخزنش في الطابور) — الرفع في
+    // الخلفية أصلًا لأن واجهة التسجيل قفلت قبل النداء ده.
     const path = await uploadChatFile(
       'voice-notes',
       targetId,
@@ -808,10 +812,9 @@ export default function ChatScreen({
           dur,
           replyId,
           waveform ?? null,
-          viewOnce,
+          true,
         )
       : null;
-    setSending(false);
     if (m) {
       setMessages((prev) =>
         prev.some((x) => x.id === m.id)
@@ -821,35 +824,8 @@ export default function ChatScreen({
       setReplyTo(null);
       return;
     }
-    // الرفع نجح والإدخال فشل — امسح الملف اليتيم من التخزين،
-    // والملف المحلي لسه موجود لإعادة المحاولة من الطابور.
     if (path) void deleteChatFile('voice-notes', path);
-    if (viewOnce) {
-      // مرة واحدة مبتتخزنش في الطابور — السبب الحقيقي يتعرض
-      failSendRateAware();
-      return;
-    }
-    if (isE2EEError(getLastChatSendError())) {
-      // فشل تشفير: إعادة المحاولة التلقائية مش هتصلّح مفتاح ناقص
-      appAlert('', t('chat.e2eeSendFailed'), undefined, 'lock-closed-outline');
-      return;
-    }
-    // فشل رغم الاتصال: الفويس يروح الطابور ويعيد تلقائيًا بتراجع
-    // (زي النص بالظبط) بدل ما يضيع بتنبيه خطأ.
-    const rl = rateLimitMessage(getLastChatSendError());
-    if (rl) appAlert('', rl, undefined, 'hourglass-outline');
-    const item = await enqueueOutbox({
-      conversationId: targetId,
-      senderId: activeIdentityId,
-      type: 'voice',
-      localUri: uri,
-      bucket: 'voice-notes',
-      durationSec: dur,
-      waveform: waveform ?? null,
-      replyToId: replyId,
-    });
-    setPending((prev) => [item, ...prev]);
-    setReplyTo(null);
+    failSendRateAware();
   };
 
   /** إيقاف التسجيل وإرسال الفويس فورًا (من غير معاينة) — بيوقف حتى لو
@@ -1339,11 +1315,33 @@ export default function ChatScreen({
   // v1.6.0 — لما عنصر معلّق يتبعت بنجاح، شيله من العرض
   // (الرسالة الحقيقية بتوصل من الاشتراك الفوري — بيتفادى التكرار بالـ id)
   useEffect(() => {
-    const off = onOutboxSent((_msg, localId) => {
+    const off = onOutboxSent((msg, localId) => {
       setPending((prev) => prev.filter((p) => p.localId !== localId));
+      // الرسالة الحقيقية تدخل فورًا مكان المعلّقة — مفيش وميض
+      // اختفاء لحد ما الريلتايم يوصل، والتكرار بيتمنع بالـ id
+      // (الريلتايم لو وصل بعدها بيستبدل نفس الصف).
+      if (msg.conversation_id !== conversationId) return;
+      setMessages((prev) =>
+        prev.some((x) => x.id === msg.id)
+          ? prev.map((x) =>
+              x.id === msg.id
+                ? { ...x, ...msg, reply_preview: msg.reply_preview ?? x.reply_preview }
+                : x,
+            )
+          : [msg, ...prev],
+      );
+      if (msg.reply_to_id && !msg.reply_preview) {
+        void fetchReplyPreview(msg.reply_to_id, activeIdentityId).then((pv) => {
+          if (pv) {
+            setMessages((prev) =>
+              prev.map((x) => (x.id === msg.id ? { ...x, reply_preview: pv } : x)),
+            );
+          }
+        });
+      }
     });
     return off;
-  }, []);
+  }, [conversationId, activeIdentityId]);
 
   // فشل نهائي: الفقاعة تتحول «فشل الإرسال — إعادة» قابلة للضغط
   useEffect(() => {
@@ -1527,7 +1525,12 @@ export default function ChatScreen({
           const row = (payload.new ?? payload.old) as { message_id?: string };
           if (!row?.message_id) return;
           const fresh = await fetchReactions([row.message_id], activeIdentityId);
-          setReactions((prev) => ({ ...prev, ...fresh }));
+          // إزالة آخر تفاعل: fetchReactions بترجع {} فالدمج العادي
+          // كان بيسيب الكبسولة القديمة — بنصفّر الرسالة صراحة
+          setReactions((prev) => ({
+            ...prev,
+            [row.message_id as string]: fresh[row.message_id as string] ?? [],
+          }));
         },
       )
       .subscribe();
@@ -1638,7 +1641,7 @@ export default function ChatScreen({
       const ok = await toggleReaction(m.id, activeIdentityId, emoji, myCurrent);
       if (!ok) {
         const fresh = await fetchReactions([m.id], activeIdentityId);
-        setReactions((prev) => ({ ...prev, ...fresh }));
+        setReactions((prev) => ({ ...prev, [m.id]: fresh[m.id] ?? [] }));
       }
     },
     [me, activeIdentityId, reactions],
@@ -2388,7 +2391,7 @@ export default function ChatScreen({
   /** إرسال نص — clearComposer بيمسح صندوق الكتابة والمسودة (إرسال عادي)،
    *  ولو false بيسيب اللي مكتوب زي ما هو (إيموجي سريع) */
   const sendTextBody = async (body: string, clearComposer: boolean) => {
-    if (!body.trim() || sending || !canSendText) return;
+    if (!body.trim() || !canSendText) return;
     const replyId = replyTo?.id ?? null;
     if (clearComposer) {
       // النص بيتبعت — مفيش مسودة تحفظها: ألغي أي حفظ مؤجل
@@ -2402,61 +2405,24 @@ export default function ChatScreen({
       // إيموجي سريع — اللي مكتوب بيفضل: احفظ المسودة فورًا
       flushDraft();
     }
-    setSending(true);
     const targetId = await resolveSendTarget();
-    // أوفلاين: احفظها في القائمة وهتتبعت تلقائي لما النت يرجع
-    if (!online) {
-      const item = await enqueueOutbox({
-        conversationId: targetId,
-        senderId: activeIdentityId,
-        type: 'text',
-        body,
-        replyToId: replyId,
-      });
-      setPending((prev) => [item, ...prev]);
-      setReplyTo(null);
-      setSending(false);
-      // الرسالة في القائمة وهتتبعت — المسودة ملهاش لازمة
-      await clearDraft(conversationId);
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      return;
-    }
-    const m = await sendTextMessage(targetId, activeIdentityId, body, replyId);
-    setSending(false);
-    if (!m && isE2EEError(getLastChatSendError())) {
-      // فشل تشفير واضح — الرسالة ما اتبعتتش كنص عادي ومش هتتخزن
-      // في قائمة الانتظار (إعادة المحاولة التلقائية مش هتصلّح مفتاح ناقص).
-      appAlert('', t('chat.e2eeSendFailed'), undefined, 'lock-closed-outline');
-      return;
-    }
-    if (!m) {
-      // حد سرعة؟ اعرض رسالته للمستخدم (بدل ما الرسالة تتحط في القائمة
-      // من غير ما يعرف هي بتتأخر ليه) — وبتفضل في القائمة وهتتبعت
-      // تلقائيًا لما يعدّي الحد.
-      const rl = rateLimitMessage(getLastChatSendError());
-      if (rl) appAlert('', rl, undefined, 'hourglass-outline');
-      // فشل رغم الاتصال — حطها في القائمة وحاول تاني تلقائيًا
-      const item = await enqueueOutbox({
-        conversationId: targetId,
-        senderId: activeIdentityId,
-        type: 'text',
-        body,
-        replyToId: replyId,
-      });
-      setPending((prev) => [item, ...prev]);
-      setReplyTo(null);
-      // الرسالة في القائمة وهتتبعت — المسودة ملهاش لازمة
-      await clearDraft(conversationId);
-      return;
-    }
-    if (clearComposer) await clearDraft(conversationId);
+    // ظهور فوري + إرسال خلفية: الرسالة تدخل الطابور وتظهر
+    // كفقاعة معلّقة لحظيًا، والإرسال الفعلي في الخلفية —
+    // أونلاين أو أوفلاين بنفس المسار، فمفيش انتظار خادم قبل
+    // الظهور ومفيش حظر لرسالة تانية وراها، وإعادة الإرسال عند
+    // رجوع النت/حد السرعة من بنية الطابور الحالية.
+    const item = await enqueueOutbox({
+      conversationId: targetId,
+      senderId: activeIdentityId,
+      type: 'text',
+      body,
+      replyToId: replyId,
+    });
+    setPending((prev) => [item, ...prev]);
     setReplyTo(null);
+    if (clearComposer) await clearDraft(conversationId);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    setMessages((prev) =>
-      prev.some((x) => x.id === m.id)
-          ? prev.map((x) => (x.id === m.id ? attachReply(m) : x))
-          : [attachReply(m), ...prev],
-    );
+    void flushOutbox();
   };
 
   const onSendText = () => {
@@ -2514,7 +2480,11 @@ export default function ChatScreen({
       appAlert(t('common.error'), t('chat.offlineNotice'));
       return false;
     }
-    if (!online) {
+    if (!viewOnce) {
+      // ظهور فوري + رفع خلفية: الصورة نفسها بتظهر لحظيًا من
+      // الملف المحلي كفقاعة معلّقة، والرفع/الإرسال في الخلفية
+      // من الطابور — أونلاين أو أوفلاين، وبإعادة إرسال تلقائية
+      // عند رجوع النت (قبل كده فشل الرفع أونلاين كان بيضيعها).
       const item = await enqueueOutbox({
         conversationId: targetId,
         senderId: activeIdentityId,
@@ -2527,6 +2497,7 @@ export default function ChatScreen({
       });
       setPending((prev) => [item, ...prev]);
       setReplyTo(null);
+      void flushOutbox();
       return true;
     }
     setSending(true);
@@ -2786,6 +2757,16 @@ export default function ChatScreen({
       {/* محتوى الشات كله هدف بلور الضغطة المطولة — الطبقة برّه
           الهدف وفوقه، فالبلور بياخد الشات الحقيقي وراها */}
       <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
+      {/* زجاجي ناعم (شكل ٣): تدرج هادي من لوني الثيم فوق قاعدة
+          الخلفية — بنفسجي في العائلة البنفسجية وبيتبع أي ثيم/وضع */}
+      <LinearGradient
+        colors={[`${colors.primary}38`, colors.bg, `${colors.accent}24`]}
+        locations={[0, 0.45, 1]}
+        start={{ x: 1, y: 0 }}
+        end={{ x: 0, y: 1 }}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+      />
       {/* KAV بملء الشاشة من أولها (هيدر + رسايل + بوكس الكتابة):
           automaticOffset بيقيس موضعه الحقيقي، والدفع = ارتفاع
           الكيبورد الفعلي من النظام — فالبوكس بيقعد فوق الكيبورد
@@ -2794,7 +2775,7 @@ export default function ChatScreen({
       {/* الترويسة — هيدر خفيف: رجوع + صورة واسم وحالة + ⋯ واحدة هادية
           (البحث والإرفاق جوه قائمة ⋯؛ لا اتصال ولا فيديو — الميزة
           مش موجودة في DARKLINK)؛ مسافة الأمان الحقيقية بتاعة الجهاز */}
-      <View style={[styles.header, { marginTop: insets.top + spacing.sm }]}>
+      <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
         <TouchableOpacity
           onPress={() => {
             if (onClose) onClose();
@@ -3255,7 +3236,7 @@ export default function ChatScreen({
                       }}
                       style={styles.camBtn}
                       accessibilityLabel={t('misc.a11yAttach')}>
-                      <Ionicons name="camera-outline" size={20} color={colors.onPrimary} />
+                      <Ionicons name="camera-outline" size={20} color={colors.muted} />
                     </TouchableOpacity>
                   ) : null}
                   <TextInput
@@ -4244,7 +4225,7 @@ function ViewOnceVoicePlayer({
             alignItems: 'center',
             justifyContent: 'center',
           }}>
-          <Ionicons name="mic" size={11} color="#38BDF8" />
+          <Ionicons name="mic" size={11} color={colors.primaryBright} />
         </View>
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -4777,7 +4758,7 @@ const MessageBubble = React.memo(function MessageBubble({
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}>
-                  <Ionicons name="mic" size={11} color="#38BDF8" />
+                  <Ionicons name="mic" size={11} color={colors.primaryBright} />
                 </View>
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -5180,6 +5161,32 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
       </Pressable>
     );
   }
+  // صورة معلّقة: الصورة نفسها من الملف المحلي فورًا (مش أيقونة
+  // «جاري الإرسال») وحبّة الحالة فوقها — الرفع شغال في الخلفية
+  if (item.type === 'image' && item.localUri) {
+    return (
+      <Pressable
+        disabled={!failed}
+        onPress={() => onRetry(item.localId)}
+        style={{ alignSelf: 'flex-end', maxWidth: '75%', marginBottom: 10 }}>
+        <Image
+          source={{ uri: item.localUri }}
+          style={[styles.mediaImg, { opacity: failed ? 1 : 0.85 }]}
+          resizeMode="cover"
+        />
+        <View style={styles.mediaTime}>
+          <Ionicons
+            name={failed ? 'alert-circle-outline' : 'time-outline'}
+            size={11}
+            color={failed ? colors.danger : colors.white}
+          />
+          <Text style={styles.mediaTimeText}>
+            {failed ? t('chat.sendFailedRetry') : t('chat.sending')}
+          </Text>
+        </View>
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       disabled={!failed}
@@ -5188,7 +5195,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
         alignSelf: 'flex-end',
         maxWidth: '75%',
         marginBottom: 10,
-        opacity: failed ? 1 : 0.65,
+        opacity: failed ? 1 : 0.85,
       }}>
       <LinearGradient
         colors={[colors.accent, colors.primary]}
@@ -5201,9 +5208,18 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
             <Text style={[styles.msgText, { color: MINE_TEXT }]}>{label}</Text>
           </View>
         ) : item.type === 'voice' ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ionicons name="mic-outline" size={16} color={MINE_TEXT} />
-            <Text style={[styles.msgText, { color: MINE_TEXT }]}>{label}</Text>
+          // فويس معلّق: موجته الحقيقية ومدته من لحظة الإرسال،
+          // والرفع في الخلفية — مش مجرد سطر «رسالة صوتية»
+          <View style={{ minWidth: 210 }}>
+            <VoiceWaveform
+              waveform={item.waveform ?? null}
+              durationSec={item.durationSec ?? null}
+              progress={0}
+              mine
+            />
+            <Text style={[styles.time, { color: MINE_TEXT }]}>
+              {`${Math.floor((item.durationSec ?? 0) / 60)}:${String(Math.floor((item.durationSec ?? 0) % 60)).padStart(2, '0')}`}
+            </Text>
           </View>
         ) : (
           <Text style={[styles.msgText, { color: MINE_TEXT }]}>{label}</Text>
@@ -5232,14 +5248,18 @@ const makeStyles = (colors: ThemeColors) => {
   const rtl = isAppRTL();
   return StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  /** الترويسة: شريط هادي سادة بلا إطار ولا زجاج (ترتيب معتمد) */
+  /** الترويسة زجاجية ناعمة (شكل ٣): سطح شفاف خفيف فوق التدرج
+   *  وحد سفلي رفيع — بلا بنفسجي، البنفسجي للمهم بس */
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
+    paddingBottom: spacing.sm,
     minHeight: 60,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.surfaceLight,
   },
   backBtn: { paddingHorizontal: 2, paddingVertical: 2 },
   headerIconBtn: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
@@ -5624,15 +5644,21 @@ const makeStyles = (colors: ThemeColors) => {
   storyStripText: { color: colors.text, fontSize: fonts.sizes.xs, marginTop: 1 },
   storyStripExpired: { color: colors.muted, fontSize: fonts.sizes.xs },
   bubble: {
-    borderRadius: 21,
-    paddingHorizontal: 14,
-    paddingTop: 7,
-    paddingBottom: 5,
+    borderRadius: 19,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    paddingBottom: 6,
   },
   /** المرسلة: تدرج الثيم الحالي accent→primary — بيتطبق بـ LinearGradient،
    *  فمفيش backgroundColor هنا؛ بلا إطار ولا توهج ولا ظل */
   bubbleMine: {
     borderBottomEndRadius: 7,
+    // ظل بنفسجي ناعم خفيف (شكل ٣) — من لون الثيم الأساسي
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    elevation: 4,
   },
   /** فقاعة «بيكتب دلوقتي»: سطح هادي + ٣ نقط (زي المعاينة) */
   typingRow: {
@@ -5647,8 +5673,10 @@ const makeStyles = (colors: ThemeColors) => {
     gap: 5,
     height: 40,
     backgroundColor: colors.surfaceLight,
-    borderRadius: 21,
-    borderBottomStartRadius: 6,
+    borderWidth: 1,
+    borderColor: colors.surface,
+    borderRadius: 19,
+    borderBottomStartRadius: 7,
     paddingHorizontal: 16,
   },
   typingDot: {
@@ -5659,7 +5687,10 @@ const makeStyles = (colors: ThemeColors) => {
   },
   /** المستلمة: سطح هادي من الثيم وذيل مدوّر ناعم — بلا إطار ولا توهج */
   bubbleOther: {
+    // زجاجي: سطح شفاف + حد رفيع أفتح سنة (شكل ٣)
     backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.surface,
     borderBottomStartRadius: 7,
     // flexShrink بيخلي الفقاعة تاخد العرض المتاح (سقف 75% من الحاوية)
     // والنص يلف على كذا سطر بدل ما يتقصّ
@@ -5698,7 +5729,7 @@ const makeStyles = (colors: ThemeColors) => {
     marginTop: 1,
   },
   time: { color: colors.muted, fontSize: 11 },
-  mediaImg: { width: 210, height: 210, borderRadius: radius.md },
+  mediaImg: { width: 210, height: 210, borderRadius: 20 },
   videoOverlay: {
     color: colors.white,
     position: 'absolute',
@@ -5726,7 +5757,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.full,
   },
   mediaTimeText: { color: colors.white, fontSize: fonts.sizes.xs },
-  mediaCaptionWrap: { width: 210, borderRadius: radius.md, overflow: 'hidden' },
+  mediaCaptionWrap: { width: 210, borderRadius: 20, overflow: 'hidden' },
   mediaImgCaption: { borderRadius: 0 },
   captionBar: {
     flexDirection: 'row',
@@ -5777,7 +5808,10 @@ const makeStyles = (colors: ThemeColors) => {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    // حقل زجاجي (شكل ٣): سطح شفاف وحد رفيع، بلا إطار حوالين النص
     backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.surface,
     borderRadius: 22,
     padding: 5,
   },
@@ -5887,10 +5921,12 @@ const makeStyles = (colors: ThemeColors) => {
   },
   tapToLoadText: { color: colors.muted, fontSize: fonts.sizes.sm },
   camBtn: {
+    // الكاميرا جوه الحقل الزجاجي هادية بلا بنفسجي — البنفسجي
+    // لزر الإرسال/الميك المهم بس (شكل ٣)
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },

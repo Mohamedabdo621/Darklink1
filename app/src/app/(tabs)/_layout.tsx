@@ -84,10 +84,12 @@ const TabButton = memo(
       active: boolean;
       colors: ThemeColors;
       styles: ReturnType<typeof makeStyles>;
+      onTabPressIn?: () => void;
       onTabPress?: () => void;
+      onTabPressOut?: () => void;
     }
   >(function TabButton(
-    { icon, iconFocused, label, badge, active, colors, styles, onTabPress, isFocused: _isFocused, ...props },
+    { icon, iconFocused, label, badge, active, colors, styles, onTabPressIn, onTabPress, onTabPressOut, isFocused: _isFocused, ...props },
     ref,
   ) {
     return (
@@ -95,12 +97,23 @@ const TabButton = memo(
         ref={ref}
         {...props}
         accessibilityState={{ selected: active }}
-        onPress={(e) => {
+        onPressIn={(e) => {
           Haptics.selectionAsync().catch(() => {});
-          // الـ pager يتحرك الأول (انزلاق ناتيف)، وبعدين التنقّل
-          // بالمسار يثبّت الحالة — الاتنين لنفس الهدف فمفيش قفزة.
+          // دوس فوري: الـ pager والكبسولة والأيقونة بيتحركوا من
+          // لحظة اللمس، مش بعد رفع الإصبع. التنقّل بالمسار بييجي
+          // مع onPress ويثبّت نفس الهدف فمفيش قفزة، ولو الإصبع
+          // انزلق بره الزر من غير دوسة onTabPressOut بيرجّع كل
+          // حاجة لمكانها.
+          onTabPressIn?.();
+          props.onPressIn?.(e);
+        }}
+        onPress={(e) => {
           onTabPress?.();
           props.onPress?.(e);
+        }}
+        onPressOut={(e) => {
+          onTabPressOut?.();
+          props.onPressOut?.(e);
         }}
         style={({ pressed }) => [
           styles.tab,
@@ -272,11 +285,13 @@ export default function TabsLayout() {
       opacity: capsuleOpacity.value,
       transform: [
         {
+          // بلا clamp: الكبسولة بتتبع مقاومة الطرفين زي الصفحات
+          // بالظبط (التقدّم نفسه مقصوص على المجاورة ومقاومة
+          // الطرف، فمفيش هروب بره الشريط).
           translateX: interpolate(
             pageProgress.value,
             [0, TABS.length - 1],
             [capsuleFrom, capsuleTo],
-            'clamp',
           ),
         },
       ],
@@ -294,7 +309,7 @@ export default function TabsLayout() {
       // ويب: مفيش سحب صفحات، الكبسولة تنزلق بالأنيميشن
       // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
       pageProgress.value = withTiming(activeTabIndex, {
-        duration: 340,
+        duration: 220,
         easing: ReanimatedEasing.bezier(0.3, 0.9, 0.3, 1.05),
       });
     } else if (currentPageRef.current !== activeTabIndex) {
@@ -402,20 +417,61 @@ export default function TabsLayout() {
     // navigate مش push: تبديل تبويب حقيقي ما بيكدّسش نسخ
     router.navigate(TABS[index].href);
   }, []);
-  const onTabPress = useCallback((index: number) => {
+  // دوس فوري: الحركة تبدأ عند لمس الزر (onPressIn) والمسار
+  // يثبّتها عند اكتمال الدوسة (onPress). pressFromRef بيحفظ
+  // صفحة الانطلاق عشان لو الإصبع انزلق بره الزر من غير دوسة
+  // مكتملة نرجّع الـ pager والكبسولة والأيقونة لمكانهم —
+  // المسار ما اتحرّكش أصلًا في الحالة دي.
+  const pressFromRef = useRef<number | null>(null);
+  const onTabPressIn = useCallback((index: number) => {
     showTabBar();
-    if (usePagerRef.current && index !== currentPageRef.current) {
-      // مغادرة التبويب الحالي: فيديوهاته تقف فورًا قبل الانزلاق
-      setFeedVideoGateTab(null);
-      currentPageRef.current = index;
-      pagerRef.current?.setPage(index);
-    }
+    if (!usePagerRef.current || index === currentPageRef.current) return;
+    pressFromRef.current = currentPageRef.current;
+    // مغادرة التبويب الحالي: فيديوهاته تقف فورًا قبل الانزلاق
+    setFeedVideoGateTab(null);
+    currentPageRef.current = index;
+    // الأيقونة النشطة فورًا مع اللمس، مش عند عبور نص الانزلاق
+    visualRef.current = index;
+    setVisualTabIndex(index);
+    pagerRef.current?.setPage(index);
   }, []);
-  // معالج ثابت لكل تبويب: أزرار memo ما يعيدوش ريندر عشان
+  const onTabPress = useCallback(() => {
+    // دوسة مكتملة: المسار بيتحرك لنفس الهدف من TabTrigger،
+    // فمفيش تراجع بعد كده.
+    pressFromRef.current = null;
+    showTabBar();
+  }, []);
+  const onTabPressOut = useCallback((index: number) => {
+    const from = pressFromRef.current;
+    if (from === null || index !== currentPageRef.current) return;
+    // onPressOut بييجي قبل onPress في نفس الرفعة، فالتراجع
+    // بيتأجل لحظة: لو الدوسة اكتملت onTabPress بيصفّر
+    // pressFromRef والتراجع ما يحصلش، ولو الإصبع انزلق بره
+    // الزر مفيش onPress أصلًا فنرجّع كل حاجة لمكانها.
+    setTimeout(() => {
+      if (pressFromRef.current !== from) return;
+      if (pathnameRef.current.endsWith(`/${TABS[index].name}`)) {
+        pressFromRef.current = null;
+        return;
+      }
+      pressFromRef.current = null;
+      currentPageRef.current = from;
+      visualRef.current = from;
+      setVisualTabIndex(from);
+      // بوابة الفيديو تفتح عند استقرار الرجوع على صفحة المسار
+      // من onPageStateChange زي أي استقرار.
+      pagerRef.current?.setPage(from);
+    }, 50);
+  }, []);
+  // معالجات ثابتة لكل تبويب: أزرار memo ما يعيدوش ريندر عشان
   // closure جديدة مع كل ريندر للشريط.
-  const tabPressHandlers = useMemo(
-    () => TABS.map((_, index) => () => onTabPress(index)),
-    [onTabPress],
+  const tabPressInHandlers = useMemo(
+    () => TABS.map((_, index) => () => onTabPressIn(index)),
+    [onTabPressIn],
+  );
+  const tabPressOutHandlers = useMemo(
+    () => TABS.map((_, index) => () => onTabPressOut(index)),
+    [onTabPressOut],
   );
   // عناصر الصفحات ثابتة مرة واحدة: ريندر الشريط ما يبنيش الشاشات
   // من جديد ولا يمرّر أطفال جداد للـ pager.
@@ -598,7 +654,9 @@ export default function TabsLayout() {
                     active={tabIndex === visualTabIndex}
                     colors={colors}
                     styles={styles}
-                    onTabPress={tabPressHandlers[tabIndex]}
+                    onTabPressIn={tabPressInHandlers[tabIndex]}
+                    onTabPress={onTabPress}
+                    onTabPressOut={tabPressOutHandlers[tabIndex]}
                     icon={tab.icon}
                     iconFocused={tab.iconFocused}
                     label={t(tab.labelKey)}

@@ -111,6 +111,51 @@ export async function fetchFeedPage(
   }
 }
 
+// ---------------- وسائط متعددة: جلب مجمّع ----------------
+// كل PostCard كان بيستعلم post_media لوحده عند تركيبه (N+1:
+// صفحة 20 بوست = 20 استعلام + توقيعات). هنا استعلام واحد لكل
+// دفعة معرّفات (مقصوصة 40) وHomeFeedList بيوزّع النتيجة على
+// البطاقات. null = فشل (الجدول مش موجود/شبكة) والمتصل يعيد
+// المحاولة لاحقًا؛ البطاقة في الحالة دي بتعرض media_path
+// المفرد زي ما هو، فمفيش كسر.
+
+export interface PostMediaItem {
+  path: string;
+  type: string | null;
+}
+
+export async function fetchPostMediaBatch(
+  postIds: string[],
+): Promise<Map<string, PostMediaItem[]> | null> {
+  const ids = [...new Set(postIds.filter(Boolean))];
+  const out = new Map<string, PostMediaItem[]>();
+  for (const id of ids) out.set(id, []);
+  if (ids.length === 0) return out;
+  try {
+    for (let i = 0; i < ids.length; i += 40) {
+      const chunk = ids.slice(i, i + 40);
+      const { data, error } = await supabase
+        .from('post_media')
+        .select('post_id, media_path, media_type, position')
+        .in('post_id', chunk)
+        .order('position', { ascending: true });
+      if (error || !data) return null;
+      for (const row of data) {
+        const list = out.get(row.post_id as string);
+        if (list) {
+          list.push({
+            path: row.media_path as string,
+            type: (row.media_type as string | null) ?? null,
+          });
+        }
+      }
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------- Seen: تجميع وإرسال دفعات ----------------
 // العميل بيبعت بس اللي ظهر فعلًا ≥50% لمدة ≥ثانية (viewability في
 // HomeFeedList). هنا بنجمّع ونبعت دفعة واحدة كل ~1.5 ثانية بدل طلب

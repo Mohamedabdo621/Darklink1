@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   Animated,
   Dimensions,
@@ -222,13 +222,17 @@ function NaturalVideoPlayer({
   );
 }
 
-export default function PostCard({
+// memo: ريندر القائمة/الشاشة (إخفاء Nova، شارة، دفعة جديدة)
+// ما يعيدش ريندر بطاقات ما اتغيّرتش — المعالجات ثابتة من
+// الرئيسية، والبوست نفسه ثابت المرجع لحد ما يتغيّر فعلًا.
+function PostCard({
   post,
   currentUserId,
   isAdmin,
   onChanged,
   onDeleted,
   onOpenComments,
+  initialMediaList,
 }: {
   post: Post;
   currentUserId: string;
@@ -236,6 +240,14 @@ export default function PostCard({
   onChanged: (p: Post) => void;
   onDeleted: (id: string) => void;
   onOpenComments: (p: Post) => void;
+  /**
+   * وسائط متعددة جاية من جلب مجمّع (HomeFeedList):
+   * undefined = مفيش جلب مجمّع (شاشات تانية) فالبطاقة تستعلم
+   * لوحدها زي قبل كده؛ null = الدفعة لسه جاية فما تستعلمش
+   * (media_path المفرد بيظهر لحد ما توصل)؛ مصفوفة = النتيجة
+   * النهائية (فاضية = مفيش وسائط إضافية).
+   */
+  initialMediaList?: { path: string; type: string | null }[] | null;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -267,7 +279,10 @@ export default function PostCard({
   // قص النص الطويل في التايم لاين — "عرض المزيد" بيفتح البوست كامل
   const [expanded, setExpanded] = useState(false);
   // وسائط متعددة (جدول post_media) — لو فاضي بنرجع لعرض media_path الواحد
-  const [mediaList, setMediaList] = useState<{ path: string; type: string | null }[]>([]);
+  const [ownMediaList, setOwnMediaList] = useState<{ path: string; type: string | null }[]>([]);
+  // الوسائط المجمّعة (لو موجودة) هي المصدر، وإلا نتيجة
+  // الاستعلام المنفرد — اشتقاق مباشر بلا مزامنة state
+  const mediaList = initialMediaList ?? ownMediaList;
   const [mediaUrls, setMediaUrls] = useState<(string | null)[]>([]);
   const [carouselIndex, setCarouselIndex] = useState(0);
   // عرض الكاروسيل: الميديا كاملة العرض من الحافة للحافة، فقيمة
@@ -347,23 +362,28 @@ export default function PostCard({
         if (alive) setMediaUrl(u);
       });
     }
-    // وسائط متعددة — جدول post_media (position): نفس نمط postMediaUrl،
-    // بس الصفوف بس (من غير تحميل الصور)؛ لو الجدول لسه مش موجود أو
-    // البوست من غير وسائط إضافية، بنرجع لعرض media_path الواحد.
-    supabase
-      .from('post_media')
-      .select('media_path, media_type, position')
-      .eq('post_id', post.id)
-      .order('position', { ascending: true })
-      .then(({ data, error }) => {
-        if (!alive || error || !data || data.length === 0) return;
-        setMediaList(
-          data.map((r) => ({
-            path: r.media_path as string,
-            type: r.media_type as string | null,
-          })),
-        );
-      });
+    // وسائط متعددة — جدول post_media (position): لو فيه جلب
+    // مجمّع (initialMediaList مش undefined) هو المسؤول والبطاقة
+    // ما تستعلمش لوحدها (N+1 كان بيهنّج أول فتح/تمريرة). غير
+    // كده الاستعلام المنفرد زي ما هو: الصفوف بس (من غير تحميل
+    // الصور)؛ لو الجدول لسه مش موجود أو البوست من غير وسائط
+    // إضافية، بنرجع لعرض media_path الواحد.
+    if (initialMediaList === undefined) {
+      supabase
+        .from('post_media')
+        .select('media_path, media_type, position')
+        .eq('post_id', post.id)
+        .order('position', { ascending: true })
+        .then(({ data, error }) => {
+          if (!alive || error || !data || data.length === 0) return;
+          setOwnMediaList(
+            data.map((r) => ({
+              path: r.media_path as string,
+              type: r.media_type as string | null,
+            })),
+          );
+        });
+    }
     if (post.repost_media_path && post.repost_media_type === 'image') {
       postMediaUrl(post.repost_media_path).then((u) => {
         if (alive) setRepostImgUrl(u);
@@ -380,7 +400,7 @@ export default function PostCard({
     return () => {
       alive = false;
     };
-  }, [post.id, post.media_path, post.media_type, post.repost_media_path, post.repost_media_type, post.author_avatar_url, post.avatar_url, dataSaver, imgLoaded]);
+  }, [post.id, post.media_path, post.media_type, post.repost_media_path, post.repost_media_type, post.author_avatar_url, post.avatar_url, dataSaver, imgLoaded, initialMediaList]);
 
   // توقيع روابط الوسائط المتعددة — بنفس شرط توفير البيانات زي الصورة الواحدة
   useEffect(() => {
@@ -417,8 +437,12 @@ export default function PostCard({
               ? `video-paused-${i}`
               : null),
           type: m.type ?? null,
+          path: m.path,
         }))
-        .filter((m): m is { url: string; type: string | null } => !!m.url),
+        .filter(
+          (m): m is { url: string; type: string | null; path: string } =>
+            !!m.url,
+        ),
     [mediaUrls, mediaList, dataSaver],
   );
 
@@ -805,6 +829,7 @@ export default function PostCard({
                         style={{ width: carouselWidth || undefined }}>
                         <NaturalImage
                           uri={item.url}
+                          cacheKey={item.path}
                           frameRatio={frameRatioFor(carouselFirstRatio)}
                           onNaturalRatio={
                             index === 0 ? setCarouselFirstRatio : undefined
@@ -839,7 +864,10 @@ export default function PostCard({
                   activeOpacity={1}
                   onPress={() => handlePhotoPress(0)}
                   style={styles.mediaBleed}>
-                  <NaturalImage uri={visibleMedia[0].url} />
+                  <NaturalImage
+                    uri={visibleMedia[0].url}
+                    cacheKey={visibleMedia[0].path}
+                  />
                 </TouchableOpacity>
               )
             ) : (
@@ -849,7 +877,10 @@ export default function PostCard({
                     activeOpacity={1}
                     onPress={() => handlePhotoPress(0)}
                     style={styles.mediaBleed}>
-                    <NaturalImage uri={mediaUrl} />
+                    <NaturalImage
+                    uri={mediaUrl}
+                    cacheKey={post.media_path ?? undefined}
+                  />
                   </TouchableOpacity>
                 ) : null}
                 {post.media_type === 'video' &&
@@ -889,11 +920,15 @@ export default function PostCard({
                   ) : null}
                   {repostImgUrl ? (
                     <Image
-                      source={{ uri: repostImgUrl }}
+                      source={{
+                        uri: repostImgUrl,
+                        cacheKey: post.repost_media_path ?? undefined,
+                      }}
                       style={styles.repostImg}
                       contentFit="cover"
                       cachePolicy="memory-disk"
-                      recyclingKey={repostImgUrl}
+                      allowDownscaling
+                      recyclingKey={post.repost_media_path ?? repostImgUrl}
                     />
                   ) : null}
                 </View>
@@ -1033,6 +1068,8 @@ export default function PostCard({
     </Animated.View>
   );
 }
+
+export default memo(PostCard);
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   post: { marginBottom: spacing.xl, paddingTop: spacing.xs },

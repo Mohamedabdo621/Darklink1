@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
@@ -23,6 +23,12 @@ import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
 import { useFollowRequestsCount } from '../../lib/useFollowRequestsCount';
+import {
+  TAB_CACHE_TTL_MS,
+  isCacheFresh,
+  readTabCache,
+  writeTabCache,
+} from '../../lib/tabCache';
 import { fonts, spacing, withAlpha } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -77,19 +83,89 @@ export default function ProfileTab() {
     appAlert(t('profile.options'), undefined, items);
   };
 
+  // كاش أولي + خنق إعادة الجلب زي باقي التبويبات: التنقل رايح
+  // جاي ما يعيدش تحميل البروفايل من الشبكة كل تركيز، وأول فتح
+  // بعد التشغيل يعرض المحفوظ فورًا والتحديث ييجي في الخلفية.
+  const lastLoadRef = useRef(0);
+  const loadingRef = useRef(false);
+  const networkLoadedRef = useRef(false);
+  type ProfileCache = {
+    avatar: string | null;
+    myPosts: Post[];
+    myPostsCount: number;
+    followersCount: number | null;
+    followingCount: number | null;
+    myLevel: MyLevel | null;
+  };
+  const cacheKey = profile ? `tabcache:profile:${profile.id}` : null;
+
+  useEffect(() => {
+    if (!profile || !cacheKey) return;
+    let live = true;
+    readTabCache<ProfileCache>(cacheKey).then((c) => {
+      if (!live || !c || networkLoadedRef.current) return;
+      setAvatar(c.data.avatar);
+      setMyPosts(c.data.myPosts ?? []);
+      setMyPostsCount(c.data.myPostsCount ?? null);
+      setFollowersCount(c.data.followersCount ?? null);
+      setFollowingCount(c.data.followingCount ?? null);
+      setMyLevel(c.data.myLevel ?? null);
+      lastLoadRef.current = c.savedAt;
+    });
+    return () => {
+      live = false;
+    };
+  }, [profile, cacheKey]);
+
+  // الصورة دايمًا من أحدث مسار في البروفايل (تعديل الصورة
+  // يظهر فورًا حتى لو باقي البيانات لسه في مهلة الكاش)
+  useEffect(() => {
+    let live = true;
+    avatarSignedUrl(profile?.avatar_url ?? null).then((url) => {
+      if (live && url) setAvatar(url);
+    });
+    return () => {
+      live = false;
+    };
+  }, [profile?.avatar_url]);
+
   const load = useCallback(async () => {
-    if (!profile) return;
-    setAvatar(await avatarSignedUrl(profile.avatar_url));
-    const mine = await fetchTimeline(undefined, 'mine');
-    setMyPosts(mine.slice(0, 3));
-    setMyPostsCount(mine.length);
-    setMyLevel(await fetchMyLevel());
-    const pub = await fetchPublicProfile(profile.id);
-    if (pub) {
-      setFollowersCount(pub.followers_count ?? null);
-      setFollowingCount(pub.following_count ?? null);
+    if (!profile || loadingRef.current) return;
+    if (isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
+    loadingRef.current = true;
+    try {
+      const [avatarUrl, mine, level, pub] = await Promise.all([
+        avatarSignedUrl(profile.avatar_url),
+        fetchTimeline(undefined, 'mine'),
+        fetchMyLevel(),
+        fetchPublicProfile(profile.id),
+      ]);
+      setAvatar(avatarUrl);
+      setMyPosts(mine.slice(0, 3));
+      setMyPostsCount(mine.length);
+      setMyLevel(level);
+      const followers = pub?.followers_count ?? null;
+      const following = pub?.following_count ?? null;
+      if (pub) {
+        setFollowersCount(followers);
+        setFollowingCount(following);
+      }
+      lastLoadRef.current = Date.now();
+      networkLoadedRef.current = true;
+      if (cacheKey) {
+        await writeTabCache(cacheKey, {
+          avatar: avatarUrl,
+          myPosts: mine.slice(0, 3),
+          myPostsCount: mine.length,
+          followersCount: followers,
+          followingCount: following,
+          myLevel: level,
+        } satisfies ProfileCache);
+      }
+    } finally {
+      loadingRef.current = false;
     }
-  }, [profile]);
+  }, [profile, cacheKey]);
 
   useFocusEffect(
     useCallback(() => deferFocusWork(() => void load()), [load]),

@@ -262,7 +262,9 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
       if (animated) {
         incomingRef.current = target;
         setIncomingPage(target);
-        progress.value = withTiming(target, { duration: 340 }, (finished) => {
+        // دوس فوري: انزلاق قصير (النموذج المعتمد 200ms) — الصفحة
+        // والكبسولة بيوصلوا بسرعة من غير ما الحركة تبقى قفزة.
+        progress.value = withTiming(target, { duration: 220 }, (finished) => {
           if (finished) runOnJS(markSettled)(target);
         });
       } else {
@@ -340,20 +342,23 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
         })
         .onUpdate((e) => {
           // مرآة dragPagerProgress: خصم إزاحة لحظة القفل عشان
-          // الصفحة ما تنطّش، ومقاومة بعد الطرفين.
+          // الصفحة ما تنطّش، قصّ على المجاورة فقط مهما طالت
+          // السحبة، ومقاومة بعد الطرفين.
           const width = pageWidth.value;
           if (width <= 0) return;
           const effectiveDx = e.translationX - activationDx.value;
           const raw = rtl
             ? dragStartProgress.value + effectiveDx / width
             : dragStartProgress.value - effectiveDx / width;
-          if (raw < 0) {
-            progress.value = raw * PAGER_EDGE_RESISTANCE;
-          } else if (raw > maxPage) {
+          const base = Math.round(dragStartProgress.value);
+          const clamped = Math.min(Math.max(raw, base - 1), base + 1);
+          if (clamped < 0) {
+            progress.value = clamped * PAGER_EDGE_RESISTANCE;
+          } else if (clamped > maxPage) {
             progress.value =
-              maxPage + (raw - maxPage) * PAGER_EDGE_RESISTANCE;
+              maxPage + (clamped - maxPage) * PAGER_EDGE_RESISTANCE;
           } else {
-            progress.value = raw;
+            progress.value = clamped;
           }
         })
         .onEnd((e) => {

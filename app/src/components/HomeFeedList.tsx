@@ -14,7 +14,7 @@
 // الويب: الصفحة نفسها بتسكرول (هيدر لاصق على الديسكتوب) فبنفضل على
 // العرض العادي في تدفق المستند — والـ Seen على الويب مش متتبع هنا
 // (الموبايل هو المرجع).
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   Platform,
@@ -24,7 +24,12 @@ import {
 } from 'react-native';
 import PostCard from './PostCard';
 import { SkeletonPost } from './Skeleton';
-import { flushPostsSeen, queuePostsSeen } from '../services/feed';
+import {
+  fetchPostMediaBatch,
+  flushPostsSeen,
+  queuePostsSeen,
+  type PostMediaItem,
+} from '../services/feed';
 import type { Post } from '../lib/types';
 
 /** ثابت على مستوى الوحدة: FlatList بيمنع تغيير viewabilityConfig
@@ -86,6 +91,58 @@ export default function HomeFeedList(props: HomeFeedListProps) {
   // مغادرة الشاشة: ابعت أي Seen معلّق بدل ما يستنى المؤقت
   useEffect(() => () => void flushPostsSeen(), []);
 
+  // وسائط متعددة بجلب مجمّع واحد لكل دفعة بوستات جديدة بدل
+  // استعلام لكل بطاقة (N+1). الشغل مؤجل لما بعد التفاعلات
+  // (سحبة تبويب/تمرير) والبطاقة بتعرض media_path المفرد لحد
+  // ما الدفعة توصل، وبنفس إطار 4:5 فمفيش قفزة. الفشل بيتعاد
+  // بعد مهلة قصيرة (بحد أقصى محاولتين لكل دفعة) بدل حلقة.
+  const [mediaByPost, setMediaByPost] = useState<
+    Map<string, PostMediaItem[]>
+  >(() => new Map());
+  const mediaRequestedRef = useRef<Set<string>>(new Set());
+  const mediaFailuresRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    const missing = posts
+      .map((p) => p.id)
+      .filter((id) => !mediaRequestedRef.current.has(id));
+    if (missing.length === 0) return;
+    for (const id of missing) mediaRequestedRef.current.add(id);
+    // بلا إلغاء عند تغيّر posts: الدفعة الجارية بتكمّل وتتطبق،
+    // وإلا معرّفاتها تفضل «مطلوبة» والكاروسيل ما يوصلش أبدًا.
+    // التأجيل القصير بعد استقرار الحركة (نفس فكرة deferFocusWork)
+    setTimeout(() => {
+      void fetchPostMediaBatch(missing).then((batch) => {
+        if (!mountedRef.current) return;
+        if (!batch) {
+          // فشل: حرّر المعرّفات وأعد المحاولة بعد مهلة (مرتين)
+          for (const id of missing) mediaRequestedRef.current.delete(id);
+          if (mediaFailuresRef.current < 2) {
+            mediaFailuresRef.current += 1;
+            setTimeout(() => {
+              if (mountedRef.current) {
+                setMediaByPost((prev) => new Map(prev));
+              }
+            }, 5000);
+          }
+          return;
+        }
+        mediaFailuresRef.current = 0;
+        setMediaByPost((prev) => {
+          const next = new Map(prev);
+          for (const [id, list] of batch) next.set(id, list);
+          return next;
+        });
+      });
+    }, 350);
+  }, [posts, mediaByPost]);
+
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<Post>) => (
       <PostCard
@@ -95,9 +152,10 @@ export default function HomeFeedList(props: HomeFeedListProps) {
         onChanged={onChanged}
         onDeleted={onDeleted}
         onOpenComments={onOpenComments}
+        initialMediaList={mediaByPost.get(item.id) ?? null}
       />
     ),
-    [currentUserId, isAdmin, onChanged, onDeleted, onOpenComments],
+    [currentUserId, isAdmin, onChanged, onDeleted, onOpenComments, mediaByPost],
   );
   const keyExtractor = useCallback((p: Post) => p.id, []);
 
@@ -128,6 +186,7 @@ export default function HomeFeedList(props: HomeFeedListProps) {
               onChanged={onChanged}
               onDeleted={onDeleted}
               onOpenComments={onOpenComments}
+              initialMediaList={mediaByPost.get(post.id) ?? null}
             />
           ))
         )}
@@ -158,11 +217,14 @@ export default function HomeFeedList(props: HomeFeedListProps) {
       onViewableItemsChanged={onViewableItemsChanged}
       // إزاحة بوست في الأول (المنشور تواً) ما تزحزحش موضعي
       maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-      // افتراضية آمنة: نافذة رسم صغيرة حوالين الشاشة، وبلا
+      // دفعات رسم صغيرة: بوست بصورة 4:5 طويل، فـ4 أوليًا و3 كل
+      // دفعة بيملوا الشاشة وزيادة من غير ما فريم واحد يرسم
+      // ست بطاقات تقيلة. نافذة 5 (شاشتين حوالين المرئي) وبلا
       // removeClippedSubviews (بيعمل مشاكل مع الفيديو على أندرويد)
-      initialNumToRender={6}
-      maxToRenderPerBatch={6}
-      windowSize={7}
+      initialNumToRender={4}
+      maxToRenderPerBatch={3}
+      updateCellsBatchingPeriod={50}
+      windowSize={5}
       removeClippedSubviews={false}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}

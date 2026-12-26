@@ -702,7 +702,7 @@ export function BirthdateWheels({
       <View style={[styles.box, { backgroundColor: colors.glass }]}>
         {/* جذر خاص بالعجلات: السحب يشتغل جوه ScrollView إنشاء
             الحساب وجوه Modal ورقة تعديل البروفايل على السواء */}
-        <GestureHandlerRootView>
+        <GestureHandlerRootView style={styles.gestureRoot}>
           <View
             style={[styles.wheels, disabled && styles.wheelsDisabled]}
             pointerEvents={disabled ? 'none' : 'auto'}>
@@ -811,11 +811,20 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   box: {
+    height: HEIGHT,
+    flexShrink: 0,
     borderRadius: 24,
     paddingHorizontal: spacing.sm,
     overflow: 'hidden',
   },
-  wheels: { flexDirection: 'row', gap: 12, position: 'relative' },
+  gestureRoot: { height: HEIGHT, flexShrink: 0 },
+  wheels: {
+    height: HEIGHT,
+    flexShrink: 0,
+    flexDirection: 'row',
+    gap: 12,
+    position: 'relative',
+  },
   wheelsDisabled: { opacity: 0.42 },
   band: {
     position: 'absolute',

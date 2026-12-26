@@ -109,8 +109,14 @@ export default function Home() {
   // نافذة النظام بس، من غير أي شاشة إضافية (شاشة الأذونات المخصصة
   // مرفوضة). العلامة في AsyncStorage بتمنع إعادة السؤال للأبد.
   useEffect(() => {
-    if (!profile?.id) return;
-    void askNotificationPermissionOnce(profile.id);
+    const profileId = profile?.id;
+    if (!profileId) return;
+    // مؤجل مهلة قصيرة بعد الفتح: نافذة إذن النظام ما تقعش فوق
+    // أول فتح/سحبة وتعمل تهنيجة محسوسة
+    const timer = setTimeout(() => {
+      void askNotificationPermissionOnce(profileId);
+    }, 2500);
+    return () => clearTimeout(timer);
   }, [profile?.id]);
 
   const load = useCallback(async (force = false) => {
@@ -119,43 +125,49 @@ export default function Home() {
     if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
     loadingRef.current = true;
     try {
-    const avatarUrl = await avatarSignedUrl(profile.avatar_url);
+    // الجلبات المستقلة متوازية بدل متسلسلة: أول فتح ما يستناش
+    // أربع رحلات شبكة ورا بعض قبل ما أي حاجة تظهر
+    const [avatarUrl, unread, stories, viewed] = await Promise.all([
+      avatarSignedUrl(profile.avatar_url),
+      fetchUnreadNotifications(profile.id),
+      fetchStories(),
+      fetchMyViewedStoryIds(profile.id),
+    ]);
     setAvatar(avatarUrl);
-    const unread = await fetchUnreadNotifications(profile.id);
     setUnreadNotifs(unread);
     // الستوري: تجميع حسب المستخدم + حالة المشاهدة (لافندر / رصاصي)
-    const stories = await fetchStories();
-    const viewed = await fetchMyViewedStoryIds(profile.id);
     const byUser = new Map<string, Story[]>();
     for (const s of stories) {
       const arr = byUser.get(s.user_id) ?? [];
       arr.push(s);
       byUser.set(s.user_id, arr);
     }
-    const groups: StoryGroup[] = [];
-    for (const [uid, arr] of byUser) {
-      // لقطة الكاتب المجمّدة من صف الستوري نفسه (shown_name /
-      // author_avatar_url) بتتفضّل على الحلّ الحي من الملف — وإلا
-      // السلوك القديم (fetchPublicProfile) زي ما هو.
-      const snap = arr[0];
-      const snapName = snap?.shown_name ?? null;
-      const snapAvatar = snap?.author_avatar_url ?? null;
-      const own = isMyIdentityId(uid);
-      const pub = own || snapName ? null : await fetchPublicProfile(uid);
-      groups.push({
-        userId: uid,
-        user: pub,
-        avatar: await avatarSignedUrl(
-          own ? profile.avatar_url : (snapAvatar ?? pub?.avatar_url ?? null),
-        ),
-        count: arr.length,
-        mine: own,
-        storyIds: arr.map((s) => s.id),
-        // ستوريّي: لافندر طول ما عندي ستوري؛ غيري: لافندر لو فيه واحدة مشفتهاش
-        hasUnseen: own ? arr.length > 0 : arr.some((s) => !viewed.has(s.id)),
-        shownName: snapName ?? pub?.shown_name ?? null,
-      });
-    }
+    // حلّ كل مجموعة (ملف/صورة) متوازي برضه — الترتيب محفوظ
+    const groups: StoryGroup[] = await Promise.all(
+      [...byUser.entries()].map(async ([uid, arr]) => {
+        // لقطة الكاتب المجمّدة من صف الستوري نفسه (shown_name /
+        // author_avatar_url) بتتفضّل على الحلّ الحي من الملف — وإلا
+        // السلوك القديم (fetchPublicProfile) زي ما هو.
+        const snap = arr[0];
+        const snapName = snap?.shown_name ?? null;
+        const snapAvatar = snap?.author_avatar_url ?? null;
+        const own = isMyIdentityId(uid);
+        const pub = own || snapName ? null : await fetchPublicProfile(uid);
+        return {
+          userId: uid,
+          user: pub,
+          avatar: await avatarSignedUrl(
+            own ? profile.avatar_url : (snapAvatar ?? pub?.avatar_url ?? null),
+          ),
+          count: arr.length,
+          mine: own,
+          storyIds: arr.map((s) => s.id),
+          // ستوريّي: لافندر طول ما عندي ستوري؛ غيري: لافندر لو فيه واحدة مشفتهاش
+          hasUnseen: own ? arr.length > 0 : arr.some((s) => !viewed.has(s.id)),
+          shownName: snapName ?? pub?.shown_name ?? null,
+        };
+      }),
+    );
     groups.sort((a, b) => Number(b.mine) - Number(a.mine));
     setStoryGroups(groups);
     setFirstLoaded(true);
@@ -241,6 +253,76 @@ export default function Home() {
   const feedSnapshotAtRef = useRef(0);
   /** بوستي المنشور تواً: الوحيد من بوستاتي اللي بيظهر في الفيد */
   const justPublishedIdRef = useRef<string | null>(null);
+  /** موضع تمرير الرئيسية الحالي — قرار استبدال/دمج عند وصول تحديث */
+  const scrollYRef = useRef(0);
+  /** الفيد المعروض دلوقتي جاي من كاش الفتح ولسه الشبكة ما وصلتش */
+  const feedCacheShownRef = useRef(false);
+  const feedNetworkLoadedRef = useRef(false);
+  const feedCacheKey = profile ? `tabcache:homefeed:${profile.id}` : null;
+
+  // فتح من كاش متاح: أول صفحة فيد محفوظة بتظهر فورًا (بلا هياكل)
+  // والجلسة الجديدة بتتجلّب في الخلفية. المسارات في البوستات
+  // المحفوظة مسارات وسائط مش روابط موقّعة، فمفيش انتهاء صلاحية
+  // للصور. سقف عمر 7 أيام عشان محتوى قديم أوي ما يظهرش.
+  useEffect(() => {
+    if (!profile || !feedCacheKey) return;
+    let live = true;
+    readTabCache<{ posts: Post[] }>(feedCacheKey).then((c) => {
+      if (!live || !c || feedNetworkLoadedRef.current) return;
+      if (Date.now() - c.savedAt > 7 * 24 * 60 * 60 * 1000) return;
+      const cached = (c.data.posts ?? []).filter(
+        (p) => p && typeof p.id === 'string',
+      );
+      if (cached.length === 0) return;
+      if (feedPostsRef.current.length > 0) return;
+      feedCacheShownRef.current = true;
+      feedPostsRef.current = cached;
+      setFeedPosts(cached);
+      setFeedLoaded(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [profile, feedCacheKey]);
+
+  /** حفظ أول صفحة لفتح فوري المرة الجاية (تحسين سرعة بس) */
+  const writeFeedCache = useCallback(
+    (posts: Post[]) => {
+      if (!feedCacheKey || posts.length === 0) return;
+      void writeTabCache(feedCacheKey, { posts: posts.slice(0, 20) });
+    },
+    [feedCacheKey],
+  );
+
+  /**
+   * تطبيق أول صفحة جديدة (فتح/تحديث): عند القمة الاستبدال
+   * الكامل هو الصح (ترتيب الجلسة الجديد). لو المستخدم متمرّر
+   * لتحت على محتوى الكاش، الجديد فقط بيتحط فوق واللي بيقراه
+   * ما يتحرّكش من تحته (maintainVisibleContentPosition بيحفظ
+   * الموضع) — تحديث جديد فقط، بلا إعادة تحميل للمرئي.
+   */
+  const applyFreshFirstPage = useCallback(
+    (fresh: Post[]): number => {
+      feedNetworkLoadedRef.current = true;
+      const wasCache = feedCacheShownRef.current;
+      feedCacheShownRef.current = false;
+      if (wasCache && scrollYRef.current > 600) {
+        const seen = new Set(feedPostsRef.current.map((x) => x.id));
+        const newOnly = fresh.filter((x) => !seen.has(x.id));
+        if (newOnly.length) {
+          feedPostsRef.current = [...newOnly, ...feedPostsRef.current];
+          setFeedPosts(feedPostsRef.current);
+        }
+        writeFeedCache(feedPostsRef.current);
+        return newOnly.length;
+      }
+      feedPostsRef.current = fresh;
+      setFeedPosts(fresh);
+      writeFeedCache(fresh);
+      return fresh.length;
+    },
+    [writeFeedCache],
+  );
 
   const appendFeedPosts = useCallback((rows: Post[]): number => {
     const seen = new Set(feedPostsRef.current.map((x) => x.id));
@@ -269,13 +351,12 @@ export default function Home() {
       feedTimelineModeRef.current = false;
       if (!append) {
         feedSnapshotAtRef.current = Date.now();
-        feedPostsRef.current = page.posts;
-        setFeedPosts(page.posts);
+        applyFreshFirstPage(page.posts);
         return page.posts.length;
       }
       return appendFeedPosts(page.posts);
     },
-    [appendFeedPosts],
+    [appendFeedPosts, applyFreshFirstPage],
   );
 
   const loadFeed = useCallback(
@@ -298,8 +379,7 @@ export default function Home() {
           feedTimelineModeRef.current = true;
           feedSnapshotAtRef.current = Date.now();
           const rows = await fetchTimeline(undefined, 'all', null);
-          feedPostsRef.current = rows;
-          setFeedPosts(rows);
+          applyFreshFirstPage(rows);
           setFeedDone(rows.length < 20);
           setFeedLoaded(true);
           return;
@@ -362,7 +442,7 @@ export default function Home() {
         feedLoadingRef.current = false;
       }
     },
-    [appendFeedPosts, startSessionPage],
+    [appendFeedPosts, startSessionPage, applyFreshFirstPage],
   );
 
   const loadMoreFeed = useCallback(() => {
@@ -422,6 +502,10 @@ export default function Home() {
     if (switched) {
       clearSeenState();
       justPublishedIdRef.current = null;
+      feedCacheShownRef.current = false;
+      feedNetworkLoadedRef.current = false;
+      feedPostsRef.current = [];
+      setFeedPosts([]);
       setFeedLoaded(false);
     }
     void loadFeed(true).then(() => checkJustPublished());
@@ -468,6 +552,7 @@ export default function Home() {
   const [reduceMotion, setReduceMotion] = useState<boolean | null>(null);
   const lastScrollYRef = useRef(0);
   const handleScrollY = useCallback((y: number) => {
+    scrollYRef.current = y;
     // شريط التبويبات بيختفي/يرجع مع نفس اتجاه Nova
     reportTabBarScroll(y);
     const last = lastScrollYRef.current;

@@ -198,8 +198,12 @@ const makeStyles = (colors: ThemeColors) =>
     card: {
       width: 248,
       maxWidth: '100%',
-      borderRadius: radius.lg,
-      backgroundColor: colors.surface,
+      // زجاجي ناعم (شكل ٣): سطح شفاف وحد رفيع، وعلى فقاعتي
+      // أفتح (cardMine) — بلا بنفسجي
+      borderRadius: 16,
+      backgroundColor: colors.surfaceLight,
+      borderWidth: 1,
+      borderColor: colors.surface,
       padding: spacing.sm,
       gap: spacing.xs,
     },
