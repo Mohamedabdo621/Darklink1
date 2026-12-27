@@ -527,9 +527,16 @@ export default function Chats() {
     return () => sub.remove();
   }, [load]);
 
-  /** فتح الشات — بينشئه لو مش موجود. */
+  /** فتح الشات — الموجود بيفتح فورًا في نفس لحظة الضغطة من غير أي
+   *  انتظار شبكة (معرّفه معروف أصلًا)، والـ RPC للإنشاء بس لما الشات
+   *  لسه ما اتعملش. */
   const openRow = async (item: ChatRow) => {
     if (!me || !item.otherId) return;
+    if (item.conversationId) {
+      if (isDesktopWeb) setSelectedId(item.conversationId);
+      else router.push({ pathname: '/chat/[id]', params: { id: item.conversationId } });
+      return;
+    }
     const cid = await getOrCreateConversation(item.otherId);
     if (!cid) {
       // الـ RPC فشل — افتح الشات الموجود لو فيه (مش هنمنع فتح الشات)

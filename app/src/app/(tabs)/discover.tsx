@@ -68,15 +68,16 @@ export default function Discover() {
   const interestRef = useRef<string | null>(null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** كاش أولي (العرض الافتراضي بس: أول صفحة من غير بحث/اهتمام) +
-   *  خنق 60 ثانية — نفس نمط home. القايمة عامة فالمفتاح من غير
-   *  معرّف مستخدم. */
+   *  خنق 60 ثانية — نفس نمط home. المفتاح بمعرّف الحساب: بيانات
+   *  حساب ما تظهرش لحساب تاني على نفس الموبايل. */
   const lastLoadRef = useRef(0);
   const loadingRef = useRef(false);
   const networkLoadedRef = useRef(false);
-  const CACHE_KEY = 'tabcache:discover';
+  const CACHE_KEY = myId ? `tabcache:discover:${myId}` : null;
 
   // استرجاع الكاش: البطاقات المحفوظة بتظهر فورًا من غير هياكل.
   useEffect(() => {
+    if (!CACHE_KEY) return;
     let live = true;
     readTabCache<PublicProfile[]>(CACHE_KEY).then((c) => {
       if (!live || !c || networkLoadedRef.current) return;
@@ -89,7 +90,7 @@ export default function Discover() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [CACHE_KEY]);
 
   const load = useCallback(async (p: number, s: string, replace: boolean, force = false) => {
     const isDefault = p === 0 && s === '' && interestRef.current === null && replace;
@@ -108,12 +109,12 @@ export default function Discover() {
     if (isDefault) {
       lastLoadRef.current = Date.now();
       networkLoadedRef.current = true;
-      await writeTabCache(CACHE_KEY, rows);
+      if (CACHE_KEY) await writeTabCache(CACHE_KEY, rows);
     }
     } finally {
       if (isDefault) loadingRef.current = false;
     }
-  }, []);
+  }, [CACHE_KEY]);
 
   const pickInterest = (k: string | null) => {
     setInterest(k);

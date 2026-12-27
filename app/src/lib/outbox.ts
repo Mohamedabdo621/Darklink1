@@ -8,6 +8,7 @@ import { AppState } from 'react-native';
 import { appAlert } from './dialog';
 import i18n from '../i18n';
 import { VIDEO_ENABLED } from './featureFlags';
+import { supabase } from './supabase';
 import type { Message } from './types';
 import {
   clearChatSendError,
@@ -315,6 +316,39 @@ async function sendOutboxItem(item: OutboxItem): Promise<Message | null> {
 
 let flushing = false;
 
+/** معرّفات رسائل اتبعتت في الجلسة دي — فحص عدم التكرار ما يطابقش
+ *  رسالة توأم اتبعتت قصدًا قبلها. */
+const sentMessageIds = new Set<string>();
+
+/**
+ * منع التكرار عند رجوع النت: محاولة سابقة ممكن تكون وصلت الخادم
+ * والرد ضاع، فإعادة الإرسال تعمل نسخة تانية. قبل إعادة نص حاول
+ * قبل كده، ندوّر على نفس النص مني في نفس المحادثة من وقت كتابته —
+ * لو موجود، هو ده المرسل ونعتبر العنصر خلص من غير إرسال جديد.
+ */
+async function findAlreadySent(item: OutboxItem): Promise<Message | null> {
+  if (item.type !== 'text' || item.attempts === 0 || !item.body) return null;
+  try {
+    const { data } = await supabase
+      .from('messages')
+      .select('*')
+      .eq('conversation_id', item.conversationId)
+      .eq('sender_id', item.senderId)
+      .eq('body', item.body.trim())
+      .gte('created_at', new Date(item.createdAt - 5_000).toISOString())
+      .order('created_at', { ascending: true })
+      .limit(5);
+    const hit = ((data ?? []) as Message[]).find(
+      (m) =>
+        !sentMessageIds.has(m.id) &&
+        (m.reply_to_id ?? null) === (item.replyToId ?? null),
+    );
+    return hit ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** يبعت كل عناصر القائمة بنفس الترتيب. عند أول فشل (شبكة) يوقف (عشان
  *  الترتيب يفضل). العنصر اللي يستنفد 3 محاولات بيفضل في القائمة
  *  (مش حذف صامت) والمستخدم بيتنبّه مع عرض إعادة المحاولة — والعناصر
@@ -328,6 +362,15 @@ export async function flushOutbox(): Promise<void> {
   // تتبعت في نفس الجولة فورًا (مش تستنى مؤقت إعادة المحاولة)،
   // واللي فشل ما يتعادش في حلقة لا نهائية.
   const attempted = new Set<string>();
+  // عزل الحسابات: طابور حساب ما يتبعتش من جلسة حساب تاني — يفضل
+  // مركون لحد ما صاحبه يرجع، بلا استهلاك محاولات
+  let sessionUserId: string | null = null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    sessionUserId = data.session?.user.id ?? null;
+  } catch {
+    sessionUserId = null;
+  }
   try {
     for (;;) {
     const items = (await loadOutbox())
@@ -340,12 +383,13 @@ export async function flushOutbox(): Promise<void> {
       // الفيديو متوقف مؤقتًا: فيديو معلّق من قبل التعطيل يفضل مركون
       // في الطابور كما هو (بلا حذف وبلا استهلاك محاولات) لحد ما
       // الفيديو يرجع، وباقي الرسايل بتكمل عادي.
+      if (!sessionUserId || item.senderId !== sessionUserId) continue;
       if (!VIDEO_ENABLED && item.type === 'video') continue;
       // مركون بعد استنفاد المحاولات — اتنبّه عنه قبل كده، مستني المستخدم
       if (item.attempts >= MAX_ATTEMPTS) continue;
       let msg: Message | null = null;
       try {
-        msg = await sendOutboxItem(item);
+        msg = (await findAlreadySent(item)) ?? (await sendOutboxItem(item));
       } catch {
         msg = null;
       }
@@ -390,6 +434,7 @@ export async function flushOutbox(): Promise<void> {
         continue;
       }
       await removeOutbox(item.localId);
+      sentMessageIds.add((msg as Message).id);
       rateLimitNotified = false;
       listeners.forEach((fn) => fn(msg as Message, item.localId));
     }

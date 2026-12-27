@@ -32,6 +32,11 @@ export interface TabPagerProps {
    */
   onPageStateChange: (nearestPage: number, settledPage: number | null) => void;
   onPageSelected: (index: number) => void;
+  /**
+   * إصبع مسك الصفحة وبدأ سحبة يدوية — نية أحدث من أي دوسة
+   * تبويب معلّقة، فالـ layout بيلغيها ويسيب الاستقرار للسحبة.
+   */
+  onPageDragStart: () => void;
   children: React.ReactNode[];
 }
 

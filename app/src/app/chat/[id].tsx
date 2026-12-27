@@ -62,6 +62,7 @@ import {
   type OutboxItem,
 } from '../../lib/outbox';
 import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
+import { readChatCache, writeChatCache } from '../../lib/chatMessageCache';
 import { loadDataSaver } from '../../lib/dataSaver';
 import { useComposerBottomMargin } from '../../lib/composerKeyboardMargin';
 import {
@@ -487,6 +488,62 @@ export default function ChatScreen({
    *    أصلًا) — ومزامنة الحقيقة بتحصل مرة واحدة بعد آخر كتابة.
    */
   const reactionsRef = useRef<Record<string, ReactionSummary[]>>({});
+  /** المحادثة اللي بياناتها معروضة دلوقتي — كاش الشات (cache-first):
+   *  كل دخول يعرض الرسائل المحفوظة فورًا بلا فراغ/تحميل، والجديد
+   *  بييجي بالخلفية من load/realtime ويندمج فوقها. المفتاح فيه
+   *  معرّف حسابي فحساب مختلف ما يشوفش رسائل غيره. */
+  const cacheConvRef = useRef<string | null>(null);
+  const messagesCountRef = useRef(0);
+  const conversationIdRef = useRef(conversationId);
+  useEffect(() => {
+    messagesCountRef.current = messages.length;
+    conversationIdRef.current = conversationId;
+  }, [messages.length, conversationId]);
+  useEffect(() => {
+    if (!conversationId || !me?.id) return;
+    if (cacheConvRef.current === conversationId) return;
+    let live = true;
+    void readChatCache(me.id, conversationId).then((cached) => {
+      if (!live || conversationIdRef.current !== conversationId) return;
+      if (cacheConvRef.current === conversationId) return;
+      cacheConvRef.current = conversationId;
+      if (cached?.messages.length) {
+        setMessages(cached.messages);
+        if (cached.other) setOther(cached.other);
+        if (cached.otherId) setOtherId(cached.otherId);
+        if (cached.reactions) {
+          reactionsRef.current = cached.reactions;
+          setReactions(cached.reactions);
+        }
+        setMessagesLoadFailed(false);
+      } else {
+        // تبديل لشات مالوش كاش: ما نعرضش رسائل الشات اللي قبله
+        setMessages([]);
+        setOther(null);
+        setOtherId(null);
+        reactionsRef.current = {};
+        setReactions({});
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [conversationId, me?.id]);
+  // حفظ المعروض على الجهاز (مؤجل ثانية عشان دفعات realtime ما
+  // تكتبش كل لحظة) — الدخول الجاي يلاقيه جاهز فورًا
+  useEffect(() => {
+    if (!conversationId || !me?.id || !messages.length) return;
+    if (cacheConvRef.current !== conversationId) return;
+    const timer = setTimeout(() => {
+      void writeChatCache(me.id, conversationId, {
+        messages,
+        other,
+        otherId,
+        reactions,
+      });
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [conversationId, me?.id, messages, other, otherId, reactions]);
   const reactionIntentRef = useRef(
     new Map<string, { emoji: string | null; seq: number }>(),
   );
@@ -1282,7 +1339,24 @@ export default function ChatScreen({
     );
     hiddenIdsRef.current = hidden;
     const visible = msgs.filter((m) => !hidden.has(m.id));
-    setMessages(visible);
+    cacheConvRef.current = conversationId;
+    // دمج الجديد فوق المحفوظ من غير قفز مكان: الطازج يكسب، والأقدم
+    // من نافذته (تاريخ اتحمّل قبل كده) يفضل، واللي اختفى من النافذة
+    // (اتحذف/اتخفى) يتشال
+    setMessages((prev) => {
+      if (!prev.length) return visible;
+      const freshIds = new Set(visible.map((m) => m.id));
+      const oldestFresh = visible.length
+        ? visible[visible.length - 1].created_at
+        : null;
+      const olderKept = prev.filter(
+        (m) =>
+          !freshIds.has(m.id) &&
+          oldestFresh !== null &&
+          m.created_at < oldestFresh,
+      );
+      return [...visible, ...olderKept];
+    });
     loadStoryInfo(visible);
     void loadPinned();
     // جلبة التفاعلات الجماعية بحارس التسلسل نفسه: رسالة اتبدّل
@@ -1331,8 +1405,9 @@ export default function ChatScreen({
           setMessagesLoadFailed(false);
         } catch {
           // ما نمسحش الرسائل المعروضة: فشل التحميل يبان ببانر إعادة
-          // ومحاولات تلقائية بتراجع، مش شات فاضي كأنه اختفى
-          setMessagesLoadFailed(true);
+          // ومحاولات تلقائية بتراجع، مش شات فاضي كأنه اختفى — ولو
+          // المحفوظ معروض أصلًا، إعادة المحاولة صامتة بلا بانر
+          if (!messagesCountRef.current) setMessagesLoadFailed(true);
           if (attempt < 3) {
             const delay = [2000, 5000, 10000][attempt];
             if (loadRetryTimerRef.current) clearTimeout(loadRetryTimerRef.current);

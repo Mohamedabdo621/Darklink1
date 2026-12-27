@@ -237,18 +237,44 @@ export async function setMyReaction(
   emoji: string | null,
 ): Promise<boolean> {
   if (emoji === null) {
-    const { error } = await supabase
+    // .select() مقصودة: حذف RLS بيمنعه بيرجع نجاح بصفر صفوف محذوفة
+    // بصمت (ده كان بيخلي التفاعل يفضل على الخادم) — فلازم نتأكد إن
+    // صف اتحذف فعلياً، وغير كده فشل بيتسجّل والمستدعي يزامن من الخادم.
+    const { data, error } = await supabase
       .from('message_reactions')
       .delete()
       .eq('message_id', messageId)
-      .eq('user_id', myId);
-    return !error;
+      .eq('user_id', myId)
+      .select('message_id');
+    if (error) {
+      void logError(
+        new Error(`setMyReaction/delete: ${error.code ?? ''} ${error.message}`),
+        'chat/setMyReaction',
+      );
+      return false;
+    }
+    if (!data?.length) {
+      void logError(
+        new Error('setMyReaction/delete: no row deleted (RLS or already removed)'),
+        'chat/setMyReaction',
+      );
+      return false;
+    }
+    return true;
   }
   const { error } = await supabase.from('message_reactions').upsert(
     { message_id: messageId, user_id: myId, emoji },
     { onConflict: 'message_id,user_id' },
   );
-  return !error;
+  if (error) {
+    // تسجيل سبب الرفض الحقيقي (RLS التبديل كان بيترفض بصمت) بدل ابتلاعه
+    void logError(
+      new Error(`setMyReaction/upsert: ${error.code ?? ''} ${error.message}`),
+      'chat/setMyReaction',
+    );
+    return false;
+  }
+  return true;
 }
 
 export async function fetchLastMessage(

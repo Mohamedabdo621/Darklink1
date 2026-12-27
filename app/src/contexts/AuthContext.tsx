@@ -118,12 +118,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       void cacheProfile(null);
       return;
     }
+    // فتح فوري بلا نت: آخر ملف محفوظ لنفس الحساب يتعرض فورًا،
+    // والجلب من الخادم يحدّثه بالخلفية. حساب مختلف ما ياخدش ملف غيره.
+    const cached = await getCachedProfile();
+    const cachedMine = cached && cached.id === userId ? cached : null;
+    if (cachedMine && !cachedMine.is_suspended) {
+      setSuspended(null);
+      setProfile(cachedMine);
+      setProfileError(false);
+    }
     const { profile: p, error } = await fetchMyProfileResult(userId);
-    setProfileError(error);
     if (error) {
-      setProfile(null);
+      // بلا نت ومعانا نسخة محفوظة: نكمّل بيها بدل شاشة فشل الدخول
+      setProfileError(!cachedMine);
+      if (!cachedMine) setProfile(null);
       return;
     }
+    setProfileError(false);
     applyProfile(p);
     if (p && !p.is_suspended) {
       registerPushToken(userId);

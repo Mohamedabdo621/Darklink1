@@ -64,7 +64,16 @@ import { clampPagerPage } from '../lib/tabPagerDirection';
 const AnimatedPagerView = Reanimated.createAnimatedComponent(PagerView);
 
 const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
-  { initialPage, rtl, scrollEnabled, progress, onPageStateChange, onPageSelected, children },
+  {
+    initialPage,
+    rtl,
+    scrollEnabled,
+    progress,
+    onPageStateChange,
+    onPageSelected,
+    onPageDragStart,
+    children,
+  },
   ref,
 ) {
   // لون خلفية الصفحات المعتمة — بيتبدّل مع الثيم (داكن/فاتح/ملكي)
@@ -172,8 +181,11 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
       if (state === 'dragging') {
         // إصبع مسك الصفحة: مفيش هدف استقرار لحد ما يسيب،
         // والبوابة تقفل أول ما يبعد عن المستقرة (رد الفعل فوق).
+        // السحبة نية أحدث من أي دوسة تبويب معلّقة عند الـ
+        // layout، فبيتلغي هدفها وتراجعها من هنا.
         settleTarget.value = -1;
         initialSelectedPendingRef.current = false;
+        onPageDragStart();
       } else if (state === 'idle') {
         // الناتيف بيبعت onPageScroll أخير بـ offset صفر قبل
         // idle، فالتقدّم واقف على صفحة بالظبط — نثبّته ونبلّغ
@@ -187,7 +199,7 @@ const TabPager = forwardRef<TabPagerHandle, TabPagerProps>(function TabPager(
       }
       // settling: الانزلاق شغال، الاستقرار بييجي مع idle.
     },
-    [count, progress, reportState, settleTarget],
+    [count, progress, reportState, settleTarget, onPageDragStart],
   );
 
   // تنقّل برمجي (دوس تبويب من لحظة اللمس/رابط خارجي): الانزلاق

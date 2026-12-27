@@ -1,4 +1,13 @@
-import React, { forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   Animated,
   Platform,
@@ -45,6 +54,10 @@ import {
   setFeedVideoGateTab,
 } from '../../lib/tabPager';
 import { useTabSwipeLocked } from '../../lib/tabSwipeLock';
+import {
+  TabIntentCoordinator,
+  type TabIntentAction,
+} from '../../lib/tabIntent';
 import Home from './home';
 import Chats from './chats';
 import Discover from './discover';
@@ -87,9 +100,10 @@ const TabButton = memo(
       onTabPressIn?: () => void;
       onTabPress?: () => void;
       onTabPressOut?: () => void;
+      suppressRouteNavigation?: boolean;
     }
   >(function TabButton(
-    { icon, iconFocused, label, badge, active, colors, styles, onTabPressIn, onTabPress, onTabPressOut, isFocused: _isFocused, ...props },
+    { icon, iconFocused, label, badge, active, colors, styles, onTabPressIn, onTabPress, onTabPressOut, suppressRouteNavigation, isFocused: _isFocused, ...props },
     ref,
   ) {
     return (
@@ -100,16 +114,20 @@ const TabButton = memo(
         onPressIn={(e) => {
           Haptics.selectionAsync().catch(() => {});
           // دوس فوري: الـ pager والكبسولة والأيقونة بيتحركوا من
-          // لحظة اللمس، مش بعد رفع الإصبع. التنقّل بالمسار بييجي
-          // مع onPress ويثبّت نفس الهدف فمفيش قفزة، ولو الإصبع
-          // انزلق بره الزر من غير دوسة onTabPressOut بيرجّع كل
-          // حاجة لمكانها.
+          // لحظة اللمس، مش بعد رفع الإصبع. ولو الإصبع انزلق
+          // بره الزر من غير دوسة onTabPressOut بيرجّع كل حاجة
+          // لمكانها.
           onTabPressIn?.();
           props.onPressIn?.(e);
         }}
         onPress={(e) => {
           onTabPress?.();
-          props.onPress?.(e);
+          // على الناتيف مع الـ pager: تنقّل TabTrigger بالمسار
+          // ممنوع — كان بيوصل متأخرًا بعد دوسات أحدث وصداه
+          // بيعيد تقليب الدوسات القديمة لوحده. المسار بيتزامن
+          // مرة واحدة عند استقرار الصفحة النهائية (tabIntent).
+          // الويب/المجتمع بلا pager: TabTrigger بينقّل عادي.
+          if (!suppressRouteNavigation) props.onPress?.(e);
         }}
         onPressOut={(e) => {
           onTabPressOut?.();
@@ -247,24 +265,88 @@ export default function TabsLayout() {
   // السحب بيكتب قيمة مشتركة بس، والحركة بتترسم بره خيط JS.
   const pageProgress = useSharedValue(activeTabIndex >= 0 ? activeTabIndex : 0);
   const capsuleOpacity = useSharedValue(0);
-  // الأيقونة/التسمية النشطة بتتبع أقرب صفحة أثناء السحب (مش بس
-  // عند الاستقرار) — بتتحدّث بس لما الأقرب يتغيّر، فمفيش ريندر
-  // مع كل حدث سحب.
-  const [visualTabIndex, setVisualTabIndex] = useState(
-    activeTabIndex >= 0 ? activeTabIndex : 0,
+  // منسّق نية التنقّل: نية أخيرة واحدة برقم تسلسل بتمتلك
+  // الحقيقة بين الدوسات والسحب والمسار والأيقونة النشطة
+  // (lib/tabIntent) — صدى مسار دوسة قديمة ما يعيدش التقليب
+  // لوحده تاني، والأيقونة مقفولة على الهدف الأخير أثناء
+  // الانزلاق وبتتبع الإصبع أثناء السحبة اليدوية بس. حالته
+  // مخزن خارجي لـ React، فتحديثها من المعالجات والـ effects
+  // بلا setState متزامن جوه effect.
+  const [intentCoordinator] = useState(
+    () =>
+      new TabIntentCoordinator(activeTabIndex >= 0 ? activeTabIndex : 0),
   );
-  const visualRef = useRef(visualTabIndex);
-  // مزامنة النشط البصري مع المسار أثناء الرندر (نمط React
-  // المعتمد بدل setState جوه effect) — السحب بيحرّكه بعد كده
-  // من onPageStateChange لحد ما المسار يستقر على صفحة جديدة.
-  const [syncedActive, setSyncedActive] = useState(activeTabIndex);
-  if (activeTabIndex >= 0 && activeTabIndex !== syncedActive) {
-    setSyncedActive(activeTabIndex);
-    setVisualTabIndex(activeTabIndex);
-  }
+  const intentSnapshot = useSyncExternalStore(
+    intentCoordinator.subscribe,
+    intentCoordinator.getSnapshot,
+  );
+  // الويب بلا pager: الأيقونة من المسار مباشرة. الناتيف:
+  // من لقطة المنسّق (هدف آخر نية/أقرب صفحة سحبة).
+  const visualTabIndex =
+    Platform.OS === 'web' && activeTabIndex >= 0
+      ? activeTabIndex
+      : intentSnapshot.visualPage;
   const pagerRef = useRef<TabPagerHandle>(null);
   const currentPageRef = useRef(activeTabIndex >= 0 ? activeTabIndex : 0);
   const carouselLocked = useTabSwipeLocked();
+  // تنفيذ أفعال منسّق النية: هو بيقرر (آخر هدف فقط، مسار مرة
+  // واحدة عند الاستقرار، رمي القديم) وهنا التنفيذ الفعلي على
+  // الـ pager والمسار والأيقونة وبوابة الفيديو. تراجع الـ
+  // 50ms مؤقّت واحد مربوط برقم تسلسل دوسة، وأي إلغاء من
+  // المنسّق بيوقفه قبل ما يتنفّذ.
+  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const applyIntentActionsRef = useRef<(actions: TabIntentAction[]) => void>(
+    () => {},
+  );
+  const applyIntentActions = useCallback(
+    (actions: TabIntentAction[]) => {
+      for (const action of actions) {
+        if (action.type === 'cancelFallback') {
+          if (fallbackTimerRef.current !== null) {
+            clearTimeout(fallbackTimerRef.current);
+            fallbackTimerRef.current = null;
+          }
+        } else if (action.type === 'scheduleFallback') {
+          if (fallbackTimerRef.current !== null) {
+            clearTimeout(fallbackTimerRef.current);
+          }
+          const seq = action.seq;
+          fallbackTimerRef.current = setTimeout(() => {
+            fallbackTimerRef.current = null;
+            applyIntentActionsRef.current(
+              intentCoordinator.fallbackFired(seq),
+            );
+          }, action.delayMs);
+        } else if (action.type === 'setPage') {
+          // مغادرة الصفحة الحالية: فيديوهاتها تقف فورًا قبل
+          // الانزلاق (الأيقونة على الهدف من لقطة المنسّق)
+          setFeedVideoGateTab(null);
+          pagerRef.current?.setPage(action.target);
+        } else if (action.type === 'navigate') {
+          showTabBar();
+          // navigate مش push: تبديل تبويب حقيقي ما بيكدّسش نسخ
+          router.navigate(TABS[action.target].href);
+        }
+        // dropRoute/dropSettle: رمي مقصود لصدى قديم، بلا تنفيذ
+      }
+      currentPageRef.current = intentCoordinator.currentPage;
+      intentCoordinator.publish();
+    },
+    [intentCoordinator],
+  );
+  useEffect(() => {
+    applyIntentActionsRef.current = applyIntentActions;
+  }, [applyIntentActions]);
+  useEffect(
+    () => () => {
+      if (fallbackTimerRef.current !== null) {
+        clearTimeout(fallbackTimerRef.current);
+      }
+    },
+    [],
+  );
   const tabWidth = barWidth / TABS.length;
   const capsuleWidth = Math.max(0, Math.min(tabWidth - 6, 84));
   // الكبسولة مربوطة بحافة البداية المنطقية (start: 0 تحت) وبتتحرك
@@ -304,7 +386,6 @@ export default function TabsLayout() {
       duration: 180,
     });
     if (activeTabIndex < 0) return;
-    visualRef.current = activeTabIndex;
     if (!usePager) {
       // ويب: مفيش سحب صفحات، الكبسولة تنزلق بالأنيميشن
       // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
@@ -312,34 +393,59 @@ export default function TabsLayout() {
         duration: 220,
         easing: ReanimatedEasing.bezier(0.3, 0.9, 0.3, 1.05),
       });
-    } else if (currentPageRef.current !== activeTabIndex) {
-      // تنقّل خارجي لتبويب (رابط/زر من شاشة تانية) والـ pager
-      // واقف على صفحة تانية: حرّكه بنفس الانزلاق الناتيف.
-      // مغادرة الصفحة الحالية: بوابة الفيديو تقفل فورًا وتفتح
-      // عند الاستقرار على الهدف (onPageStateChange).
-      setFeedVideoGateTab(null);
-      currentPageRef.current = activeTabIndex;
-      pagerRef.current?.setPage(activeTabIndex);
-    } else if (Math.abs(pageProgress.value - activeTabIndex) < 0.001) {
-      // المسار وصل بعد ما الـ pager استقر فعلًا (تنقّل اتأخر عن
-      // حدث الاستقرار): البوابة تفتح هنا بدل ما تفضل مقفولة.
+      return;
+    }
+    // وصول مسار على الناتيف بيعدّي على منسّق النية: أثناء نية
+    // معلّقة أي مسار غير الهدف صدى قديم بيترمي (ده كان بيعيد
+    // تقليب الدوسات السريعة لوحده)، والتنقّل الخارجي الحقيقي
+    // بيحرّك الـ pager بس بلا نية معلّقة، وصدى هدف ملغي بعد
+    // الاستقرار بيتصلّح مساره للصفحة النهائية من غير ما
+    // الـ pager يتحرك له.
+    applyIntentActions(intentCoordinator.routeChanged(activeTabIndex));
+    if (
+      !intentCoordinator.hasPending &&
+      intentCoordinator.currentPage === activeTabIndex &&
+      Math.abs(pageProgress.value - activeTabIndex) < 0.001
+    ) {
+      // المسار النهائي وصل والـ pager مستقر عليه فعلًا:
+      // بوابة الفيديو تفتح هنا بدل ما تفضل مقفولة.
       setFeedVideoGateTab(activeTabIndex);
     }
-  }, [activeTabIndex, usePager, pageProgress, capsuleOpacity]);
+  }, [
+    activeTabIndex,
+    usePager,
+    pageProgress,
+    capsuleOpacity,
+    intentCoordinator,
+    applyIntentActions,
+  ]);
   // رجوع الـ pager بعد شاشة المجتمع: بيتركّب من جديد على صفحة
   // التبويب الحالي، فالكبسولة تتحط على موضعها فورًا بلا انزلاق
   // من موضع قديم.
   const pagerMountedRef = useRef(false);
   useEffect(() => {
-    if (usePager && !pagerMountedRef.current && activeTabIndex >= 0) {
-      currentPageRef.current = activeTabIndex;
-      // الـ pager اتركّب مستقرًا على التبويب الحالي: بوابته تفتح
-      setFeedVideoGateTab(activeTabIndex);
+    if (usePager && !pagerMountedRef.current) {
+      // تركيب جديد على صفحة المسار (أو صفر تحت شاشة فوق
+      // التبويبات، زي قصّ الـ pager نفسه): أي نية/صدى من قبل
+      // التركيب بيتلغي، والمنسّق بيبدأ من الصفحة دي نضيف —
+      // الرجوع لتبويب بعد كده تنقّل خارجي بيحرّك الـ pager له.
+      const mountPage = activeTabIndex >= 0 ? activeTabIndex : 0;
+      applyIntentActions(intentCoordinator.reset(mountPage));
       // eslint-disable-next-line react-hooks/immutability -- قيمة مشتركة Reanimated، الكتابة عليها هي واجهتها
-      pageProgress.value = activeTabIndex;
+      pageProgress.value = mountPage;
+      if (activeTabIndex >= 0) {
+        // الـ pager اتركّب مستقرًا على التبويب الحالي: بوابته تفتح
+        setFeedVideoGateTab(activeTabIndex);
+      }
     }
     pagerMountedRef.current = usePager;
-  }, [usePager, activeTabIndex, pageProgress]);
+  }, [
+    usePager,
+    activeTabIndex,
+    pageProgress,
+    intentCoordinator,
+    applyIntentActions,
+  ]);
   // مزامنة بوابة فيديو التغذية مع المسار: شاشة بره التبويبات
   // (مجتمع/بروفايل مستخدم فوق التبويبات) = مفيش تبويب نشط
   // ففيديوهات التبويبات تقف فورًا؛ ويب (بلا pager) = التبويب
@@ -377,97 +483,141 @@ export default function TabsLayout() {
     pathnameRef.current = pathname;
     usePagerRef.current = usePager;
   }, [pathname, usePager]);
+  // تبويب المسار الحالي من ref (للمعالجات الثابتة)، أو ‎-1
+  // لو شاشة فوق التبويبات/المجتمع مفتوحة
+  const pathnameTabIndex = useCallback(
+    () =>
+      TABS.findIndex((tab) => pathnameRef.current.endsWith(`/${tab.name}`)),
+    [],
+  );
+  // استقرار نهائي مقبول من المنسّق = بوابة الفيديو تفتح له
+  // (المسار بيتزامن له في نفس اللحظة لو لسه على تبويب قديم)،
+  // إلا تحت شاشة فوق التبويبات فالبوابة تفضل مقفولة.
+  const openGateIfSettledFinal = useCallback(
+    (index: number) => {
+      if (
+        !intentCoordinator.hasPending &&
+        intentCoordinator.currentPage === index &&
+        pathnameTabIndex() >= 0
+      ) {
+        setFeedVideoGateTab(index);
+      } else {
+        setFeedVideoGateTab(null);
+      }
+    },
+    [intentCoordinator, pathnameTabIndex],
+  );
   // حالة منفصلة من الـ pager، بتتبعت بس لما تتغيّر (عبور نص
   // صفحة/قفل بوابة/استقرار) — مش مع كل فريم حركة. الكبسولة
   // نفسها على قيمة التقدّم المشتركة بره خيط JS خالص.
   const onPageStateChange = useCallback(
     (nearestPage: number, settledPage: number | null) => {
-      // بوابة فيديو التغذية (بند 7): أول ما السحبة تسيب الصفحة
-      // المستقرة البوابة تقفل فورًا (الفيديو يقف في نفس اللحظة)،
-      // وما تفتحش غير لما الـ pager يستقر على صفحة بالظبط —
-      // مرور عابر بصفحة في النص ما يشغّلش فيديوهاتها. الاستقرار
-      // تحت شاشة فوق التبويبات ما يفتحش البوابة (المسار مش تبويب).
-      if (
-        settledPage !== null &&
-        pathnameRef.current.endsWith(`/${TABS[settledPage].name}`)
-      ) {
-        setFeedVideoGateTab(settledPage);
+      if (settledPage !== null) {
+        // تقرير استقرار فعلي (idle/واقف بالظبط): بيعدّي على
+        // المنسّق زي onPageSelected — النهائي بس بيزامن
+        // المسار مرة واحدة، والوسيط/القديم بيترمي.
+        applyIntentActions(
+          intentCoordinator.settle(settledPage, pathnameTabIndex()),
+        );
+        openGateIfSettledFinal(settledPage);
       } else {
+        // بوابة فيديو التغذية (بند 7): أول ما الحركة تسيب
+        // الصفحة المستقرة البوابة تقفل فورًا، وما تفتحش غير
+        // عند الاستقرار النهائي — مرور عابر بصفحة في النص ما
+        // يشغّلش فيديوهاتها.
         setFeedVideoGateTab(null);
+        if (
+          !intentCoordinator.hasPending &&
+          nearestPage !== intentCoordinator.currentPage
+        ) {
+          // حركة أقرب صفحة بلا أي نية معلّقة = سحبة يدوية
+          // حدث بدايتها ما وصلش: بتتعمل نية سحبة هنا عشان
+          // استقرارها يتقبل ومسارها يتزامن مرة واحدة.
+          applyIntentActions(intentCoordinator.dragStart());
+        }
       }
-      if (nearestPage !== visualRef.current) {
-        visualRef.current = nearestPage;
-        setVisualTabIndex(nearestPage);
-      }
+      // الأيقونة النشطة عند المنسّق: مقفولة على هدف الانزلاق
+      // البرمجي، وبتتبع أقرب صفحة أثناء السحبة اليدوية بس
+      intentCoordinator.noteNearestPage(nearestPage);
+      applyIntentActions([]);
     },
-    [],
+    [
+      intentCoordinator,
+      applyIntentActions,
+      pathnameTabIndex,
+      openGateIfSettledFinal,
+    ],
   );
-  const onPageSelected = useCallback((index: number) => {
-    // البوابة ما تفتحش هنا: ده لحظة إفلات الإصبع والانزلاق لسه
-    // شغال — الفتح عند الاستقرار الفعلي من onPageStateChange،
-    // فالفيديو يكمل من موضعه لما الصفحة توصل مش وهي بتتزحلق.
-    if (
-      index === currentPageRef.current &&
-      pathnameRef.current.endsWith(`/${TABS[index].name}`)
-    ) {
-      return;
-    }
-    currentPageRef.current = index;
-    showTabBar();
-    // navigate مش push: تبديل تبويب حقيقي ما بيكدّسش نسخ
-    router.navigate(TABS[index].href);
-  }, []);
-  // دوس فوري: الحركة تبدأ عند لمس الزر (onPressIn) والمسار
-  // يثبّتها عند اكتمال الدوسة (onPress). pressFromRef بيحفظ
-  // صفحة الانطلاق عشان لو الإصبع انزلق بره الزر من غير دوسة
-  // مكتملة نرجّع الـ pager والكبسولة والأيقونة لمكانهم —
-  // المسار ما اتحرّكش أصلًا في الحالة دي.
-  const pressFromRef = useRef<number | null>(null);
-  const onTabPressIn = useCallback((index: number) => {
-    showTabBar();
-    if (!usePagerRef.current || index === currentPageRef.current) return;
-    pressFromRef.current = currentPageRef.current;
-    // مغادرة التبويب الحالي: فيديوهاته تقف فورًا قبل الانزلاق
+  const onPageSelected = useCallback(
+    (index: number) => {
+      // اختيار صفحة من الناتيف بيعدّي على المنسّق: الاستقرار
+      // الوسيط/القديم أثناء نية أحدث بيترمي من غير ما ينقّل
+      // مسار (ده كان بينقّل المسار عند كل استقرار وسيط
+      // فيعيد التقليب)، والنهائي بس بيزامن المسار مرة واحدة.
+      applyIntentActions(
+        intentCoordinator.settle(index, pathnameTabIndex()),
+      );
+      openGateIfSettledFinal(index);
+    },
+    [
+      intentCoordinator,
+      applyIntentActions,
+      pathnameTabIndex,
+      openGateIfSettledFinal,
+    ],
+  );
+  const onPageDragStart = useCallback(() => {
+    // إصبع مسك الصفحة: السحبة نية أحدث بتلغي أي دوسة معلّقة
+    // وتراجعها، واستقرارها هو اللي بيزامن المسار بعد كده
     setFeedVideoGateTab(null);
-    currentPageRef.current = index;
-    // الأيقونة النشطة فورًا مع اللمس، مش عند عبور نص الانزلاق
-    visualRef.current = index;
-    setVisualTabIndex(index);
-    pagerRef.current?.setPage(index);
-  }, []);
-  const onTabPress = useCallback(() => {
-    // دوسة مكتملة: المسار بيتحرك لنفس الهدف من TabTrigger،
-    // فمفيش تراجع بعد كده.
-    pressFromRef.current = null;
-    showTabBar();
-  }, []);
-  const onTabPressOut = useCallback((index: number) => {
-    const from = pressFromRef.current;
-    if (from === null || index !== currentPageRef.current) return;
-    // onPressOut بييجي قبل onPress في نفس الرفعة، فالتراجع
-    // بيتأجل لحظة: لو الدوسة اكتملت onTabPress بيصفّر
-    // pressFromRef والتراجع ما يحصلش، ولو الإصبع انزلق بره
-    // الزر مفيش onPress أصلًا فنرجّع كل حاجة لمكانها.
-    setTimeout(() => {
-      if (pressFromRef.current !== from) return;
-      if (pathnameRef.current.endsWith(`/${TABS[index].name}`)) {
-        pressFromRef.current = null;
-        return;
-      }
-      pressFromRef.current = null;
-      currentPageRef.current = from;
-      visualRef.current = from;
-      setVisualTabIndex(from);
-      // بوابة الفيديو تفتح عند استقرار الرجوع على صفحة المسار
-      // من onPageStateChange زي أي استقرار.
-      pagerRef.current?.setPage(from);
-    }, 50);
-  }, []);
+    applyIntentActions(intentCoordinator.dragStart());
+  }, [intentCoordinator, applyIntentActions]);
+  // دوس فوري: الحركة تبدأ عند لمس الزر (onPressIn) كنية جديدة
+  // برقم تسلسل، والمسار بيتزامن مرة واحدة عند استقرار الهدف
+  // النهائي — TabTrigger ما بينقّلش مسار على الناتيف أصلًا
+  // (suppressRouteNavigation) فمفيش صدى متأخر يعيد التقليب.
+  // لو الإصبع انزلق بره الزر من غير دوسة مكتملة، تراجع الـ
+  // 50ms المربوط برقم تسلسل الدوسة بيرجّع كل حاجة لمكانها،
+  // وأي نية أحدث بتلغيه قبل ما يتنفّذ.
+  const onTabPressIn = useCallback(
+    (index: number) => {
+      showTabBar();
+      if (!usePagerRef.current) return;
+      applyIntentActions(intentCoordinator.pressIn(index));
+    },
+    [intentCoordinator, applyIntentActions],
+  );
+  const onTabPress = useCallback(
+    (index: number) => {
+      // دوسة مكتملة لهدف النية الحالية: باب التراجع بيتقفل،
+      // والمسار بيتلحق عند الاستقرار. اكتمال دوسة قديمة بعد
+      // نية أحدث بيترمي عند المنسّق.
+      showTabBar();
+      if (!usePagerRef.current) return;
+      applyIntentActions(intentCoordinator.pressComplete(index));
+    },
+    [intentCoordinator, applyIntentActions],
+  );
+  const onTabPressOut = useCallback(
+    (index: number) => {
+      if (!usePagerRef.current) return;
+      // onPressOut بييجي قبل onPress في نفس الرفعة، فالتراجع
+      // بيتجدول 50ms مربوطًا برقم تسلسل الدوسة: لو اكتملت أو
+      // جت نية أحدث بيتلغي، ولو الإصبع انزلق بره الزر مفيش
+      // onPress أصلًا فيرجع الـ pager لصفحة الانطلاق.
+      applyIntentActions(intentCoordinator.pressOut(index));
+    },
+    [intentCoordinator, applyIntentActions],
+  );
   // معالجات ثابتة لكل تبويب: أزرار memo ما يعيدوش ريندر عشان
   // closure جديدة مع كل ريندر للشريط.
   const tabPressInHandlers = useMemo(
     () => TABS.map((_, index) => () => onTabPressIn(index)),
     [onTabPressIn],
+  );
+  const tabPressHandlers = useMemo(
+    () => TABS.map((_, index) => () => onTabPress(index)),
+    [onTabPress],
   );
   const tabPressOutHandlers = useMemo(
     () => TABS.map((_, index) => () => onTabPressOut(index)),
@@ -593,8 +743,9 @@ export default function TabsLayout() {
       <Tabs>
         {usePager ? (
           // ناتيف: الأربع صفحات في pager واحد بيتبع الإصبع،
-          // والمسار بيتلحق بالصفحة المستقرة (onPageSelected).
-          // كاروسيل صور ماسك السحبة = سحب الـ pager واقف.
+          // والمسار بيتلحق مرة واحدة بالصفحة النهائية المستقرة
+          // (منسّق النية في lib/tabIntent). كاروسيل صور ماسك
+          // السحبة = سحب الـ pager واقف.
           <TabPagerProvider>
             <TabPager
               ref={pagerRef}
@@ -603,7 +754,8 @@ export default function TabsLayout() {
               scrollEnabled={!carouselLocked}
               progress={pageProgress}
               onPageStateChange={onPageStateChange}
-              onPageSelected={onPageSelected}>
+              onPageSelected={onPageSelected}
+              onPageDragStart={onPageDragStart}>
               {pagerPages}
             </TabPager>
           </TabPagerProvider>
@@ -655,8 +807,9 @@ export default function TabsLayout() {
                     colors={colors}
                     styles={styles}
                     onTabPressIn={tabPressInHandlers[tabIndex]}
-                    onTabPress={onTabPress}
+                    onTabPress={tabPressHandlers[tabIndex]}
                     onTabPressOut={tabPressOutHandlers[tabIndex]}
+                    suppressRouteNavigation={usePager}
                     icon={tab.icon}
                     iconFocused={tab.iconFocused}
                     label={t(tab.labelKey)}
