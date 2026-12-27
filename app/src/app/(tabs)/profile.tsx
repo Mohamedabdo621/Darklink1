@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { Screen } from '../../components/ui';
 import { Skeleton } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
+import { CircularAvatarViewer } from '../../components/CircularAvatarViewer';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import type { AppDialogButton } from '../../lib/dialog';
@@ -40,6 +41,7 @@ export default function ProfileTab() {
   const { profile, activeIdentityId } = useAuth();
   const followRequestsCount = useFollowRequestsCount();
   const [avatar, setAvatar] = useState<string | null>(null);
+  const [avatarViewerOpen, setAvatarViewerOpen] = useState(false);
   const [myPosts, setMyPosts] = useState<Post[]>([]);
   /** عدّادات المتابعة — بتيجي من get_public_profile (null لحد ما الهجرة تتطبق) */
   const [followersCount, setFollowersCount] = useState<number | null>(null);
@@ -217,12 +219,8 @@ export default function ProfileTab() {
           <TouchableOpacity
             activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
-              if (avatar) {
-                router.push({
-                  pathname: '/media-viewer',
-                  params: { url: avatar, type: 'image' },
-                });
-              }
+              // صورة الغلاف المدورة تفتح دائرة كاملة في النص
+              if (avatar) setAvatarViewerOpen(true);
             }}>
             <LinearGradient
               colors={[colors.primary, colors.accent]}
@@ -405,6 +403,13 @@ export default function ProfileTab() {
             مسافة 8px أسفله). */}
         <View style={{ height: Platform.OS === 'web' ? 100 : 0 }} />
       </TabBarScrollView>
+      <CircularAvatarViewer
+        uri={avatar}
+        name={shownNameOf(profile)}
+        visible={avatarViewerOpen}
+        downloadable
+        onClose={() => setAvatarViewerOpen(false)}
+      />
     </Screen>
     </TabSwipe>
   );

@@ -14,7 +14,14 @@
 // الويب: الصفحة نفسها بتسكرول (هيدر لاصق على الديسكتوب) فبنفضل على
 // العرض العادي في تدفق المستند — والـ Seen على الويب مش متتبع هنا
 // (الموبايل هو المرجع).
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import {
   FlatList,
   Platform,
@@ -53,23 +60,54 @@ export interface HomeFeedListProps {
   onEndReached: () => void;
   onScrollY: (y: number) => void;
   refreshControl?: React.ReactElement<RefreshControlProps>;
+  /**
+   * حفظ موضع المرئي عند إزاحة بوست في الأول. بيتلغي مؤقتًا
+   * أثناء تحديث دوسة الرئيسية: الاستبدال الكامل وانت طالع
+   * فوق كان هيتثبّت على البوست المرئي القديم ويقاتل الطلوع.
+   */
+  maintainVisiblePosition?: boolean;
 }
 
-export default function HomeFeedList(props: HomeFeedListProps) {
-  const {
-    header,
-    posts,
-    feedLoaded,
-    feedBusy,
-    currentUserId,
-    isAdmin,
-    onChanged,
-    onDeleted,
-    onOpenComments,
-    onEndReached,
-    onScrollY,
-    refreshControl,
-  } = props;
+export interface HomeFeedListHandle {
+  /** طلوع ناعم لقمة القائمة (دوسة أيقونة الرئيسية). */
+  scrollToTop: () => void;
+}
+
+const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
+  function HomeFeedList(props, ref) {
+    const {
+      header,
+      posts,
+      feedLoaded,
+      feedBusy,
+      currentUserId,
+      isAdmin,
+      onChanged,
+      onDeleted,
+      onOpenComments,
+      onEndReached,
+      onScrollY,
+      refreshControl,
+      maintainVisiblePosition = true,
+    } = props;
+
+    const listRef = useRef<FlatList<Post>>(null);
+    useImperativeHandle(
+      ref,
+      () => ({
+        scrollToTop: () => {
+          if (Platform.OS === 'web') {
+            // الويب: الصفحة نفسها هي اللي بتسكرول
+            if (typeof window !== 'undefined') {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+            return;
+          }
+          listRef.current?.scrollToOffset({ offset: 0, animated: true });
+        },
+      }),
+      [],
+    );
 
   // Seen: ≥50% من البوست ظاهر لمدة ثانية كاملة على الأقل — التمرير
   // السريع مبيعلّمش، والمؤقت بيتلغي لو البوست خرج قبل الثانية
@@ -197,6 +235,7 @@ export default function HomeFeedList(props: HomeFeedListProps) {
 
   return (
     <FlatList
+      ref={listRef}
       data={feedLoaded ? posts : []}
       keyExtractor={keyExtractor}
       renderItem={renderItem}
@@ -215,8 +254,13 @@ export default function HomeFeedList(props: HomeFeedListProps) {
       onEndReachedThreshold={0.5}
       viewabilityConfig={viewabilityConfig}
       onViewableItemsChanged={onViewableItemsChanged}
-      // إزاحة بوست في الأول (المنشور تواً) ما تزحزحش موضعي
-      maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+      // إزاحة بوست في الأول (المنشور تواً) ما تزحزحش موضعي —
+      // إلا أثناء تحديث دوسة الرئيسية (الطلوع فوق مقصود)
+      maintainVisibleContentPosition={
+        maintainVisiblePosition
+          ? { minIndexForVisible: 0 }
+          : undefined
+      }
       // دفعات رسم صغيرة: بوست بصورة 4:5 طويل، فـ4 أوليًا و3 كل
       // دفعة بيملوا الشاشة وزيادة من غير ما فريم واحد يرسم
       // ست بطاقات تقيلة. نافذة 5 (شاشتين حوالين المرئي) وبلا
@@ -232,4 +276,7 @@ export default function HomeFeedList(props: HomeFeedListProps) {
       onScroll={(e) => onScrollY(e.nativeEvent.contentOffset.y)}
     />
   );
-}
+  },
+);
+
+export default HomeFeedList;

@@ -11,7 +11,10 @@ import { Skeleton } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import { IntentionalPressable } from '../../components/IntentionalPressable';
 import { StoryRing } from '../../components/StoryRing';
-import HomeFeedList from '../../components/HomeFeedList';
+import HomeFeedList, {
+  type HomeFeedListHandle,
+} from '../../components/HomeFeedList';
+import { subscribeHomeTabScrollRefresh } from '../../lib/homeTabPress';
 import CreateSheet from '../../components/CreateSheet';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -258,6 +261,18 @@ export default function Home() {
   /** الفيد المعروض دلوقتي جاي من كاش الفتح ولسه الشبكة ما وصلتش */
   const feedCacheShownRef = useRef(false);
   const feedNetworkLoadedRef = useRef(false);
+  /** قائمة الفيد — دوسة أيقونة الرئيسية بتطلع بيها فوق بنعومة */
+  const homeFeedListRef = useRef<HomeFeedListHandle>(null);
+  /**
+   * تحديث مقصود (دوسة رئيسية/سحب): أول صفحة جديدة تستبدل
+   * القائمة كاملة حتى لو الرد وصل وانت لسه طالع فوق على
+   * محتوى الكاش — من غيره الجديد بس كان هيتحط فوق والقديم
+   * يفضل تحت بترتيب الجلسة اللي فاتت.
+   */
+  const forceFreshReplaceRef = useRef(false);
+  /** تحديث اتطلب أثناء تحميل جارٍ: بيتنفّذ بعده بدل ما يضيع */
+  const queuedFeedResetRef = useRef(false);
+  const queuedFeedResetResolversRef = useRef<(() => void)[]>([]);
   const feedCacheKey = profile ? `tabcache:homefeed:${profile.id}` : null;
 
   // فتح من كاش متاح: أول صفحة فيد محفوظة بتظهر فورًا (بلا هياكل)
@@ -306,7 +321,9 @@ export default function Home() {
       feedNetworkLoadedRef.current = true;
       const wasCache = feedCacheShownRef.current;
       feedCacheShownRef.current = false;
-      if (wasCache && scrollYRef.current > 600) {
+      const forceReplace = forceFreshReplaceRef.current;
+      forceFreshReplaceRef.current = false;
+      if (!forceReplace && wasCache && scrollYRef.current > 600) {
         const seen = new Set(feedPostsRef.current.map((x) => x.id));
         const newOnly = fresh.filter((x) => !seen.has(x.id));
         if (newOnly.length) {
@@ -360,8 +377,18 @@ export default function Home() {
   );
 
   const loadFeed = useCallback(
-    async (reset = false) => {
-      if (feedLoadingRef.current) return;
+    async function loadFeedImpl(reset = false): Promise<void> {
+      if (feedLoadingRef.current) {
+        // تحديث مقصود أثناء تحميل جارٍ (دوسة رئيسية وانت
+        // بتحمّل صفحة تالية مثلًا) ما يضيعش: بيتحط في طابور
+        // وبيتنفّذ بعد الجاري، والوعد ده بيخلص لما يخلص هو
+        // عشان مؤشر التحديث يفضل صادق.
+        if (!reset) return;
+        queuedFeedResetRef.current = true;
+        return new Promise<void>((resolve) => {
+          queuedFeedResetResolversRef.current.push(resolve);
+        });
+      }
       feedLoadingRef.current = true;
       setFeedBusy(true);
       try {
@@ -440,6 +467,18 @@ export default function Home() {
       } finally {
         setFeedBusy(false);
         feedLoadingRef.current = false;
+        if (queuedFeedResetRef.current) {
+          queuedFeedResetRef.current = false;
+          const resolvers = queuedFeedResetResolversRef.current;
+          queuedFeedResetResolversRef.current = [];
+          void loadFeedImpl(true).finally(() => {
+            for (const resolve of resolvers) resolve();
+          });
+        } else if (reset) {
+          // تحديث خلص من غير ما أول صفحة تتطبق (فشل شبكة):
+          // علم الاستبدال الكامل ما يفضلش معلّق لتحديث جاي
+          forceFreshReplaceRef.current = false;
+        }
       }
     },
     [appendFeedPosts, startSessionPage, applyFreshFirstPage],
@@ -526,19 +565,43 @@ export default function Home() {
   // سحب للتحديث: بيجدد الستوري/الإشعارات والفيد مع بعض، بمهلة
   // قصوى عشان مؤشر التحديث ميفضلش معلق لو طلب شبكة وقف.
   const [refreshing, setRefreshing] = useState(false);
+  const refreshingRef = useRef(false);
+  const refreshGenerationRef = useRef(0);
+  /**
+   * حفظ موضع المرئي في القائمة بيتلغي طول التحديث المقصود:
+   * الاستبدال الكامل وانت طالع فوق (دوسة رئيسية) كان
+   * هيتثبّت على البوست المرئي القديم ويقاتل الطلوع، وعند
+   * القمة كان هيزحزح الجديد فوق الشاشة.
+   */
+  const [maintainFeedPosition, setMaintainFeedPosition] =
+    useState(true);
   const onRefresh = useCallback(async () => {
+    // دوسات رئيسية متكررة أثناء التحديث ما تكدّسش طلبات
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
+    refreshGenerationRef.current += 1;
+    const generation = refreshGenerationRef.current;
     setRefreshing(true);
+    setMaintainFeedPosition(false);
+    forceFreshReplaceRef.current = true;
     setFeedDone(false);
+    const refreshPromise = Promise.all([load(true), loadFeed(true)]);
     try {
-      await withTimeout(
-        Promise.all([load(true), loadFeed(true)]),
-        REFRESH_TIMEOUT_MS,
-        'refresh',
-      );
+      await withTimeout(refreshPromise, REFRESH_TIMEOUT_MS, 'refresh');
     } catch {
       // المهلة خلصت أو التحميل فشل — المؤشر يتطفى في finally
     } finally {
+      refreshingRef.current = false;
       setRefreshing(false);
+      // حفظ الموضع يرجع لما التحميل نفسه يخلص فعلًا (المهلة
+      // ما بتلغيش الطلب)، وبس لو مفيش تحديث أحدث بدأ بعده
+      void refreshPromise
+        .catch(() => {})
+        .finally(() => {
+          if (refreshGenerationRef.current === generation) {
+            setMaintainFeedPosition(true);
+          }
+        });
     }
   }, [load, loadFeed]);
 
@@ -564,6 +627,21 @@ export default function Home() {
       lastScrollYRef.current = y;
     }
   }, []);
+  // دوسة أيقونة الرئيسية وانت فيها (الـ layout بيقرر وبيبعت
+  // الطلب بس وانت مستقر فيها): اطلع فوق بنعومة وحدّث في نفس
+  // الوقت زي فيسبوك. جاي من تبويب تاني مفيش طلب أصلًا، فترجع
+  // لنفس مكانك بلا تحميل — القائمة حية في الـ pager.
+  useEffect(
+    () =>
+      subscribeHomeTabScrollRefresh(() => {
+        if (!profile) return;
+        homeFeedListRef.current?.scrollToTop();
+        reportTabBarScroll(0);
+        setNovaHidden(false);
+        void onRefresh();
+      }),
+    [profile, onRefresh],
+  );
   useEffect(() => {
     Animated.timing(novaAnim, {
       toValue: novaHidden ? 0 : 1,
@@ -658,6 +736,8 @@ export default function Home() {
       {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ الهيدر والستوري بهوامشهما */}
       <Screen edgeToEdge>
       <HomeFeedList
+        ref={homeFeedListRef}
+        maintainVisiblePosition={maintainFeedPosition}
         posts={feedPosts}
         feedLoaded={feedLoaded}
         feedBusy={feedBusy}

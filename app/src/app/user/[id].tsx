@@ -8,6 +8,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Chip, Screen, Skeleton } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
+import { CircularAvatarViewer } from '../../components/CircularAvatarViewer';
 import { formatTimeAr } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import type { Post, PublicProfile } from '../../lib/types';
@@ -47,6 +48,7 @@ export default function UserProfile() {
   const { profile: me, activeIdentityId } = useAuth();
   const [user, setUser] = useState<PrivacyProfile | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
+  const [avatarViewerOpen, setAvatarViewerOpen] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [seenText, setSeenText] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(false);
@@ -268,13 +270,9 @@ export default function UserProfile() {
           <TouchableOpacity
             activeOpacity={avatar ? 0.7 : 1}
             onPress={() => {
-              if (avatar) {
-                router.push({
-                  pathname: '/media-viewer',
-                  // صورة بروفايل الغير ممنوع تحميلها؛ صاحبها بس يقدر
-                  params: { url: avatar, type: 'image', downloadable: isSelf ? '1' : '0' },
-                });
-              }
+              // صورة الغلاف المدورة تفتح دائرة كاملة في النص؛
+              // تحميلها لصاحبها بس (downloadable تحت)
+              if (avatar) setAvatarViewerOpen(true);
             }}>
             <LinearGradient
               colors={[colors.primary, colors.accent]}
@@ -432,6 +430,13 @@ export default function UserProfile() {
           </View>
         ) : null}
       </ScrollView>
+      <CircularAvatarViewer
+        uri={avatar}
+        name={user.shown_name}
+        visible={avatarViewerOpen}
+        downloadable={isSelf}
+        onClose={() => setAvatarViewerOpen(false)}
+      />
     </Screen>
   );
 }

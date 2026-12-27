@@ -58,6 +58,10 @@ import {
   TabIntentCoordinator,
   type TabIntentAction,
 } from '../../lib/tabIntent';
+import {
+  requestHomeTabScrollRefresh,
+  shouldScrollRefreshHome,
+} from '../../lib/homeTabPress';
 import Home from './home';
 import Chats from './chats';
 import Discover from './discover';
@@ -593,10 +597,27 @@ export default function TabsLayout() {
       // والمسار بيتلحق عند الاستقرار. اكتمال دوسة قديمة بعد
       // نية أحدث بيترمي عند المنسّق.
       showTabBar();
-      if (!usePagerRef.current) return;
+      // دوسة الرئيسية وانت مستقر فيها (الرئيسية بس): اطلع
+      // فوق بنعومة وحدّث المنشورات زي فيسبوك. جاي من تبويب
+      // تاني أو أثناء انزلاق/سحبة = تنقّل عادي وترجع لنفس
+      // مكانك بلا تحميل (قرار نقي في lib/homeTabPress).
+      // الطلب على الدوسة المكتملة مش اللمس: إصبع انزلق بره
+      // الزر ما يطلّعش فوق ولا يحدّث.
+      const scrollRefreshHome = shouldScrollRefreshHome({
+        pressedIndex: index,
+        pathnameIndex: pathnameTabIndex(),
+        currentPage: intentCoordinator.currentPage,
+        hasPending: intentCoordinator.hasPending,
+        usePager: usePagerRef.current,
+      });
+      if (!usePagerRef.current) {
+        if (scrollRefreshHome) requestHomeTabScrollRefresh();
+        return;
+      }
       applyIntentActions(intentCoordinator.pressComplete(index));
+      if (scrollRefreshHome) requestHomeTabScrollRefresh();
     },
-    [intentCoordinator, applyIntentActions],
+    [intentCoordinator, applyIntentActions, pathnameTabIndex],
   );
   const onTabPressOut = useCallback(
     (index: number) => {
@@ -809,7 +830,13 @@ export default function TabsLayout() {
                     onTabPressIn={tabPressInHandlers[tabIndex]}
                     onTabPress={tabPressHandlers[tabIndex]}
                     onTabPressOut={tabPressOutHandlers[tabIndex]}
-                    suppressRouteNavigation={usePager}
+                    suppressRouteNavigation={
+                      usePager ||
+                      // ويب وانت في الرئيسية: دوسة أيقونتها
+                      // طلوع فوق + تحديث بس، تنقّل نفس المسار
+                      // كان ممكن يعيد الصفحة ويفسد الطلوع
+                      (tabIndex === 0 && activeTabIndex === 0)
+                    }
                     icon={tab.icon}
                     iconFocused={tab.iconFocused}
                     label={t(tab.labelKey)}
