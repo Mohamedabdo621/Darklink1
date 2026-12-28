@@ -27,7 +27,26 @@ export function requestTabSwipe(tab: string, dir: 1 | -1) {
 
 // القفل الصلب: سحبة أفقية جوه المحتوى (كاروسيل الصور في PostCard)
 // لازم تمنع تبديل التبويب تمامًا وهي شغالة — الكاروسيل هو صاحب السحبة.
-let rowSwipeActive = false;
+//
+// القفل بمالك (خطوة 12): كل بطاقة لها رمز مالك خاص، والقفل العام
+// شغال طول ما فيه مالك واحد على الأقل ماسكه. قبل كده القفل كان
+// boolean واحد: أي بطاقة تتفك (unmount من إعادة تدوير القايمة)
+// أو مؤقّت فكّ بطاقة تانية أو onMomentumScrollEnd بتاعها كان
+// بيفتح القفل وبطاقة تانية لسه بتتسحب — فالتبويب يتبدّل وسط سحبة
+// الكاروسيل. دلوقتي الفك بيحرّر مالكه بس، ومبيفتحش قفل غيره.
+export type TabSwipeLockOwner = symbol;
+
+/** رمز مالك جديد لبطاقة/كاروسيل — يتعمل مرة واحدة لكل نسخة. */
+export function createTabSwipeLockOwner(): TabSwipeLockOwner {
+  return Symbol('tabSwipeLockOwner');
+}
+
+// أمان ضد قفل معلّق: لو حدث رفع/إلغاء اللمس ضاع والبطاقة فضلت
+// mounted، قفل المالك بيقع لوحده بعد المهلة بدل ما سحب التبويبات
+// يفضل ميت للأبد. إعادة القفل من نفس المالك بتجدّد المهلة،
+// والسحبة الحقيقية أقصر من كده بكتير.
+const LOCK_TTL_MS = 15000;
+const lockOwners = new Map<TabSwipeLockOwner, ReturnType<typeof setTimeout>>();
 
 // نسخة مشتركة من القفل بيقراها ووركلت الإيماءة متزامنًا عند بداية
 // السحبة — قبل كده الفحص كان runOnJS فأول حركات onUpdate ممكن
@@ -36,11 +55,33 @@ export const tabSwipeLockedShared = makeMutable(false);
 
 const lockListeners = new Set<() => void>();
 
-export function setTabSwipeLocked(locked: boolean) {
-  if (rowSwipeActive === locked) return;
-  rowSwipeActive = locked;
+function publishLockState(wasLocked: boolean) {
+  const locked = lockOwners.size > 0;
+  if (locked === wasLocked) return;
   tabSwipeLockedShared.value = locked;
   lockListeners.forEach((fn) => fn());
+}
+
+/** يقفل سحب التبويبات باسم المالك ده — تكراره من نفس المالك آمن. */
+export function lockTabSwipe(owner: TabSwipeLockOwner) {
+  const wasLocked = lockOwners.size > 0;
+  const existing = lockOwners.get(owner);
+  if (existing) clearTimeout(existing);
+  lockOwners.set(
+    owner,
+    setTimeout(() => unlockTabSwipe(owner), LOCK_TTL_MS),
+  );
+  publishLockState(wasLocked);
+}
+
+/** يفك قفل المالك ده بس — قفل أي بطاقة تانية يفضل شغال. */
+export function unlockTabSwipe(owner: TabSwipeLockOwner) {
+  const timer = lockOwners.get(owner);
+  if (!timer) return;
+  const wasLocked = lockOwners.size > 0;
+  clearTimeout(timer);
+  lockOwners.delete(owner);
+  publishLockState(wasLocked);
 }
 
 /** نسخة React من القفل — pager التبويبات بيقراها عشان يوقف
@@ -53,13 +94,13 @@ export function useTabSwipeLocked(): boolean {
         lockListeners.delete(onChange);
       };
     },
-    () => rowSwipeActive,
+    () => lockOwners.size > 0,
     () => false,
   );
 }
 
 export function isTabSwipeLocked() {
-  return rowSwipeActive;
+  return lockOwners.size > 0;
 }
 
 // قافل الصفوف المفتوحة — شاشة الشات بتسجّله، وTabSwipe بيناديه قبل

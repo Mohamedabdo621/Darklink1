@@ -10,7 +10,7 @@ import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Screen, Skeleton } from '../components/ui';
+import { RetryState, Screen, Skeleton } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { IntentionalPressable } from '../components/IntentionalPressable';
 import { supabase } from '../lib/supabase';
@@ -39,10 +39,12 @@ export default function Likers() {
   const [rows, setRows] = useState<LikerRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [locked, setLocked] = useState(false);
+  /** فشل تحميل — خطأ صادق مع إعادة محاولة، مش «حساب خاص» */
+  const [loadError, setLoadError] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
-    setLoaded(false);
+    try {
     const table = isStory ? 'story_likes' : 'post_likes';
     const key = isStory ? 'story_id' : 'post_id';
     const { data, error } = await supabase
@@ -50,15 +52,27 @@ export default function Likers() {
       .select('user_id')
       .eq(key, id)
       .order('created_at', { ascending: false });
-    // الحجب (حساب خاص لغير المتابِع) يرجع فراغًا/خطأ — نميّزه عن لا إعجاب:
-    // المنشور/القصة نفسها مش باينة لي = محجوبة عني
-    if (error || !(data ?? []).length) {
-      const { data: target } = await supabase
+    // خطأ الاستعلام (شبكة/خادم) مش خصوصية: الحجب بـ RLS بيرجع
+    // فراغًا بلا خطأ. الخطأ = حالة خطأ صادقة، والصفوف المعروضة تفضل.
+    if (error) {
+      setLoadError(true);
+      setLoaded(true);
+      return;
+    }
+    if (!(data ?? []).length) {
+      // فراغ مؤكد: المنشور/القصة نفسها مش باينة لي بلا خطأ =
+      // محجوبة عني (خاص/محذوف)؛ فشل فحص الهدف نفسه = خطأ، مش خاص.
+      const { data: target, error: targetError } = await supabase
         .from(isStory ? 'stories' : 'posts')
         .select('id')
         .eq('id', id)
         .maybeSingle();
-      setLocked(!!error || !target);
+      if (targetError) {
+        setLoadError(true);
+        setLoaded(true);
+        return;
+      }
+      setLocked(!target);
     } else {
       setLocked(false);
     }
@@ -74,7 +88,14 @@ export default function Likers() {
       }
     }
     setRows(out);
+    setLoadError(false);
     setLoaded(true);
+    } catch {
+      // فشل الشبكة (منها ملف معجَب): الصفوف المعروضة تفضل
+      // بدل قائمة فاضية؛ بلا صفوف، خطأ صريح + إعادة محاولة
+      setLoadError(true);
+      setLoaded(true);
+    }
   }, [id, isStory]);
 
   useFocusEffect(
@@ -86,7 +107,7 @@ export default function Likers() {
   return (
     <Screen>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
           <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>{isStory ? t('misc.storyLikes') : t('misc.likes')}</Text>
@@ -102,6 +123,12 @@ export default function Likers() {
             </View>
           ))}
         </View>
+      ) : rows.length === 0 && loadError ? (
+        <RetryState
+          icon="cloud-offline-outline"
+          text={t('common.loadFailed')}
+          onRetry={() => void load()}
+        />
       ) : rows.length === 0 && locked ? (
         <View style={styles.emptyWrap}>
           <Ionicons name="lock-closed" size={36} color={colors.faint} />

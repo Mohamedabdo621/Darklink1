@@ -38,6 +38,7 @@ import {
   getNotificationSound,
   isNotificationVibrationEnabled,
   NOTIFICATION_SOUNDS,
+  NOTIF_PREFS_KEY,
   setNotificationSound,
   setNotificationVibrationEnabled,
   type NotificationSound,
@@ -47,6 +48,7 @@ import {
   fetchPublicProfile,
   unblockUser,
 } from '../services/social';
+import { avatarSignedUrl } from '../services/profile';
 import type { Language, NotificationType } from '../lib/types';
 import type { ThemeColors, ThemeFamily, ThemeMode } from '../theme';
 import { fonts, spacing, themePalettes } from '../theme';
@@ -55,7 +57,6 @@ import { fonts, spacing, themePalettes } from '../theme';
  *  مع profiles.notif_disabled على الخادم (الخادم هو المرجع: push-send
  *  بيتخطى الأنواع المعطّلة قبل الإرسال). القايمة هنا هي أنواع
  *  الإشعارات في التطبيق (lib/types.ts: NotificationType). */
-const NOTIF_PREFS_KEY = 'darklink:notif-prefs';
 const NOTIF_TYPES: { key: NotificationType; label: string; desc: string }[] = [
   { key: 'new_message', label: 'misc.notifNewMessage', desc: 'misc.notifNewMessageDesc' },
   { key: 'voice_note', label: 'misc.notifVoice', desc: 'misc.notifVoiceDesc' },
@@ -95,9 +96,22 @@ export default function Settings() {
   const { t, i18n } = useTranslation();
   const { signOut, profile } = useAuth();
   const { mode, setMode, family, setFamily, fontSize, setFontSize } = useTheme();
+  // صورة الحساب في الهيدر — كانت uri={null} ثابتة فدايمًا حرف أول
+  const [myAvatar, setMyAvatar] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    let live = true;
+    avatarSignedUrl(profile?.avatar_url ?? null).then((url) => {
+      if (live) setMyAvatar(url);
+    });
+    return () => {
+      live = false;
+    };
+  }, [profile?.avatar_url]);
+  // null = لسه ما اتحمّلتش/فشلت — مش «لا يوجد محظورون» كذبًا
   const [blockedList, setBlockedList] = React.useState<
-    { id: string; name: string }[]
-  >([]);
+    { id: string; name: string }[] | null
+  >(null);
+  const [blockedLoadFailed, setBlockedLoadFailed] = React.useState(false);
   const [lockOn, setLockOn] = React.useState(false);
   const [saverOn, setSaverOn] = React.useState(false);
   const [notifPrefs, setNotifPrefs] = React.useState<Record<NotificationType, boolean>>(
@@ -216,42 +230,68 @@ export default function Settings() {
     await refreshStorage();
   };
 
-  const onToggleNotif = async (key: NotificationType, v: boolean) => {
-    const next = { ...notifPrefs, [key]: v };
+  // قفل تسلسلي: تبديلات سريعة ما تكتبش فوق بعضها على الخادم.
+  const notifSaveRef = React.useRef<Promise<void>>(Promise.resolve());
+  const onToggleNotif = (key: NotificationType, v: boolean) => {
+    const prev = notifPrefs;
+    const next = { ...prev, [key]: v };
     setNotifPrefs(next);
-    const disabled = Object.entries(next)
-      .filter(([, on]) => !on)
-      .map(([k]) => k);
-    try {
-      await AsyncStorage.setItem(NOTIF_PREFS_KEY, JSON.stringify(disabled));
-    } catch {
-      // تجاهل
-    }
-    // مزامنة مع الخادم — push-send بيحترمها قبل الإرسال
-    if (profile?.id) {
+    const disabledOf = (prefs: Record<NotificationType, boolean>) =>
+      Object.entries(prefs)
+        .filter(([, on]) => !on)
+        .map(([k]) => k);
+    notifSaveRef.current = notifSaveRef.current.then(async () => {
+      // إعداد صادق: push-send بيقرأ الخادم، فلو الحفظ فشل نرجع
+      // للمفتاح القديم محليًا وفي الواجهة وننبّه — إطفاء إشعار
+      // ما يبانش ناجح وهو لسه بيتبعت.
       try {
-        await supabase
-          .from('profiles')
-          .update({ notif_disabled: disabled })
-          .eq('id', profile.id);
+        await AsyncStorage.setItem(
+          NOTIF_PREFS_KEY,
+          JSON.stringify(disabledOf(next)),
+        );
+        if (profile?.id) {
+          const { data, error } = await supabase
+            .from('profiles')
+            .update({ notif_disabled: disabledOf(next) })
+            .eq('id', profile.id)
+            .select('id');
+          if (error || !data?.length) throw error ?? new Error('no row updated');
+        }
       } catch {
-        // تجاهل — المحلي بيضل، والخادم بيتزامن في الفتحة الجاية
+        setNotifPrefs(prev);
+        try {
+          await AsyncStorage.setItem(
+            NOTIF_PREFS_KEY,
+            JSON.stringify(disabledOf(prev)),
+          );
+        } catch {
+          // الواجهة رجعت على الأقل
+        }
+        appAlert(t('common.error'));
       }
-    }
+    });
   };
 
   /** مفتاح الاهتزاز — محلي للجهاز بس (مش على الخادم). الصوت
    *  شغال دايمًا من غير مفتاح. */
   const onToggleVibrate = async (v: boolean) => {
+    const prev = vibrateOn;
     setVibrateOn(v);
-    await setNotificationVibrationEnabled(v);
+    if (!(await setNotificationVibrationEnabled(v))) {
+      setVibrateOn(prev);
+      appAlert(t('common.error'));
+    }
   };
 
   /** اختيار صوت الإشعار — بيتسجّل محليًا وعلى الخادم (عشان
    *  push-send يبعت بيه)، وبيتطبق من أول إشعار بعده. */
   const onPickSound = async (file: string) => {
+    const prev = soundFile;
     setSoundFile(file);
-    await setNotificationSound(file, profile?.id);
+    if (!(await setNotificationSound(file, profile?.id))) {
+      setSoundFile(prev);
+      appAlert(t('common.error'));
+    }
   };
 
   /** معاينة صوت من المنتقي — دوس تاني على نفس الصوت يوقفه. */
@@ -366,29 +406,49 @@ export default function Settings() {
   React.useEffect(() => {
     (async () => {
       if (!profile) return;
-      const ids = await fetchBlockedUsers(profile.id);
-      const list: { id: string; name: string }[] = [];
-      for (const bid of ids) {
-        const p = await fetchPublicProfile(bid);
-        list.push({ id: bid, name: p?.shown_name ?? bid.slice(0, 8) });
+      try {
+        const ids = await fetchBlockedUsers(profile.id);
+        const list: { id: string; name: string }[] = [];
+        for (const bid of ids) {
+          const p = await fetchPublicProfile(bid);
+          list.push({ id: bid, name: p?.shown_name ?? bid.slice(0, 8) });
+        }
+        setBlockedList(list);
+        setBlockedLoadFailed(false);
+      } catch {
+        // فشل الشبكة: ما نعرضش «لا يوجد محظورون» — حالة فشل صريحة
+        setBlockedLoadFailed(true);
       }
-      setBlockedList(list);
     })();
   }, [profile]);
 
   const unblock = async (otherId: string) => {
     if (!profile) return;
     if (await unblockUser(profile.id, otherId)) {
-      setBlockedList((prev) => prev.filter((b) => b.id !== otherId));
+      setBlockedList((prev) => (prev ?? []).filter((b) => b.id !== otherId));
+    } else {
+      appAlert(t('common.error'));
     }
   };
 
   const changeLanguage = async (lang: Language) => {
-    if (!profile) return;
-    // الانعكاس لحظي: حفظ اللغة + قاعدة البيانات الأول، وبعدين
-    // إعادة تحميل فورية لو الاتجاه اتقلب — بلا رسالة «أعد التشغيل».
+    if (!profile || i18n.language === lang) return;
+    // إعداد صادق: الخادم الأول — لو رفض/ما حدّثش صف، اللغة ما
+    // تتغيرش أصلًا وننبّه، بدل ما تبان اتغيرت وترجع عند الفتح.
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .update({ language: lang })
+        .eq('id', profile.id)
+        .select('id');
+      if (error || !data?.length) throw error ?? new Error('no row updated');
+    } catch {
+      appAlert(t('common.error'));
+      return;
+    }
+    // الانعكاس لحظي بعد نجاح الخادم، وإعادة تحميل فورية لو
+    // الاتجاه اتقلب — بلا رسالة «أعد التشغيل».
     const flips = await setLanguage(lang);
-    await supabase.from('profiles').update({ language: lang }).eq('id', profile.id);
     if (flips) await reloadForDirection();
   };
 
@@ -443,7 +503,7 @@ export default function Settings() {
             style={styles.accountRow}
             onPress={() => router.push('/edit-profile')}>
             <Avatar
-              uri={null}
+              uri={myAvatar}
               name={profile.display_name ?? profile.anonymous_alias}
               size={52}
             />
@@ -451,11 +511,11 @@ export default function Settings() {
               <Text style={styles.accountName} numberOfLines={1}>
                 {profile.display_name ?? profile.anonymous_alias}
               </Text>
-              <Text style={styles.rowDesc} numberOfLines={1}>
-                {profile.username ? `@${profile.username}` : ''}
-                {profile.username && profile.public_code ? ' · ' : ''}
-                {profile.public_code ?? ''}
-              </Text>
+              {profile.username ? (
+                <Text style={styles.rowDesc} numberOfLines={1}>
+                  {`@${profile.username}`}
+                </Text>
+              ) : null}
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={20} color={colors.faint} />
           </TouchableOpacity>
@@ -545,7 +605,7 @@ export default function Settings() {
           {THEME_OPTIONS.map((th, i) => (
             <TouchableOpacity
               key={th.key}
-              onPress={() => void setFamily(th.key)}
+              onPress={() => void setFamily(th.key).then((ok) => { if (!ok) appAlert(t('common.error')); })}
               style={[styles.themeRow, i > 0 && styles.themeRowDivider]}
               accessibilityRole="radio"
               accessibilityState={{ selected: family === th.key }}
@@ -578,7 +638,7 @@ export default function Settings() {
           ).map(([m, label]) => (
             <TouchableOpacity
               key={m}
-              onPress={() => void setMode(m)}
+              onPress={() => void setMode(m).then((ok) => { if (!ok) appAlert(t('common.error')); })}
               style={[styles.modeOption, mode === m && styles.modeOptionOn]}
               accessibilityRole="radio"
               accessibilityState={{ selected: mode === m }}
@@ -604,7 +664,7 @@ export default function Settings() {
           {FONT_OPTIONS.map((f) => (
             <TouchableOpacity
               key={f.key}
-              onPress={() => void setFontSize(f.key)}
+              onPress={() => void setFontSize(f.key).then((ok) => { if (!ok) appAlert(t('common.error')); })}
               style={styles.row}>
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                 {t(f.label)}
@@ -762,7 +822,11 @@ export default function Settings() {
           </Text>
         </View>
         <GlowCard>
-          {blockedList.length === 0 ? (
+          {blockedList === null ? (
+            <Text style={{ color: colors.muted, paddingVertical: spacing.sm }}>
+              {blockedLoadFailed ? t('common.error') : '…'}
+            </Text>
+          ) : blockedList.length === 0 ? (
             <Text style={{ color: colors.muted, paddingVertical: spacing.sm }}>
               {t('settings.noBlocked')}
             </Text>

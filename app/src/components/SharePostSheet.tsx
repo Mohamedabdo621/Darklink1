@@ -76,6 +76,9 @@ export function SharePostSheet({
         );
         if (alive) setAvatars(Object.fromEntries(entries));
       })
+      .catch(() => {
+        // فشل الشبكة: قائمة الأشخاص المعروضة تفضل زي ما هي
+      })
       .finally(() => {
         if (alive) setLoading(false);
       });
@@ -111,8 +114,14 @@ export function SharePostSheet({
     for (const userId of selected) {
       const cid = await getOrCreateConversation(userId);
       if (!cid) continue;
-      // طلب معلّق/مرفوض: نص بس — الكارت مبيتبعتش ولا بيتحول لرابط
-      const state = await fetchConversationRequestState(cid);
+      // طلب معلّق/مرفوض: نص بس — الكارت مبيتبعتش ولا بيتحول لرابط.
+      // فشل قراءة الحالة مش «معلّق» — بيتخطى الشخص كفشل إرسال.
+      let state: Awaited<ReturnType<typeof fetchConversationRequestState>>;
+      try {
+        state = await fetchConversationRequestState(cid);
+      } catch {
+        continue;
+      }
       if (state !== 'accepted') {
         pendingBlocked += 1;
         continue;

@@ -1,4 +1,4 @@
-import { registerSignedUrlClearer } from '../lib/signedUrlCache';
+import { registerSignedUrlClearer, setCapped } from '../lib/signedUrlCache';
 import { withTimeout } from '../lib/withTimeout';
 import { logError } from './errorLog';
 import i18n from '../i18n';
@@ -16,6 +16,7 @@ import type {
   Conversation,
   Message,
   MessageType,
+  PublicProfile,
   ReplyPreview,
   SharedPostPreview,
   Story,
@@ -106,7 +107,7 @@ export async function fetchConversations(myId: string): Promise<Conversation[]> 
     .from('conversations')
     .select('*')
     .order('last_message_at', { ascending: false });
-  if (error) return [];
+  if (error) throw error;
   const all = (data ?? []) as Conversation[];
   // المحادثات المخفية عني لا تظهر في القائمة (تعود مع أي رسالة جديدة)
   return all.filter((c) => !(c.hidden_for ?? []).includes(myId));
@@ -181,7 +182,7 @@ interface ReactionRow {
 
 /**
  * تجميع تفاعلات مجموعة رسائل: خريطة message_id -> ملخصات.
- * بترجع null لو الجلب فشل — المستدعي لازم يسيب المعروض زي ما هو،
+ * فشل الجلب بيرمي الخطأ — المستدعي لازم يسيب المعروض زي ما هو،
  * مش يصفّره كأن مفيش تفاعلات (فشل شبكة لحظي كان بيمسح الكبسولة).
  * التجميع بشخص-شخص: تفاعل واحد لكل شخص على الرسالة مهما وصلت
  * صفوف مكررة، وترتيب ثابت حسب REACTION_EMOJIS عشان الكبسولة
@@ -190,14 +191,14 @@ interface ReactionRow {
 export async function fetchReactions(
   messageIds: string[],
   myId: string,
-): Promise<Record<string, { emoji: string; count: number; mine: boolean }[]> | null> {
+): Promise<Record<string, { emoji: string; count: number; mine: boolean }[]>> {
   const out: Record<string, { emoji: string; count: number; mine: boolean }[]> = {};
   if (!messageIds.length) return out;
   const { data, error } = await supabase
     .from('message_reactions')
     .select('message_id, user_id, emoji')
     .in('message_id', messageIds);
-  if (error) return null;
+  if (error) throw error;
   const byMsg = new Map<string, Map<string, string>>();
   for (const r of (data ?? []) as ReactionRow[]) {
     const byUser = byMsg.get(r.message_id) ?? new Map<string, string>();
@@ -281,12 +282,13 @@ export async function fetchLastMessage(
   conversationId: string,
   myIdentityId?: string | null,
 ): Promise<Message | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('messages')
     .select('*')
     .eq('conversation_id', conversationId)
     .order('created_at', { ascending: false })
     .limit(10);
+  if (error) throw error;
   const rows = (data ?? []) as Message[];
   // حذفتها للجميع وأنا المرسل: ما تظهرش عندي خالص — المعاينة
   // بتعدّيها للي قبلها. الطرف التاني بيشوف «رسالة محذوفة».
@@ -305,11 +307,12 @@ export async function fetchUnreadCount(
   conversationId: string,
   myId: string,
 ): Promise<number> {
-  const { data: conv } = await supabase
+  const { data: conv, error: convError } = await supabase
     .from('conversations')
     .select('user_a, user_b, read_a_at, read_b_at')
     .eq('id', conversationId)
     .maybeSingle();
+  if (convError) throw convError;
   const readAt = conv ? myReadAt(conv as Conversation, myId) : null;
   let q = supabase
     .from('messages')
@@ -317,8 +320,121 @@ export async function fetchUnreadCount(
     .eq('conversation_id', conversationId)
     .neq('sender_id', myId);
   q = readAt ? q.gt('created_at', readAt) : q.is('read_at', null);
-  const { count } = await q;
+  const { count, error } = await q;
+  if (error) throw error;
   return count ?? 0;
+}
+
+/** بيانات صفوف قائمة الشاتات دفعة واحدة بدل ٣ طلبات لكل صف بالتسلسل:
+ *  بروفايلات الأطراف من discover_profiles بـ in() (واللي مش قابل
+ *  للاكتشاف بييجي بـ RPC بالتوازي)، آخر رسالة لكل محادثة من استعلام
+ *  رسائل واحد، وغير المقروء من استعلام واحد. أي فشل جزئي بيدهور
+ *  الصف المعني بس (other/last فاضي) والمستدعي بيحافظ على المعروض. */
+export interface ChatListRowData {
+  other: PublicProfile | null;
+  last: Message | null;
+  unread: number;
+}
+
+export async function fetchChatListData(
+  convs: Conversation[],
+  myId: string,
+  myIdentityId: string,
+): Promise<Map<string, ChatListRowData>> {
+  const out = new Map<string, ChatListRowData>();
+  if (!convs.length) return out;
+  const convIds = convs.map((c) => c.id);
+  const otherIds = [...new Set(convs.map((c) => (c.user_a === myId ? c.user_b : c.user_a)))];
+
+  const profilesP = (async (): Promise<Map<string, PublicProfile>> => {
+    const map = new Map<string, PublicProfile>();
+    const { data, error } = await supabase
+      .from('discover_profiles')
+      .select('*')
+      .in('id', otherIds);
+    if (!error) {
+      for (const r of (data ?? []) as PublicProfile[]) map.set(r.id, r);
+    }
+    const missing = otherIds.filter((id) => !map.has(id));
+    if (missing.length) {
+      const fetched = await Promise.all(
+        missing.map(async (id) => {
+          const { data: one, error: e } = await supabase.rpc('get_public_profile', {
+            target: id,
+          });
+          return !e && one ? (one as PublicProfile) : null;
+        }),
+      );
+      for (const one of fetched) if (one) map.set(one.id, one);
+    }
+    return map;
+  })();
+
+  const lastP = (async (): Promise<Map<string, Message>> => {
+    const map = new Map<string, Message>();
+    const { data, error } = await supabase
+      .from('messages')
+      .select('*')
+      .in('conversation_id', convIds)
+      .order('created_at', { ascending: false })
+      .limit(Math.min(1000, Math.max(100, convIds.length * 10)));
+    if (error) throw error;
+    for (const m of (data ?? []) as Message[]) {
+      if (map.has(m.conversation_id)) continue;
+      if (m.is_deleted && m.sender_id === myIdentityId) continue;
+      map.set(m.conversation_id, m);
+    }
+    // محادثة آخر رسايلها بره حد الدفعة (محادثة نشيطة غطت على الباقي)
+    // بتتجاب لوحدها بالتوازي بدل ما تظهر بلا معاينة
+    const missing = convs.filter(
+      (c) => c.last_message_at && !map.has(c.id),
+    );
+    if (missing.length) {
+      const fetched = await Promise.all(
+        missing.map(async (c) => [c.id, await fetchLastMessage(c.id, myIdentityId).catch(() => null)] as const),
+      );
+      for (const [id, m] of fetched) if (m) map.set(id, m);
+    }
+    return map;
+  })();
+
+  const unreadP = (async (): Promise<Map<string, number>> => {
+    const map = new Map<string, number>(convIds.map((id) => [id, 0]));
+    const readAtByConv = new Map(convs.map((c) => [c.id, myReadAt(c, myId)]));
+    const readAts = [...readAtByConv.values()].filter((v): v is string => !!v);
+    const earliest = readAts.length ? readAts.sort()[0] : null;
+    let q = supabase
+      .from('messages')
+      .select('conversation_id, created_at, read_at')
+      .in('conversation_id', convIds)
+      .neq('sender_id', myIdentityId);
+    q = earliest
+      ? q.or(`read_at.is.null,created_at.gt.${earliest}`)
+      : q.is('read_at', null);
+    const { data, error } = await q;
+    if (error) throw error;
+    for (const r of (data ?? []) as { conversation_id: string; created_at: string; read_at: string | null }[]) {
+      const readAt = readAtByConv.get(r.conversation_id);
+      const isUnread = readAt ? r.created_at > readAt : r.read_at === null;
+      if (isUnread) map.set(r.conversation_id, (map.get(r.conversation_id) ?? 0) + 1);
+    }
+    return map;
+  })();
+
+  const [profiles, last, unread] = await Promise.all([
+    profilesP.catch(() => new Map<string, PublicProfile>()),
+    lastP.catch(() => new Map<string, Message>()),
+    unreadP.catch(() => new Map<string, number>()),
+  ]);
+  for (const c of convs) {
+    const otherId = c.user_a === myId ? c.user_b : c.user_a;
+    out.set(c.id, {
+      other: profiles.get(otherId) ?? null,
+      last: last.get(c.id) ?? null,
+      unread: unread.get(c.id) ?? 0,
+    });
+  }
+  return out;
 }
 
 /** جلب معاينات الرسائل الأصلية لرسائل الرد (اقتباس) دفعة واحدة */
@@ -329,12 +445,13 @@ export async function fetchReplyPreviews(
   const map = new Map<string, ReplyPreview>();
   const unique = [...new Set(ids.filter(Boolean))];
   if (!unique.length) return map;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('messages')
     .select(
       'id, conversation_id, sender_id, type, body, is_deleted, enc_version, view_once, shared_post_id',
     )
     .in('id', unique);
+  if (error) throw error;
   const rows = (data ?? []) as (ReplyPreview & {
     conversation_id?: string;
     enc_version?: number;
@@ -362,10 +479,13 @@ export async function fetchStoryPreviews(ids: string[]): Promise<Map<string, Sto
   const map = new Map<string, Story | null>();
   const unique = [...new Set(ids.filter(Boolean))];
   if (!unique.length) return map;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('stories')
     .select('id, user_id, type, body, media_path, expires_at')
     .in('id', unique);
+  // فشل الجلب مش «كل الستوريهات اتمسحت» — بيرمي والمستدعي
+  // يحافظ على المعاينات القديمة بدل كتابة null فوقها.
+  if (error) throw error;
   for (const row of (data ?? []) as Story[]) {
     // الانتهاء بيتحسب هنا (طبقة الخدمة) مش في الـ render — عشان
     // Date.now() في الـ render بيكسر قاعدة purity بتاعة React.
@@ -599,7 +719,8 @@ export async function fetchConversationRequestState(
     .select('request_state')
     .eq('id', conversationId)
     .maybeSingle();
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
   const state = (data as { request_state?: string }).request_state;
   return state === 'pending' || state === 'declined' ? state : 'accepted';
 }
@@ -611,6 +732,10 @@ const sharedPostCache = new Map<
   string,
   { at: number; value: SharedPostPreview | null }
 >();
+// رؤية المعاينة مربوطة بالحساب اللي جابها (خاص/محظور/متابَع)،
+// فبتتسجل في مسح الخروج/الانتهاء/التبديل زي كاشات الروابط
+// الموقّعة — ما تخدمش حساب تاني ولو لسه في دقيقتها.
+registerSignedUrlClearer(() => sharedPostCache.clear());
 
 /** معاينة كارت المنشور المشترك من get_shared_post — null لو المنشور
  *  محذوف/مخفي/خاص مش متابَع/محظور (الواجهة تعرض «المنشور ده مش
@@ -623,11 +748,12 @@ export async function fetchSharedPost(
   const { data, error } = await supabase.rpc('get_shared_post', {
     p_post_id: postId,
   });
+  // فشل الشبكة بيرمي ومبيتخزّنش في الكاش كـ«مش متاح» — null
+  // بتفضل معناها الحقيقي بس: محذوف/مخفي/خاص/محظور.
+  if (error) throw error;
   const value =
-    !error && data && typeof data === 'object'
-      ? (data as SharedPostPreview)
-      : null;
-  sharedPostCache.set(postId, { at: Date.now(), value });
+    data && typeof data === 'object' ? (data as SharedPostPreview) : null;
+  setCapped(sharedPostCache, postId, { at: Date.now(), value });
   return value;
 }
 
@@ -867,7 +993,8 @@ export async function fetchHiddenMessageIds(
     .select('message_id')
     .eq('user_id', userId)
     .in('message_id', messageIds);
-  if (error || !data) return new Set();
+  if (error) throw error;
+  if (!data) return new Set();
   return new Set((data as { message_id: string }[]).map((r) => r.message_id));
 }
 
@@ -876,15 +1003,17 @@ export async function editMessage(
   messageId: string,
   body: string,
 ): Promise<boolean> {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('messages')
     .update({
       body: body.trim(),
       edited_at: new Date().toISOString(),
       enc_version: 0,
     })
-    .eq('id', messageId);
-  return !error;
+    .eq('id', messageId)
+    .select('id');
+  // رفض صامت (صفر صفوف) مش نجاح — زي سياسات التفاعل قبل إصلاحها
+  return !error && !!data && data.length > 0;
 }
 
 /** وسائط المحادثة (صور/فيديو) لشاشة "الوسائط المشاركة" */
@@ -902,7 +1031,7 @@ export async function fetchConversationMedia(
     .or('view_once.is.null,view_once.eq.false')
     .order('created_at', { ascending: false })
     .limit(100);
-  if (error) return [];
+  if (error) throw error;
   return decryptMessageRows((data ?? []) as Message[], myIdentityId);
 }
 
@@ -921,6 +1050,6 @@ export async function mediaSignedUrl(
   // B2 للجديد (بادئة b2/) وSupabase للقديم — نفس الكاش.
   const url = await resolveMediaUrl(bucket, path);
   if (!url) return null;
-  mediaCache.set(key, { url, at: Date.now() });
+  setCapped(mediaCache, key, { url, at: Date.now() });
   return url;
 }

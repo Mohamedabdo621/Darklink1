@@ -31,6 +31,8 @@ import {
 } from 'react-native';
 import PostCard from './PostCard';
 import { SkeletonPost } from './Skeleton';
+import { RetryState } from './ui';
+import i18n from '../i18n';
 import {
   fetchPostMediaBatch,
   flushPostsSeen,
@@ -52,6 +54,11 @@ export interface HomeFeedListProps {
   posts: Post[];
   feedLoaded: boolean;
   feedBusy: boolean;
+  /** آخر محاولة تحميل فشلت ومفيش بوستات معروضة — حالة خطأ
+   *  صادقة بدل هياكل للأبد أو فراغ كاذب */
+  feedError?: boolean;
+  /** إعادة محاولة من حالة الفراغ/الخطأ (تحديث الرئيسية كله) */
+  onRetry?: () => void;
   currentUserId: string;
   isAdmin: boolean;
   onChanged: (p: Post) => void;
@@ -80,6 +87,8 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
       posts,
       feedLoaded,
       feedBusy,
+      feedError = false,
+      onRetry,
       currentUserId,
       isAdmin,
       onChanged,
@@ -156,10 +165,20 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
     // وإلا معرّفاتها تفضل «مطلوبة» والكاروسيل ما يوصلش أبدًا.
     // التأجيل القصير بعد استقرار الحركة (نفس فكرة deferFocusWork)
     setTimeout(() => {
-      void fetchPostMediaBatch(missing).then((batch) => {
-        if (!mountedRef.current) return;
-        if (!batch) {
-          // فشل: حرّر المعرّفات وأعد المحاولة بعد مهلة (مرتين)
+      void fetchPostMediaBatch(missing)
+        .then((batch) => {
+          if (!mountedRef.current) return;
+          mediaFailuresRef.current = 0;
+          setMediaByPost((prev) => {
+            const next = new Map(prev);
+            for (const [id, list] of batch) next.set(id, list);
+            return next;
+          });
+        })
+        .catch(() => {
+          if (!mountedRef.current) return;
+          // فشل: الوسائط المعروضة تفضل، حرّر المعرّفات وأعد
+          // المحاولة بعد مهلة (مرتين)
           for (const id of missing) mediaRequestedRef.current.delete(id);
           if (mediaFailuresRef.current < 2) {
             mediaFailuresRef.current += 1;
@@ -169,15 +188,7 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
               }
             }, 5000);
           }
-          return;
-        }
-        mediaFailuresRef.current = 0;
-        setMediaByPost((prev) => {
-          const next = new Map(prev);
-          for (const [id, list] of batch) next.set(id, list);
-          return next;
         });
-      });
     }, 350);
   }, [posts, mediaByPost]);
 
@@ -205,15 +216,35 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
     </>
   );
 
+  // بلا بوستات معروضة: فشل = خطأ صادق + إعادة محاولة، فراغ
+  // مؤكد بعد نجاح = نص الفراغ + إعادة محاولة، ولسه بيحمّل =
+  // هياكل. بوستات معروضة (كاش/سابق) ما بتتغطاش بأي حالة.
+  const emptyState =
+    posts.length > 0 ? undefined : feedError ? (
+      <RetryState
+        icon="cloud-offline-outline"
+        text={i18n.t('common.loadFailed')}
+        onRetry={() => onRetry?.()}
+      />
+    ) : feedLoaded ? (
+      <RetryState
+        icon="newspaper-outline"
+        text={i18n.t('timeline.noPosts')}
+        onRetry={() => onRetry?.()}
+      />
+    ) : (
+      <>
+        <SkeletonPost />
+        <SkeletonPost />
+      </>
+    );
+
   if (Platform.OS === 'web') {
     return (
       <View>
         {header}
-        {!feedLoaded ? (
-          <>
-            <SkeletonPost />
-            <SkeletonPost />
-          </>
+        {posts.length === 0 ? (
+          emptyState
         ) : (
           posts.map((post) => (
             <PostCard
@@ -236,18 +267,11 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
   return (
     <FlatList
       ref={listRef}
-      data={feedLoaded ? posts : []}
+      data={posts}
       keyExtractor={keyExtractor}
       renderItem={renderItem}
       ListHeaderComponent={<>{header}</>}
-      ListEmptyComponent={
-        !feedLoaded ? (
-          <>
-            <SkeletonPost />
-            <SkeletonPost />
-          </>
-        ) : undefined
-      }
+      ListEmptyComponent={emptyState}
       ListFooterComponent={footer}
       refreshControl={refreshControl}
       onEndReached={onEndReached}

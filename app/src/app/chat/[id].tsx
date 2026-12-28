@@ -52,6 +52,11 @@ import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
 import type { Message, PublicProfile, ReplyPreview, Story } from '../../lib/types';
 import { shownNameOf } from '../../lib/types';
+import { setCapped } from '../../lib/signedUrlCache';
+import {
+  VIEW_ONCE_CACHE_PREFIX,
+  pruneCacheFiles,
+} from '../../lib/cacheFiles';
 import {
   enqueueOutbox,
   flushOutbox,
@@ -211,11 +216,11 @@ function LinkPreview({
       .then((html) => {
         const m = /<title[^>]*>([^<]{1,120})<\/title>/i.exec(html);
         const t = m ? m[1].replace(/\s+/g, ' ').trim() : null;
-        linkTitleCache.set(url, t);
+        setCapped(linkTitleCache, url, t);
         if (live && t) setTitle(t);
       })
       .catch(() => {
-        linkTitleCache.set(url, null);
+        setCapped(linkTitleCache, url, null);
       })
       .finally(() => {
         clearTimeout(to);
@@ -465,7 +470,7 @@ export default function ChatScreen({
    *  المفتاح يعني لسه متجابتش (عشان المعاينة متظهرش "انتهت" بالغلط). */
   const [storyMap, setStoryMap] = useState<Record<string, Story | null>>({});
   const [text, setText] = useState('');
-  const [blockedByMe, setBlockedByMe] = useState(false);
+  const [blockedByMe, setBlockedByMe] = useState<boolean | null>(null);
   const [sending, setSending] = useState(false);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const inputRef = useRef<any>(null);
@@ -493,6 +498,23 @@ export default function ChatScreen({
    *  بييجي بالخلفية من load/realtime ويندمج فوقها. المفتاح فيه
    *  معرّف حسابي فحساب مختلف ما يشوفش رسائل غيره. */
   const cacheConvRef = useRef<string | null>(null);
+  // المحادثة اللي الخادم أكّد قائمتها في الجلسة دي: الفراغ بعدها
+  // فراغ مؤكد (الكل اتحذف/اتخفى) فيتكتب فوق الكاش، وقبلها
+  // الفراغ ممكن يكون فشل شبكة فما يمسحش المحفوظ أبدًا.
+  const serverConfirmedConvRef = useRef<string | null>(null);
+  // تبديل الحساب والشاشة مركّبة: ما نعرضش رسائل/حالة الحساب السابق
+  const chatAccountRef = useRef<string | null>(null);
+  useEffect(() => {
+    const id = me?.id ?? null;
+    if (chatAccountRef.current === null) { chatAccountRef.current = id; return; }
+    if (chatAccountRef.current === id) return;
+    chatAccountRef.current = id;
+    serverConfirmedConvRef.current = null;
+    cacheConvRef.current = null;
+    hiddenIdsRef.current = new Set();
+    reactionsRef.current = {};
+    setMessages([]); setOther(null); setOtherId(null); setReactions({});
+  }, [me?.id]);
   const messagesCountRef = useRef(0);
   const conversationIdRef = useRef(conversationId);
   useEffect(() => {
@@ -507,6 +529,12 @@ export default function ChatScreen({
       if (!live || conversationIdRef.current !== conversationId) return;
       if (cacheConvRef.current === conversationId) return;
       cacheConvRef.current = conversationId;
+      if (cached?.hiddenIds?.length) {
+        hiddenIdsRef.current = new Set([
+          ...hiddenIdsRef.current,
+          ...cached.hiddenIds,
+        ]);
+      }
       if (cached?.messages.length) {
         setMessages(cached.messages);
         if (cached.other) setOther(cached.other);
@@ -532,15 +560,25 @@ export default function ChatScreen({
   // حفظ المعروض على الجهاز (مؤجل ثانية عشان دفعات realtime ما
   // تكتبش كل لحظة) — الدخول الجاي يلاقيه جاهز فورًا
   useEffect(() => {
-    if (!conversationId || !me?.id || !messages.length) return;
+    if (!conversationId || !me?.id) return;
     if (cacheConvRef.current !== conversationId) return;
     const timer = setTimeout(() => {
-      void writeChatCache(me.id, conversationId, {
-        messages,
-        other,
-        otherId,
-        reactions,
-      });
+      void writeChatCache(
+        me.id,
+        conversationId,
+        {
+          messages,
+          other,
+          otherId,
+          reactions,
+          hiddenIds: [...hiddenIdsRef.current],
+        },
+        {
+          confirmedEmpty:
+            messages.length === 0 &&
+            serverConfirmedConvRef.current === conversationId,
+        },
+      );
     }, 1000);
     return () => clearTimeout(timer);
   }, [conversationId, me?.id, messages, other, otherId, reactions]);
@@ -573,8 +611,13 @@ export default function ChatScreen({
       const fetchSeq = (reactionFetchSeqRef.current.get(messageId) ?? 0) + 1;
       reactionFetchSeqRef.current.set(messageId, fetchSeq);
       const intentSeqAtStart = reactionIntentRef.current.get(messageId)?.seq ?? 0;
-      const fresh = await fetchReactions([messageId], activeIdentityId);
-      if (!fresh) return false;
+      let fresh: Awaited<ReturnType<typeof fetchReactions>>;
+      try {
+        fresh = await fetchReactions([messageId], activeIdentityId);
+      } catch {
+        // فشل الجلب: كبسولة التفاعل المعروضة تفضل زي ما هي
+        return false;
+      }
       if (reactionFetchSeqRef.current.get(messageId) !== fetchSeq) return false;
       if ((reactionIntentRef.current.get(messageId)?.seq ?? 0) !== intentSeqAtStart)
         return false;
@@ -681,6 +724,7 @@ export default function ChatScreen({
   }, [me, isPending, requestStatus]);
   const [editing, setEditing] = useState<Message | null>(null);
   const [editText, setEditText] = useState('');
+  const editSavingRef = useRef(false);
   const [dataSaver, setDataSaver] = useState(false);
   const [loadedIds, setLoadedIds] = useState<Record<string, boolean>>({});
   /** الرسالة المتظللة بعد النطّ ليها من اقتباس (وميض ذهبي ~1.6 ثانية) */
@@ -1257,8 +1301,12 @@ export default function ChatScreen({
   const loadStoryInfo = useCallback(async (msgs: Message[]) => {
     const ids = msgs.map((m) => m.story_id).filter(Boolean) as string[];
     if (!ids.length) return;
-    const map = await fetchStoryPreviews(ids);
-    setStoryMap((prev) => ({ ...prev, ...Object.fromEntries(map) }));
+    try {
+      const map = await fetchStoryPreviews(ids);
+      setStoryMap((prev) => ({ ...prev, ...Object.fromEntries(map) }));
+    } catch {
+      // فشل الشبكة: معاينات الستوري المعروضة تفضل بدل null فوقها
+    }
   }, []);
 
   /** جلب الرسايل المثبتة (حتى الأقدم من نافذة الـ 100) — فوق الـ load
@@ -1315,7 +1363,13 @@ export default function ChatScreen({
       } else {
         setOther(null);
       }
-      setBlockedByMe(await isBlockedByMe(me.id, oid));
+      // فشل فحص الحظر مش «غير محظور»: الحالة تفضل مجهولة (null)
+      // وبانر صريح يبان، والخادم هو الحكم عند الإرسال.
+      try {
+        setBlockedByMe(await isBlockedByMe(me.id, oid));
+      } catch {
+        setBlockedByMe(null);
+      }
       setMuted(((conv.muted_for ?? []) as string[]).some((x) => identityIds.includes(x)));
       const priv = conv as {
         request_state?: 'pending' | 'accepted' | 'declined' | null;
@@ -1332,11 +1386,21 @@ export default function ChatScreen({
       );
     }
     const msgs = await fetchMessages(conversationId, activeIdentityId);
+    // نجاح الجلب = القائمة مؤكدة من الخادم، فراغها بعد كده حقيقي
+    serverConfirmedConvRef.current = conversationId;
     // استبعد الرسايل اللي المستخدم خفاها لنفسه ("الحذف لدي")
-    const hidden = await fetchHiddenMessageIds(
-      me.id,
-      msgs.map((m) => m.id),
-    );
+    // المحلي المحفوظ + الخادم: فشل جلب hidden_messages ما يرجّعش
+    // رسالة «حذف لديّ» للظهور ولا يكتبها في الكاش.
+    let hidden = new Set(hiddenIdsRef.current);
+    try {
+      const serverHidden = await fetchHiddenMessageIds(
+        me.id,
+        msgs.map((m) => m.id),
+      );
+      hidden = new Set([...hidden, ...serverHidden]);
+    } catch {
+      // نكمل بالمخفي المحلي المعروف بدل إظهار الكل
+    }
     hiddenIdsRef.current = hidden;
     const visible = msgs.filter((m) => !hidden.has(m.id));
     cacheConvRef.current = conversationId;
@@ -1368,10 +1432,16 @@ export default function ChatScreen({
       [...reactionIntentRef.current].map(([id, v]) => [id, v.seq]),
     );
     const fetchSeqsAtStart = new Map(reactionFetchSeqRef.current);
-    const freshReactions = await fetchReactions(
-      visible.map((m) => m.id),
-      activeIdentityId,
-    );
+    let freshReactions: Awaited<ReturnType<typeof fetchReactions>> | null =
+      null;
+    try {
+      freshReactions = await fetchReactions(
+        visible.map((m) => m.id),
+        activeIdentityId,
+      );
+    } catch {
+      // فشل جلب التفاعلات: المعروض يفضل، والتحميل بيكمّل عادي
+    }
     if (freshReactions) {
       const next = { ...reactionsRef.current };
       for (const m of visible) {
@@ -1446,17 +1516,23 @@ export default function ChatScreen({
     if (!conversationId || !me || draftLoadedRef.current) return;
     draftLoadedRef.current = true;
     (async () => {
-      const d = await loadDraft(conversationId);
+      const d = await loadDraft(activeIdentityId, conversationId);
       if (d) {
         setText(d);
         textRef.current = d;
       }
-      setPending(await loadOutboxFor(conversationId));
+      // معلّقة حساب سابق في نفس المحادثة ما تظهرش للحساب الحالي
+      // (إرسالها محمي أصلًا في الطابور — ده حارس العرض)
+      setPending(
+        (await loadOutboxFor(conversationId)).filter(
+          (i) => i.senderId === activeIdentityId,
+        ),
+      );
       setDataSaver(await loadDataSaver());
       // حاول إرسال المعلّق لما تفتح الشات وإنت متصل
       void flushOutbox();
     })();
-  }, [conversationId, me]);
+  }, [conversationId, me, activeIdentityId]);
 
   // v1.6.0 — حفظ المسودة عند الخروج من الشات
   useEffect(() => {
@@ -1468,7 +1544,7 @@ export default function ChatScreen({
         draftTimerRef.current = null;
       }
       if (cid && textRef.current.trim()) {
-        void saveDraft(cid, textRef.current);
+        void saveDraft(activeIdentityId, cid, textRef.current);
       }
       // لو خرج من الشات والتسجيل شغال (وضع النقرة/القفل مثلًا)، وقّفه
       // (حتى لو متوقف مؤقتًا — isRecording بيبقى false وقتها)
@@ -1476,7 +1552,7 @@ export default function ChatScreen({
         void recorder.stop().catch(() => {});
       }
     };
-  }, [conversationId, recorder]);
+  }, [conversationId, recorder, activeIdentityId]);
 
   // v1.6.0 — تتبع الاتصال: لما النت يرجع، ابعت القائمة تلقائيًا
   useEffect(() => {
@@ -1534,13 +1610,17 @@ export default function ChatScreen({
           : [msg, ...prev],
       );
       if (msg.reply_to_id && !msg.reply_preview) {
-        void fetchReplyPreview(msg.reply_to_id, activeIdentityId).then((pv) => {
-          if (pv) {
-            setMessages((prev) =>
-              prev.map((x) => (x.id === msg.id ? { ...x, reply_preview: pv } : x)),
-            );
-          }
-        });
+        void fetchReplyPreview(msg.reply_to_id, activeIdentityId)
+          .then((pv) => {
+            if (pv) {
+              setMessages((prev) =>
+                prev.map((x) => (x.id === msg.id ? { ...x, reply_preview: pv } : x)),
+              );
+            }
+          })
+          .catch(() => {
+            // معاينة الرد المعروضة تفضل عند فشل الشبكة
+          });
       }
     });
     return off;
@@ -1578,8 +1658,12 @@ export default function ChatScreen({
   useEffect(() => {
     if (!otherId) return;
     const iv = setInterval(async () => {
-      const pub = await fetchPublicProfile(otherId);
-      if (pub) setOther(pub);
+      try {
+        const pub = await fetchPublicProfile(otherId);
+        if (pub) setOther(pub);
+      } catch {
+        // فشل الشبكة: بيانات الطرف التاني المعروضة تفضل
+      }
     }, 30000);
     return () => clearInterval(iv);
   }, [otherId]);
@@ -1679,13 +1763,17 @@ export default function ChatScreen({
                 setTyping(false);
               }
               if (r.reply_to_id) {
-                fetchReplyPreview(r.reply_to_id, activeIdentityId).then((p) => {
-                  if (p) {
-                    setMessages((prev) =>
-                      prev.map((x) => (x.id === r.id ? { ...x, reply_preview: p } : x)),
-                    );
-                  }
-                });
+                fetchReplyPreview(r.reply_to_id, activeIdentityId)
+                  .then((p) => {
+                    if (p) {
+                      setMessages((prev) =>
+                        prev.map((x) => (x.id === r.id ? { ...x, reply_preview: p } : x)),
+                      );
+                    }
+                  })
+                  .catch(() => {
+                    // معاينة الرد المعروضة تفضل عند فشل الشبكة
+                  });
               }
             }
           });
@@ -1769,9 +1857,9 @@ export default function ChatScreen({
       draftTimerRef.current = null;
     }
     if (conversationId && textRef.current.trim()) {
-      void saveDraft(conversationId, textRef.current);
+      void saveDraft(activeIdentityId, conversationId, textRef.current);
     }
-  }, [conversationId]);
+  }, [conversationId, activeIdentityId]);
 
   /** نص مختصر لأي رسالة — بيُستخدم في الاقتباس وشريط الرد */
   const snippetFor = useCallback(
@@ -2058,11 +2146,23 @@ export default function ChatScreen({
               if (res.ok) localUri = URL.createObjectURL(await res.blob());
             } else {
               const ext = m.type === 'voice' ? 'm4a' : m.type === 'video' ? 'mp4' : 'jpg';
-              const dest = new File(Paths.cache, `viewonce-${m.id}.${ext}`);
+              const dest = new File(
+                Paths.cache,
+                `${VIEW_ONCE_CACHE_PREFIX}${m.id}.${ext}`,
+              );
               const downloaded = await File.downloadFileAsync(signed, dest, {
                 idempotent: true,
               });
               localUri = downloaded.uri;
+              // سقف/انتهاء عند الإنشاء: ملف مؤقت حساس، فالقديم
+              // (فتحة اتقفل التطبيق في نصها مثلًا) ما يتراكمش —
+              // أقصى ٤ ملفات/٣٢MB ويوم واحد، والحالي محمي.
+              pruneCacheFiles(VIEW_ONCE_CACHE_PREFIX, {
+                maxFiles: 4,
+                maxBytes: 32 * 1024 * 1024,
+                maxAgeMs: 24 * 60 * 60 * 1000,
+                keepUri: downloaded.uri,
+              });
             }
           }
         }
@@ -2127,10 +2227,18 @@ export default function ChatScreen({
   useEffect(
     () => () => {
       const { viewer, voice } = viewOnceCleanupRef.current;
-      if (viewer) void deleteViewOnceStorage(viewer.storage);
-      if (voice) void deleteViewOnceStorage(voice.storage);
+      // الملف المحلي المؤقت يتمسح مع التخزين — الخروج من الشات
+      // أثناء العرض ما يسيبش بايتات مرة-واحدة في الكاش
+      if (viewer) {
+        deleteViewOnceTemp(viewer.uri);
+        void deleteViewOnceStorage(viewer.storage);
+      }
+      if (voice) {
+        deleteViewOnceTemp(voice.uri);
+        void deleteViewOnceStorage(voice.storage);
+      }
     },
-    [],
+    [deleteViewOnceTemp],
   );
 
   const openAction = useCallback(
@@ -2196,10 +2304,16 @@ export default function ChatScreen({
     [],
   );
 
-  /** القائمة: المعلّقة (الأحدث) أولًا ثم الرسائل — المعلقة باينة بعلامة ساعة */
+  /** القائمة: المعلّقة (الأحدث) أولًا ثم الرسائل — المعلقة باينة
+   *  بعلامة ساعة. فلتر الحساب هنا كمان (مش بس عند التحميل): تبديل
+   *  حساب والشاشة مركّبة ما يعرضش فقاعة معلّقة بتاعة السابق. */
   const listData = useMemo<(Message | OutboxItem | UploadingVideo)[]>(
-    () => [...uploadingVideos, ...pending, ...messages],
-    [uploadingVideos, pending, messages],
+    () => [
+      ...uploadingVideos,
+      ...pending.filter((i) => i.senderId === activeIdentityId),
+      ...messages,
+    ],
+    [uploadingVideos, pending, messages, activeIdentityId],
   );
 
   /** سلاسل الفويس المتصلة بس (بند 14): لكل فويس قابل للتشغيل، اللي
@@ -2239,8 +2353,12 @@ export default function ChatScreen({
    *  (٣ دفعات كحد أقصى) وبعدين ننطّ عليها. */
   const jumpToMessage = useCallback(
     async (id: string) => {
-      // تجمّع محلي بنفس ترتيب listData (المعلّقة أولًا ثم الرسايل الأحدث أولًا)
-      let pool: (Message | OutboxItem)[] = [...pending, ...messages];
+      // تجمّع محلي بنفس ترتيب listData (معلّقة الحساب الحالي أولًا
+      // ثم الرسايل الأحدث أولًا) عشان فهرس النطّ يطابق المعروض
+      let pool: (Message | OutboxItem)[] = [
+        ...pending.filter((i) => i.senderId === activeIdentityId),
+        ...messages,
+      ];
       let idx = pool.findIndex((x) => !('localId' in x) && x.id === id);
       let tries = 0;
       while (idx === -1 && tries < 3) {
@@ -2642,7 +2760,7 @@ export default function ChatScreen({
     if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
     draftTimerRef.current = setTimeout(() => {
       draftTimerRef.current = null;
-      if (conversationId) void saveDraft(conversationId, textRef.current);
+      if (conversationId) void saveDraft(activeIdentityId, conversationId, textRef.current);
     }, 500);
     if (v.trim() && Date.now() - lastTypingSent.current > 2500) {
       lastTypingSent.current = Date.now();
@@ -2691,7 +2809,7 @@ export default function ChatScreen({
     });
     setPending((prev) => [item, ...prev]);
     setReplyTo(null);
-    if (clearComposer) await clearDraft(conversationId);
+    if (clearComposer) await clearDraft(activeIdentityId, conversationId);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     void flushOutbox();
   };
@@ -2716,16 +2834,26 @@ export default function ChatScreen({
   };
 
   const saveEdit = async () => {
-    if (!editing || !editText.trim()) return;
+    if (!editing || !editText.trim() || editSavingRef.current) return;
     const target = editing;
     const body = editText.trim();
-    setEditing(null);
-    setEditText('');
-    const ok = await editMessage(target.id, body);
+    editSavingRef.current = true;
+    let ok = false;
+    try {
+      ok = await editMessage(target.id, body);
+    } catch {
+      ok = false;
+    } finally {
+      editSavingRef.current = false;
+    }
     if (!ok) {
+      // وضع التعديل والنص يفضلوا زي ما هم — كانوا بيتمسحوا قبل
+      // الحفظ فالنص المعدّل يضيع لو فشل.
       appAlert(t('common.error'), t('common.error'));
       return;
     }
+    setEditing(null);
+    setEditText('');
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setMessages((prev) =>
       prev.map((x) =>
@@ -2986,7 +3114,10 @@ export default function ChatScreen({
   };
 
   const onBlockToggle = async () => {
-    if (!otherId) return;
+    if (!otherId || blockedByMe === null) {
+      if (blockedByMe === null) appAlert(t('common.error'));
+      return;
+    }
     setMenuOpen(false);
     // فك الحظر فوري بلا تأكيد — التأكيد قبل الحظر بس (ضغطة مقصودة).
     if (blockedByMe) {
@@ -3271,6 +3402,14 @@ export default function ChatScreen({
         </View>
       ) : null}
 
+      {blockedByMe === null && otherId ? (
+        <View style={styles.blockedBar}>
+          <Text style={{ color: colors.muted }}>
+            {L('chat.blockUnknown', 'مش قادرين نتأكد من حالة الحظر دلوقتي', "Couldn't verify block status right now")}
+          </Text>
+        </View>
+      ) : null}
+
       {/* منطقة الإدخال */}
       {blockedByMe ? (
         <View style={styles.blockedBar}>
@@ -3506,6 +3645,7 @@ export default function ChatScreen({
                         setAttachOpen((v) => !v);
                       }}
                       style={styles.camBtn}
+                      hitSlop={6}
                       accessibilityLabel={t('misc.a11yAttach')}>
                       <Ionicons name="camera-outline" size={20} color={colors.muted} />
                     </TouchableOpacity>
@@ -3966,7 +4106,11 @@ export default function ChatScreen({
                 color={blockedByMe ? colors.primaryBright : colors.danger}
               />
               <Text style={[styles.sheetRowText, { color: colors.danger }]}>
-                {blockedByMe ? t('chat.menuUnblock') : t('chat.menuBlock')}
+                {blockedByMe === null
+                  ? L('chat.blockUnknown', 'حالة الحظر غير مؤكدة', 'Block status unverified')
+                  : blockedByMe
+                    ? t('chat.menuUnblock')
+                    : t('chat.menuBlock')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.sheetRow} onPress={onReportUser}>
@@ -5814,7 +5958,8 @@ const makeStyles = (colors: ThemeColors) => {
   },
   /** منتقي التفاعل: كبسولة صلبة فوق الفقاعة نفسها (المعاينة) */
   reactionPicker: {
-    width: 244,
+    // 5 أزرار 44 + فجوات وحشو — عرض يكفي هدف لمس 44 لكل إيموجي
+    width: 254,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -5829,9 +5974,9 @@ const makeStyles = (colors: ThemeColors) => {
     elevation: 10,
   },
   emojiBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surfaceLight,

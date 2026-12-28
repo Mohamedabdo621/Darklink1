@@ -2,6 +2,7 @@ import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { createClient } from '@supabase/supabase-js';
+import { fetchWithTimeout, supabaseFetchTimeoutMs } from './withTimeout';
 
 const extra = (Constants.expoConfig?.extra ?? {}) as {
   supabaseUrl?: string;
@@ -48,6 +49,18 @@ const safeStorage = {
 };
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  global: {
+    // مهلة شبكة عامة لكل طلبات العميل (REST/Auth/Storage/
+    // Functions): طلب واقف بيتلغي ويرجع خطأ بدل ما يعلّق
+    // الشاشة للأبد. المهلة مميزة حسب النوع في withTimeout —
+    // عادي 20ث، Functions ‏60ث (رد AI)، رفع ملف 10 دقايق
+    // عشان الرفع الكبير على شبكة بطيئة ما يتقطعش.
+    // Realtime مش fetch (WebSocket) فمش متأثر بده.
+    fetch: fetchWithTimeout(
+      (input, init) => fetch(input, init),
+      supabaseFetchTimeoutMs,
+    ),
+  },
   auth: {
     storage: safeStorage,
     autoRefreshToken: true,

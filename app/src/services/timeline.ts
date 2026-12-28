@@ -1,5 +1,5 @@
 import * as ImagePicker from 'expo-image-picker';
-import { registerSignedUrlClearer } from '../lib/signedUrlCache';
+import { registerSignedUrlClearer, setCapped } from '../lib/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
@@ -25,7 +25,8 @@ export async function fetchTimeline(
     p_filter: filter,
     p_tag: tag ?? null,
   });
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as Post[];
 }
 
@@ -36,7 +37,8 @@ export async function fetchPost(postId: string): Promise<Post | null> {
   const { data, error } = await supabase.rpc('get_post', {
     p_post: postId,
   });
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
   return data as Post;
 }
 
@@ -79,7 +81,13 @@ export async function createPost(
   folderId?: string,
   /** نسبة رفع الوسائط 0..1 — لو اتبعتت الرفع بيبقى بـ XHR مع تقدم حي */
   onUploadProgress?: (ratio: number) => void,
+  /** إلغاء النشر: إشارة تلغي الرفع وطلب الإنشاء، ودالة تسجيل إلغاء
+   *  الرفع الحالي (XHR). الإلغاء بيرجع reason='cancelled' وبيمسح
+   *  أي ملف اترفع، ولو البوست اتعمل فعلًا قبل وصول الإلغاء بيتحذف. */
+  opts?: { signal?: AbortSignal; registerAbort?: (abort: () => void) => void },
 ): Promise<{ ok: boolean; id?: string; reason?: string }> {
+  const signal = opts?.signal;
+  if (signal?.aborted) return { ok: false, reason: 'cancelled' };
   // الفيديو متوقف مؤقتًا (featureFlags): لا نشر فيديو/ريلز من أي مسار
   if (!VIDEO_ENABLED && mediaType === 'video') {
     return { ok: false, reason: 'video_disabled' };
@@ -105,13 +113,21 @@ export async function createPost(
         mediaType === 'video' ? 'video/mp4' : mediaType === 'voice' ? 'audio/mp4' : 'image/jpeg';
       // رفع جديد → B2 (بيرجع المسار ببادئة b2/) — الملفات القديمة
       // بتفضل في Supabase وبتشتغل زي ما هي.
-      const stored = onUploadProgress
-        ? await uploadMediaWithProgress('post-media', rawPath, bytes, contentType, {
-            onProgress: onUploadProgress,
-          })
-        : await uploadMedia('post-media', rawPath, bytes, contentType);
-      if (!stored) return { ok: false, reason: 'upload_failed' };
+      const stored =
+        onUploadProgress || opts?.registerAbort
+          ? await uploadMediaWithProgress('post-media', rawPath, bytes, contentType, {
+              onProgress: onUploadProgress,
+              registerAbort: opts?.registerAbort,
+            })
+          : await uploadMedia('post-media', rawPath, bytes, contentType);
+      if (!stored) {
+        return { ok: false, reason: signal?.aborted ? 'cancelled' : 'upload_failed' };
+      }
       mediaPath = stored;
+      if (signal?.aborted) {
+        await deleteMedia('post-media', mediaPath);
+        return { ok: false, reason: 'cancelled' };
+      }
     } catch {
       return { ok: false, reason: 'upload_failed' };
     }
@@ -130,17 +146,26 @@ export async function createPost(
   };
   // نطاق الهوية دائمًا 'public'. لو الـ RPC لسه بالشكل القديم
   // (PGRST202) بنعيد المحاولة من غيره عشان النشر ميفشلش.
-  let { data, error } = await supabase.rpc('create_post', {
+  const rpcCreate = (args: Record<string, unknown>) => {
+    const q = supabase.rpc('create_post', args);
+    return signal ? q.abortSignal(signal) : q;
+  };
+  let { data, error } = await rpcCreate({
     ...baseArgs,
     p_scope: 'public',
   });
   if (
     error &&
+    !signal?.aborted &&
     (error.code === 'PGRST202' || error.message.includes('Could not find the function'))
   ) {
-    ({ data, error } = await supabase.rpc('create_post', baseArgs));
+    ({ data, error } = await rpcCreate(baseArgs));
   }
   if (error) {
+    if (signal?.aborted) {
+      if (mediaPath) await deleteMedia('post-media', mediaPath);
+      return { ok: false, reason: 'cancelled' };
+    }
     // الرفع نجح بس إنشاء البوست فشل — امسح الملف من التخزين عشان
     // ميبقاش يتيم (القاعدة مش هتشاور عليه أبدًا).
     if (mediaPath) {
@@ -156,6 +181,19 @@ export async function createPost(
   const result = data as { ok: boolean; id?: string; reason?: string };
   if (!result.ok && mediaPath) {
     await deleteMedia('post-media', mediaPath);
+  }
+  if (result.ok && signal?.aborted) {
+    // الإلغاء وصل بعد ما الخادم عمل البوست فعلًا — امسحه وملفه
+    // عشان الإلغاء يبقى حقيقي مش مجرد إخفاء تنبيه.
+    if (result.id) {
+      try {
+        await supabase.rpc('delete_post', { p_post: result.id });
+      } catch {
+        // حذف فاشل: البوست يفضل، والمستخدم يقدر يمسحه يدويًا
+      }
+    }
+    if (mediaPath) await deleteMedia('post-media', mediaPath);
+    return { ok: false, reason: 'cancelled' };
   }
   return result;
 }
@@ -186,7 +224,7 @@ export async function postMediaUrl(path: string | null): Promise<string | null> 
   // B2 للجديد (بادئة b2/) وSupabase للقديم — نفس الكاش.
   const url = await resolveMediaUrl('post-media', path);
   if (!url) return null;
-  postMediaSignedCache.set(path, { url, at: Date.now() });
+  setCapped(postMediaSignedCache, path, { url, at: Date.now() });
   return url;
 }
 
@@ -204,7 +242,8 @@ export async function fetchPostComments(postId: string): Promise<PostComment[]> 
   const { data, error } = await supabase.rpc('get_post_comments', {
     p_post: postId,
   });
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as PostComment[];
 }
 
@@ -278,7 +317,8 @@ export async function toggleFollow(
 /** طلبات المتابعة الواردة ليّ (للحساب الخاص) */
 export async function fetchFollowRequests(): Promise<FollowRequest[]> {
   const { data, error } = await supabase.rpc('list_follow_requests');
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as FollowRequest[];
 }
 
@@ -310,7 +350,8 @@ export async function fetchFollowers(userId: string): Promise<FollowUser[]> {
   const { data, error } = await supabase.rpc('get_followers', {
     p_user: userId,
   });
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as FollowUser[];
 }
 
@@ -319,7 +360,8 @@ export async function fetchFollowing(userId: string): Promise<FollowUser[]> {
   const { data, error } = await supabase.rpc('get_following', {
     p_user: userId,
   });
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as FollowUser[];
 }
 
@@ -329,7 +371,8 @@ export async function findByUsername(
   const { data, error } = await supabase.rpc('find_by_username', {
     p_username: username,
   });
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
   return data as { id: string; shown_name: string; username: string | null; public_code?: string | null };
 }
 

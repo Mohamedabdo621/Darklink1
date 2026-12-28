@@ -21,20 +21,30 @@ export default function Index() {
   // تاريخ الميلاد المحفوظ محليًا من آخر جلب ناجح — احتياطي للبوابة:
   // لو الجلب الحالي فشل/اتأخر والنسخة المحفوظة فيها تاريخ ميلاد،
   // مفيش تحويل لصفحة إكمال البيانات. cacheReady=false يعني لسه بنقرا.
-  const [cachedBirthdate, setCachedBirthdate] = useState<string | null>(null);
+  // مربوط بصاحبه: تاريخ ميلاد حساب سابق ما يعدّيش بوابة حساب تاني
+  const [cachedBirth, setCachedBirth] = useState<{
+    ownerId: string;
+    birthdate: string | null;
+  } | null>(null);
   const [cacheReady, setCacheReady] = useState(false);
+  const cachedBirthdate =
+    cachedBirth && cachedBirth.ownerId === session?.user.id
+      ? cachedBirth.birthdate
+      : null;
 
   useEffect(() => {
     let live = true;
     getCachedProfile().then((p) => {
       if (!live) return;
-      setCachedBirthdate(p?.birthdate ?? null);
+      setCachedBirth(
+        p ? { ownerId: p.id, birthdate: p.birthdate ?? null } : null,
+      );
       setCacheReady(true);
     });
     return () => {
       live = false;
     };
-  }, []);
+  }, [session?.user.id]);
 
   useEffect(() => {
     AsyncStorage.getItem(ONBOARDING_KEY).then((v) => setSeen(v === '1'));

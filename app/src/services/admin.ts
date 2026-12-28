@@ -13,7 +13,8 @@ export interface AdminStats {
 
 export async function fetchAdminStats(): Promise<AdminStats | null> {
   const { data, error } = await supabase.rpc('admin_stats');
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
   return data as AdminStats;
 }
 
@@ -27,7 +28,8 @@ export interface AdminUser {
 
 export async function searchAdminUsers(q: string): Promise<AdminUser[]> {
   const { data, error } = await supabase.rpc('admin_search_users', { q });
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as AdminUser[];
 }
 
@@ -64,7 +66,8 @@ export async function fetchAdminTickets(
     p_status: status ?? null,
     p_limit: 50,
   });
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as AdminTicket[];
 }
 
@@ -93,7 +96,8 @@ export async function fetchAdminActions(): Promise<AdminAction[]> {
   const { data, error } = await supabase.rpc('admin_list_actions', {
     p_limit: 50,
   });
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as AdminAction[];
 }
 
@@ -109,7 +113,8 @@ export interface AdminReport {
 
 export async function fetchAdminReports(): Promise<AdminReport[]> {
   const { data, error } = await supabase.rpc('admin_list_reports');
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as AdminReport[];
 }
 
@@ -126,7 +131,8 @@ export async function setReportStatus(
 
 export async function fetchAdminConfig(): Promise<Record<string, string>> {
   const { data, error } = await supabase.rpc('admin_get_config');
-  if (error || !data) return {};
+  if (error) throw error;
+  if (!data) return {};
   return data as Record<string, string>;
 }
 
@@ -143,7 +149,8 @@ export async function fetchAdminPostReports(): Promise<PostReportRow[]> {
   const { data, error } = await supabase.rpc('admin_list_post_reports', {
     p_limit: 50,
   });
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as PostReportRow[];
 }
 
@@ -158,7 +165,8 @@ export interface AdminAiStats {
 }
 export async function fetchAdminAiStats(): Promise<AdminAiStats | null> {
   const { data, error } = await supabase.rpc('admin_ai_stats');
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
   return data as AdminAiStats;
 }
 
@@ -175,7 +183,8 @@ export interface AiKbRow {
 }
 export async function fetchAdminAiKb(): Promise<AiKbRow[]> {
   const { data, error } = await supabase.rpc('admin_ai_kb_list');
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as AiKbRow[];
 }
 export async function upsertAdminAiKb(row: Omit<AiKbRow, 'updated_at'>): Promise<boolean> {

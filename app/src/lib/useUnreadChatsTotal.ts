@@ -38,11 +38,9 @@ export function useUnreadChatsTotal(): number {
                 (a.last_message_at ?? '') >= (b.last_message_at ?? '') ? a : b,
               );
               if (!mine) return 0;
-              try {
-                return await fetchUnreadCount(mine.id, me.id);
-              } catch {
-                return 0;
-              }
+              // فشل عدّ محادثة بيرمي للـ catch الخارجي فيفضل
+              // المجموع القديم كله بدل مجموع ناقص بصفر صالح
+              return await fetchUnreadCount(mine.id, me.id);
             }),
           );
           return counts.reduce((a, b) => a + b, 0);

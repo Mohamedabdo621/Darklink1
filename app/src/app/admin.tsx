@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
+  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Switch,
@@ -11,7 +12,7 @@ import {
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useTranslation } from 'react-i18next';
 import { Ionicons } from '@expo/vector-icons';
-import { GlowCard, NeonButton, Screen } from '../components/ui';
+import { GlowCard, NeonButton, RetryState, Screen } from '../components/ui';
 import { GlassIconChip, type GlassIconName } from '../components/GlassIconButton';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert, appPrompt } from '../lib/dialog';
@@ -52,7 +53,7 @@ export default function Admin() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile: me } = useAuth();
+  const { profile: me, loading: authLoading, profileError, refreshProfile } = useAuth();
   const [section, setSection] = useState<Section>('overview');
 
   // overview
@@ -68,7 +69,6 @@ export default function Admin() {
   const [config, setConfig] = useState<Record<string, string>>({});
   // errors (سجل الأخطاء — قراءة فقط)
   const [errors, setErrors] = useState<ErrorLogRow[]>([]);
-  const [errorsLoaded, setErrorsLoaded] = useState(false);
   // Nova AI
   const [aiStats, setAiStats] = useState<AdminAiStats | null>(null);
   const [aiKb, setAiKb] = useState<AiKbRow[]>([]);
@@ -77,6 +77,28 @@ export default function Admin() {
   const [ticketFilter, setTicketFilter] = useState<'open' | 'answered' | 'closed' | 'all'>('open');
   const [ticketReplies, setTicketReplies] = useState<Record<string, string>>({});
   const [actions, setActions] = useState<AdminAction[]>([]);
+  /** حالة كل قسم بصدق: «مفيش…» ما تتقالش غير بعد نجاح مؤكد
+   *  (loaded)؛ التحميل والفشل ظاهرين، والفشل ما يمسحش بيانات
+   *  معروضة — بيظهر فوقها خطأ وإعادة محاولة */
+  type SectionState = { loading: boolean; loaded: boolean; error: boolean };
+  const [sectionState, setSectionState] = useState<Record<Section, SectionState>>({
+    overview: { loading: false, loaded: false, error: false },
+    users: { loading: false, loaded: false, error: false },
+    reports: { loading: false, loaded: false, error: false },
+    postReports: { loading: false, loaded: false, error: false },
+    errors: { loading: false, loaded: false, error: false },
+    ai: { loading: false, loaded: false, error: false },
+    tickets: { loading: false, loaded: false, error: false },
+    actions: { loading: false, loaded: false, error: false },
+  });
+  /** التذاكر/المستخدمين المعروضين بتوع أي فلتر/بحث — فراغ فلتر
+   *  ما يتقالش على بيانات فلتر تاني لسه معروضة */
+  const [ticketsForFilter, setTicketsForFilter] = useState<string | null>(null);
+  const [usersForQuery, setUsersForQuery] = useState<string | null>(null);
+  const loadSeqRef = useRef<Partial<Record<Section, number>>>({});
+  // البحث صريح بزر «بحث» — الكتابة وحدها ما تعيدش جلب القسم كل حرف
+  const queryRef = useRef('');
+  useEffect(() => { queryRef.current = query; }, [query]);
   const [aiKbForm, setAiKbForm] = useState({
     id: '',
     topic: '',
@@ -89,28 +111,109 @@ export default function Admin() {
 
   const loadSection = useCallback(
     async (s: Section) => {
-      if (s === 'overview') setStats(await fetchAdminStats());
-      if (s === 'users') setUsers(await searchAdminUsers(query));
-      if (s === 'reports') setReports(await fetchAdminReports());
-      if (s === 'postReports') setPostReports(await fetchAdminPostReports());
-      if (s === 'errors') {
-        setErrors(await fetchRecentErrors(50));
-        setErrorsLoaded(true);
+      if (!me?.is_admin) return;
+      const seq = (loadSeqRef.current[s] ?? 0) + 1;
+      loadSeqRef.current[s] = seq;
+      const current = () => loadSeqRef.current[s] === seq;
+      setSectionState((prev) => ({
+        ...prev,
+        [s]: { ...prev[s], loading: true, error: false },
+      }));
+      // فشل الشبكة: المعروض القديم يفضل زي ما هو (الخدمات بترمي
+      // الخطأ بدل []/null صالحة تمسح القسم) — والحالة تقول فشل
+      try {
+        if (s === 'overview') {
+          const v = await fetchAdminStats();
+          if (!current()) return;
+          if (!v) throw new Error('admin_stats_empty');
+          setStats(v);
+        }
+        if (s === 'users') {
+          const q = queryRef.current;
+          const v = await searchAdminUsers(q);
+          if (!current()) return;
+          setUsers(v);
+          setUsersForQuery(q);
+        }
+        if (s === 'reports') {
+          const v = await fetchAdminReports();
+          if (!current()) return;
+          setReports(v);
+        }
+        if (s === 'postReports') {
+          const v = await fetchAdminPostReports();
+          if (!current()) return;
+          setPostReports(v);
+        }
+        if (s === 'errors') {
+          const v = await fetchRecentErrors(50);
+          if (!current()) return;
+          setErrors(v);
+        }
+        if (s === 'ai') {
+          // أجزاء مستقلة: نجاح جزء يتعرض، وفشل جزء يبان خطأ —
+          // الإعدادات ما تتعرضش بقيم افتراضية كاذبة قبل نجاحها
+          const [st, kb, cfg] = await Promise.allSettled([
+            fetchAdminAiStats(),
+            fetchAdminAiKb(),
+            fetchAdminConfig(),
+          ]);
+          if (!current()) return;
+          if (st.status === 'fulfilled' && st.value) setAiStats(st.value);
+          if (kb.status === 'fulfilled') setAiKb(kb.value);
+          if (cfg.status === 'fulfilled') setConfig(cfg.value);
+          if (
+            st.status === 'rejected' ||
+            !st.value ||
+            kb.status === 'rejected' ||
+            cfg.status === 'rejected'
+          ) {
+            throw new Error('admin_ai_partial');
+          }
+        }
+        if (s === 'tickets') {
+          const v = await fetchAdminTickets(
+            ticketFilter === 'all' ? undefined : ticketFilter,
+          );
+          if (!current()) return;
+          setTickets(v);
+          setTicketsForFilter(ticketFilter);
+        }
+        if (s === 'actions') {
+          const v = await fetchAdminActions();
+          if (!current()) return;
+          setActions(v);
+        }
+        if (current()) {
+          setSectionState((prev) => ({
+            ...prev,
+            [s]: { loading: false, loaded: true, error: false },
+          }));
+        }
+      } catch {
+        if (current()) {
+          setSectionState((prev) => ({
+            ...prev,
+            [s]: { ...prev[s], loading: false, error: true },
+          }));
+        }
       }
-      if (s === 'ai') {
-        setAiStats(await fetchAdminAiStats());
-        setAiKb(await fetchAdminAiKb());
-        setConfig(await fetchAdminConfig());
-      }
-      if (s === 'tickets') {
-        setTickets(
-          await fetchAdminTickets(ticketFilter === 'all' ? undefined : ticketFilter),
-        );
-      }
-      if (s === 'actions') setActions(await fetchAdminActions());
     },
-    [query, ticketFilter],
+    [me?.is_admin, ticketFilter],
   );
+
+  /** إعادة جلب قاعدة المعرفة بعد إضافة/حذف — فشلها يبان في حالة
+   *  القسم والقائمة القديمة تفضل، بدل ابتلاع صامت */
+  const refreshAiKb = useCallback(async () => {
+    try {
+      setAiKb(await fetchAdminAiKb());
+    } catch {
+      setSectionState((prev) => ({
+        ...prev,
+        ai: { ...prev.ai, error: true },
+      }));
+    }
+  }, []);
 
   useEffect(() => {
     // تحميل قسم الداشبورد عند التبديل (نمط جلب بيانات قياسي)
@@ -118,7 +221,26 @@ export default function Admin() {
     loadSection(section);
   }, [section, loadSection]);
 
-  if (!me) return <Screen>{null}</Screen>;
+  if (!me) {
+    // لسه بيتحمّل: مؤشر صريح؛ فشل: خطأ وإعادة محاولة — مش شاشة
+    // فاضية، ومش «للإدارة بس» قبل ما نعرف أصلًا
+    return (
+      <Screen>
+        {authLoading && !profileError ? (
+          <View style={styles.stateRow}>
+            <ActivityIndicator color={colors.primary} />
+            <Text style={styles.empty}>{t('common.loading')}</Text>
+          </View>
+        ) : (
+          <RetryState
+            icon="cloud-offline-outline"
+            text={t('common.loadFailed')}
+            onRetry={() => void refreshProfile()}
+          />
+        )}
+      </Screen>
+    );
+  }
   if (!me.is_admin) {
     return (
       <Screen>
@@ -140,6 +262,38 @@ export default function Admin() {
     { key: 'errors', label: t('misc.adminErrors'), icon: 'bug-outline' },
     { key: 'actions', label: t('admin.actions'), icon: 'list-outline' },
   ];
+
+  /** سطر حالة القسم: تحميل أول مرة / فشل بلا بيانات (RetryState) /
+   *  فشل مع بيانات معروضة (خطأ فوقها، ما تتغطاش) */
+  const renderSectionStatus = (s: Section, hasData: boolean) => {
+    const st = sectionState[s];
+    if (st.error) {
+      return (
+        <RetryState
+          icon="cloud-offline-outline"
+          text={t('common.loadFailed')}
+          onRetry={() => void loadSection(s)}
+        />
+      );
+    }
+    if (st.loading && !hasData) {
+      return (
+        <View style={styles.stateRow}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={styles.empty}>{t('common.loading')}</Text>
+        </View>
+      );
+    }
+    if (st.loading && hasData) {
+      return (
+        <View style={styles.stateRow}>
+          <ActivityIndicator color={colors.primary} size="small" />
+          <Text style={styles.empty}>{t('common.loading')}</Text>
+        </View>
+      );
+    }
+    return null;
+  };
 
   return (
     <Screen>
@@ -177,6 +331,7 @@ export default function Admin() {
       </ScrollView>
 
       <KeyboardAwareScrollView bottomOffset={24} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        {section === 'overview' ? renderSectionStatus('overview', !!stats) : null}
         {section === 'overview' && stats ? (
           <View style={{ gap: spacing.md }}>
             <View style={styles.statGrid}>
@@ -208,6 +363,14 @@ export default function Admin() {
               />
               <NeonButton title={t('common.search')} onPress={() => loadSection('users')} />
             </View>
+            {renderSectionStatus('users', users.length > 0)}
+            {sectionState.users.loaded &&
+            !sectionState.users.error &&
+            !sectionState.users.loading &&
+            usersForQuery === query &&
+            users.length === 0 ? (
+              <Text style={styles.empty}>{t('discover.noResults')}</Text>
+            ) : null}
             {users.map((u) => (
               <View key={u.id} style={styles.card}>
                 <Text style={{ color: colors.text, fontWeight: '700' }}>
@@ -285,7 +448,11 @@ export default function Admin() {
 
         {section === 'reports' ? (
           <View>
-            {reports.length === 0 ? (
+            {renderSectionStatus('reports', reports.length > 0)}
+            {sectionState.reports.loaded &&
+            !sectionState.reports.error &&
+            !sectionState.reports.loading &&
+            reports.length === 0 ? (
               <Text style={styles.empty}>{t('admin.noReports')}</Text>
             ) : null}
             {reports.map((r) => (
@@ -325,16 +492,7 @@ export default function Admin() {
                 <TouchableOpacity
                   key={f}
                   style={[styles.chip, ticketFilter === f && styles.chipActive]}
-                  onPress={() => {
-                    setTicketFilter(f);
-                    void (async () => {
-                      setTickets(
-                        await fetchAdminTickets(
-                          f === 'all' ? undefined : f,
-                        ),
-                      );
-                    })();
-                  }}>
+                  onPress={() => setTicketFilter(f)}>
                   <Text
                     style={{
                       color:
@@ -355,10 +513,18 @@ export default function Admin() {
                 </TouchableOpacity>
               ))}
             </View>
-            {tickets.length === 0 ? (
+            {renderSectionStatus(
+              'tickets',
+              ticketsForFilter === ticketFilter && tickets.length > 0,
+            )}
+            {sectionState.tickets.loaded &&
+            !sectionState.tickets.error &&
+            !sectionState.tickets.loading &&
+            ticketsForFilter === ticketFilter &&
+            tickets.length === 0 ? (
               <Text style={styles.empty}>{t('admin.noTickets')}</Text>
             ) : null}
-            {tickets.map((tk) => (
+            {(ticketsForFilter === ticketFilter ? tickets : []).map((tk) => (
               <View key={tk.id} style={styles.card}>
                 <Text style={{ color: colors.text, fontWeight: '700' }}>
                   {t(
@@ -435,7 +601,11 @@ export default function Admin() {
 
         {section === 'actions' ? (
           <View>
-            {actions.length === 0 ? (
+            {renderSectionStatus('actions', actions.length > 0)}
+            {sectionState.actions.loaded &&
+            !sectionState.actions.error &&
+            !sectionState.actions.loading &&
+            actions.length === 0 ? (
               <Text style={styles.empty}>{t('admin.noActions')}</Text>
             ) : null}
             {actions.map((a) => (
@@ -465,7 +635,11 @@ export default function Admin() {
 
         {section === 'postReports' ? (
           <View>
-            {postReports.length === 0 ? (
+            {renderSectionStatus('postReports', postReports.length > 0)}
+            {sectionState.postReports.loaded &&
+            !sectionState.postReports.error &&
+            !sectionState.postReports.loading &&
+            postReports.length === 0 ? (
               <Text style={styles.empty}>{t('admin.noPostReports')}</Text>
             ) : null}
             {postReports.map((r) => (
@@ -515,6 +689,11 @@ export default function Admin() {
 
         {section === 'ai' ? (
           <View>
+            {renderSectionStatus('ai', sectionState.ai.loaded)}
+            {/* قبل أول نجاح مؤكد ما نعرضش إعدادات/قاعدة معرفة بقيم
+                افتراضية (مفتاح مقفول شكليًا وهو مش معروف أصلًا) */}
+            {sectionState.ai.loaded ? (
+              <>
             {/* إحصاءات */}
             {aiStats ? (
               <View style={{ gap: spacing.md, marginBottom: spacing.md }}>
@@ -549,9 +728,7 @@ export default function Admin() {
                   </View>
                 ))}
               </View>
-            ) : (
-              <Text style={styles.empty}>…</Text>
-            )}
+            ) : null}
 
             {/* إعدادات — أسماء المزودات والنماذج تظهر هنا فقط (للأدمن) */}
             <Text style={styles.sectionSubTitle}>{t('misc.adminSettings')}</Text>
@@ -688,7 +865,7 @@ export default function Admin() {
                   appAlert(ok ? t('common.success') : t('common.error'), ok ? t('admin.saved') : t('common.error'));
                   if (ok) {
                     setAiKbForm({ id: '', topic: '', question: '', answer: '', keywords: '', lang: 'ar', is_active: true });
-                    setAiKb(await fetchAdminAiKb());
+                    void refreshAiKb();
                   }
                 }}
               />
@@ -735,7 +912,7 @@ export default function Admin() {
                           style: 'destructive',
                           onPress: async () => {
                             await deleteAdminAiKb(row.id);
-                            setAiKb(await fetchAdminAiKb());
+                            void refreshAiKb();
                           },
                         },
                       ])
@@ -745,13 +922,17 @@ export default function Admin() {
                 </View>
               </View>
             ))}
+              </>
+            ) : null}
           </View>
         ) : null}
         {section === 'errors' ? (
           <View>
-            {!errorsLoaded ? (
-              <Text style={styles.empty}>…</Text>
-            ) : errors.length === 0 ? (
+            {renderSectionStatus('errors', errors.length > 0)}
+            {sectionState.errors.loaded &&
+            !sectionState.errors.error &&
+            !sectionState.errors.loading &&
+            errors.length === 0 ? (
               <Text style={styles.empty}>
                 {t('misc.adminNoErrors')}
               </Text>
@@ -818,6 +999,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   meta: { color: colors.muted, fontSize: fonts.sizes.xs },
   empty: { color: colors.muted, textAlign: 'center', marginTop: spacing.lg },
+  stateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.md,
+  },
   smallBtn: {
     flex: 1,
     borderRadius: radius.md,

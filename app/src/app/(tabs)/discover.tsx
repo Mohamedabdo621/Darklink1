@@ -10,10 +10,10 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { Screen } from '../../components/ui';
+import { RetryState, Screen } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { TabSwipe } from '../../components/TabSwipe';
 import { IntentionalPressable } from '../../components/IntentionalPressable';
@@ -28,9 +28,11 @@ import { fetchFollowers, fetchFollowing } from '../../services/timeline';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
+  isEmptyTabCacheData,
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
+import { deferFocusWork } from '../../lib/deferFocusWork';
 import { reportTabBarScroll } from '../../lib/tabBarScroll';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fonts, spacing } from '../../theme';
@@ -51,7 +53,7 @@ export default function Discover() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile } = useAuth();
+  const { session, profile } = useAuth();
   const myId = profile?.id;
   const [items, setItems] = useState<PublicProfile[]>([]);
   const [mutualById, setMutualById] = useState<Record<string, MutualInfo>>({});
@@ -62,6 +64,18 @@ export default function Discover() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
+  /** آخر تحميل فشل فعلًا — خطأ صريح + إعادة محاولة (نمط home/profile)
+   *  بدل «لا نتائج» كاذبة؛ المعروض/الكاش بيفضلوا زي ما هما تحته */
+  const [loadError, setLoadError] = useState(false);
+  /** وصف الطلب اللي فشل عشان إعادة المحاولة تعيد نفسه بالضبط
+   *  (صفحة/بحث/اهتمام، أو بحث بالمعرف الدقيق) مش عرض تاني */
+  const failedRef = useRef<{
+    p: number;
+    s: string;
+    replace: boolean;
+    interest: string | null;
+    exact?: string;
+  } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [ended, setEnded] = useState(false);
   const [interest, setInterest] = useState<string | null>(null);
@@ -72,6 +86,9 @@ export default function Discover() {
    *  حساب ما تظهرش لحساب تاني على نفس الموبايل. */
   const lastLoadRef = useRef(0);
   const loadingRef = useRef(false);
+  /** تسلسل طلبات البحث/التحميل: آخر طلب بس بيطبّق نتيجته، رد قديم
+   *  وصل متأخر ما يغطيش نتيجة أحدث منه */
+  const loadSeqRef = useRef(0);
   const networkLoadedRef = useRef(false);
   const CACHE_KEY = myId ? `tabcache:discover:${myId}` : null;
 
@@ -84,7 +101,9 @@ export default function Discover() {
       setItems(c.data);
       setEnded(c.data.length < 20);
       setPage(0);
-      lastLoadRef.current = c.savedAt;
+      // كاش فاضي (مسموم من تحميل قبل الدخول مثلًا) ميختمش طزاجة —
+      // التحميل الجاي لازم يحصل فعلًا مش يتخنق 60 ثانية
+      if (!isEmptyTabCacheData(c.data)) lastLoadRef.current = c.savedAt;
       setLoading(false);
     });
     return () => {
@@ -93,28 +112,48 @@ export default function Discover() {
   }, [CACHE_KEY]);
 
   const load = useCallback(async (p: number, s: string, replace: boolean, force = false) => {
+    // بوابة الجلسة/البروفايل: قبل الدخول مفيش تحميل أصلًا — طلب بلا
+    // جلسة بيرجع فراغًا، وتسجيله (طزاجة/networkLoaded) كان بيخنق أول
+    // تحميل حقيقي بعد الدخول وبيعرض بحثًا فاضيًا. الانتظار هنا، وأول
+    // تحميل بيضرب لوحده لما البروفايل يوصل (هوية load بتتغير).
+    if (!session || !profile) return;
     const isDefault = p === 0 && s === '' && interestRef.current === null && replace;
     if (isDefault) {
       if (loadingRef.current) return;
       if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
       loadingRef.current = true;
     }
+    const seq = ++loadSeqRef.current;
+    const reqInterest = interestRef.current;
     try {
     setLoading(true);
-    const rows = await fetchDiscover(p, s, interestRef.current);
-    setLoading(false);
+    // بدء محاولة جديدة يمسح خطأ قديم — المعروض ثابت أثناءها
+    setLoadError(false);
+    const rows = await fetchDiscover(p, s, reqInterest);
+    if (seq !== loadSeqRef.current) return;
+    // الوصول هنا = نجاح مؤكد (الفشل بيرمي وبيقع في catch تحت) —
+    // حتى لو النتيجة فاضية فعلًا بتتطبق وبتتختم
     setEnded(rows.length < 20);
     setItems((prev) => (replace ? rows : [...prev, ...rows]));
     setPage(p);
     if (isDefault) {
       lastLoadRef.current = Date.now();
       networkLoadedRef.current = true;
-      if (CACHE_KEY) await writeTabCache(CACHE_KEY, rows);
+      if (CACHE_KEY) await writeTabCache(CACHE_KEY, rows, { allowEmpty: true });
     }
+    } catch {
+      // فشل التحميل — المعروض والمحفوظ زي ما هما، بلا أي ختم ولا
+      // كتابة فراغ؛ والخطأ بيبان صريح مع إعادة محاولة (رد قديم
+      // متأخر ما يعلّمش خطأ على طلب أحدث نجح/لسه شغال)
+      if (seq === loadSeqRef.current) {
+        failedRef.current = { p, s, replace, interest: reqInterest };
+        setLoadError(true);
+      }
     } finally {
+      if (seq === loadSeqRef.current) setLoading(false);
       if (isDefault) loadingRef.current = false;
     }
-  }, [CACHE_KEY]);
+  }, [CACHE_KEY, session, profile]);
 
   const pickInterest = (k: string | null) => {
     setInterest(k);
@@ -123,21 +162,78 @@ export default function Discover() {
   };
 
   useEffect(() => {
-    // تحميل أول صفحة عند فتح الشاشة (نمط جلب بيانات قياسي)
-    load(0, '', true);
+    // تحميل أول صفحة عند فتح الشاشة — وبيعيد نفسه لما الجلسة/
+    // البروفايل يوصلوا (load بتتغير هويتها)، فمفيش فراغ قبل الدخول
+    return deferFocusWork(() => load(0, '', true), 0);
   }, [load]);
+
+  // رجوع للتبويب: إعادة محاولة لو لسه مفيش نجاح مؤكد (أو الطزاجة
+  // خلصت) — بس في العرض الافتراضي، بحث/اهتمام شغال ميتلمسش
+  useFocusEffect(
+    useCallback(
+      () =>
+        deferFocusWork(() => {
+          if (search === '' && interestRef.current === null) load(0, '', true);
+        }),
+      [load, search],
+    ),
+  );
+
+  /** بحث بالمعرف الدقيق (UUID أو الكود العام A-1…): يعمل حتى لمن
+   *  أوقف الظهور في الاكتشاف. فشله خطأ صريح + إعادة محاولة زي
+   *  باقي التحميل — مش «لا نتائج» والمعروض يفضل زي ما هو. */
+  const lookupExact = useCallback(
+    async (term: string) => {
+      if (!session || !profile) return;
+      const seq = ++loadSeqRef.current;
+      try {
+        setLoading(true);
+        setLoadError(false);
+        const one = await fetchPublicProfile(term);
+        if (seq !== loadSeqRef.current) return;
+        setItems(one ? [one] : []);
+        setEnded(true);
+      } catch {
+        if (seq === loadSeqRef.current) {
+          failedRef.current = {
+            p: 0,
+            s: term,
+            replace: true,
+            interest: interestRef.current,
+            exact: term,
+          };
+          setLoadError(true);
+        }
+      } finally {
+        if (seq === loadSeqRef.current) setLoading(false);
+      }
+    },
+    [session, profile],
+  );
+
+  /** إعادة المحاولة من حالة الخطأ: نفس الطلب اللي فشل بالضبط،
+   *  وبتتجاوز خنق الكاش. لو العرض اتغير بعد الفشل (اهتمام تاني)
+   *  بنعيد تحميل العرض الحالي بدل طلب مبقاش معروض. */
+  const retryLoad = useCallback(() => {
+    const f = failedRef.current;
+    if (!f || f.interest !== interestRef.current) {
+      void load(0, search, true, true);
+    } else if (f.exact) {
+      void lookupExact(f.exact);
+    } else {
+      void load(f.p, f.s, f.replace, true);
+    }
+  }, [load, lookupExact, search]);
 
   const onSearch = (v: string) => {
     setSearch(v);
     if (searchTimer.current) clearTimeout(searchTimer.current);
     searchTimer.current = setTimeout(async () => {
+      // قبل الدخول مفيش بحث ولا تسجيل فراغ
+      if (!session || !profile) return;
       const term = v.trim();
       if (UUID_RE.test(term) || isPublicCode(term)) {
-        // بحث بالمعرف الدقيق (UUID أو الكود العام A-1…): يعمل حتى لمن
-        // أوقف الظهور في الاكتشاف
-        const one = await fetchPublicProfile(term);
-        setItems(one ? [one] : []);
-        setEnded(true);
+        await lookupExact(term);
         return;
       }
       load(0, term, true);
@@ -227,9 +323,10 @@ export default function Discover() {
   // الـ FlatList). على الموبايل مفيش أي تغيير.
   useWebWindowScrollEndReached(
     useCallback(() => {
-      if (loading || ended) return;
+      // أثناء خطأ مفيش تحميل لا نهائي — إعادة المحاولة هي الطريق
+      if (loading || ended || loadError) return;
       load(page + 1, search, false);
-    }, [loading, ended, page, search, load]),
+    }, [loading, ended, loadError, page, search, load]),
     Platform.OS === 'web',
   );
 
@@ -251,7 +348,7 @@ export default function Discover() {
           style={styles.searchInput}
         />
         {search ? (
-          <TouchableOpacity onPress={() => onSearch('')} hitSlop={8}>
+          <TouchableOpacity onPress={() => onSearch('')} hitSlop={13}>
             <Ionicons name="close-circle" size={18} color={colors.muted} />
           </TouchableOpacity>
         ) : null}
@@ -295,6 +392,15 @@ export default function Discover() {
       </ScrollView>
       {Platform.OS === 'web' ? (
         <View style={styles.webList}>
+          {/* فشل التحميل: خطأ + إعادة محاولة فوق المعروض/الكاش —
+              وبلا معروض بيحل محل «لا نتائج» الكاذبة */}
+          {loadError && !loading ? (
+            <RetryState
+              icon="cloud-offline-outline"
+              text={t('common.loadFailed')}
+              onRetry={retryLoad}
+            />
+          ) : null}
           {items.map((item) => (
             <DiscoverCard key={item.id} item={item} mutual={mutualById[item.id]} />
           ))}
@@ -302,10 +408,10 @@ export default function Discover() {
           {loading && items.length > 0 ? (
             <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
           ) : null}
-          {ended && items.length > 0 ? (
+          {ended && items.length > 0 && !loadError ? (
             <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
           ) : null}
-          {items.length === 0 && !loading ? (
+          {items.length === 0 && !loading && !loadError ? (
             <Text style={styles.empty}>{t('discover.noResults')}</Text>
           ) : null}
         </View>
@@ -323,21 +429,32 @@ export default function Discover() {
         refreshing={refreshing}
         onRefresh={onRefresh}
         onEndReached={() => {
-          if (!loading && !ended) load(page + 1, search, false);
+          if (!loading && !ended && !loadError) load(page + 1, search, false);
         }}
         onEndReachedThreshold={0.4}
+        ListHeaderComponent={
+          // فشل التحميل: خطأ + إعادة محاولة فوق المعروض/الكاش —
+          // وبلا معروض بيحل محل «لا نتائج» الكاذبة
+          loadError && !loading ? (
+            <RetryState
+              icon="cloud-offline-outline"
+              text={t('common.loadFailed')}
+              onRetry={retryLoad}
+            />
+          ) : undefined
+        }
         ListEmptyComponent={() =>
           loading ? (
             // هياكل صفوف أشخاص بدل صفحة فاضية أثناء التحميل الأول
             <DiscoverSkeletons />
-          ) : (
+          ) : loadError ? null : (
             <Text style={styles.empty}>{t('discover.noResults')}</Text>
           )
         }
         ListFooterComponent={() =>
           loading && items.length > 0 ? (
             <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
-          ) : ended && items.length > 0 ? (
+          ) : ended && items.length > 0 && !loadError ? (
             <Text style={styles.empty}>{t('discover.endOfResults')}</Text>
           ) : null
         }

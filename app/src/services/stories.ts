@@ -1,4 +1,4 @@
-import { registerSignedUrlClearer } from '../lib/signedUrlCache';
+import { registerSignedUrlClearer, setCapped } from '../lib/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
@@ -19,7 +19,7 @@ export async function fetchStories(): Promise<Story[]> {
     .select('*')
     .gt('expires_at', new Date().toISOString())
     .order('created_at', { ascending: true });
-  if (error) return [];
+  if (error) throw error;
   return (data ?? []) as Story[];
 }
 
@@ -106,11 +106,19 @@ export async function createVideoStory(
 }
 
 export async function deleteStory(story: Story): Promise<boolean> {
-  const { error } = await supabase.from('stories').delete().eq('id', story.id);
+  // الصف الأول ويتأكد إنه اتحذف فعلاً — حذف بلا خطأ وصفر صفوف
+  // (رفض صلاحية صامت) معناه الستوري لسه موجودة، فالملف ما يتمسحش
+  // وإلا تفضل ستوري باقية بصورة ميتة.
+  const { data, error } = await supabase
+    .from('stories')
+    .delete()
+    .eq('id', story.id)
+    .select('id');
+  if (error || !data || data.length === 0) return false;
   if (story.media_path) {
     await deleteMedia('stories', story.media_path);
   }
-  return !error;
+  return true;
 }
 
 const storyUrlCache = new Map<string, { url: string; at: number }>();
@@ -122,7 +130,7 @@ export async function storySignedUrl(path: string | null): Promise<string | null
   // B2 للجديد (بادئة b2/) وSupabase للقديم — نفس الكاش.
   const url = await resolveMediaUrl('stories', path);
   if (!url) return null;
-  storyUrlCache.set(path, { url, at: Date.now() });
+  setCapped(storyUrlCache, path, { url, at: Date.now() });
   return url;
 }
 
@@ -165,7 +173,8 @@ export async function fetchMyViewedStoryIds(myId: string): Promise<Set<string>> 
     .from('story_views')
     .select('story_id')
     .eq('viewer_id', myId);
-  if (error || !data) return new Set();
+  if (error) throw error;
+  if (!data) return new Set();
   return new Set((data as { story_id: string }[]).map((r) => r.story_id));
 }
 
@@ -185,7 +194,8 @@ export async function getStoryLikeState(
   const { data, error } = await supabase.rpc('get_story_like_state', {
     p_story: storyId,
   });
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
   return data as { liked: boolean; likes: number };
 }
 
@@ -201,7 +211,8 @@ export async function getStoryComments(storyId: string): Promise<StoryComment[]>
   const { data, error } = await supabase.rpc('get_story_comments', {
     p_story: storyId,
   });
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return data as StoryComment[];
 }
 
@@ -209,6 +220,7 @@ export async function getStoryStats(storyId: string): Promise<StoryStats | null>
   const { data, error } = await supabase.rpc('get_story_stats', {
     p_story: storyId,
   });
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
   return data as StoryStats;
 }

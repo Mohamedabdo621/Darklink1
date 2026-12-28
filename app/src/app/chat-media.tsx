@@ -49,13 +49,20 @@ export default function ChatMedia() {
   const [items, setItems] = useState<Message[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  // فشل الجلب حالة خطأ صريحة (مش «لا وسائط») — بتظهر بس لو مفيش
+  // وسائط معروضة أصلًا، عشان إعادة جلب فاشلة ما تمسحش الشبكة
+  const [loadError, setLoadError] = useState(false);
+  // بلاطات رابطها موجود بس الصورة نفسها فشلت تتحمل
+  const [failedTiles, setFailedTiles] = useState<ReadonlySet<string>>(new Set());
   // مقفول افتراضيًا لحد ما حالة المنع تتأكد من الخادم — فشل الجلب
   // ما يفتحش التحميل بالغلط
   const [downloadBlocked, setDownloadBlocked] = useState(true);
 
-  useEffect(() => {
+  const load = useCallback(async () => {
+    // من غير معرّف محادثة مفيش حاجه تتحمل — العرض بيطلع حالة
+    // خطأ صريحة بدل هيكل تحميل ما بيخلصش
     if (!conversationId) return;
-    (async () => {
+    try {
       // select('*') زي شاشة الشات: عمود القائمة اختياري في المخطط،
       // وتسميته صراحة كانت هتوقع الاستعلام كله لو مش موجود
       const { data: conv } = await supabase
@@ -80,9 +87,29 @@ export default function ChatMedia() {
         }),
       );
       setUrls(map);
+      setFailedTiles(new Set());
+      setLoadError(false);
+    } catch {
+      // فشل الشبكة: الوسائط المعروضة تفضل، ولو مفيش وسائط أصلًا
+      // تظهر حالة خطأ بإعادة محاولة بدل «لا وسائط» الكاذبة
+      setLoadError(true);
+    } finally {
       setLoading(false);
-    })();
+    }
   }, [conversationId, activeIdentityId]);
+
+  useEffect(() => {
+    // جلب بيانات عند فتح الشاشة/تبديل الهوية — مزامنة مع الخادم،
+    // وكل setState بعد await
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+  }, [load]);
+
+  const retry = useCallback(() => {
+    setLoading(true);
+    setLoadError(false);
+    void load();
+  }, [load]);
 
   // الطرف التاني فعّل/لغى منع التحميل والشبكة مفتوحة — يسري فورًا
   // زي شاشة الشات، من غير ما نستنى إعادة فتح الشاشة
@@ -119,20 +146,25 @@ export default function ChatMedia() {
       // الفيديو متوقف مؤقتًا: بلاطة الفيديو عنصر نائب لا يفتح عارضًا
       if (!VIDEO_ENABLED && m.type === 'video') return;
       const url = urls[m.id];
-      if (!url) return;
+      // بلاطة بلا رابط أو صورتها فشلت: الدوس إعادة محاولة تحميل
+      // بدل بلاطة فاضية ما بتعملش حاجه
+      if (!url || failedTiles.has(m.id)) {
+        void load();
+        return;
+      }
       router.push({
         pathname: '/media-viewer',
         params: { url, type: m.type, downloadable: downloadBlocked ? '0' : '1' },
       });
     },
-    [urls, downloadBlocked],
+    [urls, downloadBlocked, failedTiles, load],
   );
 
-  if (loading) {
+  if (loading && conversationId) {
     return (
       <View style={[styles.root, { paddingTop: insets.top + spacing.sm }]}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} hitSlop={10}>
             <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
           </TouchableOpacity>
           <Text style={styles.title}>{t('chat.menuMedia')}</Text>
@@ -155,18 +187,37 @@ export default function ChatMedia() {
         ? { onContextMenu: (e: { preventDefault: () => void }) => e.preventDefault() }
         : {})}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} hitSlop={10}>
           <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>{t('chat.menuMedia')}</Text>
       </View>
       {items.length === 0 ? (
-        <View style={styles.center}>
-          <Ionicons name="images-outline" size={40} color={colors.faint} />
-          <Text style={{ color: colors.muted, fontSize: fonts.sizes.md, marginTop: spacing.sm }}>
-            {t('chat.noMedia')}
-          </Text>
-        </View>
+        loadError || !conversationId ? (
+          <View style={styles.center}>
+            <Ionicons name="cloud-offline-outline" size={40} color={colors.faint} />
+            <Text
+              style={{
+                color: colors.muted,
+                fontSize: fonts.sizes.md,
+                marginTop: spacing.sm,
+                textAlign: 'center',
+                paddingHorizontal: spacing.lg,
+              }}>
+              {t('chat.loadMediaFailed')}
+            </Text>
+            <TouchableOpacity onPress={retry} hitSlop={8} style={styles.retryBtn}>
+              <Text style={styles.retryText}>{t('common.retry')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.center}>
+            <Ionicons name="images-outline" size={40} color={colors.faint} />
+            <Text style={{ color: colors.muted, fontSize: fonts.sizes.md, marginTop: spacing.sm }}>
+              {t('chat.noMedia')}
+            </Text>
+          </View>
+        )
       ) : (
         <FlatList
           data={items}
@@ -177,14 +228,22 @@ export default function ChatMedia() {
             <TouchableOpacity style={styles.tile} onPress={() => open(item)}>
               {!VIDEO_ENABLED && item.type === 'video' ? (
                 <VideoPlaceholder compact style={styles.thumb} />
-              ) : urls[item.id] ? (
+              ) : urls[item.id] && !failedTiles.has(item.id) ? (
                 <Image
                   source={{ uri: urls[item.id] }}
                   style={styles.thumb}
                   resizeMode="cover"
+                  onError={() =>
+                    setFailedTiles((prev) => new Set(prev).add(item.id))
+                  }
                 />
               ) : (
-                <View style={[styles.thumb, styles.tileLoading]} />
+                // الروابط اتحسمت قبل عرض الشبكة، فغياب الرابط أو فشل
+                // الصورة حالة نهائية مش تحميل — أيقونة صريحة بدل
+                // بلاطة فاضية، والدوس عليها يعيد المحاولة
+                <View style={[styles.thumb, styles.tileLoading]}>
+                  <Ionicons name="image-outline" size={26} color={colors.faint} />
+                </View>
               )}
               {item.type === 'video' && VIDEO_ENABLED ? (
                 <View style={styles.playBadge}>
@@ -226,7 +285,17 @@ const makeStyles = (colors: ThemeColors) =>
     },
     skeletonGrid: { flexDirection: 'row', flexWrap: 'wrap', padding: 1 },
     skeletonTile: { width: '33.333%', borderRadius: 0 },
-    tileLoading: { backgroundColor: colors.surfaceLight },
+    tileLoading: {
+      backgroundColor: colors.surfaceLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    retryBtn: { marginTop: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
+    retryText: {
+      color: colors.primary,
+      fontSize: fonts.sizes.md,
+      fontWeight: fonts.weights.bold,
+    },
     playBadge: {
       position: 'absolute',
       top: 0,

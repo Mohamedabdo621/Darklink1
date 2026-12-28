@@ -13,11 +13,17 @@ import { supabase } from '../lib/supabase';
 import type { Profile } from '../lib/types';
 import { fetchMyProfileResult } from '../services/profile';
 import { registerPushToken, unregisterPushToken } from '../services/push';
+import {
+  CACHED_PROFILE_KEY,
+  clearAccountLocalData,
+} from '../lib/accountCleanup';
 
 /** آخر ملف معروف للمستخدم، محفوظ محليًا — احتياطي لبوابة إكمال
  *  البيانات: لو جلب الملف فشل/اتأخر، البوابة بتستخدم تاريخ الميلاد
- *  المحفوظ هنا بدل ما تحوّل المستخدم لصفحة إكمال البيانات كل مرة. */
-export const CACHED_PROFILE_KEY = 'darklink:cached-profile';
+ *  المحفوظ هنا بدل ما تحوّل المستخدم لصفحة إكمال البيانات كل مرة.
+ *  المفتاح نفسه معرّف في lib/accountCleanup (مصدر واحد مع مسح
+ *  الخروج) وبيتعاد تصديره هنا للي بيستورده من السياق. */
+export { CACHED_PROFILE_KEY };
 
 export async function getCachedProfile(): Promise<Profile | null> {
   try {
@@ -112,6 +118,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const loadProfile = useCallback(async (userId: string | null) => {
     userIdRef.current = userId;
     if (!userId) {
+      // مفيش جلسة (خروج/انتهاء بلا خروج صريح/أول فتحة بعد انتهاء):
+      // محلي الحساب السابق يتمسح، مش بس ملفه المحفوظ — كاشات
+      // ومسودات وطابور وملفات فويس/مرة-واحدة ما تفضلش على الجهاز.
+      // (فشل شبكة مؤقت أثناء استعادة الجلسة بيحفظ الجلسة في
+      // supabase-js ومبيوصلش هنا بجلسة فاضية، فالأوفلاين سليم.)
+      const cached = await getCachedProfile();
+      if (cached?.id) await clearAccountLocalData(cached.id);
       setProfile(null);
       setSuspended(null);
       setProfileError(false);
@@ -119,8 +132,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     // فتح فوري بلا نت: آخر ملف محفوظ لنفس الحساب يتعرض فورًا،
-    // والجلب من الخادم يحدّثه بالخلفية. حساب مختلف ما ياخدش ملف غيره.
+    // والجلب من الخادم يحدّثه بالخلفية. حساب مختلف ما ياخدش ملف
+    // غيره — ومحلي الحساب السابق بيتمسح قبل أي عرض للحساب الجديد
+    // (تبديل مباشر أو دخول بعد انتهاء جلسة السابق).
     const cached = await getCachedProfile();
+    if (cached && cached.id !== userId) {
+      await clearAccountLocalData(cached.id);
+    }
     const cachedMine = cached && cached.id === userId ? cached : null;
     if (cachedMine && !cachedMine.is_suspended) {
       setSuspended(null);
@@ -149,9 +167,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await loadProfile(data.session?.user.id ?? null);
       if (mounted) setLoading(false);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange(async (_event, s) => {
+    const { data: sub } = supabase.auth.onAuthStateChange(async (event, s) => {
+      const prev = userIdRef.current;
+      const next = s?.user.id ?? null;
       setSession(s);
-      if (s?.user.id !== userIdRef.current) await loadProfile(s?.user.id ?? null);
+      // انتهاء جلسة بلا خروج صريح (refresh مرفوض/جلسة اتشالت
+      // خادميًا) بييجي SIGNED_OUT من supabase-js — حتى لو التطبيق
+      // كان مقفول وقت الانتهاء، الحدث بيتلحق عند أول فتحة — وتبديل
+      // حساب مباشر بييجي بمعرّف مختلف. في الحالتين محلي الحساب
+      // السابق يتمسح قبل تحميل الجديد/عرض شاشة الدخول. الخروج
+      // الصريح بيعدّي هنا كمان، ومسحه التاني في signOut مكرر آمن.
+      if (event === 'SIGNED_OUT' || (prev && prev !== next)) {
+        const target =
+          prev && prev !== next
+            ? prev
+            : ((await getCachedProfile())?.id ?? null);
+        if (target && target !== next) {
+          await clearAccountLocalData(target);
+        }
+      }
+      if (next !== prev || event === 'SIGNED_OUT') {
+        await loadProfile(next);
+      }
       setLoading(false);
     });
     return () => {
@@ -186,12 +223,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [profile?.id]);
 
   const signOut = useCallback(async () => {
-    if (userIdRef.current) await unregisterPushToken(userIdRef.current);
+    const uid = userIdRef.current;
+    if (uid) await unregisterPushToken(uid);
     await supabase.auth.signOut();
     setProfile(null);
     setSuspended(null);
     setSession(null);
-    void cacheProfile(null);
+    // عزل الحساب: المحفوظ المحلي بتاع الحساب الخارج يتمسح (كاش
+    // تبويبات/شات/مسودات/طابور/ملف) فما يفضلش على الجهاز لغيره.
+    await clearAccountLocalData(uid);
   }, []);
 
   return (

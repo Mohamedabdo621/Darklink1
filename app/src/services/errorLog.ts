@@ -56,17 +56,14 @@ export async function logError(error: unknown, route?: string): Promise<void> {
   }
 }
 
-/** أحدث الأخطاء للوحة الأدمن (قراءة فقط) — [] لو الجدول مش موجود أو فشل الجلب. */
+/** أحدث الأخطاء للوحة الأدمن (قراءة فقط) — فشل الجلب بيرمي الخطأ
+ *  (مش [] صالحة) عشان المستدعي يحافظ على المعروض القديم. */
 export async function fetchRecentErrors(limit = 50): Promise<ErrorLogRow[]> {
-  try {
-    const { data, error } = await supabase
-      .from('error_logs')
-      .select('id, user_id, message, stack, route, created_at')
-      .order('created_at', { ascending: false })
-      .limit(limit);
-    if (error || !data) return [];
-    return data as ErrorLogRow[];
-  } catch {
-    return [];
-  }
+  const { data, error } = await supabase
+    .from('error_logs')
+    .select('id, user_id, message, stack, route, created_at')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data ?? []) as ErrorLogRow[];
 }

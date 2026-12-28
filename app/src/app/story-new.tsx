@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { Image, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { isAppRTL } from '../lib/direction';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
@@ -14,7 +14,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { compressImage } from '../lib/compressImage';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
-import { uploadMedia } from '../lib/mediaStorage';
+import { deleteMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
 import { fonts, spacing } from '../theme';
 import { VIDEO_ENABLED } from '../lib/featureFlags';
 
@@ -63,6 +63,33 @@ export default function StoryNew() {
   const { profile: me } = useAuth();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  // إلغاء نشر الستوري أثناء الرفع: يوقف الرفع فعلًا وما يطردش
+  // الشاشة الحالية بتنبيه/رجوع متأخر (نفس إصلاح نشر المنشور).
+  const publishControlRef = useRef<{
+    cancelled: boolean;
+    controller: AbortController;
+    abortUpload: (() => void) | null;
+  } | null>(null);
+  useEffect(
+    () => () => {
+      const c = publishControlRef.current;
+      if (c) {
+        c.cancelled = true;
+        c.abortUpload?.();
+        c.controller.abort();
+      }
+    },
+    [],
+  );
+  const onCancel = () => {
+    const c = publishControlRef.current;
+    if (busy && c) {
+      c.cancelled = true;
+      c.abortUpload?.();
+      c.controller.abort();
+    }
+    router.back();
+  };
   /** جمهور الستوري: الكل أو المقربون بس */
   const [audience, setAudience] = useState<'all' | 'close_friends'>('all');
   // قصة صورة: الصورة المختارة + التعليق (caption) قبل النشر
@@ -80,16 +107,30 @@ export default function StoryNew() {
       appAlert(t('common.error'), t('timeline.empty'));
       return;
     }
+    if (busy) return;
+    const control = { cancelled: false, controller: new AbortController(), abortUpload: null as (() => void) | null };
+    publishControlRef.current = control;
     setBusy(true);
-    const { error } = await supabase.from('stories').insert({
-      user_id: me.id,
-      type: 'text',
-      body: text.trim(),
-      audience,
-      shown_name: null,
-      author_avatar_url: null,
-    });
+    const { data, error } = await supabase
+      .from('stories')
+      .insert({
+        user_id: me.id,
+        type: 'text',
+        body: text.trim(),
+        audience,
+        shown_name: null,
+        author_avatar_url: null,
+      })
+      .select('id')
+      .abortSignal(control.controller.signal);
+    if (publishControlRef.current === control) publishControlRef.current = null;
     setBusy(false);
+    if (control.cancelled) {
+      if (!error && data?.[0]?.id) {
+        await supabase.from('stories').delete().eq('id', data[0].id);
+      }
+      return;
+    }
     if (!error) router.back();
     else appAlert(t('common.error'), t('common.error'));
   };
@@ -117,31 +158,55 @@ export default function StoryNew() {
   };
 
   const postImage = async () => {
-    if (!imageUri) return;
+    if (!imageUri || busy) return;
+    const control = { cancelled: false, controller: new AbortController(), abortUpload: null as (() => void) | null };
+    publishControlRef.current = control;
     setBusy(true);
     try {
     // ضغط قبل الرفع: أطول ضلع 1080 @ 80% — مع الحفاظ على نسبة الأبعاد.
     const uri = await compressImage(imageUri, { maxSide: 1080, quality: 0.8 });
+    if (control.cancelled) return;
     const bytes = await readLocalFileBytes(uri);
-    const stored = await uploadMedia('stories', `${me.id}/${Date.now()}.jpg`, bytes, 'image/jpeg');
+    const stored = await uploadMediaWithProgress('stories', `${me.id}/${Date.now()}.jpg`, bytes, 'image/jpeg', {
+      registerAbort: (abort) => {
+        control.abortUpload = abort;
+      },
+    });
+    if (control.cancelled) {
+      if (stored) await deleteMedia('stories', stored);
+      return;
+    }
     let ok = false;
     if (stored) {
-      const { error } = await supabase.from('stories').insert({
-        user_id: me.id,
-        type: 'image',
-        media_path: stored,
-        caption: caption.trim() ? caption.trim() : null,
-        audience,
-        shown_name: null,
-        author_avatar_url: null,
-      });
+      const { data, error } = await supabase
+        .from('stories')
+        .insert({
+          user_id: me.id,
+          type: 'image',
+          media_path: stored,
+          caption: caption.trim() ? caption.trim() : null,
+          audience,
+          shown_name: null,
+          author_avatar_url: null,
+        })
+        .select('id')
+        .abortSignal(control.controller.signal);
       ok = !error;
+      if (control.cancelled) {
+        if (ok && data?.[0]?.id) {
+          await supabase.from('stories').delete().eq('id', data[0].id);
+        }
+        await deleteMedia('stories', stored);
+        return;
+      }
+      if (!ok) await deleteMedia('stories', stored);
     }
     if (ok) router.back();
     else appAlert(t('common.error'), t('common.error'));
     } catch {
-      appAlert(t('common.error'), t('common.error'));
+      if (!control.cancelled) appAlert(t('common.error'), t('common.error'));
     } finally {
+      if (publishControlRef.current === control) publishControlRef.current = null;
       setBusy(false);
     }
   };
@@ -220,7 +285,7 @@ export default function StoryNew() {
     <Screen>
       <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
+        <TouchableOpacity onPress={onCancel} hitSlop={10}>
           <Ionicons name="close" size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>{t('home.addStory')}</Text>

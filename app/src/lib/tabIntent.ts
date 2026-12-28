@@ -22,6 +22,18 @@
 //   معلّقة؛ أثناء النية المعلّقة أي مسار غير الهدف صدى/قديم.
 // - تراجع الـ 50ms مربوط برقم تسلسل دوسة: لو جت نية أحدث أو
 //   الدوسة اكتملت، التراجع بيتلغي وما بيتنفّذش أبدًا.
+// - نية بهدف معلّقة لها watchdog ‏(900ms): لو حدث الاستقرار
+//   ضاع/ما جاش (الـ pager واقف أصلًا على الهدف أو حدثه اتبلع)،
+//   النية بتتصفّى والصفحة المرئية فعلًا بتتزامن مسارها مرة
+//   واحدة — بدل نية معلّقة للأبد بترمي أي تنقّل بعدها. وصول
+//   متأخر للهدف الأصلي بعدها بيتقبل مرة واحدة وبيتزامن.
+// - دوسة على هدف النية المعلّقة نفسه مش «لا شيء»: بتعيد تأكيد
+//   setPage وبتجدّد الـ watchdog، ولو الصفحة المرئية هي الهدف
+//   أصلًا بتتصفّى النية وبيتزامن المسار فورًا مرة واحدة.
+// - الاستقرار الوسيط أثناء نية معلّقة بيترمي بس، من غير إعادة
+//   setPage للهدف — الأمر اتبعت أصلًا وإعادته بتعيد تشغيل
+//   الانزلاق/بتعمل اهتزاز؛ لو الـ pager وقف في النص فعلًا،
+//   الـ watchdog بيصفّي النية وبيزامن المرئية.
 //
 // المنسّق بيرجّع أفعال (setPage/navigate/جدولة تراجع) والـ
 // layout بينفّذها — كده نفس المنطق بيتختبر بمحاكاة دوسات
@@ -38,6 +50,8 @@ export type TabIntentAction =
   | { type: 'navigate'; target: number; seq: number }
   | { type: 'scheduleFallback'; seq: number; delayMs: number }
   | { type: 'cancelFallback' }
+  | { type: 'scheduleWatchdog'; seq: number; delayMs: number }
+  | { type: 'cancelWatchdog' }
   | { type: 'dropRoute'; target: number; seq: number }
   | { type: 'dropSettle'; target: number; seq: number };
 
@@ -53,6 +67,17 @@ export interface TabIntentSnapshot {
 
 /** مهلة تراجع الدوسة اللي انزلقت بره الزر قبل اكتمالها. */
 export const TAB_PRESS_FALLBACK_MS = 50;
+
+/**
+ * مهلة watchdog النية المعلّقة: انزلاق الـ pager الناتيف
+ * بيخلص وبيبلّغ استقراره قبل كده بكتير، فلو عدّت المهلة
+ * والنية لسه معلّقة فحدث الاستقرار ضاع — النية بتتصفّى
+ * والصفحة المرئية بتتزامن مرة واحدة بدل تعليق للأبد.
+ * السحبة اليدوية مستثناة (هدفها null): الإصبع ممكن يمسك
+ * الصفحة أطول من المهلة، واستقرارها هو مصدر الحقيقة،
+ * وأي دوسة تبويب بعدها بتلغيها كنية أحدث عادي.
+ */
+export const TAB_INTENT_WATCHDOG_MS = 900;
 
 interface TabIntent {
   seq: number;
@@ -74,6 +99,13 @@ export class TabIntentCoordinator {
     observed: boolean;
   } | null = null;
   private deferredRouteTarget: number | null = null;
+  /**
+   * هدف نية صفّاها الـ watchdog قبل ما الـ pager يوصلها:
+   * أول استقرار متأخر عليها بيتقبل كوصول حقيقي وبيتزامن
+   * مرة واحدة، بدل ما يترمي كصدى قديم ويرجع setPage
+   * للصفحة اللي الـ watchdog زامنها.
+   */
+  private watchdogLateTarget: number | null = null;
   private commandedPage: number;
   private visualPageValue: number;
   private listeners = new Set<() => void>();
@@ -176,9 +208,10 @@ export class TabIntentCoordinator {
     this.staleTargets.clear();
     this.issuedRoute = null;
     this.deferredRouteTarget = null;
+    this.watchdogLateTarget = null;
     this.commandedPage = page;
     this.visualPageValue = page;
-    return [{ type: 'cancelFallback' }];
+    return [{ type: 'cancelFallback' }, { type: 'cancelWatchdog' }];
   }
 
   private startIntent(
@@ -205,6 +238,8 @@ export class TabIntentCoordinator {
       // صدى قديم، مش تنقّل خارجي
       this.staleTargets.add(this.issuedRoute.target);
     }
+    // نية جديدة بتلغي سماح الوصول المتأخر لهدف watchdog قديم
+    this.watchdogLateTarget = null;
     this.seqCounter += 1;
     const intent: TabIntent = {
       seq: this.seqCounter,
@@ -223,16 +258,72 @@ export class TabIntentCoordinator {
     return intent;
   }
 
+  /** فعل تسليح watchdog نية بهدف — السحبة (هدف null) بلا watchdog. */
+  private watchdogAction(intent: TabIntent): TabIntentAction[] {
+    if (intent.target === null) return [];
+    return [
+      {
+        type: 'scheduleWatchdog',
+        seq: intent.seq,
+        delayMs: TAB_INTENT_WATCHDOG_MS,
+      },
+    ];
+  }
+
   /**
    * لمس زر تبويب: نية جديدة فورًا والـ pager بيتحرك من لحظة
-   * اللمس. دوسة على هدف النية المعلّقة نفسه أو على الصفحة
-   * الحالية بلا نية معلّقة = لا شيء.
+   * اللمس. دوسة على هدف النية المعلّقة نفسه بتعيد تأكيده
+   * (setPage + watchdog متجدّد، أو تصفية ومزامنة مسار فورًا
+   * لو الصفحة المرئية هي الهدف أصلًا) بدل «لا شيء» — لو
+   * الأمر الأول ضاع، الدوسة التانية هي اللي بتصلّح.
+   * visiblePage/pathnameIndex من الـ layout (أقرب صفحة
+   * مرئية وتبويب المسار الحالي، ‎-1 فوق التبويبات).
    */
-  pressIn(index: number): TabIntentAction[] {
+  pressIn(
+    index: number,
+    context?: { visiblePage?: number; pathnameIndex?: number },
+  ): TabIntentAction[] {
     if (this.pending?.target === index && this.pending.source !== 'swipe') {
+      const seq = this.pending.seq;
+      if (context?.visiblePage === index) {
+        // الـ pager واقف على الهدف فعلًا وحدث الاستقرار ضاع:
+        // النية بتتصفّى والمسار بيتزامن مرة واحدة دلوقتي
+        this.pending = null;
+        this.commandedPage = index;
+        this.visualPageValue = index;
+        return [
+          { type: 'cancelFallback' },
+          { type: 'cancelWatchdog' },
+          ...this.finishSettle(index, seq, context.pathnameIndex ?? -1),
+        ];
+      }
+      // إعادة تأكيد: نفس النية ورقمها، بس الدوسة دي بقت
+      // دوسة جديدة عليها (اكتمالها/انزلاقها يتحسب من هنا)
+      // والأمر بيتبعت تاني والـ watchdog بيبدأ من الصفر
+      this.pending.source = 'press';
+      this.pending.pressCompleted = false;
+      this.visualPageValue = index;
+      return [
+        { type: 'cancelFallback' },
+        { type: 'setPage', target: index, seq },
+        {
+          type: 'scheduleWatchdog',
+          seq,
+          delayMs: TAB_INTENT_WATCHDOG_MS,
+        },
+      ];
+    }
+    if (!this.pending && index === this.commandedPage) {
+      // الصفحة الحالية نفسها: لا حركة pager، بس لو المسار
+      // مش متزامن معاها (صدى/تصفية watchdog سابقة) الدوسة
+      // بتصلّح المسار مرة واحدة. فوق التبويبات (‎-1) المزامنة
+      // بتتأجل للرجوع بدل سحب المستخدم من الشاشة اللي فوق.
+      const pathnameIndex = context?.pathnameIndex;
+      if (pathnameIndex !== undefined && pathnameIndex !== index) {
+        return this.finishSettle(index, this.seqCounter, pathnameIndex);
+      }
       return [];
     }
-    if (!this.pending && index === this.commandedPage) return [];
     // دوسة سابقة غير مكتملة اتلغت بدوسة أحدث: تراجع الدوسة
     // الأحدث (لو انزلقت) يرجع لصفحة الانطلاق الأصلية، مش
     // لهدف دوسة ما اكتملتش أصلًا. الدوسة المكتملة هدفها
@@ -245,6 +336,7 @@ export class TabIntentCoordinator {
     return [
       { type: 'cancelFallback' },
       { type: 'setPage', target: index, seq: intent.seq },
+      ...this.watchdogAction(intent),
     ];
   }
 
@@ -305,7 +397,10 @@ export class TabIntentCoordinator {
       this.pending.target,
       true,
     );
-    return [{ type: 'setPage', target: from, seq: intent.seq }];
+    return [
+      { type: 'setPage', target: from, seq: intent.seq },
+      ...this.watchdogAction(intent),
+    ];
   }
 
   /**
@@ -315,7 +410,9 @@ export class TabIntentCoordinator {
   dragStart(): TabIntentAction[] {
     if (this.pending?.source === 'swipe') return [];
     this.startIntent('swipe', null, this.commandedPage, true);
-    return [{ type: 'cancelFallback' }];
+    // السحبة بلا watchdog (الإصبع ممكن يمسك الصفحة طويلًا)
+    // وبتلغي watchdog النية اللي لغتها
+    return [{ type: 'cancelFallback' }, { type: 'cancelWatchdog' }];
   }
 
   /**
@@ -327,29 +424,41 @@ export class TabIntentCoordinator {
   settle(index: number, pathnameIndex: number): TabIntentAction[] {
     if (this.pending) {
       if (this.pending.target !== null && index !== this.pending.target) {
-        // استقرار وسيط/قديم أثناء نية أحدث: بيترمي، لا مسار
-        // بيتحرك له ولا صفحة حالية بتتكتب بيه — بس بنأكد على
-        // الهدف الأخير نفسه لو الانزلاق له اتعطّل في النص.
+        // استقرار وسيط/قديم أثناء نية أحدث: بيترمي بس — لا
+        // مسار بيتحرك له ولا صفحة حالية بتتكتب بيه، وبلا
+        // إعادة setPage للهدف: الأمر اتبعت أصلًا وإعادته مع
+        // كل استقرار وسيط بتعيد تشغيل الانزلاق من النص.
+        // لو الـ pager وقف هنا فعلًا، الـ watchdog بيصفّي
+        // النية وبيزامن الصفحة المرئية مرة واحدة.
         this.visualPageValue = this.pending.target;
         return [
           { type: 'dropSettle', target: index, seq: this.pending.seq },
-          {
-            type: 'setPage',
-            target: this.pending.target,
-            seq: this.pending.seq,
-          },
         ];
       }
       const seq = this.pending.seq;
       this.pending = null;
       this.commandedPage = index;
       this.visualPageValue = index;
-      return this.finishSettle(index, seq, pathnameIndex);
+      return [
+        { type: 'cancelWatchdog' },
+        ...this.finishSettle(index, seq, pathnameIndex),
+      ];
     }
     if (index === this.commandedPage) {
       // تقرير استقرار مكرر لنفس الصفحة النهائية: لا شيء،
-      // والمسار اتزامن مرة واحدة عند أول استقرار
+      // والمسار اتزامن مرة واحدة عند أول استقرار — ووصول
+      // متأخر لهدف watchdog ما عادش منتظر بعد تأكيد دي
+      this.watchdogLateTarget = null;
       return [];
+    }
+    if (index === this.watchdogLateTarget) {
+      // وصول متأخر حقيقي لهدف صفّاه الـ watchdog وزامن
+      // المرئية وقتها: الـ pager وصل أخيرًا، فبيتقبل مرة
+      // واحدة وبيتزامن مساره — مش صدى يترمي ويرجع setPage
+      this.watchdogLateTarget = null;
+      this.commandedPage = index;
+      this.visualPageValue = index;
+      return this.finishSettle(index, this.seqCounter, pathnameIndex);
     }
     // استقرار على صفحة غير الحالية بلا نية معلّقة: حدث قديم
     // متأخر من دوسة ملغية (السحبة الحقيقية بتبدأ بـ dragStart
@@ -359,6 +468,41 @@ export class TabIntentCoordinator {
     return [
       { type: 'dropSettle', target: index, seq: this.seqCounter },
       { type: 'setPage', target: this.commandedPage, seq: this.seqCounter },
+    ];
+  }
+
+  /**
+   * انتهاء watchdog نية معلّقة: حدث الاستقرار ما جاش في
+   * مهلته، فالنية بتتصفّى والصفحة المرئية فعلًا (visiblePage
+   * من الـ layout) بتبقى الحقيقة ومسارها بيتزامن مرة واحدة
+   * (أو بيتأجل فوق التبويبات زي الاستقرار العادي). watchdog
+   * نية قديمة/مكتملة بيترمي برقم التسلسل. لو المرئية مش
+   * الهدف، وصول متأخر للهدف الأصلي بيتقبل مرة في settle.
+   */
+  watchdogFired(
+    seq: number,
+    visiblePage: number,
+    pathnameIndex: number,
+  ): TabIntentAction[] {
+    if (
+      !this.pending ||
+      this.pending.seq !== seq ||
+      this.pending.target === null
+    ) {
+      return [];
+    }
+    const target = this.pending.target;
+    const visible =
+      Number.isInteger(visiblePage) && visiblePage >= 0
+        ? visiblePage
+        : target;
+    this.pending = null;
+    this.watchdogLateTarget = visible === target ? null : target;
+    this.commandedPage = visible;
+    this.visualPageValue = visible;
+    return [
+      { type: 'cancelFallback' },
+      ...this.finishSettle(visible, seq, pathnameIndex),
     ];
   }
 
@@ -467,6 +611,7 @@ export class TabIntentCoordinator {
     return [
       { type: 'cancelFallback' },
       { type: 'setPage', target: activeIndex, seq: intent.seq },
+      ...this.watchdogAction(intent),
     ];
   }
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
@@ -19,6 +19,7 @@ import {
   fetchTimeline,
   postMediaUrl,
   toggleFollow,
+  togglePostLike,
 } from '../../services/timeline';
 import type { Post, PostComment } from '../../lib/types';
 import { fonts, radius, spacing } from '../../theme';
@@ -81,9 +82,26 @@ export default function PostDetail() {
   const [editingComment, setEditingComment] = useState<CommentRow | null>(null);
   // حالة متابعة صاحب المنشور — من بيانات المنشور المحملة (following_author)
   const [following, setFollowing] = useState(false);
+  // إعجاب متفائل بقفل وتراجع عند الفشل — القلب كان عرضًا بس بلا دوس
+  const [likeBusy, setLikeBusy] = useState(false);
+  const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
+  const commentsY = useRef(0);
+  // صورتي في صندوق التعليق — كانت uri={null} ثابتة فدايمًا حرف أول
+  const [myAvatar, setMyAvatar] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    avatarSignedUrl(profile?.avatar_url ?? null).then((url) => {
+      if (live) setMyAvatar(url);
+    });
+    return () => {
+      live = false;
+    };
+  }, [profile?.avatar_url]);
 
   const load = useCallback(async () => {
     if (!id) return;
+    try {
     const rows = await fetchTimeline();
     let found = rows.find((p) => p.id === id) ?? null;
     // البوست مش في التايم لاين بتاعي (زي البوست الأصلي من إعادة نشر
@@ -106,6 +124,10 @@ export default function PostDetail() {
     }
     setAvatars(urls);
     setLoaded(true);
+    } catch {
+      // فشل الشبكة: المنشور والتعليقات المعروضين يفضلوا زي ما
+      // هم، ومفيش loaded بيتعلم كأن المنشور اتحذف/فاضي
+    }
   }, [id]);
 
   useFocusEffect(
@@ -115,42 +137,55 @@ export default function PostDetail() {
   );
 
   const submit = async () => {
-    if (!id || !profile || body.trim().length < 1) return;
+    if (!id || !profile || body.trim().length < 1 || busy) return;
+    const text = body.trim();
     setBusy(true);
-    // تعديل تعليق خاص بي — تحديث مباشر (سياسة post_comments_update_own:
-    // الكاتب بس) + ختم edited_at
-    if (editingComment) {
-      const { error } = await supabase
-        .from('post_comments')
-        .update({ body: body.trim(), edited_at: new Date().toISOString() })
-        .eq('id', editingComment.id);
-      setBusy(false);
-      if (!error) {
-        setBody('');
-        setEditingComment(null);
-        load();
-      } else {
-        appAlert(t('common.error'), t('misc.commentEditFailed'));
+    try {
+      // تعديل تعليق خاص بي — تحديث مباشر (سياسة post_comments_update_own:
+      // الكاتب بس) + ختم edited_at. النص ووضع التعديل يفضلوا لو فشل
+      // الحفظ أو اترفض بصمت (صفر صفوف) عشان ما يضيعش.
+      if (editingComment) {
+        const { data, error } = await supabase
+          .from('post_comments')
+          .update({ body: text, edited_at: new Date().toISOString() })
+          .eq('id', editingComment.id)
+          .select('id');
+        if (!error && data && data.length > 0) {
+          setBody('');
+          setEditingComment(null);
+          load();
+        } else {
+          appAlert(t('common.error'), t('misc.commentEditFailed'));
+        }
+        return;
       }
-      return;
-    }
-    if (replyTo) {
-      const res = await addPostCommentReply(id, activeIdentityId, body.trim(), replyTo.id);
-      setBusy(false);
+      if (replyTo) {
+        const res = await addPostCommentReply(id, activeIdentityId, text, replyTo.id);
+        if (res.ok) {
+          setBody('');
+          setReplyTo(null);
+          load();
+        } else {
+          appAlert(t('common.error'), t('misc.replySendFailed'));
+        }
+        return;
+      }
+      const res = await addPostComment(id, text);
       if (res.ok) {
         setBody('');
-        setReplyTo(null);
         load();
       } else {
-        appAlert(t('common.error'), t('misc.replySendFailed'));
+        // كان الفشل صامتًا: النص يفضل والتنبيه يقول إنه ما اتبعتش
+        appAlert(t('common.error'), t('misc.commentSendFailed'));
       }
-      return;
-    }
-    const res = await addPostComment(id, body.trim());
-    setBusy(false);
-    if (res.ok) {
-      setBody('');
-      load();
+    } catch {
+      // استثناء شبكة/مهلة: النص ووضع الرد/التعديل زي ما هم
+      appAlert(
+        t('common.error'),
+        t(editingComment ? 'misc.commentEditFailed' : replyTo ? 'misc.replySendFailed' : 'misc.commentSendFailed'),
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -192,11 +227,15 @@ export default function PostDetail() {
         </View>
       </View>
       <View style={styles.commentActions}>
-        <TouchableOpacity onPress={() => startReply(c)} hitSlop={6}>
+        <TouchableOpacity
+          onPress={() => startReply(c)}
+          hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}>
           <Text style={styles.actionText}>{t('misc.reply')}</Text>
         </TouchableOpacity>
         {(c.is_mine ?? isMyIdentityId(c.user_id)) ? (
-          <TouchableOpacity onPress={() => startEdit(c)} hitSlop={6}>
+          <TouchableOpacity
+            onPress={() => startEdit(c)}
+            hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}>
             <Text style={styles.actionText}>{t('common.edit')}</Text>
           </TouchableOpacity>
         ) : null}
@@ -204,10 +243,40 @@ export default function PostDetail() {
     </View>
   );
 
+  const onToggleLike = async () => {
+    if (!post || likeBusy) return;
+    const wasLiked = post.liked_by_me;
+    setLikeBusy(true);
+    setPost({ ...post, liked_by_me: !wasLiked, likes_count: post.likes_count + (wasLiked ? -1 : 1) });
+    const res = await togglePostLike(post.id);
+    setLikeBusy(false);
+    if (res.ok && res.liked !== undefined) {
+      setPost((cur) => (cur ? { ...cur, liked_by_me: res.liked!, likes_count: res.likes ?? cur.likes_count } : cur));
+    } else {
+      // تراجع كامل — الإعجاب ما اتسجلش على الخادم
+      setPost((cur) => (cur ? { ...cur, liked_by_me: wasLiked, likes_count: cur.likes_count + (wasLiked ? 1 : -1) } : cur));
+    }
+  };
+
+  /** دوسة عدد التعليقات: انزل لقسم التعليقات وركّز صندوق الكتابة */
+  const goToComments = () => {
+    scrollRef.current?.scrollTo({ y: Math.max(0, commentsY.current - spacing.md), animated: true });
+    inputRef.current?.focus();
+  };
+
+  const followBusyRef = React.useRef(false);
   const onToggleFollow = async () => {
-    if (!post) return;
-    const res = await toggleFollow(post.author_id);
-    if (res.ok && res.following !== undefined) setFollowing(res.following);
+    if (!post || followBusyRef.current) return;
+    followBusyRef.current = true;
+    const was = following;
+    setFollowing(!was);
+    try {
+      const res = await toggleFollow(post.author_id);
+      if (res.ok && res.following !== undefined) setFollowing(res.following);
+      else setFollowing(was);
+    } finally {
+      followBusyRef.current = false;
+    }
   };
 
   if (!profile) return <Screen>{null}</Screen>;
@@ -216,13 +285,13 @@ export default function PostDetail() {
     <Screen edgeToEdge>
       <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>
       <View style={styles.topBar}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
           <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.topTitle}>{t('misc.postTitle')}</Text>
         <View style={{ width: 24 }} />
       </View>
-      <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scrollRef} showsVerticalScrollIndicator={false} style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
         {!loaded ? (
           <View>
             <View style={{ paddingHorizontal: spacing.md }}>
@@ -274,18 +343,26 @@ export default function PostDetail() {
               {new Date(post.created_at).toLocaleString()}
             </Text>
             <View style={styles.interactRow}>
-              <View style={styles.interactItem}>
+              <TouchableOpacity
+                style={styles.interactItem}
+                hitSlop={8}
+                disabled={likeBusy}
+                onPress={() => void onToggleLike()}>
                 <Ionicons
                   name={post.liked_by_me ? 'heart' : 'heart-outline'}
                   size={22}
                   color={post.liked_by_me ? colors.danger : colors.text}
                 />
+              </TouchableOpacity>
+              <TouchableOpacity
+                hitSlop={8}
+                onPress={() => router.push(`/likers?type=post&id=${post.id}`)}>
                 <Text style={styles.interactCount}>{post.likes_count}</Text>
-              </View>
-              <View style={styles.interactItem}>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.interactItem} hitSlop={8} onPress={goToComments}>
                 <Ionicons name="chatbubble-outline" size={21} color={colors.text} />
                 <Text style={styles.interactCount}>{post.comments_count}</Text>
-              </View>
+              </TouchableOpacity>
             </View>
           </View>
         ) : null}
@@ -301,7 +378,16 @@ export default function PostDetail() {
 
         {post ? (
           <>
-            <Text style={styles.section}>{t('timeline.comments')}</Text>
+            <Text
+              style={styles.section}
+              onLayout={(e) => {
+                commentsY.current = e.nativeEvent.layout.y;
+              }}>
+              {t('timeline.comments')}
+            </Text>
+            {comments.length === 0 ? (
+              <Text style={[styles.body, { color: colors.muted }]}>{t('timeline.noComments')}</Text>
+            ) : null}
             {comments
               .filter((c) => !c.parent_comment_id)
               .map((c) => (
@@ -327,7 +413,7 @@ export default function PostDetail() {
                   ? t('misc.editComment')
                   : t('misc.replyToName', { name: replyTo?.shown_name ?? '' })}
               </Text>
-              <TouchableOpacity onPress={cancelComposerMode} hitSlop={8}>
+              <TouchableOpacity onPress={cancelComposerMode} hitSlop={12}>
                 <Ionicons name="close-circle-outline" size={20} color={colors.muted} />
               </TouchableOpacity>
             </View>
@@ -337,12 +423,13 @@ export default function PostDetail() {
               hitSlop={6}
               onPress={() => router.navigate('/(tabs)/profile')}>
               <Avatar
-                uri={null}
+                uri={myAvatar}
                 name={profile.display_name ?? profile.anonymous_alias}
                 size={34}
               />
             </TouchableOpacity>
             <TextInput
+              ref={inputRef}
               style={styles.input}
               value={body}
               onChangeText={(v) => setBody(v.slice(0, 500))}
@@ -353,7 +440,7 @@ export default function PostDetail() {
             <TouchableOpacity
               onPress={submit}
               disabled={busy || body.trim().length < 1}
-              hitSlop={8}
+              hitSlop={11}
               style={{ opacity: busy || body.trim().length < 1 ? 0.4 : 1 }}>
               <Ionicons name="send" size={22} color={colors.primaryBright} style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }} />
             </TouchableOpacity>

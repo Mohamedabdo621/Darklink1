@@ -4,7 +4,7 @@ import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Screen, Skeleton } from '../components/ui';
+import { RetryState, Screen, Skeleton } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
@@ -37,15 +37,27 @@ export default function FollowRequests() {
   const [avatars, setAvatars] = useState<Record<string, string | null>>({});
   const [loaded, setLoaded] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  /** فشل تحميل — خطأ صادق مع إعادة محاولة، مش «لا طلبات» */
+  const [loadError, setLoadError] = useState(false);
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.rpc('list_follow_requests');
-    const list = !error && Array.isArray(data) ? (data as FollowRequest[]) : [];
+    if (error || !Array.isArray(data)) {
+      // الصفوف المعروضة تفضل؛ بلا صفوف، خطأ صريح + إعادة محاولة
+      setLoadError(true);
+      setLoaded(true);
+      return;
+    }
+    const list = data as FollowRequest[];
     setRows(list);
     const entries = await Promise.all(
-      list.map(async (r) => [r.user_id, await avatarSignedUrl(r.avatar_url)] as const),
+      list.map(
+        async (r) =>
+          [r.user_id, await avatarSignedUrl(r.avatar_url).catch(() => null)] as const,
+      ),
     );
     setAvatars(Object.fromEntries(entries));
+    setLoadError(false);
     setLoaded(true);
   }, []);
 
@@ -76,7 +88,7 @@ export default function FollowRequests() {
   return (
     <Screen>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
           <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>
@@ -95,6 +107,12 @@ export default function FollowRequests() {
               </View>
             ))}
           </View>
+        ) : rows.length === 0 && loadError ? (
+          <RetryState
+            icon="cloud-offline-outline"
+            text={t('common.loadFailed')}
+            onRetry={() => void load()}
+          />
         ) : rows.length === 0 ? (
           <View style={styles.emptyWrap}>
             <Ionicons name="person-add-outline" size={36} color={colors.faint} />
@@ -177,14 +195,15 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.primary,
     borderRadius: radius.full,
     paddingHorizontal: 16,
-    paddingVertical: 8,
+    // هدف لمس ≥44 — الحبة أطول سنة جوه صف أطول منها أصلًا
+    paddingVertical: 13,
   },
   acceptText: { color: colors.onPrimary, fontWeight: '700', fontSize: fonts.sizes.sm },
   rejectBtn: {
     backgroundColor: colors.glass,
     borderRadius: radius.full,
     paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingVertical: 13,
   },
   rejectText: { color: colors.muted, fontWeight: '700', fontSize: fonts.sizes.sm },
 });

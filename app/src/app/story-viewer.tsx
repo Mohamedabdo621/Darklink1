@@ -108,7 +108,16 @@ export default function StoryViewer() {
   const { profile: me, activeIdentityId, isMyIdentityId } = useAuth();
   const [stories, setStories] = useState<Story[]>([]);
   const [idx, setIdx] = useState(0);
+  // حالة الجلب صريحة: قبل أول نجاح «…» تحميل حقيقي، وبعده غياب
+  // القصة يعني منتهية/مش موجودة، والفشل خطأ — مش «…» للأبد
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  // اتفتح على قصة معينة (إشعار) وهي مش في القائمة: منتهية/اتمسحت،
+  // ما نفتحش قصة تانية مكانها بالغلط
+  const [storyMissing, setStoryMissing] = useState(false);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  // رابط وسائط القصة دي اتحسم وفشل — بدل «…» لحد ما الشريط يخلص
+  const [mediaFailedId, setMediaFailedId] = useState<string | null>(null);
   // أبعاد الصورة الفعلية — مربوطة بمعرّف القصة عشان أبعاد قصة قديمة
   // متتسربش للجديدة (من غير setState متزامن جوه الـ effect).
   const [imgSize, setImgSize] = useState<{ id: string; width: number; height: number } | null>(null);
@@ -120,6 +129,7 @@ export default function StoryViewer() {
   const [comments, setComments] = useState<StoryComment[]>([]);
   const [commentText, setCommentText] = useState('');
   const [commentFocused, setCommentFocused] = useState(false);
+  const commentSendingRef = useRef(false);
   const [stats, setStats] = useState<StoryStats | null>(null);
   const [sheet, setSheet] = useState<'none' | 'views' | 'comments'>('none');
   const viewedRef = useRef(new Set<string>());
@@ -174,14 +184,27 @@ export default function StoryViewer() {
   /* eslint-enable react-hooks/refs, react-hooks/immutability */
 
   const load = useCallback(async () => {
-    if (!userId) return;
+    // من غير معرّف مستخدم مفيش قصة تتجاب — حالة منتهية/غير موجودة
+    // صريحة بدل «…» ما بتخلصش
+    if (!userId) {
+      setLoaded(true);
+      return;
+    }
+    try {
     const all = await fetchStories();
     const mine = all.filter((s) => s.user_id === userId);
     setStories(mine);
+    setLoaded(true);
+    setLoadError(false);
     // فتح على قصة معينة (من إشعار مثلًا) بدل أول قصة
     if (storyId) {
       const i = mine.findIndex((s) => s.id === storyId);
-      if (i >= 0) setIdx(i);
+      if (i >= 0) {
+        setIdx(i);
+        setStoryMissing(false);
+      } else {
+        setStoryMissing(true);
+      }
     }
     // لقطة الكاتب المجمّدة من صف الستوري (لو الهجرة أضافتها) بتتفضّل
     // على الحلّ الحي من الملف — وإلا السلوك القديم زي ما هو.
@@ -195,6 +218,11 @@ export default function StoryViewer() {
         setName(pub.shown_name);
         setAvatar(await avatarSignedUrl(pub.avatar_url));
       }
+    }
+    } catch {
+      // فشل الشبكة: الستوريهات المعروضة تفضل، ولو لسه مفيش قصة
+      // معروضة تظهر حالة خطأ بإعادة محاولة بدل «…» للأبد
+      setLoadError(true);
     }
   }, [userId, storyId]);
 
@@ -215,6 +243,9 @@ export default function StoryViewer() {
       storySignedUrl(current.media_path).then((u) => {
         if (!live) return;
         setMediaUrl(u);
+        // الرابط اتحسم ومفيش رابط: فشل صريح بدل «…» لحد آخر الشريط
+        if (!u) setMediaFailedId(current.id);
+        else setMediaFailedId((prev) => (prev === current.id ? null : prev));
         // أبعاد الصورة الفعلية — لو معرفناهاش، الافتراضي الآمن هو
         // العرض الكامل جوه الشاشة (من غير أي جزء يعدي برّه).
         if (u && current.type === 'image') {
@@ -228,6 +259,8 @@ export default function StoryViewer() {
             },
           );
         }
+      }).catch(() => {
+        if (live) setMediaFailedId(current.id);
       });
     } else {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -240,7 +273,9 @@ export default function StoryViewer() {
 
   // تفاعلات القصة الحالية: سجّل المشاهدة مرة واحدة، وحمّل القلب/التعليقات/الإحصائيات
   useEffect(() => {
-    if (!current || !me) return;
+    // قصة مطلوبة واختفت: الشاشة حالة انتهاء، فلا مشاهدة تتسجل
+    // لقصة ما اتعرضتش أصلًا
+    if (!current || !me || storyMissing) return;
     const isMine = isMyIdentityId(current.user_id);
     if (!isMine && !viewedRef.current.has(current.id)) {
       viewedRef.current.add(current.id);
@@ -248,21 +283,33 @@ export default function StoryViewer() {
     }
     let live = true;
     if (isMine) {
-      void getStoryStats(current.id).then((s) => {
-        if (live) setStats(s);
-      });
+      void getStoryStats(current.id)
+        .then((s) => {
+          if (live && s) setStats(s);
+        })
+        .catch(() => {
+          // الإحصائيات المعروضة تفضل عند فشل الشبكة
+        });
       // تعليقات الستوري خاصة بصاحبها بس (قرار Alex): غير المالك
       // ما بيجلبش التعليقات أصلاً ولا بيشوف قائمة المعلّقين.
-      void getStoryComments(current.id).then((list) => {
-        if (live) setComments(list);
-      });
+      void getStoryComments(current.id)
+        .then((list) => {
+          if (live) setComments(list);
+        })
+        .catch(() => {
+          // التعليقات المعروضة تفضل عند فشل الشبكة
+        });
     } else {
-      void getStoryLikeState(current.id).then((s) => {
-        if (live && s) {
-          setLiked(s.liked);
-          setLikesCount(s.likes);
-        }
-      });
+      void getStoryLikeState(current.id)
+        .then((s) => {
+          if (live && s) {
+            setLiked(s.liked);
+            setLikesCount(s.likes);
+          }
+        })
+        .catch(() => {
+          // حالة القلب المعروضة تفضل عند فشل الشبكة
+        });
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setCommentText('');
@@ -272,7 +319,7 @@ export default function StoryViewer() {
     return () => {
       live = false;
     };
-  }, [current, me, isMyIdentityId]);
+  }, [current, me, isMyIdentityId, storyMissing]);
 
   // شريط التقدم بيمتلئ 0→100% خلال مدة القصة، والانتقال للقصة اللي بعدها
   // بيحصل لما الأنيميشن يخلص — فالإيقاف المؤقت (تعليق/ورقة/ضغطة مطولة)
@@ -315,7 +362,8 @@ export default function StoryViewer() {
     barAnim.setValue(0);
   }, [idx, barAnim]);
   useEffect(() => {
-    if (!stories.length || !current) return;
+    // حالة الانتهاء ما لهاش شريط — ما تخرجش لوحدها بعد ٥ ثواني
+    if (!stories.length || !current || storyMissing) return;
     if (paused) {
       barAnim.stopAnimation((v) => {
         barValueRef.current = v;
@@ -338,14 +386,59 @@ export default function StoryViewer() {
       else router.back();
     });
     return () => anim.stop();
-  }, [idx, paused, stories.length, current, barAnim, videoDur]);
+  }, [idx, paused, stories.length, current, barAnim, videoDur, storyMissing]);
 
-  if (!current) {
+  // مفيش قصة معروضة: تحميل حقيقي قبل أول جلب، وبعده يا خطأ شبكة
+  // يا قصة منتهية/مش موجودة — في الحالتين رجوع وإعادة محاولة بدل
+  // «…» ما بتخلصش. ولو اتفتح على قصة معينة واختفت، نفس حالة
+  // الانتهاء حتى لو صاحبها عنده قصص تانية.
+  if (!current || storyMissing) {
+    const failed = loadError && !loaded;
+    const settled = loaded || failed;
     return (
       <Screen>
-        <Text style={{ color: colors.muted, textAlign: 'center', marginTop: spacing.xxl }}>
-          …
-        </Text>
+        <View style={styles.stateCenter}>
+          {settled ? (
+            <>
+              <Ionicons
+                name={failed ? 'cloud-offline-outline' : 'time-outline'}
+                size={44}
+                color={colors.faint}
+              />
+              <Text style={styles.stateTitle}>
+                {failed ? t('common.error') : t('misc.storyExpiredTitle')}
+              </Text>
+              {!failed ? (
+                <Text style={styles.stateBody}>{t('misc.storyExpiredBody')}</Text>
+              ) : null}
+              <TouchableOpacity
+                hitSlop={8}
+                style={styles.stateBtn}
+                onPress={() => {
+                  setLoadError(false);
+                  void load();
+                }}>
+                <Text style={styles.stateBtnText}>{t('common.retry')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                hitSlop={8}
+                style={styles.stateBtn}
+                onPress={() => router.back()}>
+                <Text style={styles.stateBtnText}>{t('common.back')}</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <Text style={{ color: colors.muted, textAlign: 'center' }}>…</Text>
+              <TouchableOpacity
+                hitSlop={8}
+                style={styles.stateBtn}
+                onPress={() => router.back()}>
+                <Text style={styles.stateBtnText}>{t('common.back')}</Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
       </Screen>
     );
   }
@@ -400,15 +493,34 @@ export default function StoryViewer() {
   };
 
   const onSendComment = async () => {
-    if (!current || !commentText.trim()) return;
+    if (!current || !commentText.trim() || commentSendingRef.current) return;
     const body = commentText.trim();
-    setCommentText('');
-    if (await addStoryComment(current.id, body)) {
-      // المعلّق نفسه ما بيشوفش تعليقات الستوري — صاحبها بس.
-      if (mine) {
-        setComments(await getStoryComments(current.id));
-        const s = await getStoryStats(current.id);
+    const storyId = current.id;
+    commentSendingRef.current = true;
+    let sent = false;
+    try {
+      sent = await addStoryComment(storyId, body);
+    } catch {
+      sent = false;
+    } finally {
+      commentSendingRef.current = false;
+    }
+    if (!sent) {
+      // النص يفضل في الصندوق زي ما هو — كان بيتمسح قبل الإرسال
+      // والفشل صامت، فالتعليق يضيع من غير ما المستخدم يعرف.
+      appAlert(t('common.error'), t('misc.commentSendFailed'));
+      return;
+    }
+    // امسح بس لو النص ما اتغيرش أثناء الإرسال (كتابة جديدة تفضل)
+    setCommentText((prev) => (prev.trim() === body ? '' : prev));
+    // المعلّق نفسه ما بيشوفش تعليقات الستوري — صاحبها بس.
+    if (mine) {
+      try {
+        setComments(await getStoryComments(storyId));
+        const s = await getStoryStats(storyId);
         if (s) setStats(s);
+      } catch {
+        // التعليقات/الإحصائيات المعروضة تفضل عند فشل إعادة الجلب
       }
     }
   };
@@ -498,12 +610,27 @@ export default function StoryViewer() {
             paused={paused}
             onDuration={(sec) => setVideoDur({ id: current.id, sec })}
           />
+        ) : mediaFailedId === current.id ? (
+          <View style={styles.mediaFailed}>
+            <Ionicons name="image-outline" size={44} color="rgba(255,255,255,0.55)" />
+            <Text style={styles.mediaFailedText}>{t('common.mediaLoadFailed')}</Text>
+          </View>
         ) : (
           <Text style={styles.loading}>…</Text>
         )
       ) : current.type === 'image' ? (
-        mediaUrl ? (
-          <Image source={{ uri: mediaUrl }} style={styles.image} resizeMode={exactFit ? 'cover' : 'contain'} />
+        mediaUrl && mediaFailedId !== current.id ? (
+          <Image
+            source={{ uri: mediaUrl }}
+            style={styles.image}
+            resizeMode={exactFit ? 'cover' : 'contain'}
+            onError={() => setMediaFailedId(current.id)}
+          />
+        ) : mediaFailedId === current.id ? (
+          <View style={styles.mediaFailed}>
+            <Ionicons name="image-outline" size={44} color="rgba(255,255,255,0.55)" />
+            <Text style={styles.mediaFailedText}>{t('common.mediaLoadFailed')}</Text>
+          </View>
         ) : (
           <Text style={styles.loading}>…</Text>
         )
@@ -764,6 +891,34 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   time: { color: 'rgba(255,255,255,0.7)', fontSize: fonts.sizes.xs },
   image: { flex: 1, width: '100%' },
   loading: { flex: 1, color: colors.white, textAlign: 'center', textAlignVertical: 'center' },
+  /** حالة خطأ/انتهاء بملء الشاشة — أيقونة + نص + رجوع/إعادة محاولة */
+  stateCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+  },
+  stateTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.lg,
+    fontWeight: fonts.weights.bold,
+    textAlign: 'center',
+    marginTop: spacing.md,
+  },
+  stateBody: {
+    color: colors.muted,
+    fontSize: fonts.sizes.md,
+    textAlign: 'center',
+    marginTop: spacing.sm,
+  },
+  stateBtn: { marginTop: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
+  stateBtnText: {
+    color: colors.primary,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+  },
+  mediaFailed: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
+  mediaFailedText: { color: 'rgba(255,255,255,0.7)', fontSize: fonts.sizes.md },
   /** قصة نصية بملء الشاشة — نفس التدرج، من غير هوامش أو حواف مدورة */
   textBox: {
     flex: 1,

@@ -3,6 +3,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Logo, NeonButton, Screen } from '../../components/ui';
+import { appAlert } from '../../lib/dialog';
 import { requestPasswordReset, resendConfirmation } from '../../services/auth';
 import { fonts, spacing } from '../../theme';
 
@@ -29,10 +30,20 @@ export default function CheckEmail() {
   const resend = async () => {
     if (seconds > 0 || busy) return;
     setBusy(true);
-    if (mode === 'signup') await resendConfirmation(email);
-    else await requestPasswordReset(email);
-    setBusy(false);
-    setSeconds(30);
+    try {
+      const res =
+        mode === 'signup' ? await resendConfirmation(email) : await requestPasswordReset(email);
+      if (!res.ok) {
+        // فشل صريح: يظهر للمستخدم والعداد ما يتصفّرش كأنه نجح — يقدر يعيد على طول
+        appAlert(t('common.error'), res.raw ? `${t(res.errorKey)}\n\n${res.raw}` : t(res.errorKey));
+        return;
+      }
+      setSeconds(30);
+    } catch {
+      appAlert(t('common.error'), t('common.error'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -58,9 +69,9 @@ export default function CheckEmail() {
         />
         <TouchableOpacity
           onPress={resend}
-          disabled={seconds > 0}
+          disabled={seconds > 0 || busy}
           style={{ alignItems: 'center', marginVertical: spacing.md }}>
-          <Text style={{ color: seconds > 0 ? colors.faint : colors.accent, fontWeight: '600' }}>
+          <Text style={{ color: seconds > 0 || busy ? colors.faint : colors.accent, fontWeight: '600' }}>
             {seconds > 0 ? t('auth.resendIn', { seconds }) : t('auth.resend')}
           </Text>
         </TouchableOpacity>

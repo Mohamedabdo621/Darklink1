@@ -17,7 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Avatar } from '../../components/Avatar';
 import { IntentionalPressable } from '../../components/IntentionalPressable';
-import { Logo, NeonButton, Screen } from '../../components/ui';
+import { Logo, NeonButton, RetryState, Screen } from '../../components/ui';
 import ChatScreen from '../chat/[id]';
 import { SkeletonList } from '../../components/Skeleton';
 import { TabSwipe } from '../../components/TabSwipe';
@@ -27,6 +27,7 @@ import { formatTimeAr } from '../../lib/format';
 import { supabase } from '../../lib/supabase';
 import type { Message, PublicProfile } from '../../lib/types';
 import {
+  fetchChatListData,
   fetchConversations,
   fetchLastMessage,
   isRawEnvelopeBody,
@@ -36,10 +37,11 @@ import {
   toggleConversationFlag,
 } from '../../services/chat';
 import { avatarSignedUrl } from '../../services/profile';
-import { blockUser, fetchPublicProfile } from '../../services/social';
+import { blockUser } from '../../services/social';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
+  isEmptyTabCacheData,
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
@@ -110,6 +112,9 @@ export default function Chats() {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   /** null = لسه بيتحمل (هياكل)؛ [] بعد التحميل = مفيش محادثات فعلًا */
   const [rows, setRows] = useState<ChatRow[] | null>(null);
+  /** آخر تحميل فشل فعلًا — خطأ صريح + إعادة محاولة (نمط home/profile)
+   *  بدل هياكل للأبد؛ الصفوف المعروضة/الكاش بيفضلوا زي ما هما تحته */
+  const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState('');
   /** فلترة نصية محلية: الكل / غير المقروء — من الصفوف المحملة بس */
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -161,7 +166,8 @@ export default function Chats() {
           sortTime: r.sortTime ?? '',
         })),
       );
-      lastLoadRef.current = c.savedAt;
+      // كاش فاضي ميختمش طزاجة — التحميل الجاي لازم يحصل فعلًا
+      if (!isEmptyTabCacheData(c.data)) lastLoadRef.current = c.savedAt;
     });
     return () => {
       live = false;
@@ -292,6 +298,9 @@ export default function Chats() {
     if (loadingRef.current) return;
     if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
     loadingRef.current = true;
+    // بدء محاولة جديدة يمسح خطأ قديم — الصفوف ثابتة أثناءها،
+    // وبلا صفوف بترجع الهياكل لحد ما المحاولة تخلص
+    setLoadError(false);
     try {
     const convs = await withTimeout(
       fetchConversations(me.id),
@@ -306,70 +315,97 @@ export default function Chats() {
       arr.push(c);
       byPeer.set(otherId, arr);
     }
-    const built: ChatRow[] = [];
-    for (const [otherId, threads] of byPeer) {
-      const mine = threads.reduce((a, b) =>
-        (a.last_message_at ?? '') >= (b.last_message_at ?? '') ? a : b,
-      );
-      const latestAny = mine;
-      let other: PublicProfile | null = null;
-      let last: Awaited<ReturnType<typeof fetchLastMessage>> = null;
-      let unread = 0;
-      let avatar: string | null = null;
-      if (mine) {
-        // طلب واحد واقف مبيوقفش باقي الصفوف — الصف بيتبني ببيانات فاضية.
-        try {
-          [other, last, unread] = await withTimeout(
-            Promise.all([
-              fetchPublicProfile(otherId),
-              fetchLastMessage(mine.id, activeIdentityId),
-              fetchUnreadCount(mine.id, activeIdentityId),
-            ]),
-            ROW_FETCH_TIMEOUT_MS,
-            'chat-row',
-          );
-          avatar = await withTimeout(
-            avatarSignedUrl(other?.avatar_url ?? null),
-            ROW_FETCH_TIMEOUT_MS,
-            'avatar',
-          ).catch(() => null);
-        } catch {
-          other = null;
-          last = null;
-          unread = 0;
-          avatar = null;
-        }
+    // دفعة واحدة لكل الصفوف بدل ٣ طلبات لكل صف بالتسلسل، والصور
+    // الموقّعة بالتوازي بعدها — القائمة بتظهر في موجة واحدة
+    const rowData = await withTimeout(
+      fetchChatListData(
+        [...byPeer.values()].map((threads) =>
+          threads.reduce((a, b) =>
+            (a.last_message_at ?? '') >= (b.last_message_at ?? '') ? a : b,
+          ),
+        ),
+        me.id,
+        activeIdentityId,
+      ),
+      ROW_FETCH_TIMEOUT_MS,
+      'chat-list',
+      // فشل/مهلة بيانات الصفوف بيرمي وبيقع في catch تحت: الصفوف
+      // المعروضة والمحفوظة بتفضل سليمة مع خطأ صريح — بدل بناء
+      // صفوف متدهورة (بلا طرف/معاينة) تتختم نجاح وتغطي الكاش
+    );
+    const built: ChatRow[] = await Promise.all(
+      [...byPeer.entries()].map(async ([otherId, threads]) => {
+        const mine = threads.reduce((a, b) =>
+          (a.last_message_at ?? '') >= (b.last_message_at ?? '') ? a : b,
+        );
+        const data = rowData.get(mine.id);
+        const other = data?.other ?? null;
+        const last = data?.last ?? null;
+        const unread = data?.unread ?? 0;
+        const avatar = await withTimeout(
+          avatarSignedUrl(other?.avatar_url ?? null),
+          ROW_FETCH_TIMEOUT_MS,
+          'avatar',
+        ).catch(() => null);
+        const frozenName = !other
+          ? ''
+          : (other.display_name ?? other.shown_name);
+        return {
+          conversationId: mine?.id ?? null,
+          otherId,
+          other: other ? { ...other, shown_name: frozenName || other.shown_name } : null,
+          avatar,
+          preview: previewFor(last),
+          previewIcon: previewIconFor(last),
+          time: last ? formatTimeAr(last.created_at) : '',
+          sortTime: mine?.last_message_at ?? '',
+          lastMessageId: last?.id ?? null,
+          unread,
+          mine: !!last && isMyIdentityId(last.sender_id),
+          pinned: mine ? (mine.pinned_for ?? []).some((x) => identityIds.includes(x)) : false,
+          muted: mine ? (mine.muted_for ?? []).some((x) => identityIds.includes(x)) : false,
+          requestStatus:
+            (mine as { request_state?: ChatRow['requestStatus'] } | null)?.request_state ?? null,
+          requesterId:
+            (mine as { requested_by?: string | null } | null)?.requested_by ?? null,
+        } as ChatRow;
+      }),
+    );
+    // صف اتبنى متدهورًا (جلب طرفه فشل: other=null) وله نسخة معروضة
+    // سليمة — النسخة السليمة تفضل بدل ما الفراغ يغطيها في العرض
+    // والكاش، مع تحديث وقت/تثبيت/كتم/طلب من البناء الجديد
+    const prevByKey = new Map(
+      (rowsRef.current ?? []).map((r) => [chatRowKey(r), r]),
+    );
+    const merged = built.map((r) => {
+      const prev = prevByKey.get(chatRowKey(r));
+      if (!r.other && prev?.other) {
+        return {
+          ...prev,
+          sortTime: r.sortTime || prev.sortTime,
+          pinned: r.pinned,
+          muted: r.muted,
+          requestStatus: r.requestStatus,
+          requesterId: r.requesterId,
+        };
       }
-      const frozenName = !other
-        ? ''
-        : (other.display_name ?? other.shown_name);
-      built.push({
-        conversationId: mine?.id ?? null,
-        otherId,
-        other: other ? { ...other, shown_name: frozenName || other.shown_name } : null,
-        avatar,
-        preview: previewFor(last),
-        previewIcon: previewIconFor(last),
-        time: last ? formatTimeAr(last.created_at) : '',
-        sortTime: mine?.last_message_at ?? latestAny.last_message_at ?? '',
-        lastMessageId: last?.id ?? null,
-        unread,
-        mine: !!last && isMyIdentityId(last.sender_id),
-        pinned: mine ? (mine.pinned_for ?? []).some((x) => identityIds.includes(x)) : false,
-        muted: mine ? (mine.muted_for ?? []).some((x) => identityIds.includes(x)) : false,
-        requestStatus:
-          (mine as { request_state?: ChatRow['requestStatus'] } | null)?.request_state ?? null,
-        requesterId:
-          (mine as { requested_by?: string | null } | null)?.requested_by ?? null,
-      });
-    }
-    sortChatRows(built);
-    setRows(built);
+      // صورة فشل توقيعها المرة دي وله نسخة معروضة — تفضل بدل الفراغ
+      if (!r.avatar && prev?.avatar) return { ...r, avatar: prev.avatar };
+      return r;
+    });
+    sortChatRows(merged);
+    // الوصول هنا = نجاح مؤكد (فشل الجلب بيرمي وبيقع في catch) —
+    // حتى الفراغ الحقيقي بيتطبق وبيتختم وبيتكتب
+    setRows(merged);
+    setLoadError(false);
     lastLoadRef.current = Date.now();
     networkLoadedRef.current = true;
-    if (cacheKey) await writeTabCache(cacheKey, built);
+    if (cacheKey) await writeTabCache(cacheKey, merged, { allowEmpty: true });
     } catch {
-      // فشل/مهلة التحميل — الصفوف القديمة بتفضل زي ما هي
+      // فشل/مهلة التحميل — الصفوف القديمة والمحفوظة بتفضل زي ما
+      // هي بلا أي ختم، والخطأ بيبان صريح مع إعادة محاولة بدل
+      // هياكل معلّقة للأبد لو مفيش صفوف أصلًا
+      setLoadError(true);
     } finally {
       loadingRef.current = false;
       // حدث وصل أثناء التحميل — إعادة واحدة صامتة بعده
@@ -563,8 +599,10 @@ export default function Chats() {
   const removeRow = (item: ChatRow) => {
     setRows((prev) => {
       const next = (prev ?? []).filter((r) => chatRowKey(r) !== chatRowKey(item));
-      // حدّث الكاش المحفوظ كمان عشان الصف ميرجعش من الكاش في الفتحة الجاية
-      if (cacheKey) void writeTabCache(cacheKey, next);
+      // حدّث الكاش المحفوظ كمان عشان الصف ميرجعش من الكاش في الفتحة
+      // الجاية — فراغ مؤكد بفعل المستخدم (حذف/حظر) فيتسجل حتى لو
+      // دي كانت آخر محادثة
+      if (cacheKey) void writeTabCache(cacheKey, next, { allowEmpty: true });
       return next;
     });
   };
@@ -677,15 +715,16 @@ export default function Chats() {
   const decideRequest = async (item: ChatRow, accept: boolean) => {
     if (!item.conversationId) return;
     const prevRows = rowsRef.current;
+    let next: ChatRow[] = prevRows ?? [];
+    // متفائل في العرض بس — الكاش مبيتكتبش إلا بعد تأكيد الخادم
     setRows((prev) => {
-      const next = (prev ?? [])
+      next = (prev ?? [])
         .map((r) =>
           chatRowKey(r) === chatRowKey(item)
             ? { ...r, requestStatus: accept ? ('accepted' as const) : ('declined' as const) }
             : r,
         )
         .filter((r) => accept || chatRowKey(r) !== chatRowKey(item));
-      if (cacheKey) void writeTabCache(cacheKey, next);
       return next;
     });
     const { error } = await supabase.rpc('decide_message_request', {
@@ -694,8 +733,10 @@ export default function Chats() {
     });
     if (error) {
       setRows(prevRows);
-      if (cacheKey && prevRows) void writeTabCache(cacheKey, prevRows);
       appAlert(t('common.error'), t('common.error'));
+    } else if (cacheKey) {
+      // نجاح مؤكد — يتسجل حتى لو النتيجة فراغ (رفض آخر طلب)
+      void writeTabCache(cacheKey, next, { allowEmpty: true });
     }
   };
 
@@ -732,19 +773,23 @@ export default function Chats() {
         </Text>
         <TouchableOpacity
           onPress={() => router.navigate('/(tabs)/discover')}
-          hitSlop={8}
+          hitSlop={12}
           accessibilityLabel={t('ai.newChat')}>
           <Ionicons name="create-outline" size={24} color={colors.text} />
         </TouchableOpacity>
       </View>
       {/* شرائح فلترة نصية بلا إطارات — النشطة بنفسجية بس */}
       <View style={styles.filterChips}>
-        <TouchableOpacity onPress={() => setUnreadOnly(false)} hitSlop={6}>
+        <TouchableOpacity
+          onPress={() => setUnreadOnly(false)}
+          hitSlop={{ top: 12, bottom: 12, left: 10, right: 10 }}>
           <Text style={[styles.filterChipText, !unreadOnly && styles.filterChipOn]}>
             {t('interests.all')}
           </Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => setUnreadOnly(true)} hitSlop={6}>
+        <TouchableOpacity
+          onPress={() => setUnreadOnly(true)}
+          hitSlop={{ top: 12, bottom: 12, left: 10, right: 10 }}>
           <Text style={[styles.filterChipText, unreadOnly && styles.filterChipOn]}>
             {t('misc.unread')}
           </Text>
@@ -764,7 +809,7 @@ export default function Chats() {
           returnKeyType="search"
         />
         {query ? (
-          <TouchableOpacity onPress={() => setQuery('')} hitSlop={8}>
+          <TouchableOpacity onPress={() => setQuery('')} hitSlop={13}>
             <Ionicons name="close-circle" size={18} color={colors.muted} />
           </TouchableOpacity>
         ) : null}
@@ -800,10 +845,21 @@ export default function Chats() {
         // الصفوف بتقعد تحته. على الديسكتوب الشريط مخفي أصلًا.
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingBottom: isDesktopWeb ? 0 : 96 }}
+        ListHeaderComponent={
+          // فشل التحميل: خطأ + إعادة محاولة فوق الصفوف المعروضة —
+          // وبلا صفوف بيحل محل الهياكل المعلّقة/الفراغ الكاذب
+          loadError ? (
+            <RetryState
+              icon="cloud-offline-outline"
+              text={t('common.loadFailed')}
+              onRetry={() => void load(true)}
+            />
+          ) : undefined
+        }
         ListEmptyComponent={
           rows === null ? (
-            <SkeletonList rows={6} />
-          ) : (
+            loadError ? undefined : <SkeletonList rows={6} />
+          ) : loadError && rows.length === 0 ? undefined : (
             <Text style={styles.empty}>
               {showRequests
                 ? L('privacy.noRequests', 'مفيش طلبات رسائل', 'No message requests')
@@ -1091,7 +1147,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   decideBtns: { flexDirection: 'row', gap: spacing.sm, flexShrink: 0 },
   decideBtn: {
     paddingHorizontal: 14,
-    paddingVertical: 7,
+    // هدف لمس ≥44 مع hitSlop={4} — الحبة أطول سنة جوه صف أطول منها أصلًا
+    paddingVertical: 11,
     borderRadius: 999,
     backgroundColor: colors.surface,
   },

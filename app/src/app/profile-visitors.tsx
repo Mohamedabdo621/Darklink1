@@ -12,7 +12,7 @@ import { IntentionalPressable } from '../components/IntentionalPressable';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { appAlert } from '../lib/dialog';
-import { fetchMyVisitors, type VisitRow } from '../services/features';
+import { fetchMyVisitors, type VisitRow } from '../services/profile-visits';
 import { avatarSignedUrl } from '../services/profile';
 import { fonts, spacing } from '../theme';
 
@@ -58,7 +58,13 @@ export default function ProfileVisitors() {
 
   const load = useCallback(async () => {
     if (!me) return;
-    const res = await fetchMyVisitors(me.id);
+    let res: VisitRow[];
+    try {
+      res = await fetchMyVisitors(me.id);
+    } catch {
+      // فشل الشبكة: الزوار المعروضين يفضلوا بدل قائمة فاضية
+      return;
+    }
     setRows(res);
     const map: Record<string, string | null> = {};
     for (const r of res) {

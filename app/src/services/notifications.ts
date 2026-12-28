@@ -13,23 +13,25 @@ function retentionCutoffISO(): string {
 }
 
 export async function fetchNotifications(userId: string): Promise<AppNotification[]> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('notifications')
     .select('*')
     .eq('user_id', userId)
     .gte('created_at', retentionCutoffISO())
     .order('created_at', { ascending: false })
     .limit(60);
+  if (error) throw error;
   return (data ?? []) as AppNotification[];
 }
 
 export async function fetchUnreadNotifications(userId: string): Promise<number> {
-  const { count } = await supabase
+  const { count, error } = await supabase
     .from('notifications')
     .select('id', { count: 'exact', head: true })
     .eq('user_id', userId)
     .eq('is_read', false)
     .gte('created_at', retentionCutoffISO());
+  if (error) throw error;
   return count ?? 0;
 }
 
@@ -38,6 +40,17 @@ export async function markAllNotificationsRead(userId: string): Promise<void> {
     .from('notifications')
     .update({ is_read: true })
     .eq('user_id', userId)
+    .eq('is_read', false);
+}
+
+/** تعليم إشعارات اتشافت فعلًا بس — فتح الشاشة أوفلاين والمغادرة
+ *  ما يعلّمش الكل مقروء وهو ما اتعرضش أصلًا. */
+export async function markNotificationsRead(ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  await supabase
+    .from('notifications')
+    .update({ is_read: true })
+    .in('id', ids)
     .eq('is_read', false);
 }
 
@@ -120,19 +133,18 @@ export async function fetchNotificationDetails(
     ...new Set(items.map(notificationActorId).filter((x): x is string => !!x)),
   ];
   const actors = new Map<string, NotificationActor>();
+  // فشل جلب فاعل بيرمي الكل: المستدعي يسيب التفاصيل القديمة بدل
+  // ما يكتب فوقها تفاصيل ناقصة بلا اسم/صورة (جذر الفراغ).
+  // الملف المحذوف بيرجع null من الخدمة وبيتخطى عادي.
   await Promise.all(
     actorIds.map(async (id) => {
-      try {
-        const prof = await fetchPublicProfile(id);
-        if (!prof) return;
-        actors.set(id, {
-          id,
-          name: prof.display_name ?? prof.shown_name,
-          avatarUrl: await avatarSignedUrl(prof.avatar_url).catch(() => null),
-        });
-      } catch {
-        // فاعل بلا ملف متاح — الصف يعرض النص العام والأيقونة
-      }
+      const prof = await fetchPublicProfile(id);
+      if (!prof) return;
+      actors.set(id, {
+        id,
+        name: prof.display_name ?? prof.shown_name,
+        avatarUrl: await avatarSignedUrl(prof.avatar_url).catch(() => null),
+      });
     }),
   );
 
@@ -148,13 +160,14 @@ export async function fetchNotificationDetails(
   const msgsByConv = new Map<string, MessageRow[]>();
   await Promise.all(
     convIds.map(async (cid) => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('messages')
         .select('*')
         .eq('conversation_id', cid)
         .neq('sender_id', myId)
         .order('created_at', { ascending: false })
         .limit(50);
+      if (error) throw error;
       msgsByConv.set(cid, (data ?? []) as MessageRow[]);
     }),
   );
@@ -169,7 +182,10 @@ export async function fetchNotificationDetails(
   const commentsByPost = new Map<string, { user_id: string; body: string; created_at: string }[]>();
   await Promise.all(
     postIds.map(async (pid) => {
-      const [{ data: post }, { data: comments }] = await Promise.all([
+      const [
+        { data: post, error: postError },
+        { data: comments, error: commentsError },
+      ] = await Promise.all([
         supabase.from('posts').select('body').eq('id', pid).maybeSingle(),
         supabase
           .from('post_comments')
@@ -178,6 +194,8 @@ export async function fetchNotificationDetails(
           .order('created_at', { ascending: false })
           .limit(50),
       ]);
+      if (postError) throw postError;
+      if (commentsError) throw commentsError;
       postBodies.set(pid, (post as { body?: string } | null)?.body ?? null);
       commentsByPost.set(pid, comments ?? []);
     }),
@@ -193,12 +211,13 @@ export async function fetchNotificationDetails(
   const storyComments = new Map<string, { user_id: string; body: string; created_at: string }[]>();
   await Promise.all(
     storyIds.map(async (sid) => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('story_comments')
         .select('user_id, body, created_at')
         .eq('story_id', sid)
         .order('created_at', { ascending: false })
         .limit(50);
+      if (error) throw error;
       storyComments.set(sid, data ?? []);
     }),
   );

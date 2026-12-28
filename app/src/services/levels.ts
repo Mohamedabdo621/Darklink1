@@ -10,7 +10,8 @@ export interface MyLevel {
 
 export async function fetchMyLevel(): Promise<MyLevel | null> {
   const { data, error } = await supabase.rpc('my_level');
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
   return data as MyLevel;
 }
 
@@ -18,6 +19,7 @@ export async function fetchUserLevel(userId: string): Promise<number | null> {
   const { data, error } = await supabase.rpc('user_level_public', {
     p_user: userId,
   });
-  if (error || data == null) return null;
+  if (error) throw error;
+  if (data == null) return null;
   return data as number;
 }

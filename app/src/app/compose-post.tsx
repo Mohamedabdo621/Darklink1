@@ -19,9 +19,9 @@ import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
-import { deleteMedia, uploadMedia } from '../lib/mediaStorage';
+import { deleteMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
 import { useAuth } from '../contexts/AuthContext';
-import { createPost, fetchPost, postMediaUrl } from '../services/timeline';
+import { createPost, deletePost, fetchPost, postMediaUrl } from '../services/timeline';
 import { avatarSignedUrl } from '../services/profile';
 import type { Post } from '../lib/types';
 import { fonts, radius, spacing, withAlpha } from '../theme';
@@ -40,10 +40,22 @@ function fmt(sec: number) {
 /** رفع صور متعددة لباكت post-media — نفس نمط createPost (ضغط أطول ضلع
  *  1080 @ 80% + مسار uid/timestamp). بيرجع المسارات، أو null لو فشل أي
  *  رفع (وبيمسح اللي اترفع عشان ميبقاش يتيم). */
-async function uploadPostImages(uid: string, uris: string[]): Promise<string[] | null> {
+interface PublishControl {
+  cancelled: boolean;
+  controller: AbortController;
+  abortUpload: (() => void) | null;
+}
+
+async function uploadPostImages(
+  uid: string,
+  uris: string[],
+  control: PublishControl,
+  onProgress?: (ratio: number) => void,
+): Promise<string[] | null> {
   const paths: string[] = [];
   try {
     for (let i = 0; i < uris.length; i++) {
+      if (control.cancelled) throw new Error('cancelled');
       const uploadUri = await compressImage(uris[i], { maxSide: 1080, quality: 0.8 });
       // بايتات حقيقية من الملف — fetch().blob() بيرجع الملف المحلي
       // كنص (text/plain) فالرفع كان بيحفظ نص بدل صورة JPEG.
@@ -51,7 +63,12 @@ async function uploadPostImages(uid: string, uris: string[]): Promise<string[] |
       const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
       const rawPath = `${uid}/${Date.now()}_${i}.${ext}`;
       // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
-      const stored = await uploadMedia('post-media', rawPath, bytes, 'image/jpeg');
+      const stored = await uploadMediaWithProgress('post-media', rawPath, bytes, 'image/jpeg', {
+        registerAbort: (abort) => {
+          control.abortUpload = abort;
+        },
+        onProgress: (r) => onProgress?.((i + r) / uris.length),
+      });
       if (!stored) throw new Error('upload_failed');
       paths.push(stored);
     }
@@ -179,6 +196,22 @@ export default function ComposePost() {
   const [mediaType, setMediaType] = useState<'voice' | null>(null);
   const [voiceDuration, setVoiceDuration] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
+  // تحكم إلغاء النشر الجاري: إلغاء أثناء الرفع كان بيخرج من الشاشة
+  // بس والنشر يكمل في الخلفية، وبعدين تنبيه «تم النشر» يطرد الشاشة
+  // الحالية أيًّا كانت. دلوقتي الإلغاء بيوقف الرفع/الإنشاء فعلًا.
+  const publishControlRef = useRef<PublishControl | null>(null);
+  useEffect(
+    () => () => {
+      const c = publishControlRef.current;
+      if (c) {
+        c.cancelled = true;
+        c.abortUpload?.();
+        c.controller.abort();
+      }
+    },
+    [],
+  );
   // الاستطلاع: سؤال اختياري + خيارين لحد 4
   const [pollOn, setPollOn] = useState(false);
   const [pollQuestion, setPollQuestion] = useState('');
@@ -285,13 +318,24 @@ export default function ComposePost() {
    *  البوست فشل، الملفات المرفوعة بتتمسح. */
   const submitMulti = async (
     poll: { question: string; options: string[] } | null,
+    control: PublishControl,
   ): Promise<{ ok: boolean; reason?: string }> => {
     const { data: session } = await supabase.auth.getSession();
     const uid = session.session?.user.id;
     if (!uid) return { ok: false, reason: 'not_authenticated' };
-    const paths = await uploadPostImages(activeIdentityId, imageUris);
-    if (!paths) return { ok: false, reason: 'upload_failed' };
-    const res = await createPost(body.trim(), null, null, null, poll, repostId, activeIdentityId);
+    const paths = await uploadPostImages(activeIdentityId, imageUris, control, (r) =>
+      setUploadPct(Math.round(r * 100)),
+    );
+    if (!paths) {
+      return { ok: false, reason: control.cancelled ? 'cancelled' : 'upload_failed' };
+    }
+    if (control.cancelled) {
+      await Promise.all(paths.map((p) => deleteMedia('post-media', p)));
+      return { ok: false, reason: 'cancelled' };
+    }
+    const res = await createPost(body.trim(), null, null, null, poll, repostId, activeIdentityId, undefined, {
+      signal: control.controller.signal,
+    });
     if (!res.ok || !res.id) {
       await Promise.all(paths.map((p) => deleteMedia('post-media', p)));
       return { ok: false, reason: res.reason ?? 'error' };
@@ -308,6 +352,12 @@ export default function ComposePost() {
       // البوست اتنشر من غير صور — امسح الملفات وبلّغ المستخدم
       await Promise.all(paths.map((p) => deleteMedia('post-media', p)));
       return { ok: false, reason: 'media_rows_failed' };
+    }
+    if (control.cancelled) {
+      // الإلغاء وصل بعد إنشاء البوست وصفوف صوره — امسح الكل
+      if (res.id) await deletePost(res.id).catch(() => false);
+      await Promise.all(paths.map((p) => deleteMedia('post-media', p)));
+      return { ok: false, reason: 'cancelled' };
     }
     return { ok: true };
   };
@@ -327,13 +377,21 @@ export default function ComposePost() {
       appAlert(t('common.error'), t('timeline.pollNeedTwo'));
       return;
     }
+    if (busy) return;
     const poll = pollOn ? { question: pollQuestion.trim(), options } : null;
+    const control: PublishControl = {
+      cancelled: false,
+      controller: new AbortController(),
+      abortUpload: null,
+    };
+    publishControlRef.current = control;
     setBusy(true);
+    setUploadPct(imageUris.length > 0 || mediaUri ? 0 : null);
     let res: { ok: boolean; reason?: string };
     try {
       res =
       imageUris.length > 1
-        ? await submitMulti(poll)
+        ? await submitMulti(poll, control)
         : await createPost(
             body.trim(),
             imageUris[0] ?? mediaUri,
@@ -342,11 +400,23 @@ export default function ComposePost() {
             poll,
             repostId,
             activeIdentityId,
+            (r) => setUploadPct(Math.round(r * 100)),
+            {
+              signal: control.controller.signal,
+              registerAbort: (abort) => {
+                control.abortUpload = abort;
+              },
+            },
           );
     } catch {
-      res = { ok: false, reason: 'error' };
+      res = { ok: false, reason: control.cancelled ? 'cancelled' : 'error' };
     }
+    if (publishControlRef.current === control) publishControlRef.current = null;
     setBusy(false);
+    setUploadPct(null);
+    // ملغي: الشاشة اتقفلت أصلًا بزر الإلغاء — لا تنبيه ولا router.back
+    // يطرد الشاشة الحالية اللي المستخدم واقف عليها دلوقتي.
+    if (control.cancelled || res.reason === 'cancelled') return;
     if (res.ok) {
       appAlert(
         '',
@@ -371,6 +441,16 @@ export default function ComposePost() {
     }
   };
 
+  const onCancel = () => {
+    const c = publishControlRef.current;
+    if (busy && c) {
+      c.cancelled = true;
+      c.abortUpload?.();
+      c.controller.abort();
+    }
+    router.back();
+  };
+
   return (
     <Screen>
       {recorderMounted ? (
@@ -387,7 +467,7 @@ export default function ComposePost() {
         showsVerticalScrollIndicator={false}>
         {/* إلغاء يمين ونشر كبسولة يسار — بينوّر مع النص أو المرفق */}
         <View style={styles.topBar}>
-          <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
+          <TouchableOpacity onPress={onCancel} hitSlop={8}>
             <Text style={styles.cancelText}>{t('common.cancel')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -401,7 +481,9 @@ export default function ComposePost() {
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={[styles.publishPill, styles.publishPillOn]}>
-                <Text style={styles.publishTextOn}>{t('timeline.post')}</Text>
+                <Text style={styles.publishTextOn}>
+                  {busy && uploadPct !== null ? `${uploadPct}%` : t('timeline.post')}
+                </Text>
               </LinearGradient>
             ) : (
               <View style={styles.publishPill}>
@@ -455,7 +537,7 @@ export default function ComposePost() {
               <TouchableOpacity
                 style={styles.voiceDelete}
                 onPress={clearMedia}
-                hitSlop={6}
+                hitSlop={8}
                 accessibilityLabel={t('timeline.removeVoice')}>
                 <Ionicons name="close" size={15} color={colors.muted} />
               </TouchableOpacity>
@@ -491,7 +573,7 @@ export default function ComposePost() {
                   {pollOptions.length > 2 ? (
                     <TouchableOpacity
                       onPress={() => setPollOptions(pollOptions.filter((_, j) => j !== i))}
-                      hitSlop={6}>
+                      hitSlop={11}>
                       <Ionicons name="close-circle" size={22} color={colors.muted} />
                     </TouchableOpacity>
                   ) : null}
@@ -602,6 +684,7 @@ export default function ComposePost() {
                 <Image source={{ uri }} style={styles.thumb} resizeMode="cover" />
                 <TouchableOpacity
                   style={styles.thumbX}
+                  hitSlop={10}
                   onPress={() =>
                     setImageUris(imageUris.filter((_, j) => j !== i))
                   }
@@ -817,6 +900,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     ...( { caretColor: colors.accent } as unknown as object ),
   },
   pollOptRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  addOpt: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 2 },
+  // paddingVertical 12: هدف لمس ≥44 لصف «إضافة اختيار» النصي
+  addOpt: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 12 },
   addOptText: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.sm },
 });

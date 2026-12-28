@@ -11,6 +11,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Avatar } from './Avatar';
+import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 import { fonts, radius, spacing } from '../theme';
@@ -39,31 +40,50 @@ export function SharedPostCard({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  /** نتيجة الجلب مربوطة بمعرّفها — undefined = لسه بيتحمل،
-   *  null = مش متاح، وتغيّر postId بيرجع لحالة التحميل من غير
-   *  setState متزامن جوه effect */
+  const { activeIdentityId } = useAuth();
+  /** نتيجة الجلب مربوطة بمعرّف المنشور والحساب اللي جابها —
+   *  undefined = لسه بيتحمل، null = مش متاح، وتغيّر postId أو
+   *  الحساب (تبديل والكارت مركّب) بيرجع لحالة التحميل ويجلب من
+   *  جديد برؤية الحساب الحالي، من غير setState متزامن جوه effect
+   *  ومن غير عرض معاينة حساب سابق لحظة واحدة. */
+  const fetchKey = `${activeIdentityId}:${postId ?? ''}`;
   const [fetched, setFetched] = useState<{
-    id: string;
+    key: string;
     value: SharedPostPreview | null;
   } | null>(null);
   const post: SharedPostPreview | null | undefined = !postId
     ? null
-    : fetched?.id === postId
+    : fetched?.key === fetchKey
       ? fetched.value
       : undefined;
-  const [avatar, setAvatar] = useState<string | null>(null);
-  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  /** الأفاتار/الوسائط مربوطة بنفس المفتاح — رابط حساب سابق ما
+   *  يظهرش فوق معاينة الحساب الحالي أثناء جلب روابطه */
+  const [avatarState, setAvatarState] = useState<{
+    key: string;
+    value: string | null;
+  } | null>(null);
+  const [mediaState, setMediaState] = useState<{
+    key: string;
+    value: string | null;
+  } | null>(null);
+  const avatar = avatarState?.key === fetchKey ? avatarState.value : null;
+  const mediaUrl = mediaState?.key === fetchKey ? mediaState.value : null;
 
   useEffect(() => {
     let live = true;
     if (!postId) return;
-    fetchSharedPost(postId).then((value) => {
-      if (live) setFetched({ id: postId, value });
-    });
+    fetchSharedPost(postId)
+      .then((value) => {
+        if (live) setFetched({ key: fetchKey, value });
+      })
+      .catch(() => {
+        // فشل الشبكة مش «المنشور مش متاح»: حالة التحميل تفضل بدل
+        // كتابة null فوقها (معاينة حساب تاني ما بتتعرضش أصلًا)
+      });
     return () => {
       live = false;
     };
-  }, [postId]);
+  }, [postId, fetchKey]);
 
   const mediaPath =
     post?.media_path ?? post?.media?.[0]?.media_path ?? null;
@@ -76,19 +96,19 @@ export function SharedPostCard({
     let live = true;
     if (!post) return;
     avatarSignedUrl(post.avatar_url).then((u) => {
-      if (live) setAvatar(u);
+      if (live) setAvatarState({ key: fetchKey, value: u });
     });
     // الفيديو ملوش غلاف في معاينة الخادم — شارة تشغيل على خلفية
     // هادية، والتشغيل نفسه في صفحة المنشور بالدوسة.
     if (mediaPath && mediaType === 'image') {
       postMediaUrl(mediaPath).then((u) => {
-        if (live) setMediaUrl(u);
+        if (live) setMediaState({ key: fetchKey, value: u });
       });
     }
     return () => {
       live = false;
     };
-  }, [post, mediaPath, mediaType]);
+  }, [post, mediaPath, mediaType, fetchKey]);
 
   const textColor = mine ? '#ffffff' : colors.text;
   const mutedColor = mine ? 'rgba(255,255,255,0.82)' : colors.muted;

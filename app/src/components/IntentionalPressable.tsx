@@ -9,20 +9,21 @@ import { Platform, Pressable, type PressableProps } from 'react-native';
  * اللمس العابر الخاطف (أقصر من 40ms) أو السحب/التمرير الحقيقي
  * (حركة أكتر من 12dp أثناء اللمس — اهتزاز الإصبع الطبيعي أقل من
  * كده بكتير، والتمرير نفسه بيلغي الضغطة من نظام اللمس أصلاً).
- * حارس التكرار 350ms بيمنع الدخول المزدوج من دوسة واحدة، ومش
- * بيحبس دوسة مقصودة جديدة بعد الرجوع السريع زي الـ800 القديمة.
+ * حارس التكرار 350ms لكل صف لوحده بيمنع الدخول المزدوج من دوسة
+ * واحدة على نفس الصف، ومش بيبلع دوسة صف تاني بعد رجوع سريع —
+ * الحارس العام القديم كان بيحبس أي دوسة في أول 350ms بعد أي دوسة
+ * مقبولة، فالرجوع والدوس على شخص تاني بسرعة كان بيضيع صامتًا.
  * الضغطة الطبيعية تتنفذ فور رفع الإصبع من غير أي تأخير مضاف.
  */
 const MIN_PRESS_MS = 40;
 const MAX_MOVE_DP = 12;
 const REPEAT_GUARD_MS = 350;
 
-/** آخر ضغطة مقبولة على أي صف شخص — يمنع الدخول المكرر بلمسات سريعة */
-let lastAcceptedAt = 0;
-
 export function IntentionalPressable({ onPress, ...rest }: PressableProps) {
   const startRef = useRef<{ x: number; y: number; at: number } | null>(null);
   const cancelledRef = useRef(false);
+  /** آخر ضغطة مقبولة على الصف ده بس — حارس تكرار محلي لا عام */
+  const lastAcceptedRef = useRef(0);
 
   return (
     <Pressable
@@ -55,8 +56,8 @@ export function IntentionalPressable({ onPress, ...rest }: PressableProps) {
           const start = startRef.current;
           if (!start || now - start.at < MIN_PRESS_MS) return;
         }
-        if (now - lastAcceptedAt < REPEAT_GUARD_MS) return;
-        lastAcceptedAt = now;
+        if (now - lastAcceptedRef.current < REPEAT_GUARD_MS) return;
+        lastAcceptedRef.current = now;
         onPress?.(e);
       }}
     />

@@ -38,10 +38,13 @@ export function GlassIconButton({
   const iconColor =
     color ?? (danger ? colors.danger : inverse ? colors.white : colors.text);
   const box = Math.max(30, size + 14);
+  // هدف لمس ≥44 دايمًا من غير ما الصندوق المرئي يكبر: hitSlop
+  // الافتراضي بيتحسب من حجم الصندوق (أيقونة 16 → صندوق 30 → 7).
+  const defaultHitSlop = Math.max(6, Math.ceil((44 - box) / 2));
   return (
     <TouchableOpacity
       onPress={onPress}
-      hitSlop={hitSlop ?? 6}
+      hitSlop={hitSlop ?? defaultHitSlop}
       style={[
         styles.box,
         {

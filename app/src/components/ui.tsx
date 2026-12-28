@@ -297,6 +297,38 @@ export function ToggleRow({
   );
 }
 
+/** حالة فراغ/خطأ صادقة موحّدة: أيقونة خط رفيع + نص + زر إعادة
+ *  محاولة (≥44). النص بييجي من الشاشة: فراغ مؤكد بنصه، وفشل
+ *  تحميل بنص common.loadFailed — الفشل ما يتلبّسش فراغ/خصوصية. */
+export function RetryState({
+  icon,
+  text,
+  onRetry,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  text: string;
+  onRetry: () => void;
+}) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  return (
+    <View style={styles.retryStateWrap}>
+      <Ionicons name={icon} size={36} color={colors.faint} />
+      <Text style={styles.retryStateText}>{text}</Text>
+      <Pressable
+        onPress={onRetry}
+        accessibilityRole="button"
+        accessibilityLabel={i18n.t('common.retry')}
+        style={({ pressed }) => [
+          styles.retryStateBtn,
+          { opacity: pressed ? 0.6 : 1 },
+        ]}>
+        <Text style={styles.retryStateBtnText}>{i18n.t('common.retry')}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 export function Chip({ label, gold }: { label: string; gold?: boolean }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -422,5 +454,30 @@ const makeStyles = (colors: ThemeColors) => {
     backgroundColor: colors.surfaceLight,
   },
   chipText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
+  retryStateWrap: {
+    alignItems: 'center',
+    marginTop: spacing.xxl,
+    paddingHorizontal: spacing.lg,
+    gap: spacing.sm,
+  },
+  retryStateText: {
+    color: colors.muted,
+    textAlign: 'center',
+    fontSize: fonts.sizes.md,
+  },
+  retryStateBtn: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.full,
+    backgroundColor: colors.surfaceLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryStateBtnText: {
+    color: colors.primaryBright,
+    fontSize: fonts.sizes.sm,
+    fontWeight: fonts.weights.bold,
+  },
   });
 };

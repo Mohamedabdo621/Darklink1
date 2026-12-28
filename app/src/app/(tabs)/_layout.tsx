@@ -293,12 +293,42 @@ export default function TabsLayout() {
   const pagerRef = useRef<TabPagerHandle>(null);
   const currentPageRef = useRef(activeTabIndex >= 0 ? activeTabIndex : 0);
   const carouselLocked = useTabSwipeLocked();
+  // refs للمعالجات الثابتة والمؤقّتات: المسار الحالي واستخدام
+  // الـ pager من غير ما المعالج يتبني من جديد مع كل ريندر
+  const pathnameRef = useRef(pathname);
+  const usePagerRef = useRef(usePager);
+  useEffect(() => {
+    pathnameRef.current = pathname;
+    usePagerRef.current = usePager;
+  }, [pathname, usePager]);
+  // تبويب المسار الحالي من ref (للمعالجات الثابتة)، أو ‎-1
+  // لو شاشة فوق التبويبات/المجتمع مفتوحة
+  const pathnameTabIndex = useCallback(
+    () =>
+      TABS.findIndex((tab) => pathnameRef.current.endsWith(`/${tab.name}`)),
+    [],
+  );
+  // أقرب صفحة مرئية فعلًا من تقدّم الـ pager — حقيقة الـ
+  // watchdog ودوسة إعادة التأكيد لو حدث الاستقرار ضاع
+  const visiblePageIndex = useCallback(
+    () =>
+      Math.min(
+        TABS.length - 1,
+        Math.max(0, Math.round(pageProgress.value)),
+      ),
+    [pageProgress],
+  );
   // تنفيذ أفعال منسّق النية: هو بيقرر (آخر هدف فقط، مسار مرة
   // واحدة عند الاستقرار، رمي القديم) وهنا التنفيذ الفعلي على
   // الـ pager والمسار والأيقونة وبوابة الفيديو. تراجع الـ
-  // 50ms مؤقّت واحد مربوط برقم تسلسل دوسة، وأي إلغاء من
-  // المنسّق بيوقفه قبل ما يتنفّذ.
+  // 50ms وwatchdog النية المعلّقة (900ms) مؤقّت واحد لكل
+  // منهم مربوط برقم تسلسل النية، وأي إلغاء من المنسّق
+  // بيوقفه قبل ما يتنفّذ — نية حدث استقرارها ضاع بتتصفّى
+  // وبتتزامن الصفحة المرئية مرة بدل تعليق للأبد.
   const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const watchdogTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
   const applyIntentActionsRef = useRef<(actions: TabIntentAction[]) => void>(
@@ -323,6 +353,37 @@ export default function TabsLayout() {
               intentCoordinator.fallbackFired(seq),
             );
           }, action.delayMs);
+        } else if (action.type === 'cancelWatchdog') {
+          if (watchdogTimerRef.current !== null) {
+            clearTimeout(watchdogTimerRef.current);
+            watchdogTimerRef.current = null;
+          }
+        } else if (action.type === 'scheduleWatchdog') {
+          if (watchdogTimerRef.current !== null) {
+            clearTimeout(watchdogTimerRef.current);
+          }
+          const seq = action.seq;
+          watchdogTimerRef.current = setTimeout(() => {
+            watchdogTimerRef.current = null;
+            // الاستقرار ما جاش في مهلته: المنسّق بيصفّي
+            // النية وبيزامن الصفحة المرئية فعلًا مرة واحدة
+            // (فوق التبويبات المزامنة بتتأجل عنده للرجوع)
+            const visible = visiblePageIndex();
+            applyIntentActionsRef.current(
+              intentCoordinator.watchdogFired(
+                seq,
+                visible,
+                pathnameTabIndex(),
+              ),
+            );
+            if (
+              !intentCoordinator.hasPending &&
+              intentCoordinator.currentPage === visible &&
+              pathnameTabIndex() >= 0
+            ) {
+              setFeedVideoGateTab(visible);
+            }
+          }, action.delayMs);
         } else if (action.type === 'setPage') {
           // مغادرة الصفحة الحالية: فيديوهاتها تقف فورًا قبل
           // الانزلاق (الأيقونة على الهدف من لقطة المنسّق)
@@ -338,7 +399,7 @@ export default function TabsLayout() {
       currentPageRef.current = intentCoordinator.currentPage;
       intentCoordinator.publish();
     },
-    [intentCoordinator],
+    [intentCoordinator, visiblePageIndex, pathnameTabIndex],
   );
   useEffect(() => {
     applyIntentActionsRef.current = applyIntentActions;
@@ -347,6 +408,9 @@ export default function TabsLayout() {
     () => () => {
       if (fallbackTimerRef.current !== null) {
         clearTimeout(fallbackTimerRef.current);
+      }
+      if (watchdogTimerRef.current !== null) {
+        clearTimeout(watchdogTimerRef.current);
       }
     },
     [],
@@ -481,19 +545,6 @@ export default function TabsLayout() {
       setFeedVideoGateTab(activeTabIndex);
     }
   }, [activeTabIndex, usePager]);
-  const pathnameRef = useRef(pathname);
-  const usePagerRef = useRef(usePager);
-  useEffect(() => {
-    pathnameRef.current = pathname;
-    usePagerRef.current = usePager;
-  }, [pathname, usePager]);
-  // تبويب المسار الحالي من ref (للمعالجات الثابتة)، أو ‎-1
-  // لو شاشة فوق التبويبات/المجتمع مفتوحة
-  const pathnameTabIndex = useCallback(
-    () =>
-      TABS.findIndex((tab) => pathnameRef.current.endsWith(`/${tab.name}`)),
-    [],
-  );
   // استقرار نهائي مقبول من المنسّق = بوابة الفيديو تفتح له
   // (المسار بيتزامن له في نفس اللحظة لو لسه على تبويب قديم)،
   // إلا تحت شاشة فوق التبويبات فالبوابة تفضل مقفولة.
@@ -587,9 +638,22 @@ export default function TabsLayout() {
     (index: number) => {
       showTabBar();
       if (!usePagerRef.current) return;
-      applyIntentActions(intentCoordinator.pressIn(index));
+      // سياق المرئية/المسار: دوسة على هدف نية معلّقة نفسه
+      // بتعيد تأكيد setPage أو بتصفّي النية وتزامن المسار
+      // فورًا لو الـ pager واقف على الهدف وحدثه ضاع
+      applyIntentActions(
+        intentCoordinator.pressIn(index, {
+          visiblePage: visiblePageIndex(),
+          pathnameIndex: pathnameTabIndex(),
+        }),
+      );
     },
-    [intentCoordinator, applyIntentActions],
+    [
+      intentCoordinator,
+      applyIntentActions,
+      visiblePageIndex,
+      pathnameTabIndex,
+    ],
   );
   const onTabPress = useCallback(
     (index: number) => {
@@ -665,30 +729,36 @@ export default function TabsLayout() {
       }) as const,
     [colors.bg],
   );
+  // مفتاح الحساب: تبديل/خروج/انتهاء حساب والشاشات مركّبة يعيد
+  // تركيب الصفحات الأربع من الصفر، فحالة ذاكرة السابق (محادثات/
+  // بحث/بروفايل/فيد) ما تتعرضش للحساب الجديد لو ملوش كاش والجلب
+  // فشل. نفس الحساب = نفس المفتاح، فلا إعادة تركيب ولا فقدان
+  // موضع تمرير في الاستخدام العادي.
+  const accountKey = session?.user.id ?? profile?.id ?? 'anon';
   const pagerPages = useMemo(
     () => [
-      <View key="home" style={pageWrapStyle} collapsable={false}>
+      <View key={`home:${accountKey}`} style={pageWrapStyle} collapsable={false}>
         <TabPageProvider index={0}>
           <HomePage />
         </TabPageProvider>
       </View>,
-      <View key="chats" style={pageWrapStyle} collapsable={false}>
+      <View key={`chats:${accountKey}`} style={pageWrapStyle} collapsable={false}>
         <TabPageProvider index={1}>
           <ChatsPage />
         </TabPageProvider>
       </View>,
-      <View key="discover" style={pageWrapStyle} collapsable={false}>
+      <View key={`discover:${accountKey}`} style={pageWrapStyle} collapsable={false}>
         <TabPageProvider index={2}>
           <DiscoverPage />
         </TabPageProvider>
       </View>,
-      <View key="profile" style={pageWrapStyle} collapsable={false}>
+      <View key={`profile:${accountKey}`} style={pageWrapStyle} collapsable={false}>
         <TabPageProvider index={3}>
           <ProfilePage />
         </TabPageProvider>
       </View>,
     ],
-    [pageWrapStyle],
+    [pageWrapStyle, accountKey],
   );
   // الويب: الصفحة نفسها بتسكرول في كل التبويبات (بما فيها
   // المحادثات والبحث)، فبنرصد سكرول النافذة هنا مرة واحدة.
@@ -707,20 +777,31 @@ export default function TabsLayout() {
   // تاريخ الميلاد المحفوظ محليًا من آخر جلب ناجح — احتياطي للبوابة
   // (نفس المنطق في src/app/index.tsx): لو الجلب الحالي فشل/اتأخر
   // والنسخة المحفوظة فيها تاريخ ميلاد، مفيش تحويل لصفحة إكمال البيانات.
-  const [cachedBirthdate, setCachedBirthdate] = useState<string | null>(null);
+  // مربوط بصاحبه: تاريخ ميلاد حساب سابق ما يعدّيش بوابة حساب تاني
+  // لو اتبدّل الحساب والـ layout مركّب
+  const [cachedBirth, setCachedBirth] = useState<{
+    ownerId: string;
+    birthdate: string | null;
+  } | null>(null);
   const [cacheReady, setCacheReady] = useState(false);
+  const cachedBirthdate =
+    cachedBirth && cachedBirth.ownerId === session?.user.id
+      ? cachedBirth.birthdate
+      : null;
 
   useEffect(() => {
     let live = true;
     getCachedProfile().then((p) => {
       if (!live) return;
-      setCachedBirthdate(p?.birthdate ?? null);
+      setCachedBirth(
+        p ? { ownerId: p.id, birthdate: p.birthdate ?? null } : null,
+      );
       setCacheReady(true);
     });
     return () => {
       live = false;
     };
-  }, []);
+  }, [session?.user.id]);
   // الجلب فشل (شبكة/قاعدة) — شاشة إعادة محاولة بدل التحويل لصفحة
   // إكمال البيانات (بتغطي كمان الدخول من لينك تأكيد الإيميل).
   if (!loading && session && profileError) {
@@ -785,7 +866,9 @@ export default function TabsLayout() {
           // مغلف برقم التبويب الحالي (أو null للمجتمع) عشان بوابة
           // فيديو التغذية تعرف الصفحة دي تبع أنهي تبويب.
           <TabPageProvider index={activeTabIndex >= 0 ? activeTabIndex : null}>
-            <TabSlot />
+            {/* نفس مفتاح الحساب: شاشة الويب/المجتمع تتعاد تركيبها
+                عند تبديل الحساب فما تعرضش حالة ذاكرة السابق */}
+            <TabSlot key={accountKey} />
           </TabPageProvider>
         )}
         {isDesktopWeb ? null : (

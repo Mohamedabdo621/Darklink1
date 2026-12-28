@@ -35,6 +35,7 @@ import { askNotificationPermissionOnce } from '../../services/push';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
+  isEmptyTabCacheData,
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
@@ -58,6 +59,10 @@ interface StoryGroup {
   /** اسم الكاتب المجمّد من صف الستوري (لو الهجرة أضافته) — بيتفضّل
    *  على الحلّ الحي من الملف عند العرض */
   shownName?: string | null;
+  /** أحدث انتهاء في المجموعة (ISO) — الكاش الأوفلاين مبيعرضش
+   *  مجموعة منتهية مهما طال غياب النت. غايب في كاش قديم: بيتحسم
+   *  بعمر الكاش نفسه (أكتر من 24 ساعة = منتهي). */
+  expiresAt?: string | null;
 }
 
 export default function Home() {
@@ -74,6 +79,9 @@ export default function Home() {
   /** أول تحميل اكتمل؟ — قبلها مفيش أي رقم/حالة بتتعرض: هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
    *  ظاهرة لحد ما الجديد ييجي (مفيش وميض هياكل مع كل رجوع للصفحة). */
   const [firstLoaded, setFirstLoaded] = useState(false);
+  /** تحميل الهيدر/الستوري فشل ولسه مفيش كاش/نجاح قبله — هياكل
+   *  الستوري ما تفضلش للأبد؛ حالة الفيد أو زر صغير بيقولوا الحقيقة */
+  const [headerLoadError, setHeaderLoadError] = useState(false);
   /** كاش أولي + خنق إعادة الجلب: آخر تحميل ناجح من الشبكة (أو من الكاش
    *  المحفوظ) — الجلب من الشبكة مبيتكررش قبل 60 ثانية إلا بتحديث
    *  مقصود (سحب/مطالبة/إعادة محاولة). loadingRef بيمنع تحميلين
@@ -81,6 +89,11 @@ export default function Home() {
   const lastLoadRef = useRef(0);
   const loadingRef = useRef(false);
   const networkLoadedRef = useRef(false);
+  /** مرايا المعروض — نتيجة فاضية/متدهورة متمسحش اللي ظاهر */
+  const avatarRef = useRef<string | null>(null);
+  useEffect(() => {
+    avatarRef.current = avatar;
+  }, [avatar]);
 
   type HomeCache = {
     avatar: string | null;
@@ -99,8 +112,19 @@ export default function Home() {
       if (!live || !c || networkLoadedRef.current) return;
       setAvatar(c.data.avatar);
       setUnreadNotifs(c.data.unreadNotifs);
-      setStoryGroups(c.data.storyGroups);
-      lastLoadRef.current = c.savedAt;
+      // ستوري منتهية ما تظهرش من الكاش أوفلاين: مجموعة انتهاؤها
+      // عدى بتتشال، وكاش قديم بلا انتهاء وعمره أكتر من 24 ساعة
+      // (عمر الستوري) مجموعاته منتهية حتمًا.
+      const nowMs = Date.now();
+      const cacheTooOldForStories = nowMs - c.savedAt > 24 * 60 * 60 * 1000;
+      setStoryGroups(
+        (c.data.storyGroups ?? []).filter((g) => {
+          if (g.expiresAt) return new Date(g.expiresAt).getTime() > nowMs;
+          return !cacheTooOldForStories;
+        }),
+      );
+      // كاش فاضي ميختمش طزاجة — التحميل الجاي لازم يحصل فعلًا
+      if (!isEmptyTabCacheData(c.data)) lastLoadRef.current = c.savedAt;
       setFirstLoaded(true);
     });
     return () => {
@@ -136,7 +160,10 @@ export default function Home() {
       fetchStories(),
       fetchMyViewedStoryIds(profile.id),
     ]);
-    setAvatar(avatarUrl);
+    // رابط صورة فشل (null رغم وجود صورة) ميغطيش المعروضة
+    const shownAvatar =
+      avatarUrl ?? (profile.avatar_url ? avatarRef.current : null);
+    setAvatar(shownAvatar);
     setUnreadNotifs(unread);
     // الستوري: تجميع حسب المستخدم + حالة المشاهدة (لافندر / رصاصي)
     const byUser = new Map<string, Story[]>();
@@ -168,21 +195,37 @@ export default function Home() {
           // ستوريّي: لافندر طول ما عندي ستوري؛ غيري: لافندر لو فيه واحدة مشفتهاش
           hasUnseen: own ? arr.length > 0 : arr.some((s) => !viewed.has(s.id)),
           shownName: snapName ?? pub?.shown_name ?? null,
+          expiresAt:
+            arr.reduce<string | null>(
+              (max, s) => (s.expires_at && (!max || s.expires_at > max) ? s.expires_at : max),
+              null,
+            ) ?? null,
         };
       }),
     );
     groups.sort((a, b) => Number(b.mine) - Number(a.mine));
+    // الوصول هنا = نجاح مؤكد لكل الجلبات (أي فشل بيرمي وبيقع في
+    // catch) — حتى ستوري فاضية فعلًا بتتطبق وبتتختم وبتتكتب
     setStoryGroups(groups);
     setFirstLoaded(true);
+    setHeaderLoadError(false);
     lastLoadRef.current = Date.now();
     networkLoadedRef.current = true;
     if (cacheKey) {
-      await writeTabCache(cacheKey, {
-        avatar: avatarUrl,
-        unreadNotifs: unread,
-        storyGroups: groups,
-      } satisfies HomeCache);
+      await writeTabCache(
+        cacheKey,
+        {
+          avatar: shownAvatar,
+          unreadNotifs: unread,
+          storyGroups: groups,
+        } satisfies HomeCache,
+        { allowEmpty: true },
+      );
     }
+    } catch {
+      // فشل التحميل — المعروض والمحفوظ زي ما هما، بلا أي ختم.
+      // بلا نجاح/كاش قبله، العلامة بتوقف هياكل الستوري الأبدية.
+      setHeaderLoadError(true);
     } finally {
       loadingRef.current = false;
     }
@@ -201,7 +244,15 @@ export default function Home() {
   // متخنّق بكاش الـ 60 ثانية.
   const refreshStorySeen = useCallback(async () => {
     if (!profile) return;
-    const viewed = await fetchMyViewedStoryIds(profile.id);
+    let viewed: Set<string>;
+    try {
+      viewed = await fetchMyViewedStoryIds(profile.id);
+    } catch {
+      return; // فشل — حالة المشاهدة المعروضة تفضل زي ما هي
+    }
+    // مجموعة فاضية = لا معلومة (فشل بيرجع فاضي زي «مشفتش حاجة») —
+    // متقلبش براويز اتشافت خلاص لرصاصي/لافندر بالغلط
+    if (viewed.size === 0) return;
     setStoryGroups((prev) =>
       prev.map((g) =>
         g.mine
@@ -240,6 +291,9 @@ export default function Home() {
   const [feedBusy, setFeedBusy] = useState(false);
   const [feedDone, setFeedDone] = useState(false);
   const [feedLoaded, setFeedLoaded] = useState(false);
+  /** آخر تحميل فيد فشل ومفيش بوستات معروضة — حالة خطأ صادقة
+   *  مع إعادة محاولة بدل هياكل/فراغ كاذب (بوستات كاش بتفضل) */
+  const [feedError, setFeedError] = useState(false);
   const feedLoadingRef = useRef(false);
   const feedPostsRef = useRef<Post[]>([]);
   useEffect(() => {
@@ -303,8 +357,14 @@ export default function Home() {
   /** حفظ أول صفحة لفتح فوري المرة الجاية (تحسين سرعة بس) */
   const writeFeedCache = useCallback(
     (posts: Post[]) => {
-      if (!feedCacheKey || posts.length === 0) return;
-      void writeTabCache(feedCacheKey, { posts: posts.slice(0, 20) });
+      if (!feedCacheKey) return;
+      // بتتنده من تطبيق صفحة مؤكدة بس — فراغها المؤكد يتسجل عشان
+      // بوستات محذوفة مترجعش من الكاش في الفتحة الجاية
+      void writeTabCache(
+        feedCacheKey,
+        { posts: posts.slice(0, 20) },
+        { allowEmpty: true },
+      );
     },
     [feedCacheKey],
   );
@@ -318,6 +378,8 @@ export default function Home() {
    */
   const applyFreshFirstPage = useCallback(
     (fresh: Post[]): number => {
+      // بتتنده بصفحة مؤكدة النجاح بس (فشل الجلسة/الصفحة بيرجع -1
+      // أو بيرمي قبلها) — فراغها المؤكد بيتطبق وبيتختم
       feedNetworkLoadedRef.current = true;
       const wasCache = feedCacheShownRef.current;
       feedCacheShownRef.current = false;
@@ -399,16 +461,19 @@ export default function Home() {
             // جديدة من loadMoreFeed وهناك بس بيتقرر الانتهاء.
             setFeedDone(false);
             setFeedLoaded(true);
+            setFeedError(false);
             return;
           }
-          // فشل RPC: رجوع آمن للتايم لاين القديم من الأول
+          // فشل RPC: رجوع آمن للتايم لاين القديم من الأول — ولو
+          // البديل فشل هو كمان بيرمي وبيقع في catch والمعروض يفضل
+          const rows = await fetchTimeline(undefined, 'all', null);
           feedSessionRef.current = null;
           feedTimelineModeRef.current = true;
           feedSnapshotAtRef.current = Date.now();
-          const rows = await fetchTimeline(undefined, 'all', null);
           applyFreshFirstPage(rows);
           setFeedDone(rows.length < 20);
           setFeedLoaded(true);
+          setFeedError(false);
           return;
         }
         // صفحة تالية
@@ -464,6 +529,11 @@ export default function Home() {
           added = appendFeedPosts(page.posts);
         }
         if (added <= 0) setFeedDone(true);
+      } catch {
+        // فشل تحميل الفيد — المعروض والمحفوظ زي ما هما، بلا أي ختم.
+        // بلا بوستات معروضة، الخطأ بيظهر صريح مع إعادة محاولة؛
+        // فشل صفحة تالية فوق بوستات ظاهرة ما بيغطيهاش.
+        if (feedPostsRef.current.length === 0) setFeedError(true);
       } finally {
         setFeedBusy(false);
         feedLoadingRef.current = false;
@@ -516,7 +586,12 @@ export default function Home() {
     const now = Date.now();
     if (now - lastJustPublishedCheckRef.current < 5000) return;
     lastJustPublishedCheckRef.current = now;
-    const rows = await fetchTimeline(undefined, 'mine', null);
+    let rows: Post[];
+    try {
+      rows = await fetchTimeline(undefined, 'mine', null);
+    } catch {
+      return; // فشل — المعروض يفضل زي ما هو
+    }
     const top = rows[0];
     if (!top) return;
     const created = Date.parse(top.created_at);
@@ -546,6 +621,7 @@ export default function Home() {
       feedPostsRef.current = [];
       setFeedPosts([]);
       setFeedLoaded(false);
+      setFeedError(false);
     }
     void loadFeed(true).then(() => checkJustPublished());
   }, [profile?.id, loadFeed, checkJustPublished]);
@@ -741,6 +817,8 @@ export default function Home() {
         posts={feedPosts}
         feedLoaded={feedLoaded}
         feedBusy={feedBusy}
+        feedError={feedError}
+        onRetry={() => void onRefresh()}
         currentUserId={activeIdentityId}
         isAdmin={profile.is_admin}
         onChanged={onPostChanged}
@@ -810,11 +888,37 @@ export default function Home() {
 
         {/* شريط الستوري */}
         {!firstLoaded ? (
-          <View style={{ flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md, paddingHorizontal: spacing.md }}>
-            {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} width={68} height={68} borderRadius={34} />
-            ))}
-          </View>
+          headerLoadError ? (
+            // فشل بلا كاش: لا هياكل أبدية ولا «مفيش ستوري» كاذبة.
+            // الفيد الفاضي/الخاطئ تحته فيه إعادة المحاولة؛ لو الفيد
+            // ظاهر، زر صغير هنا بيعيد تحميل الرئيسية كلها.
+            feedPosts.length > 0 ? (
+              <TouchableOpacity
+                onPress={() => void onRefresh()}
+                accessibilityRole="button"
+                accessibilityLabel={t('common.retry')}
+                style={{
+                  minHeight: 44,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: spacing.xs,
+                  marginBottom: spacing.md,
+                  paddingHorizontal: spacing.md,
+                }}>
+                <Ionicons name="cloud-offline-outline" size={18} color={colors.faint} />
+                <Text style={{ color: colors.primaryBright, fontWeight: '700' }}>
+                  {t('common.retry')}
+                </Text>
+              </TouchableOpacity>
+            ) : null
+          ) : (
+            <View style={{ flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md, paddingHorizontal: spacing.md }}>
+              {[0, 1, 2, 3].map((i) => (
+                <Skeleton key={i} width={68} height={68} borderRadius={34} />
+              ))}
+            </View>
+          )
         ) : (
         <ScrollView
           horizontal

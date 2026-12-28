@@ -49,7 +49,11 @@ import {
   votePoll,
 } from '../services/timeline';
 import { fonts, radius, spacing, withAlpha } from '../theme';
-import { setTabSwipeLocked } from '../lib/tabSwipeLock';
+import {
+  createTabSwipeLockOwner,
+  lockTabSwipe,
+  unlockTabSwipe,
+} from '../lib/tabSwipeLock';
 import { registerFeedVideoPause, useTabPageIndex } from '../lib/tabPager';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -76,7 +80,14 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
   const { t } = useTranslation();
   const parts = text.split(/(#[^\s#]+|@[^\s@]+)/g);
   const openMention = async (name: string) => {
-    const u = await findByUsername(name);
+    let u: Awaited<ReturnType<typeof findByUsername>>;
+    try {
+      u = await findByUsername(name);
+    } catch {
+      // فشل الشبكة مش «المستخدم مش موجود»
+      appAlert(t('common.error'), t('common.error'));
+      return;
+    }
     if (u) {
       router.push({ pathname: '/user/[id]', params: { id: u.public_code ?? u.id } });
     } else {
@@ -273,6 +284,8 @@ function PostCard({
   const [following, setFollowing] = useState(post.following_author);
   const [votes, setVotes] = useState<number[] | null>(post.poll_votes);
   const [myVote, setMyVote] = useState<number | null>(post.my_vote);
+  // أقفال التبديلات: دوسات سريعة ما تكتبش فوق بعضها على الخادم.
+  const toggleBusyRef = useRef<Record<string, boolean>>({});
   const [editing, setEditing] = useState(false);
   const [editBody, setEditBody] = useState(post.body);
   const [editBusy, setEditBusy] = useState(false);
@@ -301,23 +314,27 @@ function PostCard({
   // يستقر (onMomentumScrollEnd) أو بعد مهلة قصيرة من رفع الإيد،
   // عشان onEnd بتاع الـ Fling بيتنده لحظة الرفع. أمان: الفك عند
   // فك الكومبوننت عشان القفل ميفضلش معلّق لو خرجت من الشاشة.
+  // القفل بمالك (خطوة 12): رمز خاص بالبطاقة دي، ففكّها (مؤقّت/
+  // استقرار/فك كومبوننت) بيحرّر قفلها بس ومبيفتحش قفل بطاقة تانية
+  // لسه بتتسحب — قبل كده أي بطاقة تتفك كانت بتفتح القفل العام كله.
+  const [carouselLockOwner] = useState(createTabSwipeLockOwner);
   const carouselUnlockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lockCarouselSwipe = useCallback(() => {
     if (carouselUnlockTimer.current) {
       clearTimeout(carouselUnlockTimer.current);
       carouselUnlockTimer.current = null;
     }
-    setTabSwipeLocked(true);
-  }, []);
+    lockTabSwipe(carouselLockOwner);
+  }, [carouselLockOwner]);
   const unlockCarouselSwipe = useCallback(() => {
     if (carouselUnlockTimer.current) {
       clearTimeout(carouselUnlockTimer.current);
     }
     carouselUnlockTimer.current = setTimeout(() => {
-      setTabSwipeLocked(false);
+      unlockTabSwipe(carouselLockOwner);
       carouselUnlockTimer.current = null;
     }, 250);
-  }, []);
+  }, [carouselLockOwner]);
   useEffect(
     () => () => {
       if (carouselUnlockTimer.current) {
@@ -326,9 +343,9 @@ function PostCard({
       if (viewerTimer.current) {
         clearTimeout(viewerTimer.current);
       }
-      setTabSwipeLocked(false);
+      unlockTabSwipe(carouselLockOwner);
     },
-    [],
+    [carouselLockOwner],
   );
 
   // دخول ناعم للبوست الجديد
@@ -477,6 +494,8 @@ function PostCard({
   }, [bigHeart, floaters]);
 
   const doLike = useCallback(async () => {
+    if (toggleBusyRef.current.like) return;
+    toggleBusyRef.current.like = true;
     const wasLiked = liked;
     setLiked(!wasLiked);
     setLikes((n) => n + (wasLiked ? -1 : 1));
@@ -484,11 +503,19 @@ function PostCard({
       Animated.spring(likePop, { toValue: 1.35, useNativeDriver: true, speed: 40 }),
       Animated.spring(likePop, { toValue: 1, useNativeDriver: true, speed: 20 }),
     ]).start();
-    const res = await togglePostLike(post.id);
-    if (res.ok && res.liked !== undefined) {
-      setLiked(res.liked);
-      if (res.likes !== undefined) setLikes(res.likes);
-      onChanged({ ...post, liked_by_me: res.liked, likes_count: res.likes ?? likes });
+    try {
+      const res = await togglePostLike(post.id);
+      if (res.ok && res.liked !== undefined) {
+        setLiked(res.liked);
+        if (res.likes !== undefined) setLikes(res.likes);
+        onChanged({ ...post, liked_by_me: res.liked, likes_count: res.likes ?? likes });
+      } else {
+        // تراجع كامل — الإعجاب ما اتسجلش على الخادم
+        setLiked(wasLiked);
+        setLikes((n) => n + (wasLiked ? 1 : -1));
+      }
+    } finally {
+      toggleBusyRef.current.like = false;
     }
   }, [liked, likePop, post, likes, onChanged]);
 
@@ -560,6 +587,8 @@ function PostCard({
   /** إعادة نشر فورية: متفائلة محليًا، والخادم بيأكد العدّاد.
    *  السهمين أبيض وخطهم أتخن عند التفعيل — بلا ألوان (قرار Alex). */
   const doRepost = useCallback(async () => {
+    if (toggleBusyRef.current.repost) return;
+    toggleBusyRef.current.repost = true;
     const was = reposted;
     setReposted(!was);
     setReposts((n) => Math.max(0, n + (was ? -1 : 1)));
@@ -567,7 +596,9 @@ function PostCard({
       Animated.timing(repostPop, { toValue: 0.82, duration: 110, useNativeDriver: true }),
       Animated.spring(repostPop, { toValue: 1, useNativeDriver: true, speed: 22, bounciness: 6 }),
     ]).start();
-    const res = await toggleRepost(post.id);
+    const res = await toggleRepost(post.id).finally(() => {
+      toggleBusyRef.current.repost = false;
+    });
     if (res.ok && res.reposted !== undefined) {
       setReposted(res.reposted);
       if (res.reposts_count !== undefined) setReposts(res.reposts_count);
@@ -583,31 +614,73 @@ function PostCard({
   }, [reposted, reposts, repostPop, post, onChanged]);
 
   const doSave = useCallback(async () => {
-    const res = await toggleSavePost(post.id);
-    if (res.ok && res.saved !== undefined) {
-      setSaved(res.saved);
-      onChanged({ ...post, saved_by_me: res.saved });
+    if (toggleBusyRef.current.save) return;
+    toggleBusyRef.current.save = true;
+    const was = saved;
+    setSaved(!was);
+    try {
+      const res = await toggleSavePost(post.id);
+      if (res.ok && res.saved !== undefined) {
+        setSaved(res.saved);
+        onChanged({ ...post, saved_by_me: res.saved });
+      } else {
+        setSaved(was);
+      }
+    } finally {
+      toggleBusyRef.current.save = false;
     }
-  }, [post, onChanged]);
+  }, [post, onChanged, saved]);
 
   const doFollow = useCallback(async () => {
-    const res = await toggleFollow(post.author_id);
-    if (res.ok && res.following !== undefined) {
-      setFollowing(res.following);
-      onChanged({ ...post, following_author: res.following });
+    if (toggleBusyRef.current.follow) return;
+    toggleBusyRef.current.follow = true;
+    const was = following;
+    setFollowing(!was);
+    try {
+      const res = await toggleFollow(post.author_id);
+      if (res.ok && res.following !== undefined) {
+        setFollowing(res.following);
+        onChanged({ ...post, following_author: res.following });
+      } else {
+        setFollowing(was);
+      }
+    } finally {
+      toggleBusyRef.current.follow = false;
     }
-  }, [post, onChanged]);
+  }, [post, onChanged, following]);
 
   const doVote = useCallback(
     async (option: number) => {
-      const res = await votePoll(post.id, option);
-      if (res.ok && res.votes) {
-        setVotes(res.votes);
-        setMyVote(res.my_vote ?? option);
-        onChanged({ ...post, poll_votes: res.votes, my_vote: res.my_vote ?? option });
+      if (toggleBusyRef.current.vote || myVote === option) return;
+      toggleBusyRef.current.vote = true;
+      const prevVotes = votes;
+      const prevMyVote = myVote;
+      // متفائل: صوتك يتحرك فورًا، ويرجع لو الخادم رفض.
+      setVotes((cur) => {
+        if (!cur) return cur;
+        const next = [...cur];
+        if (prevMyVote !== null && next[prevMyVote] !== undefined) {
+          next[prevMyVote] = Math.max(0, next[prevMyVote] - 1);
+        }
+        if (next[option] !== undefined) next[option] += 1;
+        return next;
+      });
+      setMyVote(option);
+      try {
+        const res = await votePoll(post.id, option);
+        if (res.ok && res.votes) {
+          setVotes(res.votes);
+          setMyVote(res.my_vote ?? option);
+          onChanged({ ...post, poll_votes: res.votes, my_vote: res.my_vote ?? option });
+        } else {
+          setVotes(prevVotes);
+          setMyVote(prevMyVote);
+        }
+      } finally {
+        toggleBusyRef.current.vote = false;
       }
     },
-    [post, onChanged],
+    [post, onChanged, votes, myVote],
   );
 
   const saveEdit = useCallback(async () => {
@@ -806,7 +879,7 @@ function PostCard({
                         Math.round(e.nativeEvent.contentOffset.x / carouselWidth),
                       );
                     }
-                    setTabSwipeLocked(false);
+                    unlockTabSwipe(carouselLockOwner);
                   }}
                   renderItem={({ item, index }) =>
                     item.type === 'video' ? (
@@ -1042,12 +1115,12 @@ function PostCard({
             </Animated.View>
             <Text style={styles.actionCount}>{reposts}</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setShareOpen(true)} hitSlop={8} style={styles.actionBtn}>
+          <TouchableOpacity onPress={() => setShareOpen(true)} hitSlop={12} style={styles.actionBtn}>
             <Ionicons name="paper-plane-outline" size={23} color={colors.text} />
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => void doSave()}
-            hitSlop={8}
+            hitSlop={12}
             style={[styles.actionBtn, styles.actionSave]}>
             <Ionicons
               name={saved ? 'bookmark' : 'bookmark-outline'}
@@ -1109,6 +1182,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.xs,
     alignSelf: 'flex-start',
     marginHorizontal: spacing.md,
+    // هدف لمس ≥44 مع hitSlop={10}: حشو رأسي بدل ما السطر نفسه يكبر
+    paddingVertical: 6,
   },
   showMoreText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
   /** كاروسيل الوسائط المتعددة + النقط */

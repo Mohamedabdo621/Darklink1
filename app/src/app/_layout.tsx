@@ -14,6 +14,7 @@ import { WebShell } from '../components/WebShell';
 import UpdateScreen from '../components/UpdateScreen';
 import i18n, { initI18n } from '../i18n';
 import { isAppRTL } from '../lib/direction';
+import { installNavGuard } from '../lib/navGuard';
 import { AuthProvider } from '../contexts/AuthContext';
 import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
 import { setNavReady, setupNotificationHandler } from '../services/push';
@@ -22,6 +23,9 @@ import { logError } from '../services/errorLog';
 
 // انتقال ناعم من شاشة فتح النظام لشاشة تحميل التطبيق — من غير
 // ما نمسك الشاشة أو نأخّر الفتح (مفيش preventAutoHide).
+// حارس دوسة مزدوجة: نفس الشاشة ما تتكدّسش مرتين بدوسة سريعة
+installNavGuard();
+
 try {
   SplashScreen.setOptions({ duration: 350, fade: true });
 } catch {

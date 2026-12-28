@@ -1,12 +1,12 @@
-import React, { useCallback, useEffect, useState, useMemo } from 'react';
-import { ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import { ActivityIndicator, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { appAlert, appPrompt } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Chip, Screen, Skeleton } from '../../components/ui';
+import { Chip, RetryState, Screen, Skeleton } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { CircularAvatarViewer } from '../../components/CircularAvatarViewer';
 import { formatTimeAr } from '../../lib/format';
@@ -15,6 +15,7 @@ import type { Post, PublicProfile } from '../../lib/types';
 import PostCard from '../../components/PostCard';
 import { fetchFollowing, fetchUserPosts, toggleFollow } from '../../services/timeline';
 import { getOrCreateConversation } from '../../services/chat';
+import { readTabCache } from '../../lib/tabCache';
 import { fetchUserLevel } from '../../services/levels';
 import { recordProfileVisit } from '../../services/profile-visits';
 import { avatarSignedUrl } from '../../services/profile';
@@ -49,18 +50,27 @@ export default function UserProfile() {
   const [user, setUser] = useState<PrivacyProfile | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [avatarViewerOpen, setAvatarViewerOpen] = useState(false);
-  const [blocked, setBlocked] = useState(false);
+  const [blocked, setBlocked] = useState<boolean | null>(null);
+  /** زر الرسالة أثناء إنشاء محادثة جديدة — مؤشر ظاهر وقفل دوسات */
+  const [chatBusy, setChatBusy] = useState(false);
+  const chatBusyRef = useRef(false);
   const [seenText, setSeenText] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(false);
   const [level, setLevel] = useState<number | null>(null);
   const [loaded, setLoaded] = useState(false);
+  /** فشل تحميل (ملف/منشورات) — خطأ صادق مع إعادة محاولة،
+   *  مش «غير موجود» ولا «حساب خاص» ولا هياكل للأبد */
+  const [loadError, setLoadError] = useState(false);
   const [posts, setPosts] = useState<Post[]>([]);
   const [postsLoaded, setPostsLoaded] = useState(false);
   const [following, setFollowing] = useState<boolean | null>(null);
   const [requested, setRequested] = useState(false);
+  const followBusyRef = React.useRef(false);
 
   const load = useCallback(async () => {
     if (!id || !me) return;
+    setLoadError(false);
+    try {
     // الـ id ممكن يكون الكود العام (A-1…) أو UUID قديم — الملف بيرجع
     // الـ UUID الداخلي، وباقي الطلبات (مستوى/حظر/زيارة) بتستخدمه.
     const u = (await fetchPublicProfile(id)) as PrivacyProfile | null;
@@ -69,21 +79,43 @@ export default function UserProfile() {
       setLoaded(true);
       return;
     }
-    const b = await isBlockedByMe(me.id, u.id);
+    // بالتوازي بدل التسلسل: الحظر والمتابعة والمستوى والصورة
+    // طلبات مستقلة بعد ما الملف وصل — كانت ٤ موجات شبكة ورا بعض.
+    // فشل فحص الحظر مش «غير محظور»: null مجهول، والمنشورات ما
+    // تتجلبش ولا تتعرض لحد ما الحالة تتأكد.
+    const needFollowing =
+      u.id !== me.id && typeof u.i_follow !== 'boolean';
+    const [blockRes, followingRes, levelRes, avatarRes] =
+      await Promise.allSettled([
+        isBlockedByMe(me.id, u.id),
+        needFollowing ? fetchFollowing(me.id) : Promise.resolve(null),
+        fetchUserLevel(u.id),
+        avatarSignedUrl(u.avatar_url),
+      ]);
+    const b: boolean | null =
+      blockRes.status === 'fulfilled' ? blockRes.value : null;
     if (u.id !== me.id) {
       // i_follow من الخادم؛ القائمة احتياطي لحد ما الهجرة تتطبق
       if (typeof u.i_follow === 'boolean') {
         setFollowing(u.i_follow);
-      } else {
-        const mine = await fetchFollowing(me.id).catch(() => []);
-        setFollowing(mine.some((f) => f.user_id === u.id));
+      } else if (followingRes.status === 'fulfilled' && followingRes.value) {
+        setFollowing(followingRes.value.some((f) => f.user_id === u.id));
       }
       setRequested(!!u.follow_requested);
     }
     setUser(u);
     setBlocked(b);
-    setLevel(await fetchUserLevel(u.id));
-    setAvatar(await avatarSignedUrl(u.avatar_url));
+    if (levelRes.status === 'fulfilled') setLevel(levelRes.value);
+    if (avatarRes.status === 'fulfilled') setAvatar(avatarRes.value);
+    // فشل أي طلب جانبي = خطأ صادق وإعادة محاولة، والمعروض يفضل —
+    // مش قيم فاضية بتتظاهر إنها الحقيقة.
+    if (
+      (needFollowing && followingRes.status === 'rejected') ||
+      levelRes.status === 'rejected' ||
+      avatarRes.status === 'rejected'
+    ) {
+      setLoadError(true);
+    }
     recordProfileVisit(u.id);
     // الحضور من الخادم: online + last_seen_label التقريبي؛
     // last_seen_at الدقيق بييجي للأصدقاء بس. الاحتياطي للخادم القديم.
@@ -117,12 +149,25 @@ export default function UserProfile() {
     // بخصوصيتها وحظرها، بلا أي تجاوز.
     const lockedNow =
       u.id !== me.id && !!u.is_private && u.can_view === false;
-    if (!b && !lockedNow) {
-      setPosts(await fetchUserPosts(u.id));
+    if (b === false && !lockedNow) {
+      try {
+        setPosts(await fetchUserPosts(u.id));
+        setPostsLoaded(true);
+      } catch {
+        // فشل الشبكة: المنشورات المعروضة تفضل، ومفيش postsLoaded
+        // بيتعلم كأن مفيش منشورات فعلًا — خطأ صريح + إعادة محاولة
+        setLoadError(true);
+      }
     } else {
       setPosts([]);
+      setPostsLoaded(true);
     }
-    setPostsLoaded(true);
+    } catch {
+      // فشل الشبكة: الملف المعروض يفضل زي ما هو بدل «مش موجود»
+      // أو قيم فاضية (الخدمات بترمي بدل null/[] صالحة). بلا ملف
+      // معروض، الخطأ بيظهر صريح مع إعادة محاولة بدل هياكل أبدية.
+      setLoadError(true);
+    }
   }, [id, me, t, ar]);
 
   useEffect(() => {
@@ -149,7 +194,15 @@ export default function UserProfile() {
     );
   }
   if (!user)
-    return (
+    return loadError ? (
+      <Screen title={t('userProfile.title')}>
+        <RetryState
+          icon="cloud-offline-outline"
+          text={t('common.loadFailed')}
+          onRetry={() => void load()}
+        />
+      </Screen>
+    ) : (
       <Screen>
         <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
           <Skeleton circle height={104} width={104} />
@@ -163,7 +216,11 @@ export default function UserProfile() {
   // حساب خاص لغير المتابِع: قفل، بلا منشورات ولا قوائم — الأعداد باينة
   const locked = !isSelf && !!user.is_private && following !== true;
   const onFollow = async () => {
-    const res = (await toggleFollow(user.id)) as {
+    if (followBusyRef.current) return;
+    followBusyRef.current = true;
+    const res = (await toggleFollow(user.id).finally(() => {
+      followBusyRef.current = false;
+    })) as {
       ok: boolean;
       following?: boolean;
       requested?: boolean;
@@ -194,7 +251,14 @@ export default function UserProfile() {
     appAlert(user.shown_name, undefined, [
       { text: t('userProfile.report'), onPress: report },
       {
-        text: blocked ? t('userProfile.unblock') : t('userProfile.block'),
+        text:
+          blocked === null
+            ? ar
+              ? 'حالة الحظر غير مؤكدة'
+              : 'Block status unverified'
+            : blocked
+              ? t('userProfile.unblock')
+              : t('userProfile.block'),
         style: 'destructive',
         onPress: toggleBlock,
       },
@@ -203,15 +267,48 @@ export default function UserProfile() {
   };
 
   const startChat = async () => {
-    const cid = await getOrCreateConversation(user.id);
-    if (!cid) {
-      appAlert(t('common.error'), t('chat.blockedNotice'));
-      return;
+    if (chatBusyRef.current) return;
+    // محادثة موجودة أصلًا في كاش قائمة الشاتات: دخول فوري بلا أي
+    // انتظار شبكة — نفس إصلاح دوسة الشات في القائمة.
+    try {
+      const cached = await readTabCache<
+        { conversationId: string | null; otherId: string }[]
+      >(`tabcache:chats:${me.id}`);
+      const known = cached?.data.find(
+        (r) => r.otherId === user.id && r.conversationId,
+      );
+      if (known?.conversationId) {
+        router.push({ pathname: '/chat/[id]', params: { id: known.conversationId } });
+        return;
+      }
+    } catch {
+      // كاش غير مقروء — نكمل للمسار العادي
     }
-    router.push({ pathname: '/chat/[id]', params: { id: cid } });
+    // محادثة جديدة فعلًا: إنشاء على الخادم بمؤشر ظاهر، والفشل صادق —
+    // «محظور» بس لو الحظر مؤكد، وغير كده خطأ شبكة/عام مش تهمة حظر.
+    chatBusyRef.current = true;
+    setChatBusy(true);
+    try {
+      const cid = await getOrCreateConversation(user.id);
+      if (!cid) {
+        appAlert(
+          t('common.error'),
+          blocked ? t('chat.blockedNotice') : t('common.loadFailed'),
+        );
+        return;
+      }
+      router.push({ pathname: '/chat/[id]', params: { id: cid } });
+    } finally {
+      chatBusyRef.current = false;
+      setChatBusy(false);
+    }
   };
 
   const toggleBlock = async () => {
+    if (blocked === null) {
+      appAlert(t('common.error'));
+      return;
+    }
     // فك الحظر فوري بلا تأكيد — التأكيد قبل الحظر بس (ضغطة مقصودة).
     if (blocked) {
       if (await unblockUser(me.id, user.id)) setBlocked(false);
@@ -368,8 +465,16 @@ export default function UserProfile() {
                         : t('misc.following')}
                 </Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.identityBtn} onPress={startChat}>
-                <Text style={[styles.identityBtnText, { color: colors.text }]}>{t('profile.sendMessage')}</Text>
+              <TouchableOpacity
+                style={[styles.identityBtn, chatBusy ? { opacity: 0.6 } : null]}
+                onPress={startChat}
+                disabled={chatBusy}
+                accessibilityState={{ disabled: chatBusy, busy: chatBusy }}>
+                {chatBusy ? (
+                  <ActivityIndicator size="small" color={colors.text} />
+                ) : (
+                  <Text style={[styles.identityBtnText, { color: colors.text }]}>{t('profile.sendMessage')}</Text>
+                )}
               </TouchableOpacity>
             </>
           )}
@@ -397,7 +502,13 @@ export default function UserProfile() {
 
 
         {/* حساب خاص لغير المتابِع: قفل بدل المنشورات */}
-        {locked && !blocked ? (
+        {blocked === null && !isSelf ? (
+          <RetryState
+            icon="cloud-offline-outline"
+            text={ar ? 'مش قادرين نتأكد من حالة الحظر دلوقتي' : "Couldn't verify block status right now"}
+            onRetry={() => void load()}
+          />
+        ) : locked && !blocked ? (
           <View style={styles.privateWrap}>
             <View style={styles.privateLock}>
               <Ionicons name="lock-closed" size={26} color={colors.muted} />
@@ -408,10 +519,18 @@ export default function UserProfile() {
           <View style={{ marginTop: spacing.lg, marginBottom: spacing.xl }}>
             <Text style={styles.sectionTitle}>{t('userProfile.posts')}</Text>
             {!postsLoaded ? (
-              <View style={{ paddingHorizontal: spacing.md, gap: spacing.md }}>
-                <Skeleton height={120} />
-                <Skeleton height={120} />
-              </View>
+              loadError ? (
+                <RetryState
+                  icon="cloud-offline-outline"
+                  text={t('common.loadFailed')}
+                  onRetry={() => void load()}
+                />
+              ) : (
+                <View style={{ paddingHorizontal: spacing.md, gap: spacing.md }}>
+                  <Skeleton height={120} />
+                  <Skeleton height={120} />
+                </View>
+              )
             ) : posts.length ? (
               posts.map((post) => (
                 <PostCard

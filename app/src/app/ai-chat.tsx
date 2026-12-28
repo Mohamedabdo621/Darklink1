@@ -425,7 +425,9 @@ export default function AiChat() {
             </Markdown>
             <View style={styles.aiMeta}>
               <Text style={styles.aiTime}>{fmtTime(item.created_at)}</Text>
-              <TouchableOpacity onPress={() => copyMessage(item)} hitSlop={8}>
+              <TouchableOpacity
+                onPress={() => copyMessage(item)}
+                hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}>
                 <Text style={styles.copyBtn}>
                   {copiedId === item.id ? t('ai.copied') : t('common.copy')}
                 </Text>
@@ -506,7 +508,7 @@ export default function AiChat() {
                       </Text>
                       <Text style={styles.convDate}>{fmtDate(item.updated_at)}</Text>
                     </View>
-                    <TouchableOpacity onPress={() => deleteConversation(item)} hitSlop={10}>
+                    <TouchableOpacity onPress={() => deleteConversation(item)} hitSlop={12}>
                       <Ionicons name="trash-outline" size={20} color={colors.danger} />
                     </TouchableOpacity>
                   </TouchableOpacity>
@@ -589,6 +591,7 @@ export default function AiChat() {
               <TouchableOpacity
                 onPress={() => send()}
                 disabled={!input.trim() || sending}
+                hitSlop={4}
                 style={{ opacity: !input.trim() || sending ? 0.45 : 1 }}>
                 <View style={[styles.sendBtn, { backgroundColor: colors.primary }]}>
                   <Ionicons name="send" size={18} color={colors.onPrimary} style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }} />

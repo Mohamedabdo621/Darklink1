@@ -12,6 +12,7 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import { supabase } from '../lib/supabase';
+import { logError } from './errorLog';
 
 export const PLAY_STORE_URL =
   'https://play.google.com/store/apps/details?id=com.alex.darklink';
@@ -76,12 +77,15 @@ type RawConfig = Partial<Record<string, string>>;
 export async function fetchUpdateConfig(): Promise<RawConfig | null> {
   try {
     const { data, error } = await supabase.rpc('public_app_info');
-    if (!error && data && typeof data === 'object') {
+    if (error) throw error;
+    if (data && typeof data === 'object') {
       const d = data as RawConfig;
       if (d.apk_latest_version || d.apk_min_version) return d;
     }
-  } catch {
-    // تجاهل — مفيش تحديث
+  } catch (e) {
+    // مش صامت: الفشل بيتسجّل (باين في الأدمن) عشان تحديث إجباري
+    // ما يتعطّلش من غير ما حد يعرف — والتطبيق يكمل عادي برضه.
+    void logError(e, 'updateCheck/fetchConfig');
   }
   return null;
 }

@@ -2,7 +2,7 @@ import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
 import { resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
-import { registerSignedUrlClearer } from '../lib/signedUrlCache';
+import { registerSignedUrlClearer, setCapped } from '../lib/signedUrlCache';
 import type { Profile } from '../lib/types';
 import { PUBLIC_CODE_RE } from './social';
 
@@ -12,7 +12,12 @@ export async function fetchMyProfile(userId: string): Promise<Profile | null> {
     .select('*')
     .eq('id', userId)
     .single();
-  if (error) return null;
+  if (error) {
+    // PGRST116 = مفيش صف (مش فشل شبكة) — غيره بيرمي عشان
+    // المستدعي ما يمسحش ملف معروض بقيمة null صالحة.
+    if ((error as { code?: string }).code === 'PGRST116') return null;
+    throw error;
+  }
   return data as Profile;
 }
 
@@ -51,11 +56,15 @@ export async function updateMyProfile(
   if (error) {
     if (error.code === '23505') {
       const msg = (error as { message?: string }).message ?? '';
-      return {
-        ok: false,
-        taken: true,
-        takenField: msg.includes('display_name') ? 'display_name' : 'username',
-      };
+      // «مأخوذ» بس لو القيد معروف بالاسم — أي تعارض تاني خطأ عام،
+      // وفشل الشبكة عمره ما بيبقى 23505 أصلًا.
+      if (msg.includes('display_name')) {
+        return { ok: false, taken: true, takenField: 'display_name' };
+      }
+      if (msg.includes('username')) {
+        return { ok: false, taken: true, takenField: 'username' };
+      }
+      return { ok: false };
     }
     const msg = (error as { message?: string }).message ?? '';
     if (msg.includes('birthdate_change_limit')) {
@@ -68,11 +77,12 @@ export async function updateMyProfile(
 
 /** مرات تغيير تاريخ الميلاد الباقية (الخادم، migration 20261217192000):
  *  أول ضبط حر ولا يستهلك، الحفظ من غير تغيير لا يستهلك، وبعد تغيير
- *  واحد إجمالًا بيقفل. بيرجع ١ أو ٠، وnull لو الجلب فشل (الواجهة
- *  ما تقفلش على null — الخادم هو الحكم عند الحفظ). */
+ *  واحد إجمالًا بيقفل. بيرجع ١ أو ٠؛ فشل الجلب بيرمي الخطأ
+ *  والمستدعي يسيب القيمة القديمة (الخادم هو الحكم عند الحفظ). */
 export async function fetchBirthdateChangesLeft(): Promise<number | null> {
   const { data, error } = await supabase.rpc('birthdate_changes_left');
-  if (error || typeof data !== 'number') return null;
+  if (error) throw error;
+  if (typeof data !== 'number') return null;
   return data;
 }
 
@@ -81,7 +91,8 @@ export async function isDisplayNameAvailable(name: string): Promise<boolean> {
   const { data, error } = await supabase.rpc('is_display_name_available', {
     p_name: name.trim(),
   });
-  if (error) return false;
+  // فشل الجلب مش «الاسم متاخد» — بيرمي والمستدعي يعرض خطأ شبكة
+  if (error) throw error;
   return data === true;
 }
 
@@ -190,6 +201,6 @@ export async function avatarSignedUrl(path: string | null): Promise<string | nul
   // B2 للجديد (بادئة b2/) وSupabase للقديم — نفس الكاش.
   const url = await resolveMediaUrl('avatars', path);
   if (!url) return null;
-  signedCache.set(path, { url, at: Date.now() });
+  setCapped(signedCache, path, { url, at: Date.now() });
   return url;
 }

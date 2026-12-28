@@ -13,7 +13,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
-import { NeonButton, Screen } from '../../components/ui';
+import { NeonButton, RetryState, Screen } from '../../components/ui';
 import { SkeletonPost } from '../../components/Skeleton';
 import PostCard from '../../components/PostCard';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
@@ -25,6 +25,7 @@ import type { Post } from '../../lib/types';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
+  isEmptyTabCacheData,
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
@@ -55,6 +56,13 @@ export default function Timeline() {
   const [filter, setFilter] = useState<TimelineFilter>('all');
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [firstLoaded, setFirstLoaded] = useState(false);
+  /** تحميل أول صفحة فشل فعلًا — خطأ صريح + إعادة محاولة (نمط
+   *  home/profile) بدل هياكل للأبد أو فراغ كاذب؛ المعروض/الكاش
+   *  بيفضلوا زي ما هما تحته، والفراغ المؤكد حالة منفصلة */
+  const [loadError, setLoadError] = useState(false);
+  /** تسلسل التحميلات: فشل/نجاح طلب قديم وصل متأخر ما يعلّمش
+   *  خطأ ولا يمسحه على طلب أحدث منه */
+  const loadSeqRef = useRef(0);
   /** كاش أولي (العرض الافتراضي بس: الكل من غير تاج) + خنق 60 ثانية —
    *  نفس نمط home. */
   const lastLoadRef = useRef(0);
@@ -67,10 +75,15 @@ export default function Timeline() {
     async (patch: Partial<TimelineCache>) => {
       if (!cacheKey) return;
       const prev = await readTabCache<TimelineCache>(cacheKey);
-      await writeTabCache(cacheKey, {
-        posts: prev?.data.posts ?? [],
-        ...patch,
-      });
+      // بتتنده من تحميل مؤكد النجاح بس — فراغه المؤكد يتسجل
+      await writeTabCache(
+        cacheKey,
+        {
+          posts: prev?.data.posts ?? [],
+          ...patch,
+        },
+        { allowEmpty: true },
+      );
     },
     [cacheKey],
   );
@@ -82,7 +95,8 @@ export default function Timeline() {
     readTabCache<TimelineCache>(cacheKey).then((c) => {
       if (!live || !c || networkLoadedRef.current) return;
       setPosts(c.data.posts);
-      lastLoadRef.current = c.savedAt;
+      // كاش فاضي ميختمش طزاجة — التحميل الجاي لازم يحصل فعلًا
+      if (!isEmptyTabCacheData(c.data)) lastLoadRef.current = c.savedAt;
       setFirstLoaded(true);
     });
     return () => {
@@ -92,17 +106,28 @@ export default function Timeline() {
 
   const loadTimeline = useCallback(
     async (before?: string, f: TimelineFilter = filter, tag: string | null = activeTag, force = false) => {
+      // بوابة البروفايل: قبل الدخول مفيش تحميل ولا تسجيل فراغ —
+      // طلب بلا جلسة بيرجع [] وختمه كان بيخنق أول تحميل حقيقي
+      if (!profile) return;
       const isDefault = !before && f === 'all' && !tag;
       if (isDefault) {
         if (loadingRef.current) return;
         if (!force && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
         loadingRef.current = true;
       }
+      const seq = ++loadSeqRef.current;
       try {
       setTimelineBusy(true);
+      // بدء محاولة أول صفحة جديدة يمسح خطأ قديم — المعروض ثابت
+      // أثناءها، وبلا معروض بترجع الهياكل لحد ما تخلص
+      if (!before) setLoadError(false);
       const rows = await fetchTimeline(before, f, tag);
-      setTimelineBusy(false);
-      if (!before) setFirstLoaded(true);
+      // الوصول هنا = نجاح مؤكد (الفشل بيرمي وبيقع في catch) —
+      // حتى الفراغ الحقيقي بيتطبق وبيتختم وبيتكتب
+      if (!before) {
+        setFirstLoaded(true);
+        if (seq === loadSeqRef.current) setLoadError(false);
+      }
       if (rows.length < 20) setTimelineDone(true);
       if (before) {
         // إزالة التكرار: مع الترتيب الشخصي ممكن بوست من الصفحة الأولى
@@ -118,11 +143,18 @@ export default function Timeline() {
         networkLoadedRef.current = true;
         await saveTimelineCache({ posts: rows });
       }
+      } catch {
+        // فشل التحميل — المعروض والمحفوظ زي ما هما، بلا أي ختم
+        // ولا كتابة فراغ. فشل أول صفحة بيبان خطأ صريح + إعادة
+        // محاولة؛ فشل صفحة تالية فوق بوستات ظاهرة ما بيغطيهاش
+        // (زرار «تحميل المزيد» هو إعادة محاولته)
+        if (!before && seq === loadSeqRef.current) setLoadError(true);
       } finally {
+        if (seq === loadSeqRef.current) setTimelineBusy(false);
         if (isDefault) loadingRef.current = false;
       }
     },
-    [filter, activeTag, saveTimelineCache],
+    [filter, activeTag, saveTimelineCache, profile],
   );
 
   const onRefresh = useCallback(async () => {
@@ -147,7 +179,8 @@ export default function Timeline() {
     (f: TimelineFilter) => {
       setActiveTag(null);
       setFilter(f);
-      setPosts([]);
+      // المعروض مبيتمسحش قبل نجاح التحميل الجديد — فشله يسيب
+      // اللي ظاهر زي ما هو بدل صفحة فاضية
       setTimelineDone(false);
       void loadTimeline(undefined, f, null, true);
     },
@@ -160,7 +193,7 @@ export default function Timeline() {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setActiveTag(params.tag);
       setFilter('tag');
-      setPosts([]);
+      // المعروض مبيتمسحش قبل نجاح تحميل التاج
       setTimelineDone(false);
       void loadTimeline(undefined, 'tag', params.tag, true);
     }
@@ -232,15 +265,23 @@ export default function Timeline() {
           )}
 
           {/* حالات الفراغ: هياكل أثناء التحميل (مش صفحة فاضية تبان فاضية)،
+              وخطأ + إعادة محاولة لو أول تحميل فشل (مش هياكل للأبد)،
               ونص "مفيش بوستات" بس بعد ما الجلب يرجع فاضي فعلًا. */}
-          {!firstLoaded || (timelineBusy && posts.length === 0) ? (
+          {loadError && !timelineBusy ? (
+            <RetryState
+              icon="cloud-offline-outline"
+              text={t('common.loadFailed')}
+              onRetry={() => void loadTimeline(undefined, filter, activeTag, true)}
+            />
+          ) : null}
+          {!loadError && (!firstLoaded || (timelineBusy && posts.length === 0)) ? (
             <View style={{ marginTop: spacing.md }}>
               <SkeletonPost />
               <SkeletonPost />
               <SkeletonPost />
             </View>
           ) : null}
-          {posts.length === 0 && firstLoaded && !timelineBusy ? (
+          {posts.length === 0 && firstLoaded && !timelineBusy && !loadError ? (
             <View style={{ alignItems: 'center', paddingVertical: spacing.xl }}>
               <Ionicons name="chatbubbles-outline" size={36} color={colors.faint} />
               <Text style={{ color: colors.muted, marginTop: spacing.sm, textAlign: 'center' }}>
@@ -267,7 +308,9 @@ export default function Timeline() {
               }
             />
           ))}
-          {!timelineDone && posts.length > 0 ? (
+          {/* أثناء خطأ أول صفحة مفيش «تحميل المزيد» — إعادة المحاولة
+              فوق هي الطريق، عشان صفحة تالية ما تتخلطش بمعروض قديم */}
+          {!timelineDone && posts.length > 0 && !loadError ? (
             <View style={{ marginBottom: spacing.xl, marginHorizontal: spacing.md }}>
               <NeonButton
                 title={t('common.loading')}

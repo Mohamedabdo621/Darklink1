@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Dimensions, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Dimensions, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Image } from 'expo-image';
@@ -12,6 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { GlassIconButton } from '../components/GlassIconButton';
+import { Ionicons } from '@expo/vector-icons';
 import { fonts, spacing } from '../theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { downloadMedia, fileNameFromPath } from '../lib/mediaDownload';
@@ -88,12 +89,24 @@ function ZoomStage({
   onSwipeLeft,
   onSwipeRight,
   viewOnce = false,
+  onLoadState,
 }: {
   item: ViewerItem;
   onSwipeLeft: () => void;
   onSwipeRight: () => void;
   viewOnce?: boolean;
+  onLoadState?: (state: 'loading' | 'ready' | 'failed') => void;
 }) {
+  const { t } = useTranslation();
+  // حالة تحميل الصورة: رابط منتهٍ/شبكة فاشلة = placeholder بزر إعادة، مش سواد
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>(
+    item.type === 'video' ? 'ready' : 'loading',
+  );
+  const [attempt, setAttempt] = useState(0);
+  const report = (st: 'loading' | 'ready' | 'failed') => {
+    setLoadState(st);
+    onLoadState?.(st);
+  };
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
   const tx = useSharedValue(0);
@@ -151,13 +164,35 @@ function ZoomStage({
       <Animated.View style={[styles.stage, animatedStyle]}>
         {item.type === 'video' ? (
           <ViewerVideo key={item.url} url={item.url} active />
+        ) : loadState === 'failed' ? (
+          <View style={styles.placeholder}>
+            <Ionicons name="image-outline" size={44} color="rgba(255,255,255,0.55)" />
+            <Text style={styles.placeholderText}>{t('common.mediaLoadFailed')}</Text>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              hitSlop={8}
+              onPress={() => {
+                report('loading');
+                setAttempt((n) => n + 1);
+              }}>
+              <Text style={styles.retryText}>{t('common.retry')}</Text>
+            </TouchableOpacity>
+          </View>
         ) : (
-          <Image
-            source={{ uri: item.url }}
-            style={styles.media}
-            contentFit="contain"
-            cachePolicy={viewOnce ? 'memory' : 'memory-disk'}
-          />
+          <>
+            <Image
+              key={`${item.url}#${attempt}`}
+              source={{ uri: item.url }}
+              style={styles.media}
+              contentFit="contain"
+              cachePolicy={viewOnce ? 'memory' : 'memory-disk'}
+              onLoad={() => report('ready')}
+              onError={() => report('failed')}
+            />
+            {loadState === 'loading' ? (
+              <ActivityIndicator style={styles.spinner} color="#fff" />
+            ) : null}
+          </>
         )}
       </Animated.View>
     </GestureDetector>
@@ -196,8 +231,9 @@ export default function MediaViewer() {
   const [activeIndex, setActiveIndex] = useState(startIndex);
   const item = items[activeIndex] ?? null;
   // أثناء تعطيل الفيديو لا زر تحميل لعنصر فيديو قديم
+  const [itemFailed, setItemFailed] = useState(false);
   const showDownload =
-    canDownload && (VIDEO_ENABLED || item?.type !== 'video');
+    canDownload && !!item && !itemFailed && (VIDEO_ENABLED || item.type !== 'video');
 
   const goNext = () => setActiveIndex((cur) => Math.min(items.length - 1, cur + 1));
   const goPrev = () => setActiveIndex((cur) => Math.max(0, cur - 1));
@@ -244,8 +280,20 @@ export default function MediaViewer() {
         />
       ) : null}
       {item ? (
-        <ZoomStage key={item.url} item={item} onSwipeLeft={goNext} onSwipeRight={goPrev} viewOnce={isViewOnce} />
-      ) : null}
+        <ZoomStage
+          key={item.url}
+          item={item}
+          onSwipeLeft={goNext}
+          onSwipeRight={goPrev}
+          viewOnce={isViewOnce}
+          onLoadState={(st) => setItemFailed(st === 'failed')}
+        />
+      ) : (
+        <View style={styles.placeholder}>
+          <Ionicons name="image-outline" size={44} color="rgba(255,255,255,0.55)" />
+          <Text style={styles.placeholderText}>{t('common.mediaLoadFailed')}</Text>
+        </View>
+      )}
     </View>
   );
 }
@@ -269,6 +317,17 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   counterText: { color: '#fff', fontSize: fonts.sizes.sm, fontWeight: '700' },
+  placeholder: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
+  placeholderText: { color: 'rgba(255,255,255,0.75)', fontSize: fonts.sizes.md },
+  retryBtn: {
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.4)',
+    borderRadius: 999,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+  },
+  retryText: { color: '#fff', fontWeight: '700', fontSize: fonts.sizes.sm },
+  spinner: { position: 'absolute', alignSelf: 'center', top: '48%' },
   download: {
     position: 'absolute',
     alignSelf: 'center',

@@ -14,18 +14,23 @@ export interface VisitRow {
 }
 
 export async function fetchMyVisitors(myId: string): Promise<VisitRow[]> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('profile_visits')
     .select('visitor_id, visited_at')
     .eq('profile_id', myId)
     .order('visited_at', { ascending: false })
     .limit(50);
+  if (error) throw error;
+  // البروفايلات بالتوازي بدل صف صف — الترتيب محفوظ، وفشل أي
+  // جلب بيرمي (مش قائمة ناقصة صامتة) فالمستدعي يعرض خطأ صادق.
+  const rows = (data ?? []) as { visitor_id: string; visited_at: string }[];
+  const profiles = await Promise.all(
+    rows.map((r) => fetchPublicProfile(r.visitor_id)),
+  );
   const out: VisitRow[] = [];
-  for (const r of (data ?? []) as { visitor_id: string; visited_at: string }[]) {
-    const p = await fetchPublicProfile(r.visitor_id);
-    if (p) {
-      out.push({ visitor: p, visited_at: r.visited_at });
-    }
-  }
+  rows.forEach((r, i) => {
+    const p = profiles[i];
+    if (p) out.push({ visitor: p, visited_at: r.visited_at });
+  });
   return out;
 }

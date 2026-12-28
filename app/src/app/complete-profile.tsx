@@ -98,9 +98,13 @@ export default function CompleteProfile() {
   useEffect(() => {
     if (!profileId) return;
     let live = true;
-    fetchBirthdateChangesLeft().then((left) => {
-      if (live && left !== null) setChangesLeft(left);
-    });
+    fetchBirthdateChangesLeft()
+      .then((left) => {
+        if (live && left !== null) setChangesLeft(left);
+      })
+      .catch(() => {
+        // فشل الجلب: القيمة القديمة تفضل (مش قفل ولا فتح وهمي)
+      });
     return () => {
       live = false;
     };
@@ -163,10 +167,17 @@ export default function CompleteProfile() {
         // الاسم ميتكررش: تحقق مسبق قبل ما نكمل الخطوات. اسم على شكل
         // كود مرفوض إلا لو هو كود المستخدم نفسه (مثال: أليكس اسمه
         // A-1 وهو كوده).
-        const check = await validateDisplayName(name, {
-          displayName: profile?.display_name ?? null,
-          publicCode: profile?.public_code ?? null,
-        });
+        let check: Awaited<ReturnType<typeof validateDisplayName>>;
+        try {
+          check = await validateDisplayName(name, {
+            displayName: profile?.display_name ?? null,
+            publicCode: profile?.public_code ?? null,
+          });
+        } catch {
+          // فشل الشبكة مش «الاسم متاخد» — الاقتراحات القديمة تفضل
+          appAlert(t('common.error'), t('common.error'));
+          return;
+        }
         if (!check.ok) {
           if (check.reason === 'pattern') {
             setNameErr(t('misc.nameLooksLikeCode'));
@@ -242,7 +253,11 @@ export default function CompleteProfile() {
         // سباق: الاسم اتاخد بعد التحقق المسبق — نرجع لخطوة الاسم
         setStep(0);
         setNameErr(t('misc.nameTaken'));
-        setSuggestions(await suggestDisplayNames(displayName.trim()));
+        await suggestDisplayNames(displayName.trim())
+          .then(setSuggestions)
+          .catch(() => {
+            // الاقتراحات المعروضة تفضل عند فشل الشبكة
+          });
         return;
       }
       appAlert(t('common.error'), t('common.error'));

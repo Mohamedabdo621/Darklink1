@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
@@ -9,7 +9,7 @@ import { deferFocusWork } from '../../lib/deferFocusWork';
 import { TabSwipe } from '../../components/TabSwipe';
 import { TabBarScrollView } from '../../lib/tabBarScroll';
 import { useTranslation } from 'react-i18next';
-import { Screen } from '../../components/ui';
+import { RetryState, Screen } from '../../components/ui';
 import { Skeleton } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import { CircularAvatarViewer } from '../../components/CircularAvatarViewer';
@@ -27,6 +27,7 @@ import { useFollowRequestsCount } from '../../lib/useFollowRequestsCount';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
+  isEmptyTabCacheData,
   readTabCache,
   writeTabCache,
 } from '../../lib/tabCache';
@@ -38,7 +39,7 @@ export default function ProfileTab() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const { profile, activeIdentityId } = useAuth();
+  const { profile, activeIdentityId, loading: authLoading, profileError, refreshProfile } = useAuth();
   const followRequestsCount = useFollowRequestsCount();
   const [avatar, setAvatar] = useState<string | null>(null);
   const [avatarViewerOpen, setAvatarViewerOpen] = useState(false);
@@ -50,6 +51,11 @@ export default function ProfileTab() {
   const [myLevel, setMyLevel] = useState<MyLevel | null>(null);
   /** عدد منشوراتي من نفس جلب «mine» الحالي (سقفه 20 من الخدمة) */
   const [myPostsCount, setMyPostsCount] = useState<number | null>(null);
+  /** حالة «منشوراتي» بصدق: الفراغ ما يتقالش غير بعد نجاح جلب مؤكد
+   *  في الجلسة دي؛ الكاش المعروض يفضل ظاهر لو الشبكة فشلت، ومعاه
+   *  خطأ وإعادة محاولة بدل ما يختفي أو يتغطى بفراغ كاذب */
+  const [postsState, setPostsState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const postsConfirmedRef = useRef(false);
 
   // كود الدعوة هو الكود العام للحساب (A-1…) — من غير مكافآت:
   // رابط الدعوة بيفتح التسجيل بس، ومفيش ربط أكواد ولا جواهر.
@@ -91,6 +97,17 @@ export default function ProfileTab() {
   const lastLoadRef = useRef(0);
   const loadingRef = useRef(false);
   const networkLoadedRef = useRef(false);
+  /** مرايا المعروض — نتيجة فاضية/متدهورة متمسحش اللي ظاهر */
+  const avatarRef = useRef<string | null>(null);
+  const myLevelRef = useRef<MyLevel | null>(null);
+  const myPostsRef = useRef<Post[]>([]);
+  const followersCountRef = useRef<number | null>(null);
+  const followingCountRef = useRef<number | null>(null);
+  useEffect(() => { avatarRef.current = avatar; }, [avatar]);
+  useEffect(() => { myPostsRef.current = myPosts; }, [myPosts]);
+  useEffect(() => { myLevelRef.current = myLevel; }, [myLevel]);
+  useEffect(() => { followersCountRef.current = followersCount; }, [followersCount]);
+  useEffect(() => { followingCountRef.current = followingCount; }, [followingCount]);
   type ProfileCache = {
     avatar: string | null;
     myPosts: Post[];
@@ -112,7 +129,8 @@ export default function ProfileTab() {
       setFollowersCount(c.data.followersCount ?? null);
       setFollowingCount(c.data.followingCount ?? null);
       setMyLevel(c.data.myLevel ?? null);
-      lastLoadRef.current = c.savedAt;
+      // كاش فاضي ميختمش طزاجة — التحميل الجاي لازم يحصل فعلًا
+      if (!isEmptyTabCacheData(c.data)) lastLoadRef.current = c.savedAt;
     });
     return () => {
       live = false;
@@ -131,10 +149,17 @@ export default function ProfileTab() {
     };
   }, [profile?.avatar_url]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     if (!profile || loadingRef.current) return;
-    if (isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
+    // إعادة المحاولة الصريحة تتجاوز خنق الكاش؛ ومنشورات لسه غير
+    // مؤكدة (كاش فاضي/قديم) ما تتسابش معلّقة على «بيتحمّل» للأبد
+    if (!force && postsConfirmedRef.current && isCacheFresh(lastLoadRef.current, TAB_CACHE_TTL_MS)) return;
     loadingRef.current = true;
+    // بدء محاولة جديدة يمسح خطأ قديم: مؤكد قبل كده يفضل ready
+    // (المعروض ثابت)، وغير المؤكد يرجع loading
+    setPostsState(
+      postsConfirmedRef.current && myPostsRef.current.length > 0 ? 'ready' : 'loading',
+    );
     try {
       const [avatarUrl, mine, level, pub] = await Promise.all([
         avatarSignedUrl(profile.avatar_url),
@@ -142,28 +167,52 @@ export default function ProfileTab() {
         fetchMyLevel(),
         fetchPublicProfile(profile.id),
       ]);
-      setAvatar(avatarUrl);
-      setMyPosts(mine.slice(0, 3));
+      // أجزاء متدهورة متغطيش المعروض ولا المحفوظ: ملف/مستوى null
+      // وله نسخة معروضة، أو رابط صورة فشل (null رغم وجود صورة) —
+      // دي غير مؤكدة. أما بوستاتي الفاضية بعد نجاح الجلب ففراغ
+      // مؤكد بيتطبق عادي (الفشل بيرمي وبيقع في catch)
+      const shownAvatar =
+        avatarUrl ?? (profile.avatar_url ? avatarRef.current : null);
+      const shownLevel = level ?? myLevelRef.current;
+      const followers = pub?.followers_count ?? followersCountRef.current;
+      const following = pub?.following_count ?? followingCountRef.current;
+      const degraded =
+        (!pub && followersCountRef.current !== null) ||
+        (!level && myLevelRef.current !== null);
+      setAvatar(shownAvatar);
+      // كل اللي رجع من الخدمة (سقفها 20) — مش أول 3 بس
+      setMyPosts(mine);
+      postsConfirmedRef.current = true;
+      setPostsState('ready');
       setMyPostsCount(mine.length);
-      setMyLevel(level);
-      const followers = pub?.followers_count ?? null;
-      const following = pub?.following_count ?? null;
+      setMyLevel(shownLevel);
       if (pub) {
         setFollowersCount(followers);
         setFollowingCount(following);
       }
-      lastLoadRef.current = Date.now();
-      networkLoadedRef.current = true;
-      if (cacheKey) {
-        await writeTabCache(cacheKey, {
-          avatar: avatarUrl,
-          myPosts: mine.slice(0, 3),
-          myPostsCount: mine.length,
-          followersCount: followers,
-          followingCount: following,
-          myLevel: level,
-        } satisfies ProfileCache);
+      if (!degraded) {
+        // نجاح مؤكد بس هو اللي يختم طزاجة/networkLoaded ويكتب كاش
+        lastLoadRef.current = Date.now();
+        networkLoadedRef.current = true;
+        if (cacheKey) {
+          await writeTabCache(
+            cacheKey,
+            {
+              avatar: shownAvatar,
+              myPosts: mine,
+              myPostsCount: mine.length,
+              followersCount: followers,
+              followingCount: following,
+              myLevel: shownLevel,
+            } satisfies ProfileCache,
+            { allowEmpty: true },
+          );
+        }
       }
+    } catch {
+      // فشل التحميل — المعروض والمحفوظ زي ما هما، بلا أي ختم؛
+      // وحالة المنشورات خطأ صريح (مش فراغ) لحد نجاح مؤكد
+      setPostsState('error');
     } finally {
       loadingRef.current = false;
     }
@@ -172,6 +221,18 @@ export default function ProfileTab() {
   useFocusEffect(
     useCallback(() => deferFocusWork(() => void load()), [load]),
   );
+  // جلب البروفايل فشل فعلًا — خطأ وإعادة محاولة، مش هيكل معلّق للأبد
+  if (!profile && profileError && !authLoading) {
+    return (
+      <Screen>
+        <RetryState
+          icon="cloud-offline-outline"
+          text={t('common.loadFailed')}
+          onRetry={() => void refreshProfile()}
+        />
+      </Screen>
+    );
+  }
   // البروفايل لسه بيتحمل — هياكل بدل صفحة فاضية (زي باقي التبويبات)
   if (!profile) {
     return (
@@ -376,11 +437,28 @@ export default function ProfileTab() {
           />
         </View>
 
-        {/* منشوراتي — قائمة هادية تحت الهوية والمستوى والدعوة */}
-        {myPosts.length > 0 ? (
-          <View style={{ marginTop: spacing.lg }}>
-            <Text style={styles.sectionTitle}>{t('profile.myPosts')}</Text>
-            {myPosts.map((p) => (
+        {/* منشوراتي — القسم موجود دايمًا بحالته الصادقة: تحميل /
+            خطأ+إعادة محاولة / فراغ مؤكد بس بعد نجاح الجلب */}
+        <View style={{ marginTop: spacing.lg }}>
+          <Text style={styles.sectionTitle}>{t('profile.myPosts')}</Text>
+          {postsState === 'error' ? (
+            <RetryState
+              icon="cloud-offline-outline"
+              text={t('common.loadFailed')}
+              onRetry={() => void load(true)}
+            />
+          ) : null}
+          {myPosts.length === 0 && postsState === 'loading' ? (
+            <View style={styles.postsStateRow}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={styles.postsStateText}>{t('common.loading')}</Text>
+            </View>
+          ) : myPosts.length === 0 && postsState === 'ready' ? (
+            <Text style={[styles.postsStateText, { paddingHorizontal: spacing.md }]}>
+              {t('userProfile.noPosts')}
+            </Text>
+          ) : null}
+          {myPosts.map((p) => (
               <PostCard
                 key={p.id}
                 post={p}
@@ -394,9 +472,8 @@ export default function ProfileTab() {
                   router.push({ pathname: '/post/[id]', params: { id: pp.id } })
                 }
               />
-            ))}
-          </View>
-        ) : null}
+          ))}
+        </View>
 
         {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
             المحتوى، ومن غيرها آخر العناصر بتقعد تحته (الشريط 62px +
@@ -649,6 +726,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     minHeight: 34,
     gap: spacing.md,
   },
+  postsStateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  postsStateText: { color: colors.muted, fontSize: fonts.sizes.sm },
   sectionTitle: {
     color: colors.text,
     fontSize: fonts.sizes.lg,

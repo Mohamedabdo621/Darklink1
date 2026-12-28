@@ -24,6 +24,14 @@ import {
 
 const OUTBOX_KEY = 'darklink:outbox:v1';
 const MAX_ATTEMPTS = 3;
+/** سقف عدد عناصر الطابور (كل الحسابات — مفتاح واحد). عند تجاوزه
+ *  بيُخلى الأقدم المستنفد أولًا ثم الأقدم عمومًا، فالطابور ما
+ *  ينموش بلا حد على الجهاز. */
+export const OUTBOX_MAX_ITEMS = 200;
+/** عنصر استنفد محاولاته واتنبّه عنه المستخدم (إعادة/حذف/لاحقًا):
+ *  بعد ٧ أيام من استنفاده بيتنضف من الطابور بدل ما يقعد للأبد —
+ *  إعادة المحاولة اليدوية قبل كده بتصفّر العداد والانتهاء معًا. */
+const EXHAUSTED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** تراجع إعادة المحاولة التلقائية: ٥ ثم ١٥ ثم ٦٠ ثانية */
 const RETRY_DELAYS_MS = [5_000, 15_000, 60_000];
 export const OUTBOX_MAX_ATTEMPTS = MAX_ATTEMPTS;
@@ -49,10 +57,47 @@ export interface OutboxItem {
   attempts: number;
   /** آخر سبب فشل (للعرض المفهوم عند الفشل النهائي) */
   lastError?: string | null;
+  /** وقت استنفاد المحاولات — منه بيتحسب انتهاء العنصر المستنفد */
+  failedAt?: number | null;
 }
 
 function newLocalId(): string {
   return `local-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+/** عنصر مستنفد عدّى عمره؟ (٧ أيام من failedAt، أو من إنشائه
+ *  لعناصر قديمة قبل failedAt) — بيتنضف بدل ما يقعد للأبد. */
+function isExpiredExhausted(item: OutboxItem, now: number): boolean {
+  if (item.attempts < MAX_ATTEMPTS) return false;
+  const since = item.failedAt ?? item.createdAt;
+  return now - since > EXHAUSTED_TTL_MS;
+}
+
+/** تنضيف قائمة الطابور: شكل سليم بس، بلا مستنفد منتهي، وبسقف
+ *  العدد (إخلاء الأقدم المستنفد أولًا ثم الأقدم عمومًا). */
+function pruneOutboxItems(items: OutboxItem[], now = Date.now()): OutboxItem[] {
+  const valid = items.filter(
+    (i) =>
+      i &&
+      typeof i.localId === 'string' &&
+      typeof i.conversationId === 'string' &&
+      typeof i.senderId === 'string' &&
+      typeof i.createdAt === 'number' &&
+      Number.isFinite(i.createdAt) &&
+      !isExpiredExhausted(i, now),
+  );
+  if (valid.length <= OUTBOX_MAX_ITEMS) return valid;
+  const byAge = [...valid].sort((a, b) => a.createdAt - b.createdAt);
+  const evict = new Set<string>();
+  for (const i of byAge) {
+    if (valid.length - evict.size <= OUTBOX_MAX_ITEMS) break;
+    if (i.attempts >= MAX_ATTEMPTS) evict.add(i.localId);
+  }
+  for (const i of byAge) {
+    if (valid.length - evict.size <= OUTBOX_MAX_ITEMS) break;
+    evict.add(i.localId);
+  }
+  return valid.filter((i) => !evict.has(i.localId));
 }
 
 export async function loadOutbox(): Promise<OutboxItem[]> {
@@ -60,7 +105,9 @@ export async function loadOutbox(): Promise<OutboxItem[]> {
     const raw = await AsyncStorage.getItem(OUTBOX_KEY);
     if (!raw) return [];
     const arr = JSON.parse(raw) as OutboxItem[];
-    return Array.isArray(arr) ? arr : [];
+    // القراءة بترجع المنضّف (بلا مستنفد منتهي/تالف) — الحفظ الفعلي
+    // للتنضيف بيحصل مع أول تعديل على الطابور (mutateOutbox)
+    return Array.isArray(arr) ? pruneOutboxItems(arr) : [];
   } catch {
     return [];
   }
@@ -84,11 +131,38 @@ function mutateOutbox<T>(
 ): Promise<T> {
   const run = mutateChain.then(async () => {
     const { items, result } = fn(await loadOutbox());
-    await saveOutbox(items);
+    // كل تعديل بيعدّي على التنضيف/السقف قبل الحفظ
+    await saveOutbox(pruneOutboxItems(items));
     return result;
   });
   mutateChain = run.catch(() => {});
   return run;
+}
+
+/** جيل الطابور — بيزيد مع كل مسح خروج (clearOutboxForAccount).
+ *  تفريغ بدأ قبل المسح بيقف عند أول فحص بعده بدل ما يكمل إرسال/
+ *  تنبيه لحساب خرج، وتعديلات الطابور نفسها متسلسلة مع المسح على
+ *  نفس القفل فما بترجّعش عنصر اتمسح (التعديل اللي بعد المسح
+ *  بيقرأ القائمة بعد المسح ويطبّق عليها). ملحوظة: الحماية دي
+ *  بتشتغل بس لو مسح الخروج عدّى من هنا؛ تعديل مفتاح الطابور من
+ *  AsyncStorage مباشرة بيعدّي القفل ويرجّع السباق. */
+let outboxGeneration = 0;
+
+/**
+ * مسح عناصر حساب واحد من الطابور عند الخروج (طابور حساب تاني ما
+ * يتمسش). من غير معرّف معروف بنمسح الكل: الخروج أهم من الاحتفاظ.
+ * بيعدّي على نفس قفل تعديل الطابور ويرفع الجيل، فتعديل/تفريغ
+ * شغال ما يرجّعش عنصر اتمسح. ده البديل الآمن عن تعديل مفتاح
+ * الطابور من بره الملف ده.
+ */
+export async function clearOutboxForAccount(
+  accountId: string | null,
+): Promise<void> {
+  outboxGeneration++;
+  await mutateOutbox((items) => ({
+    items: accountId ? items.filter((i) => i.senderId !== accountId) : [],
+    result: null,
+  }));
 }
 
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -187,7 +261,9 @@ export function onOutboxRateLimited(fn: OutboxRateLimitedListener): () => void {
 export async function retryOutboxItem(localId: string): Promise<void> {
   await mutateOutbox((items) => ({
     items: items.map((i) =>
-      i.localId === localId ? { ...i, attempts: 0, lastError: null } : i,
+      i.localId === localId
+        ? { ...i, attempts: 0, lastError: null, failedAt: null }
+        : i,
     ),
     result: null,
   }));
@@ -358,6 +434,7 @@ export async function flushOutbox(): Promise<void> {
   hookForegroundFlush();
   if (flushing) return;
   flushing = true;
+  const generationAtStart = outboxGeneration;
   // عناصر اتحاولت في الجولة دي — عشان رسالة تدخل أثناء التفريغ
   // تتبعت في نفس الجولة فورًا (مش تستنى مؤقت إعادة المحاولة)،
   // واللي فشل ما يتعادش في حلقة لا نهائية.
@@ -379,6 +456,12 @@ export async function flushOutbox(): Promise<void> {
     if (!items.length) break;
     let stopped = false;
     for (const item of items) {
+      // مسح خروج حصل أثناء التفريغ — وقّف: لا إرسال ولا تنبيه
+      // لحساب خرج، والعناصر الممسوحة ما ترجعش
+      if (generationAtStart !== outboxGeneration) {
+        stopped = true;
+        break;
+      }
       attempted.add(item.localId);
       // الفيديو متوقف مؤقتًا: فيديو معلّق من قبل التعطيل يفضل مركون
       // في الطابور كما هو (بلا حذف وبلا استهلاك محاولات) لحد ما
@@ -398,7 +481,7 @@ export async function flushOutbox(): Promise<void> {
         // حد السرعة: مش فشل شبكة — لا محاولة بتتحسب ولا القائمة بتتقدم،
         // والرسالة بتفضل في مكانها لحد ما المستخدم يعيد المحاولة.
         if (isRateLimitError(err)) {
-          notifyRateLimited(item);
+          if (generationAtStart === outboxGeneration) notifyRateLimited(item);
           // إعادة تلقائية بعد دقيقة (حد الدقيقة بيعدّي) بدل ما
           // الرسالة تستنى فتح الشات/رجوع المقدمة — التنبيه مرة واحدة
           scheduleOutboxRetry(2);
@@ -410,13 +493,16 @@ export async function flushOutbox(): Promise<void> {
           ...item,
           attempts: Math.min(next, MAX_ATTEMPTS),
           lastError: err,
+          // ختم الاستنفاد — منه بيتحسب انتهاء العنصر بعد ٧ أيام
+          failedAt: next >= MAX_ATTEMPTS ? Date.now() : item.failedAt ?? null,
         };
         await mutateOutbox((all) => ({
           items: all.map((i) => (i.localId === item.localId ? failedItem : i)),
           result: null,
         }));
         if (next >= MAX_ATTEMPTS) {
-          notifyFailed(failedItem);
+          // بلا تنبيه لو الطابور اتمسح (خروج) أثناء المحاولة
+          if (generationAtStart === outboxGeneration) notifyFailed(failedItem);
           continue;
         }
         // فشل شبكي (أو رفع بلا خطأ خادم): وقّف حفاظًا على الترتيب
@@ -434,7 +520,18 @@ export async function flushOutbox(): Promise<void> {
         continue;
       }
       await removeOutbox(item.localId);
+      // اتمسح الطابور (خروج) أثناء إرسال العنصر ده — الرسالة وصلت
+      // الخادم خلاص، بس ما ننبّهش شاشات حساب خرج
+      if (generationAtStart !== outboxGeneration) {
+        stopped = true;
+        break;
+      }
       sentMessageIds.add((msg as Message).id);
+      // سقف ذاكرة منع التكرار في الجلسة — الأقدم بيخرج
+      if (sentMessageIds.size > 500) {
+        const oldest = sentMessageIds.values().next().value;
+        if (oldest) sentMessageIds.delete(oldest);
+      }
       rateLimitNotified = false;
       listeners.forEach((fn) => fn(msg as Message, item.localId));
     }

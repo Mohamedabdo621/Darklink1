@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   StyleSheet,
   Text,
   TextInput,
@@ -8,7 +9,7 @@ import {
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useTranslation } from 'react-i18next';
-import { NeonButton, Screen } from '../components/ui';
+import { NeonButton, RetryState, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { appAlert } from '../lib/dialog';
@@ -35,22 +36,39 @@ export default function Support() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t, i18n } = useTranslation();
-  const { profile } = useAuth();
+  const { profile, session, loading: authLoading, profileError, refreshProfile } = useAuth();
+  // الموقوف ملفه null قصدًا (مسار الاستئناف هنا) — معرّف الجلسة هو
+  // صاحب التذاكر في الحالتين، فما نعلّقش الشاشة على profile وحده
+  const userId = profile?.id ?? session?.user.id ?? null;
   const [category, setCategory] = useState<Category>('technical');
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
   const [tickets, setTickets] = useState<Ticket[]>([]);
+  /** حالة جلب التذاكر بصدق: «لسه مفيش تذاكر» ما تتقالش غير بعد
+   *  نجاح مؤكد (ready)؛ التحميل والفشل ليهم حالتهم وإعادة محاولة،
+   *  والفشل ما يمسحش تذاكر معروضة قبل كده */
+  const [ticketsState, setTicketsState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const loadSeqRef = useRef(0);
 
   const loadTickets = useCallback(async () => {
-    if (!profile?.id) return;
-    const { data } = await supabase
-      .from('support_tickets')
-      .select('id, category, body, status, admin_reply, created_at')
-      .eq('user_id', profile.id)
-      .order('created_at', { ascending: false })
-      .limit(20);
-    if (data) setTickets(data as Ticket[]);
-  }, [profile]);
+    if (!userId) return;
+    const seq = ++loadSeqRef.current;
+    setTicketsState('loading');
+    try {
+      const { data, error } = await supabase
+        .from('support_tickets')
+        .select('id, category, body, status, admin_reply, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(20);
+      if (seq !== loadSeqRef.current) return;
+      if (error) throw error;
+      setTickets((data ?? []) as Ticket[]);
+      setTicketsState('ready');
+    } catch {
+      if (seq === loadSeqRef.current) setTicketsState('error');
+    }
+  }, [userId]);
 
   useEffect(() => {
     // تحميل تذاكر المستخدم عند الفتح (نمط جلب بيانات قياسي)
@@ -77,7 +95,10 @@ export default function Support() {
         : t('support.statusClosed');
 
   const send = async () => {
-    if (!profile?.id) return;
+    if (!userId) {
+      appAlert(t('common.error'), t('common.loadFailed'));
+      return;
+    }
     const text = body.trim();
     if (text.length < 10) {
       appAlert(t('common.error'), t('support.tooShort'));
@@ -86,7 +107,7 @@ export default function Support() {
     setSending(true);
     const { data, error } = await supabase
       .from('support_tickets')
-      .insert({ user_id: profile.id, category, body: text })
+      .insert({ user_id: userId, category, body: text })
       .select('id')
       .single();
     if (error || !data) {
@@ -158,10 +179,48 @@ export default function Support() {
           />
         </View>
         <Text style={styles.section}>{t('support.myTickets')}</Text>
-        {tickets.length === 0 ? (
+        {!userId ? (
+          authLoading && !profileError ? (
+            <View style={styles.stateRow}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={styles.empty}>{t('common.loading')}</Text>
+            </View>
+          ) : (
+            <RetryState
+              icon="cloud-offline-outline"
+              text={t('common.loadFailed')}
+              onRetry={() => void refreshProfile()}
+            />
+          )
+        ) : ticketsState === 'loading' && tickets.length === 0 ? (
+          <View style={styles.stateRow}>
+            <ActivityIndicator color={colors.primary} />
+            <Text style={styles.empty}>{t('common.loading')}</Text>
+          </View>
+        ) : ticketsState === 'error' && tickets.length === 0 ? (
+          <RetryState
+            icon="cloud-offline-outline"
+            text={t('common.loadFailed')}
+            onRetry={() => void loadTickets()}
+          />
+        ) : ticketsState === 'ready' && tickets.length === 0 ? (
           <Text style={styles.empty}>{t('support.empty')}</Text>
         ) : (
-          tickets.map((tk) => (
+          <>
+            {ticketsState === 'loading' ? (
+              <View style={styles.stateRow}>
+                <ActivityIndicator color={colors.primary} size="small" />
+                <Text style={styles.empty}>{t('common.loading')}</Text>
+              </View>
+            ) : null}
+            {ticketsState === 'error' ? (
+              <RetryState
+                icon="cloud-offline-outline"
+                text={t('common.loadFailed')}
+                onRetry={() => void loadTickets()}
+              />
+            ) : null}
+            {tickets.map((tk) => (
             <View key={tk.id} style={styles.ticketRow}>
               <Text style={{ color: colors.text, fontWeight: '700' }}>
                 {catLabel(tk.category)} — {statusLabel(tk.status)}
@@ -178,7 +237,8 @@ export default function Support() {
                 </Text>
               ) : null}
             </View>
-          ))
+            ))}
+          </>
         )}
         <View style={{ height: spacing.xxl }} />
       </KeyboardAwareScrollView>
@@ -217,5 +277,11 @@ const makeStyles = (colors: ThemeColors) =>
       ...({ caretColor: colors.text } as unknown as object),
     },
     empty: { color: colors.muted, paddingVertical: spacing.sm },
+    stateRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.sm,
+    },
     meta: { color: colors.muted, fontSize: fonts.sizes.sm, marginVertical: 2 },
   });

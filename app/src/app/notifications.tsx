@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { Platform, SectionList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router } from 'expo-router';
+import { appAlert } from '../lib/dialog';
 import { useTranslation } from 'react-i18next';
-import { Screen, Skeleton } from '../components/ui';
+import { RetryState, Screen, Skeleton } from '../components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { GlassIconChip, type GlassIconName } from '../components/GlassIconButton';
 import { useAuth } from '../contexts/AuthContext';
@@ -12,7 +13,7 @@ import { registerPushToken, requestNotificationPermission } from '../services/pu
 import {
   fetchNotificationDetails,
   fetchNotifications,
-  markAllNotificationsRead,
+  markNotificationsRead,
   type NotificationDetail,
 } from '../services/notifications';
 import { Avatar } from '../components/Avatar';
@@ -101,10 +102,24 @@ export default function Notifications() {
   const [items, setItems] = React.useState<AppNotification[]>([]);
   const [details, setDetails] = React.useState<Record<string, NotificationDetail>>({});
   const [loaded, setLoaded] = React.useState(false);
+  /** فشل تحميل — خطأ صادق مع إعادة محاولة، مش «لا إشعارات»
+   *  ولا هياكل للأبد؛ قائمة معروضة قبل كده بتفضل زي ما هي */
+  const [loadError, setLoadError] = React.useState(false);
+  const seenIdsRef = React.useRef<string[]>([]);
   const load = useCallback(async () => {
     if (!me) return;
-    const list = await fetchNotifications(me.id);
+    let list: AppNotification[];
+    try {
+      list = await fetchNotifications(me.id);
+    } catch {
+      // فشل الشبكة: القائمة القديمة تفضل معروضة بدل فراغ صالح؛
+      // بلا قائمة، خطأ صريح + إعادة محاولة بدل هياكل أبدية
+      setLoadError(true);
+      return;
+    }
     setItems(list);
+    seenIdsRef.current = list.map((n) => n.id);
+    setLoadError(false);
     setLoaded(true);
     // الفاعل والمقتطف يوصلوا بعد القائمة — الصف يترسم فوراً ثم يغتني
     fetchNotificationDetails(list, me.id)
@@ -137,9 +152,12 @@ export default function Notifications() {
   }, [me, load]);
 
   useEffect(() => {
-    // عند مغادرة الشاشة تُعلّم الكل كمقروء
+    // عند المغادرة: اللي اتعرض فعلًا بس يتعلم مقروء — فتح أوفلاين
+    // بلا قائمة ما يعلّمش حاجة ما اتشافتش.
     return () => {
-      if (me) markAllNotificationsRead(me.id);
+      if (seenIdsRef.current.length) {
+        void markNotificationsRead(seenIdsRef.current);
+      }
     };
   }, [me]);
 
@@ -294,7 +312,12 @@ export default function Notifications() {
         style={styles.enableBtn}
         onPress={async () => {
           const ok = await requestNotificationPermission();
-          if (ok && me) await registerPushToken(me.id);
+          if (ok && me) {
+            const res = await registerPushToken(me.id);
+            if (res === 'failed') {
+              appAlert(t('notifications.title'), t('notifications.pushRegisterFailed'));
+            }
+          }
         }}>
         <View style={styles.enableBtnContent}>
           <GlassIconChip name="notifications-outline" size={14} />
@@ -318,8 +341,17 @@ export default function Notifications() {
               ))}
             </View>
           ))}
-          {!loaded ? <SkeletonRows /> : null}
-          {loaded && items.length === 0 ? <EmptyState text={t('notifications.empty')} /> : null}
+          {items.length === 0 && loadError ? (
+            <RetryState
+              icon="cloud-offline-outline"
+              text={t('common.loadFailed')}
+              onRetry={() => void load()}
+            />
+          ) : !loaded ? (
+            <SkeletonRows />
+          ) : items.length === 0 ? (
+            <EmptyState text={t('notifications.empty')} />
+          ) : null}
         </View>
       ) : (
         <SectionList
@@ -327,7 +359,17 @@ export default function Notifications() {
           keyExtractor={(n) => n.id}
           stickySectionHeadersEnabled={false}
           ListEmptyComponent={() =>
-            loaded ? <EmptyState text={t('notifications.empty')} /> : <SkeletonRows />
+            loadError ? (
+              <RetryState
+                icon="cloud-offline-outline"
+                text={t('common.loadFailed')}
+                onRetry={() => void load()}
+              />
+            ) : loaded ? (
+              <EmptyState text={t('notifications.empty')} />
+            ) : (
+              <SkeletonRows />
+            )
           }
           renderSectionHeader={({ section }) => (
             <Text style={styles.sectionTitle}>{section.title}</Text>

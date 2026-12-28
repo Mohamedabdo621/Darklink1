@@ -8,6 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { sendTextMessage } from './chat';
+import { logError } from './errorLog';
 import i18n from '../i18n';
 
 // فئة إشعارات الرسائل النصية: زر "رد" بحقل نص — الرد من ستارة
@@ -82,35 +83,47 @@ export async function getNotificationSound(): Promise<string> {
 }
 
 /** حفظ اختيار الصوت: محليًا + على الخادم (عشان push-send يبعت
- *  بيه). الصوت شغال دايمًا — مفيش إيقاف، اختيار بس. */
+ *  بيه). الصوت شغال دايمًا — مفيش إيقاف، اختيار بس.
+ *  إعداد صادق: لو الخادم رفض/ما حدّثش صف، المحلي يرجع للقديم
+ *  والدالة ترجع false عشان الواجهة ترجع وتنبّه — ما يبانش محفوظ
+ *  وهو مش محفوظ (push-send بيقرأ الخادم). */
 export async function setNotificationSound(
   file: string,
   userId?: string,
-): Promise<void> {
+): Promise<boolean> {
   const valid = notificationSoundByFile(file).file;
+  const prev = await getNotificationSound();
   try {
     await AsyncStorage.setItem(NOTIF_SOUND_KEY, valid);
   } catch {
-    // تجاهل — الخادم بيضل
+    return false;
   }
   if (userId) {
     try {
-      await supabase
+      const { data, error } = await supabase
         .from('profiles')
         .update({ notif_sound: valid })
-        .eq('id', userId);
+        .eq('id', userId)
+        .select('id');
+      if (error || !data?.length) throw error ?? new Error('no row updated');
     } catch {
-      // تجاهل — المحلي بيضل، والخادم بيتزامن في الفتحة الجاية
+      try {
+        await AsyncStorage.setItem(NOTIF_SOUND_KEY, prev);
+      } catch {
+        // المحلي القديم يفضل على الأقل في الواجهة
+      }
+      return false;
     }
   }
+  return true;
 }
 
 /** مفتاح الاهتزاز — AsyncStorage محلي للجهاز بس (مش على الخادم).
  *  الغياب = شغال (الافتراضي). */
 const NOTIF_VIBRATE_KEY = 'darklink:notif-vibrate';
-/** مفتاح تفضيلات أنواع الإشعارات — نفس المفتاح في settings.tsx
- *  (الأنواع المعطّلة محليًا). */
-const NOTIF_PREFS_KEY = 'darklink:notif-prefs';
+/** مفتاح تفضيلات أنواع الإشعارات (الأنواع المعطّلة محليًا) —
+ *  المصدر الوحيد، settings.tsx بيستورده من هنا. */
+export const NOTIF_PREFS_KEY = 'darklink:notif-prefs';
 
 /** الاهتزاز شغال؟ (افتراضي: شغال — الغياب أو '1' يعني شغال) */
 export async function isNotificationVibrationEnabled(): Promise<boolean> {
@@ -123,11 +136,12 @@ export async function isNotificationVibrationEnabled(): Promise<boolean> {
 
 export async function setNotificationVibrationEnabled(
   v: boolean,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await AsyncStorage.setItem(NOTIF_VIBRATE_KEY, v ? '1' : '0');
+    return true;
   } catch {
-    // تجاهل — المفتاح هيفضل على حاله
+    return false;
   }
 }
 
@@ -350,22 +364,30 @@ export function setupNotificationHandler() {
   }
 }
 
-async function currentToken(): Promise<string | null> {
+/** نتيجة تسجيل التوكن: registered اتسجّل، unavailable مفيش إذن/
+ *  جهاز/مشروع (مش فشل)، failed فشل حقيقي لازم يبان ويتسجّل. */
+export type PushRegisterResult = 'registered' | 'unavailable' | 'failed';
+
+async function currentToken(): Promise<{ token: string | null; failed: boolean }> {
   try {
-    if (!Device.isDevice) return null;
+    if (!Device.isDevice) return { token: null, failed: false };
     // لا نطلب الإذن تلقائيًا أبدًا هنا — فقط نتحقق من الحالة الحالية.
     // طلب الإذن يتم من شاشة الإشعارات عند ضغط المستخدم، أو مرة واحدة
     // عند أول فتح للرئيسية بعد الدخول (askNotificationPermissionOnce).
     const perm = await Notifications.getPermissionsAsync();
-    if (perm.status !== 'granted') return null;
+    if (perm.status !== 'granted') return { token: null, failed: false };
     const projectId = Constants.expoConfig?.extra?.eas?.projectId as
       | string
       | undefined;
-    if (!projectId) return null;
+    if (!projectId) {
+      void logError(new Error('push: missing eas projectId'), 'push/token');
+      return { token: null, failed: true };
+    }
     const res = await Notifications.getExpoPushTokenAsync({ projectId });
-    return res.data;
-  } catch {
-    return null;
+    return { token: res.data, failed: false };
+  } catch (e) {
+    void logError(e, 'push/token');
+    return { token: null, failed: true };
   }
 }
 
@@ -409,36 +431,47 @@ export async function askNotificationPermissionOnce(
   }
 }
 
-/** تسجيل توكن الجهاز الحالي لحساب المستخدم (بعد تسجيل الدخول) */
-export async function registerPushToken(userId: string): Promise<void> {
+/** تسجيل توكن الجهاز الحالي لحساب المستخدم (بعد تسجيل الدخول).
+ *  الفشل مش صامت: بيتسجّل في error_logs (باين في الأدمن) والنتيجة
+ *  بترجع للمستدعي عشان الواجهة تنبّه لو المستخدم طلب التفعيل بنفسه.
+ *  ملحوظة: upsert بيرجع error مش بيرمي — كان بيتجاهل قبل كده. */
+export async function registerPushToken(
+  userId: string,
+): Promise<PushRegisterResult> {
   try {
-    const token = await currentToken();
-    if (!token) return;
-    await supabase.from('push_tokens').upsert(
+    const cur = await currentToken();
+    if (!cur.token) return cur.failed ? 'failed' : 'unavailable';
+    const { error } = await supabase.from('push_tokens').upsert(
       {
         user_id: userId,
-        token,
+        token: cur.token,
         platform: Platform.OS,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'user_id,token' },
     );
-  } catch {
-    // الإشعارات اختيارية — لا نعطّل التطبيق لو فشلت
+    if (error) throw error;
+    return 'registered';
+  } catch (e) {
+    void logError(e, 'push/register');
+    return 'failed';
   }
 }
 
 /** حذف توكن هذا الجهاز عند تسجيل الخروج */
 export async function unregisterPushToken(userId: string): Promise<void> {
   try {
-    const token = await currentToken();
-    if (!token) return;
-    await supabase
+    const cur = await currentToken();
+    if (!cur.token) return;
+    const { error } = await supabase
       .from('push_tokens')
       .delete()
       .eq('user_id', userId)
-      .eq('token', token);
-  } catch {
-    // تجاهل
+      .eq('token', cur.token);
+    if (error) throw error;
+  } catch (e) {
+    // الخروج ما يتعطّلش، بس الفشل يتسجّل — توكن قديم ممكن يفضل
+    // يستقبل إشعارات الحساب الخارج على الجهاز ده.
+    void logError(e, 'push/unregister');
   }
 }

@@ -80,14 +80,16 @@ export async function signIn(email: string, password: string): Promise<AuthResul
   return { ok: true, needsConfirm: false };
 }
 
-/** إعادة إرسال لينك التفعيل */
-export async function resendConfirmation(email: string): Promise<void> {
+/** إعادة إرسال لينك التفعيل — الفشل يرجع كنتيجة، مش بيتدفن */
+export async function resendConfirmation(email: string): Promise<AuthResult> {
   await setIntent('signup');
-  await supabase.auth.resend({
+  const { error } = await supabase.auth.resend({
     type: 'signup',
     email: email.trim(),
     options: { emailRedirectTo: authCallbackUrl() },
   });
+  if (error) return { ok: false, errorKey: mapError(error.message), raw: error.message };
+  return { ok: true, needsConfirm: true };
 }
 
 /** طلب لينك استعادة كلمة المرور */
@@ -106,9 +108,8 @@ export async function setNewPassword(password: string): Promise<AuthResult> {
   return { ok: true, needsConfirm: false };
 }
 
-export async function signOut(): Promise<void> {
-  await supabase.auth.signOut();
-}
+// الخروج من AuthContext.signOut بس — هو اللي بينضّف محلي الحساب
+// ويلغي توكن الإشعارات؛ نسخة بلا تنظيف هنا كانت باب تسرب لو اتندهت.
 
 function parseUrlParams(url: string): Record<string, string> {
   const out: Record<string, string> = {};

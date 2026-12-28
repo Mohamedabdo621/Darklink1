@@ -88,11 +88,11 @@ interface ThemeState {
   resolved: ResolvedMode;
   colors: ThemeColors;
   ready: boolean;
-  setMode: (m: ThemeMode) => Promise<void>;
-  setFamily: (f: ThemeFamily) => Promise<void>;
+  setMode: (m: ThemeMode) => Promise<boolean>;
+  setFamily: (f: ThemeFamily) => Promise<boolean>;
   fontSize: FontSize;
   fontScale: number;
-  setFontSize: (s: FontSize) => Promise<void>;
+  setFontSize: (s: FontSize) => Promise<boolean>;
 }
 
 const Ctx = createContext<ThemeState>({
@@ -101,11 +101,11 @@ const Ctx = createContext<ThemeState>({
   resolved: 'dark',
   colors: darkColors,
   ready: false,
-  setMode: async () => {},
-  setFamily: async () => {},
+  setMode: async () => false,
+  setFamily: async () => false,
   fontSize: 'medium',
   fontScale: 1,
-  setFontSize: async () => {},
+  setFontSize: async () => false,
 });
 
 export const useTheme = () => useContext(Ctx);
@@ -180,48 +180,77 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     if (isThemeMode(profilePref)) setModeState(profilePref);
   }, [ready, profilePref]);
 
+  // إعداد صادق: لو الخادم رفض/ما حدّثش صف، نرجع للوضع القديم
+  // (حالة + تخزين محلي) ونرجع false عشان الواجهة تنبّه — ما يبانش
+  // الثيم محفوظ وهو هيتقلب عند إعادة الفتح.
   const setMode = useCallback(
-    async (m: ThemeMode) => {
+    async (m: ThemeMode): Promise<boolean> => {
+      const prev = mode;
+      if (m === prev) return true;
       setModeState(m);
       localChoiceRef.current = true;
       try {
         await AsyncStorage.setItem(THEME_STORAGE_KEY, m);
       } catch {
-        // التخزين المحلي غير متاح — الاختيار يفضل للجلسة الحالية
+        setModeState(prev);
+        return false;
       }
       if (profileId) {
-        // فشل صامت لو العمود لسه مش موجود (قبل الـ migration)
         try {
-          await supabase
+          const { data, error } = await supabase
             .from('profiles')
             .update({ theme_preference: m })
-            .eq('id', profileId);
+            .eq('id', profileId)
+            .select('id');
+          if (error || !data?.length) throw error ?? new Error('no row updated');
         } catch {
-          // تجاهل — الاختيار المحلي كافي
+          setModeState(prev);
+          try {
+            await AsyncStorage.setItem(THEME_STORAGE_KEY, prev);
+          } catch {
+            // الحالة رجعت على الأقل
+          }
+          return false;
         }
       }
+      return true;
     },
-    [profileId],
+    [profileId, mode],
   );
 
-  const setFamily = useCallback(async (f: ThemeFamily) => {
-    setFamilyState(f);
-    try {
-      await AsyncStorage.setItem(FAMILY_STORAGE_KEY, f);
-    } catch {
-      // التخزين المحلي غير متاح — الاختيار يفضل للجلسة الحالية
-    }
-  }, []);
+  const setFamily = useCallback(
+    async (f: ThemeFamily): Promise<boolean> => {
+      const prev = family;
+      if (f === prev) return true;
+      setFamilyState(f);
+      try {
+        await AsyncStorage.setItem(FAMILY_STORAGE_KEY, f);
+        return true;
+      } catch {
+        setFamilyState(prev);
+        return false;
+      }
+    },
+    [family],
+  );
 
-  const setFontSize = useCallback(async (s: FontSize) => {
-    setFontSizeState(s);
-    applyFontScale(FONT_SCALES[s]);
-    try {
-      await AsyncStorage.setItem(FONT_STORAGE_KEY, s);
-    } catch {
-      // التخزين المحلي غير متاح — الاختيار يفضل للجلسة الحالية
-    }
-  }, []);
+  const setFontSize = useCallback(
+    async (s: FontSize): Promise<boolean> => {
+      const prev = fontSize;
+      if (s === prev) return true;
+      setFontSizeState(s);
+      applyFontScale(FONT_SCALES[s]);
+      try {
+        await AsyncStorage.setItem(FONT_STORAGE_KEY, s);
+        return true;
+      } catch {
+        setFontSizeState(prev);
+        applyFontScale(FONT_SCALES[prev]);
+        return false;
+      }
+    },
+    [fontSize],
+  );
 
   const fontScale = FONT_SCALES[fontSize];
 

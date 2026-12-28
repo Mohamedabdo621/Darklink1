@@ -20,6 +20,7 @@ import { resolveVoiceUri } from '../lib/voiceUri';
 import { fonts, radius } from '../theme';
 import { Avatar } from './Avatar';
 
+import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 const SPEEDS = [1, 1.5, 2];
@@ -160,6 +161,7 @@ export default function VoiceBubble({
   onLongPress?: () => void;
 }) {
   const { colors } = useTheme();
+  const { activeIdentityId } = useAuth();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [uri, setUri] = useState<string | null>(null);
   /** true لحد ما يتجهز مصدر الصوت (ملف كاش أو رابط موقّع) — زرار
@@ -182,7 +184,9 @@ export default function VoiceBubble({
 
   // مصدر الصوت من الكاش/الرابط الموقّع (lib/voiceUri). E2EE: الرسالة
   // المشفرة بتشغّل decryptedUri بس — من غيره بتفضل في حالة تحميل
-  // (ممنوع تشغيل البايتات المشفرة أو الكاش القديم).
+  // (ممنوع تشغيل البايتات المشفرة أو الكاش القديم). تغيّر الحساب
+  // والفقاعة مركّبة يعيد الحل: ملف الحساب السابق اتمسح في تنظيف
+  // الخروج/التبديل، فما يفضلش uri بتاعه معروض/قابل للتشغيل.
   useEffect(() => {
     let live = true;
     (async () => {
@@ -208,7 +212,7 @@ export default function VoiceBubble({
     return () => {
       live = false;
     };
-  }, [mediaPath, bucket, decryptedUri, encrypted]);
+  }, [mediaPath, bucket, decryptedUri, encrypted, activeIdentityId]);
 
   const duration = playback.duration || durationSec || 0;
   const progress = duration > 0 ? Math.min(1, playback.currentTime / duration) : 0;
@@ -314,9 +318,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
    *  ثابت الحجم ومبيتقلصش، والموجة في الجسم المرن بينه وبين
    *  الأفاتار فعمرها ما تتداخل معاه. */
   playBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',

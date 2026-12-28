@@ -147,9 +147,13 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   const [changesLeft, setChangesLeft] = useState<number | null>(null);
   useEffect(() => {
     let live = true;
-    fetchBirthdateChangesLeft().then((left) => {
-      if (live && left !== null) setChangesLeft(left);
-    });
+    fetchBirthdateChangesLeft()
+      .then((left) => {
+        if (live && left !== null) setChangesLeft(left);
+      })
+      .catch(() => {
+        // فشل الجلب: القيمة القديمة تفضل (مش قفل ولا فتح وهمي)
+      });
     return () => {
       live = false;
     };
@@ -179,10 +183,17 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   useEffect(() => {
     let live = true;
     (async () => {
-      const [followers, following] = await Promise.all([
-        fetchFollowers(profile.id),
-        fetchFollowing(profile.id),
-      ]);
+      let followers: Awaited<ReturnType<typeof fetchFollowers>>;
+      let following: Awaited<ReturnType<typeof fetchFollowing>>;
+      try {
+        [followers, following] = await Promise.all([
+          fetchFollowers(profile.id),
+          fetchFollowing(profile.id),
+        ]);
+      } catch {
+        // فشل الشبكة: قائمة الأصدقاء المعروضة تفضل زي ما هي
+        return;
+      }
       const followingIds = new Set(following.map((f) => f.user_id));
       const mutual = followers.filter((f) => followingIds.has(f.user_id));
       if (!live) return;
@@ -245,10 +256,18 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     if (dname) {
       // الاسم المعروض ميتكررش — تحقق مسبق قبل الحفظ
       setBusy(true);
-      const check = await validateDisplayName(dname, {
-        displayName: profile.display_name ?? null,
-        publicCode: profile.public_code ?? null,
-      });
+      let check: Awaited<ReturnType<typeof validateDisplayName>>;
+      try {
+        check = await validateDisplayName(dname, {
+          displayName: profile.display_name ?? null,
+          publicCode: profile.public_code ?? null,
+        });
+      } catch {
+        setBusy(false);
+        // فشل الشبكة مش «الاسم متاخد» — الاقتراحات القديمة تفضل
+        appAlert(t('common.error'), t('common.error'));
+        return;
+      }
       setBusy(false);
       if (!check.ok) {
         if (check.reason === 'pattern') {
@@ -286,7 +305,11 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       } else if (res.taken) {
         if (res.takenField === 'display_name') {
           setNameErr(t('misc.nameTaken'));
-          setSuggestions(await suggestDisplayNames(dname));
+          await suggestDisplayNames(dname)
+            .then(setSuggestions)
+            .catch(() => {
+              // الاقتراحات المعروضة تفضل عند فشل الشبكة
+            });
         } else {
           setUsernameErr(t('editProfile.usernameTaken'));
         }
@@ -416,7 +439,11 @@ function EditProfileForm({ profile }: { profile: Profile }) {
           changeState={changeState}
         />
         {birthErr ? <Text style={styles.errorText}>{birthErr}</Text> : null}
-        <Text style={styles.hint}>{t('completeProfile.birthdateHint')}</Text>
+        {/* hint بهامش سالب مصمم يلزق تحت حقول الإدخال — تحت
+            كبسولة العمر بيشد النص فوقها، فمسافة موجبة هنا */}
+        <Text style={[styles.hint, { marginTop: spacing.md }]}>
+          {t('completeProfile.birthdateHint')}
+        </Text>
 
         <Text style={[styles.title, { marginTop: spacing.xl }]}>{t('editProfile.privacy')}</Text>
         <View>

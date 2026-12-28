@@ -13,9 +13,9 @@
 // ثابتة (حتى 200) والصفحات التالية 20 بـ Cursor بالموضع؛ عند نفاد
 // اللقطة العميل بيبدأ جلسة جديدة ويكمّل (بلا نهاية).
 //
-// توافق آمن: أي فشل RPC (مش موجودة/شبكة/جلسة منتهية) بيرجع null
-// والمتصل بيكمل بالتايم لاين القديم (fetchTimeline) — الرئيسية ما
-// بتتكسرش.
+// فشل RPC (مش موجودة/شبكة/جلسة منتهية) بيرمي الخطأ — مش null
+// صالحة — والمتصل (الرئيسية) لازم يمسكه في catch ويحافظ على
+// المعروض/الكاش القديم بدل كتابة فراغ فوقه (جذر الفراغ).
 import { supabase } from '../lib/supabase';
 import type { Post } from '../lib/types';
 
@@ -56,68 +56,69 @@ function normalizeFeedPost(row: Record<string, unknown>): Post {
  * اللقطة بس، مش مع كل صفحة ولا كل رجوع للتبويب أو من التعليقات.
  * justPublishedPostId: بوستي المنشور تواً — الوحيد من بوستاتي اللي
  * بيظهر، ومعفى من الكولداون خادميًا.
- * null = الـ RPC فشلت => ارجع للتايم لاين القديم.
+ * فشل الـ RPC بيرمي الخطأ والمتصل يحافظ على المعروض القديم.
  */
 export async function startFeedSession(
   justPublishedPostId?: string | null,
-): Promise<FeedSession | null> {
-  try {
-    const { data, error } = await supabase.rpc('start_feed_session', {
-      p_just_published_post_id: justPublishedPostId ?? null,
-    });
-    if (error || !data || typeof data !== 'object') return null;
-    const d = data as { session_id?: unknown; total?: unknown };
-    if (typeof d.session_id !== 'string' || !d.session_id) return null;
-    return {
-      sessionId: d.session_id,
-      total: typeof d.total === 'number' ? d.total : 0,
-    };
-  } catch {
-    return null;
+): Promise<FeedSession> {
+  const { data, error } = await supabase.rpc('start_feed_session', {
+    p_just_published_post_id: justPublishedPostId ?? null,
+  });
+  if (error) throw error;
+  if (!data || typeof data !== 'object') {
+    throw new Error('start_feed_session: empty response');
   }
+  const d = data as { session_id?: unknown; total?: unknown };
+  if (typeof d.session_id !== 'string' || !d.session_id) {
+    throw new Error('start_feed_session: missing session_id');
+  }
+  return {
+    sessionId: d.session_id,
+    total: typeof d.total === 'number' ? d.total : 0,
+  };
 }
 
-/** صفحة من جلسة ثابتة بـ Cursor بالموضع. null = فشل/جلسة منتهية. */
+/** صفحة من جلسة ثابتة بـ Cursor بالموضع. الفشل/انتهاء الجلسة
+ *  بيرمي الخطأ والمتصل يحافظ على الصفحات المعروضة. */
 export async function fetchFeedPage(
   sessionId: string,
   cursor = 0,
   limit = FEED_PAGE_SIZE,
-): Promise<FeedPage | null> {
-  try {
-    const { data, error } = await supabase.rpc('get_feed_page', {
-      p_session_id: sessionId,
-      p_cursor: cursor,
-      p_limit: limit,
-    });
-    if (error || !data || typeof data !== 'object') return null;
-    const d = data as {
-      items?: unknown;
-      next_cursor?: unknown;
-      total?: unknown;
-    };
-    const items = (Array.isArray(d.items) ? d.items : []).filter(
-      (r): r is Record<string, unknown> =>
-        !!r &&
-        typeof r === 'object' &&
-        typeof (r as { id?: unknown }).id === 'string',
-    );
-    return {
-      posts: items.map(normalizeFeedPost),
-      nextCursor: typeof d.next_cursor === 'number' ? d.next_cursor : null,
-      total: typeof d.total === 'number' ? d.total : items.length,
-    };
-  } catch {
-    return null;
+): Promise<FeedPage> {
+  const { data, error } = await supabase.rpc('get_feed_page', {
+    p_session_id: sessionId,
+    p_cursor: cursor,
+    p_limit: limit,
+  });
+  if (error) throw error;
+  if (!data || typeof data !== 'object') {
+    throw new Error('get_feed_page: empty response');
   }
+  const d = data as {
+    items?: unknown;
+    next_cursor?: unknown;
+    total?: unknown;
+  };
+  const items = (Array.isArray(d.items) ? d.items : []).filter(
+    (r): r is Record<string, unknown> =>
+      !!r &&
+      typeof r === 'object' &&
+      typeof (r as { id?: unknown }).id === 'string',
+  );
+  return {
+    posts: items.map(normalizeFeedPost),
+    nextCursor: typeof d.next_cursor === 'number' ? d.next_cursor : null,
+    total: typeof d.total === 'number' ? d.total : items.length,
+  };
 }
 
 // ---------------- وسائط متعددة: جلب مجمّع ----------------
 // كل PostCard كان بيستعلم post_media لوحده عند تركيبه (N+1:
 // صفحة 20 بوست = 20 استعلام + توقيعات). هنا استعلام واحد لكل
 // دفعة معرّفات (مقصوصة 40) وHomeFeedList بيوزّع النتيجة على
-// البطاقات. null = فشل (الجدول مش موجود/شبكة) والمتصل يعيد
-// المحاولة لاحقًا؛ البطاقة في الحالة دي بتعرض media_path
-// المفرد زي ما هو، فمفيش كسر.
+// البطاقات. الفشل (الجدول مش موجود/شبكة) بيرمي الخطأ والمتصل
+// يعيد المحاولة لاحقًا محافظًا على الوسائط المعروضة؛ البطاقة في
+// الحالة دي بتعرض media_path المفرد زي ما هو، فمفيش كسر.
 
 export interface PostMediaItem {
   path: string;
@@ -126,20 +127,20 @@ export interface PostMediaItem {
 
 export async function fetchPostMediaBatch(
   postIds: string[],
-): Promise<Map<string, PostMediaItem[]> | null> {
+): Promise<Map<string, PostMediaItem[]>> {
   const ids = [...new Set(postIds.filter(Boolean))];
   const out = new Map<string, PostMediaItem[]>();
   for (const id of ids) out.set(id, []);
   if (ids.length === 0) return out;
-  try {
-    for (let i = 0; i < ids.length; i += 40) {
-      const chunk = ids.slice(i, i + 40);
-      const { data, error } = await supabase
-        .from('post_media')
-        .select('post_id, media_path, media_type, position')
-        .in('post_id', chunk)
-        .order('position', { ascending: true });
-      if (error || !data) return null;
+  for (let i = 0; i < ids.length; i += 40) {
+    const chunk = ids.slice(i, i + 40);
+    const { data, error } = await supabase
+      .from('post_media')
+      .select('post_id, media_path, media_type, position')
+      .in('post_id', chunk)
+      .order('position', { ascending: true });
+    if (error) throw error;
+    if (data) {
       for (const row of data) {
         const list = out.get(row.post_id as string);
         if (list) {
@@ -150,10 +151,8 @@ export async function fetchPostMediaBatch(
         }
       }
     }
-    return out;
-  } catch {
-    return null;
   }
+  return out;
 }
 
 // ---------------- Seen: تجميع وإرسال دفعات ----------------

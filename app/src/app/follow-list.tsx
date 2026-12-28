@@ -34,8 +34,10 @@ export default function FollowList() {
 
   const load = useCallback(async () => {
     if (!userId) return;
-    // حساب خاص لغير المتابِع: الخادم يرجع [] — نميّز الحجب عن الفراغ
-    const owner = (await fetchPublicProfile(userId).catch(() => null)) as
+    try {
+    // حساب خاص لغير المتابِع: الخادم يرجع [] — نميّز الحجب عن الفراغ.
+    // فشل الشبكة بيرمي (مش null) فالقائمة/الحجب المعروضين يفضلوا.
+    const owner = (await fetchPublicProfile(userId)) as
       | { is_private?: boolean; can_view?: boolean }
       | null;
     const isLocked = !!owner?.is_private && owner?.can_view === false;
@@ -55,6 +57,9 @@ export default function FollowList() {
     }
     setAvatars(map);
     setLoaded(true);
+    } catch {
+      // فشل الشبكة: الصفوف المعروضة تفضل بدل فراغ صالح
+    }
   }, [userId, isFollowers]);
 
   useFocusEffect(
@@ -75,21 +80,21 @@ export default function FollowList() {
   return (
     <Screen>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
           <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         {/* تابات نصية: المتابعون / يتابع */}
         <View style={styles.tabs}>
           <TouchableOpacity
             onPress={() => router.setParams({ type: 'followers' })}
-            hitSlop={6}>
+            hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}>
             <Text style={[styles.tabText, isFollowers && styles.tabTextActive]}>
               {t('misc.followers')}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => router.setParams({ type: 'following' })}
-            hitSlop={6}>
+            hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}>
             <Text style={[styles.tabText, !isFollowers && styles.tabTextActive]}>
               {t('misc.following')}
             </Text>

@@ -22,10 +22,16 @@ export async function fetchDiscover(
     .order('created_at', { ascending: false })
     .range(page * PAGE, page * PAGE + PAGE - 1);
   const s = search.trim();
-  if (s) q = q.or(`shown_name.ilike.%${s}%,username.ilike.%${s}%`);
+  if (s) {
+    // نص البحث ما يتحقنش خام في فلتر PostgREST: فاصلة/قوس في الاسم
+    // كانوا بيكسروا الفلتر ويرجعوا «لا نتائج» بصمت. القيمة بتتقتبس
+    // وبتتهرب علامات الاقتباس والشرطة المائلة و% و_ بتاعة ilike.
+    const esc = s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[%_]/g, '\\$&');
+    q = q.or(`shown_name.ilike."%${esc}%",username.ilike."%${esc}%"`);
+  }
   if (interest) q = q.contains('interests', [interest]);
   const { data, error } = await q;
-  if (error) return [];
+  if (error) throw error;
   return (data ?? []) as PublicProfile[];
 }
 
@@ -37,11 +43,13 @@ export async function fetchPublicProfile(userId: string): Promise<PublicProfile 
     const { data, error } = await supabase.rpc('get_public_profile_by_code', {
       p_code: key.toUpperCase(),
     });
-    if (error || !data) return null;
+    if (error) throw error;
+    if (!data) return null;
     return data as PublicProfile;
   }
   const { data, error } = await supabase.rpc('get_public_profile', { target: key });
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
   return data as PublicProfile;
 }
 
@@ -72,20 +80,22 @@ export async function unblockUser(myId: string, otherId: string): Promise<boolea
 }
 
 export async function isBlockedByMe(myId: string, otherId: string): Promise<boolean> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('blocks')
     .select('blocker_id')
     .eq('blocker_id', myId)
     .eq('blocked_id', otherId)
     .maybeSingle();
+  if (error) throw error;
   return !!data;
 }
 
 export async function fetchBlockedUsers(myId: string): Promise<string[]> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('blocks')
     .select('blocked_id')
     .eq('blocker_id', myId);
+  if (error) throw error;
   return (data ?? []).map((r) => r.blocked_id as string);
 }
 
