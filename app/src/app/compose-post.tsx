@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { isAppRTL } from '../lib/direction';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -666,6 +667,8 @@ export default function ComposePost() {
                   {pollOptions.length > 2 ? (
                     <TouchableOpacity
                       onPress={() => setPollOptions(pollOptions.filter((_, j) => j !== i))}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('misc.a11yRemovePollOption')}
                       hitSlop={11}>
                       <Ionicons name="close-circle" size={22} color={colors.muted} />
                     </TouchableOpacity>
@@ -694,7 +697,7 @@ export default function ComposePost() {
                   <Text style={styles.quoteBody} numberOfLines={4}>{original.repost_body}</Text>
                 ) : null}
                 {originalImg ? (
-                  <Image source={{ uri: originalImg }} style={styles.quoteImg} resizeMode="contain" />
+                  <ExpoImage source={{ uri: originalImg }} style={styles.quoteImg} contentFit="contain" cachePolicy="memory-disk" recyclingKey={originalImg} />
                 ) : null}
                 {original.media_type === 'video' ? (
                   <Text style={styles.quoteMeta}>{t('timeline.video')}</Text>
@@ -759,10 +762,12 @@ export default function ComposePost() {
         ) : null}
         {imageUris.length === 1 ? (
           <View style={styles.attachWrap}>
-            <Image
+            <ExpoImage
               source={{ uri: imageUris[0] }}
               style={styles.preview}
-              resizeMode="contain"
+              contentFit="contain"
+              cachePolicy="memory"
+              recyclingKey={imageUris[0]}
             />
             <TouchableOpacity
               style={styles.attachDelete}
@@ -777,7 +782,7 @@ export default function ComposePost() {
           <View style={styles.thumbsRow}>
             {imageUris.map((uri, i) => (
               <View key={`${uri}-${i}`} style={styles.thumbWrap}>
-                <Image source={{ uri }} style={styles.thumb} resizeMode="contain" />
+                <ExpoImage source={{ uri }} style={styles.thumb} contentFit="contain" cachePolicy="memory" recyclingKey={uri} />
                 <TouchableOpacity
                   style={styles.thumbX}
                   hitSlop={10}

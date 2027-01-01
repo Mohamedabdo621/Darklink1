@@ -427,6 +427,10 @@ export default function Discover() {
           if (!loading && !ended && !loadError) load(page + 1, search, false);
         }}
         onEndReachedThreshold={0.4}
+        initialNumToRender={8}
+        maxToRenderPerBatch={6}
+        updateCellsBatchingPeriod={50}
+        windowSize={7}
         ListHeaderComponent={
           // فشل التحميل: خطأ + إعادة محاولة فوق المعروض/الكاش —
           // وبلا معروض بيحل محل «لا نتائج» الكاذبة
@@ -488,6 +492,7 @@ function DiscoverSkeletons() {
 
 /** صورة مشترك صغيرة ٢٢ بإطار بلون الخلفية — للتراكب في سطر المشتركين */
 function MutualAvatar({ user, overlap }: { user: FollowUser; overlap: boolean }) {
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const [uri, setUri] = useState<string | null>(null);
 
@@ -506,6 +511,7 @@ function MutualAvatar({ user, overlap }: { user: FollowUser; overlap: boolean })
   return (
     <IntentionalPressable
       hitSlop={8}
+      accessibilityLabel={t('misc.a11yOpenProfile', { name: user.shown_name })}
       onPress={() =>
         router.push({
           pathname: '/user/[id]',

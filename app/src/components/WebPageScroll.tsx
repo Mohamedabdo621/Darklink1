@@ -11,6 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../contexts/ThemeContext';
 import { useIsDesktopWeb } from '../lib/useWebLayout';
+import i18n from '../i18n';
 
 /**
  * تمرير الصفحات بنمط المواقع — ويب بس:
@@ -152,6 +153,7 @@ export function WebScrollToTop() {
   if (Platform.OS !== 'web' || !visible) return null;
   return (
     <Pressable
+      accessibilityLabel={i18n.t('misc.a11yBackToTop')}
       onPress={() => {
         if (typeof window === 'undefined') return;
         const reduced = window.matchMedia(

@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
-  Image,
   Platform,
   StyleSheet,
   Text,
@@ -24,6 +23,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import type { Message } from '../lib/types';
 import { VideoPlaceholder } from '../components/VideoPlaceholder';
+import { Image as ExpoImage } from 'expo-image';
 
 /** منع تحميل الوسائط — نفس قاعدة شاشة الشات بالظبط: العلم العام
  *  أو قائمة المحظور عنهم. قراءة العلم بس كانت بتسيب التحميل شغال
@@ -224,16 +224,22 @@ export default function ChatMedia() {
           data={items}
           numColumns={3}
           keyExtractor={(m) => m.id}
+          initialNumToRender={15}
+          maxToRenderPerBatch={12}
+          updateCellsBatchingPeriod={50}
+          windowSize={7}
           contentContainerStyle={styles.grid}
           renderItem={({ item }) => (
-            <TouchableOpacity style={styles.tile} onPress={() => open(item)}>
+            <TouchableOpacity style={styles.tile} onPress={() => open(item)} accessibilityRole="button" accessibilityLabel={t('misc.a11yViewPhoto')}>
               {item.type === 'video' ? (
                 <VideoPlaceholder compact style={styles.thumb} />
               ) : urls[item.id] && !failedTiles.has(item.id) ? (
-                <Image
+                <ExpoImage
                   source={{ uri: urls[item.id] }}
                   style={styles.thumb}
-                  resizeMode="cover"
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  recyclingKey={item.id}
                   onError={() =>
                     setFailedTiles((prev) => new Set(prev).add(item.id))
                   }

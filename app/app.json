@@ -17,7 +17,7 @@
       "predictiveBackGestureEnabled": false,
       "googleServicesFile": "./google-services.json",
       "softwareKeyboardLayoutMode": "resize",
-      "versionCode": 21
+      "versionCode": 22
     },
     "experiments": {
       "baseUrl": "",

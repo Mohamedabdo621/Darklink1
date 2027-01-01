@@ -17,6 +17,7 @@ import { supabase } from '../lib/supabase';
 import type { PublicProfile } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
 import { fetchPublicProfile } from '../services/social';
+import { getStoryLikers } from '../services/stories';
 import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -45,20 +46,32 @@ export default function Likers() {
   const load = useCallback(async () => {
     if (!id) return;
     try {
-    const table = isStory ? 'story_likes' : 'post_likes';
-    const key = isStory ? 'story_id' : 'post_id';
-    const { data, error } = await supabase
-      .from(table)
-      .select('user_id')
-      .eq(key, id)
-      .order('created_at', { ascending: false })
-      // سقف توسّع: أحدث ٢٠٠ معجَب — من غيره بوست مشهور بيجرّ
-      // آلاف الصفوف وطلب بروفايل لكل واحد بالتسلسل.
-      .limit(200);
+    // معجبو الستوري لصاحبها فقط عبر RPC يفرض الملكية خادميًا؛
+    // غير المالك يتلقى رفضًا ولا يرى هويات ولا عددًا.
+    let data: { user_id: string }[] | null = null;
+    let error: unknown = null;
+    if (isStory) {
+      try {
+        data = (await getStoryLikers(id)).map((user_id) => ({ user_id }));
+      } catch (e) {
+        error = e;
+      }
+    } else {
+      const res = await supabase
+        .from('post_likes')
+        .select('user_id')
+        .eq('post_id', id)
+        .order('created_at', { ascending: false })
+        .limit(200);
+      data = res.data;
+      error = res.error;
+    }
     // خطأ الاستعلام (شبكة/خادم) مش خصوصية: الحجب بـ RLS بيرجع
     // فراغًا بلا خطأ. الخطأ = حالة خطأ صادقة، والصفوف المعروضة تفضل.
     if (error) {
-      setLoadError(true);
+      const msg = String((error as { message?: string })?.message ?? error);
+      if (isStory && /not_owner|not_found/.test(msg)) setLocked(true);
+      else setLoadError(true);
       setLoaded(true);
       return;
     }

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
-import { Image, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { isAppRTL } from '../lib/direction';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,6 +23,15 @@ import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
 import { fonts, spacing } from '../theme';
+import { LinearGradient } from 'expo-linear-gradient';
+import {
+  DEFAULT_STORY_BACKGROUND_ID,
+  STORY_BG_CAPTION_PREFIX,
+  STORY_SHARE_BACKGROUNDS,
+  loadStoryBackground,
+  saveStoryBackground,
+  storyShareBackground,
+} from '../services/stories';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -99,6 +108,9 @@ export default function StoryNew() {
   };
   /** جمهور الستوري: الكل أو المقربون بس */
   const [audience, setAudience] = useState<'all' | 'close_friends'>('all');
+  // خلفية الستوري النصية: الافتراضي رمادي وبيفتكر آخر اختيار
+  const [bgId, setBgId] = useState(DEFAULT_STORY_BACKGROUND_ID);
+  const bg = storyShareBackground(bgId);
   // قصة صورة: الصورة المختارة + التعليق (caption) قبل النشر
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
@@ -258,6 +270,30 @@ export default function StoryNew() {
       .catch(() => {});
   }, [accountId]);
 
+  const bgTouchedForRef = useRef<string | null>(null);
+  // حساب جديد: الافتراضي رمادي لحد ما اختياره هو يحمّل،
+  // وخلفية حساب سابق ما تتسربش.
+  const [bgAccountId, setBgAccountId] = useState(accountId);
+  if (accountId !== bgAccountId) {
+    setBgAccountId(accountId);
+    setBgId(DEFAULT_STORY_BACKGROUND_ID);
+  }
+  useEffect(() => {
+    if (!accountId) return;
+    let alive = true;
+    // لمسة اختيار قبل ما التحميل يخلص ما تتغطاش بالمحفوظ
+    void loadStoryBackground(accountId).then((id) => {
+      if (alive && bgTouchedForRef.current !== accountId) setBgId(id);
+    });
+    return () => { alive = false; };
+  }, [accountId]);
+
+  const onChangeBackground = (id: string) => {
+    bgTouchedForRef.current = accountId || null;
+    setBgId(id);
+    saveStoryBackground(accountId, id);
+  };
+
   const onChangeAudience = (a: 'all' | 'close_friends') => {
     setAudience(a);
     audienceTouchedForRef.current = accountId || null;
@@ -296,6 +332,7 @@ export default function StoryNew() {
         user_id: me.id,
         type: 'text',
         body: text.trim(),
+        caption: `${STORY_BG_CAPTION_PREFIX}${bg.id}`,
         audience,
         shown_name: null,
         author_avatar_url: null,
@@ -493,7 +530,7 @@ export default function StoryNew() {
           />
         </GestureDetector>
         <View style={[styles.editorTop, { paddingTop: insets.top + spacing.sm }]}>
-          <TouchableOpacity onPress={cancelImage} hitSlop={10} style={styles.editorClose}>
+          <TouchableOpacity onPress={cancelImage} hitSlop={10} style={styles.editorClose} accessibilityRole="button" accessibilityLabel={t('common.close')}>
             <Ionicons name="close" size={20} color={colors.white} />
           </TouchableOpacity>
         </View>
@@ -529,19 +566,39 @@ export default function StoryNew() {
       </View>
 
       {/* نص القصة في الوسط بلا إطار */}
-      <View style={styles.textStage}>
+      <LinearGradient colors={[bg.from, bg.to]} style={styles.textStage}>
         <TextInput
           value={text}
           onChangeText={onChangeStoryText}
           placeholder={t('stories.newText')}
-          placeholderTextColor={colors.faint}
-          style={styles.input}
+          placeholderTextColor={bg.muted}
+          cursorColor={bg.accent}
+          selectionColor={bg.accent}
+          style={[styles.input, { color: bg.text }]}
           multiline
           maxLength={200}
         />
-      </View>
+      </LinearGradient>
 
       <View style={{ gap: spacing.sm, paddingBottom: spacing.md }}>
+        {/* صف واحد بيتمرر أفقيًا: التسع خلفيات ما ياخدوش صفين
+            من ارتفاع الشاشة والكيبورد مفتوح */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.swatchRow}>
+          {STORY_SHARE_BACKGROUNDS.map((b) => (
+            <TouchableOpacity
+              key={b.id}
+              activeOpacity={0.8}
+              onPress={() => onChangeBackground(b.id)}
+              accessibilityLabel={t(`timeline.storyBg${b.id[0].toUpperCase()}${b.id.slice(1)}`)}
+              accessibilityState={{ selected: bgId === b.id }}
+              style={[styles.swatch, bgId === b.id && styles.swatchOn]}>
+              <LinearGradient colors={[b.from, b.to]} style={styles.swatchFill} />
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
         {photoPermDenied ? (
           <PhotoPermissionNotice onDismiss={() => setPhotoPermDenied(false)} />
         ) : null}
@@ -586,7 +643,20 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   audienceText: { color: colors.muted, fontWeight: '700', fontSize: fonts.sizes.sm + 1 },
   title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
   editorBottomWrap: { position: 'absolute', left: 0, right: 0, bottom: 0 },
-  textStage: { flex: 1, justifyContent: 'center', paddingHorizontal: spacing.md },
+  textStage: {
+    flex: 1, justifyContent: 'center', paddingHorizontal: spacing.md,
+    borderRadius: 28, marginBottom: spacing.md, overflow: 'hidden',
+  },
+  swatchRow: {
+    flexDirection: 'row', justifyContent: 'center', gap: 8,
+    paddingHorizontal: spacing.xs, flexGrow: 1,
+  },
+  swatch: {
+    width: 44, height: 44, borderRadius: 22, padding: 3,
+    borderWidth: 2.5, borderColor: 'transparent',
+  },
+  swatchOn: { borderColor: colors.primary },
+  swatchFill: { flex: 1, borderRadius: 19 },
   input: {
     backgroundColor: 'transparent',
     color: colors.text,

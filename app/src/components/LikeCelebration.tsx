@@ -35,7 +35,7 @@ import Animated, {
  * - معاملات كل جسيم بتتحسب مرة واحدة لحظة الاحتفال في JS.
  */
 
-type CelebrateListener = (x: number, y: number) => void;
+type CelebrateListener = (x: number, y: number, small?: boolean) => void;
 
 // المضيف العام الوحيد المركّب في جذر التطبيق بيسجّل نفسه هنا،
 // وأي منشور يقدر يطلق الاحتفال من غير ما يركّب طبقة خاصة بيه
@@ -43,8 +43,8 @@ type CelebrateListener = (x: number, y: number) => void;
 let hostListener: CelebrateListener | null = null;
 
 /** إطلاق احتفال اللايك من مكان الصباع (pageX/pageY). */
-export function celebrateLike(x: number, y: number): void {
-  hostListener?.(x, y);
+export function celebrateLike(x: number, y: number, small = false): void {
+  hostListener?.(x, y, small);
 }
 
 /** 15 شكل قلب: ميل (درجة)، سماكة أفقية/عمودية، حجم، درجة بنفسجي */
@@ -106,15 +106,16 @@ type Burst = {
   key: number;
   x: number;
   y: number;
+  small: boolean;
   variant: (typeof HEART_VARIANTS)[number];
   particles: ParticleParams[];
 };
 
-function makeParticles(): ParticleParams[] {
+function makeParticles(small = false): ParticleParams[] {
   const { width, height } = Dimensions.get('window');
-  const maxDistance = Math.hypot(width, height) * 0.38;
+  const maxDistance = small ? 122 : Math.hypot(width, height) * 0.38;
   const particles: ParticleParams[] = [];
-  for (let i = 0; i < PARTICLE_COUNT; i++) {
+  for (let i = 0; i < (small ? 10 : PARTICLE_COUNT); i++) {
     // انتشار في كل الاتجاهات مع ميل لفوق، ومسافات متفاوتة
     // عشان الاحتفال يغطي الشاشة من غير ما يبقى دايرة منتظمة.
     const angle = Math.random() * Math.PI * 2;
@@ -122,7 +123,7 @@ function makeParticles(): ParticleParams[] {
     particles.push({
       angle,
       distance: maxDistance * reach,
-      size: 3.6 + Math.random() * 7.2,
+      size: small ? 3 + Math.random() * 4 : 3.6 + Math.random() * 7.2,
       color: PARTICLE_COLORS[i % PARTICLE_COLORS.length],
       delay: Math.random() * 0.12,
       spin: (Math.random() - 0.5) * 540,
@@ -137,11 +138,13 @@ const Particle = memo(function Particle({
   originX,
   originY,
   progress,
+  small = false,
 }: {
   params: ParticleParams;
   originX: number;
   originY: number;
   progress: SharedValue<number>;
+  small?: boolean;
 }) {
   const { angle, distance, size, delay, spin } = params;
   const style = useAnimatedStyle(() => {
@@ -151,8 +154,11 @@ const Particle = memo(function Particle({
     // خروج سريع ثم تباطؤ، وبعدين جاذبية تنزّله
     const ease = 1 - (1 - t) * (1 - t);
     const x = Math.cos(angle) * distance * ease;
-    const y =
-      Math.sin(angle) * distance * ease - 70 * ease + 200 * t * t;
+    // النسخة البسيطة (ستوري): طلوع وسقوط أقصر بكتير من احتفال
+    // المنشور الكامل، فالجسيمات تفضل حوالين القلب.
+    const y = small
+      ? Math.sin(angle) * distance * ease - 34 * ease + 84 * t * t
+      : Math.sin(angle) * distance * ease - 70 * ease + 200 * t * t;
     const opacity = t <= 0 ? 0 : t < 0.65 ? 1 : 1 - (t - 0.65) / 0.35;
     const scale = t < 0.15 ? 0.4 + (t / 0.15) * 0.6 : 1;
     return {
@@ -222,21 +228,22 @@ export function LikeCelebrationHost() {
   );
 
   const celebrate = useCallback(
-    (x: number, y: number) => {
+    (x: number, y: number, small = false) => {
       keyRef.current += 1;
       setBurst({
         key: keyRef.current,
         x,
         y,
+        small,
         variant: HEART_VARIANTS[nextVariantIndex()],
-        particles: makeParticles(),
+        particles: makeParticles(small),
       });
       cancelAnimation(progress);
       // eslint-disable-next-line react-hooks/immutability -- قيمة Reanimated مشتركة، الكتابة عليها هي آلية الحركة المقصودة
       progress.value = 0;
       progress.value = withTiming(
         1,
-        { duration: DURATION_MS, easing: Easing.linear },
+        { duration: small ? 900 : DURATION_MS, easing: Easing.linear },
         (done) => {
           if (done) runOnJS(finish)();
         },
@@ -244,7 +251,7 @@ export function LikeCelebrationHost() {
       // أمان: لو كولباك النهاية ضاع لأي سبب، الطبقة تتفك
       // لوحدها بعد مدة الاحتفال — مفيش طبقة معلّقة أبدًا.
       if (safetyTimer.current) clearTimeout(safetyTimer.current);
-      safetyTimer.current = setTimeout(finish, DURATION_MS + 250);
+      safetyTimer.current = setTimeout(finish, (small ? 900 : DURATION_MS) + 250);
     },
     [finish, progress],
   );
@@ -283,6 +290,8 @@ export function LikeCelebrationHost() {
   });
 
   if (!burst || !variant) return null;
+  // بسيط في الجسيمات والمدة، والقلب نفسه كبير وواضح زي المنشور
+  const heartSize = variant.size;
 
   return (
     <View pointerEvents="none" style={styles.layer}>
@@ -293,6 +302,7 @@ export function LikeCelebrationHost() {
           originX={burst.x}
           originY={burst.y}
           progress={progress}
+          small={burst.small}
         />
       ))}
       <Animated.View
@@ -300,14 +310,14 @@ export function LikeCelebrationHost() {
         style={[
           styles.bigHeart,
           {
-            left: burst.x - variant.size / 2,
-            top: burst.y - variant.size / 2,
-            width: variant.size,
-            height: variant.size,
+            left: burst.x - heartSize / 2,
+            top: burst.y - heartSize / 2,
+            width: heartSize,
+            height: heartSize,
           },
           heartStyle,
         ]}>
-        <Ionicons name="heart" size={variant.size} color={variant.color} />
+        <Ionicons name="heart" size={heartSize} color={variant.color} />
       </Animated.View>
     </View>
   );

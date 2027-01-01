@@ -68,6 +68,7 @@ export async function reloadForDirection(): Promise<void> {
 export async function initI18n(): Promise<Language> {
   const lang = (await storedLanguage()) ?? deviceDefaultLanguage();
   applyDirection(lang);
+  // eslint-disable-next-line import/no-named-as-default-member -- named export `use` is unbound; must call on the instance
   await i18n.use(initReactI18next).init({
     resources: { ar: { translation: ar }, en: { translation: en } },
     lng: lang,
@@ -86,6 +87,7 @@ export async function setLanguage(lang: Language): Promise<boolean> {
   const flips = directionFlips(lang);
   await AsyncStorage.setItem(LANG_KEY, lang);
   applyDirection(lang);
+  // eslint-disable-next-line import/no-named-as-default-member -- named export `changeLanguage` is unbound; must call on the instance
   await i18n.changeLanguage(lang);
   return flips;
 }

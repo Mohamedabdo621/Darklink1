@@ -9,8 +9,12 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  ScrollView,
+  useWindowDimensions,
 } from 'react-native';
+import { isAppRTL } from '../lib/direction';
 import { SmoothSheet } from './SmoothSheet';
+import { Image as ExpoImage } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
@@ -29,7 +33,17 @@ import {
 } from '../services/chat';
 import { appAlert } from '../lib/dialog';
 import * as Clipboard from 'expo-clipboard';
-import { createPostStoryCard, createTextStory } from '../services/stories';
+import { LinearGradient } from 'expo-linear-gradient';
+import {
+  STORY_SHARE_BACKGROUNDS,
+  createPostStoryCard,
+  createTextStory,
+  DEFAULT_STORY_BACKGROUND_ID,
+  loadStoryBackground,
+  saveStoryBackground,
+  storyShareBackground,
+  stripUrls,
+} from '../services/stories';
 
 /**
  * ورقة «ابعتها لحد» زي إنستجرام (قرار Alex 2026-12-16): سهم الإرسال
@@ -60,6 +74,35 @@ export function SharePostSheet({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [storyPicker, setStoryPicker] = useState(false);
+  const [storyBgId, setStoryBgId] = useState(DEFAULT_STORY_BACKGROUND_ID);
+  const [storyPhoto, setStoryPhoto] = useState<string | null>(null);
+  const [addingStory, setAddingStory] = useState(false);
+  const [storyPct, setStoryPct] = useState<number | null>(null);
+  const [storyDone, setStoryDone] = useState(false);
+  const { height: winH } = useWindowDimensions();
+  // لمسة اختيار خلفية قبل ما آخر اختيار محفوظ يحمّل ما تتغطاش بيه
+  const storyBgTouchedRef = useRef(false);
+  const storyPhotoTokenRef = useRef(0);
+  const visibleRef = useRef(visible);
+  useEffect(() => {
+    visibleRef.current = visible;
+  }, [visible]);
+  // كل فتح يبدأ من قائمة الناس — منتقي/«اتضاف» من فتح سابق
+  // ما يفضلش معلّق ويقفل النشر في الفتح اللي بعده.
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      setStoryPicker(false);
+      setStoryDone(false);
+      setStoryPhoto(null);
+    }
+  }
+  // محتوى إعادة النشر الحقيقي في repost_* والغلاف ممكن يكون فاضي
+  const effectiveBody = post.repost_body ?? post.body ?? '';
+  const effectiveMediaType = post.repost_media_type ?? post.media_type;
+  const effectiveMediaPath = post.repost_media_path ?? post.media_path;
 
   useEffect(() => {
     if (!visible) return;
@@ -234,9 +277,6 @@ export function SharePostSheet({
     setTimeout(() => setLinkCopied(false), 1600);
   };
 
-  const [addingStory, setAddingStory] = useState(false);
-  const [storyPct, setStoryPct] = useState<number | null>(null);
-  const [storyDone, setStoryDone] = useState(false);
   const addToStory = async () => {
     if (addingStory || storyDone || shareBusyRef.current) return;
     shareBusyRef.current = true;
@@ -249,19 +289,24 @@ export function SharePostSheet({
   const addToStoryOnce = async () => {
     setAddingStory(true);
     setStoryPct(0);
-    const body = (post.body ?? '').trim();
-    const text = [body, t('timeline.shareOutsideText', { body: '', author: post.shown_name, link: postLink }).trim()]
-      .filter(Boolean).join('\n\n').slice(0, 500);
+    // مفيش رابط ظاهر في الستوري أبدًا — النص بس، والوصول للمنشور
+    // من زرار «عرض المنشور» الداخلي في العارض.
+    const text = (stripUrls(effectiveBody) || stripUrls(post.shown_name) || 'DARKLINK').slice(0, 500);
     // الكارت المرسوم الأول، وأي فشل فيه بيقع بصمت على ستوري نصية
+    // شايلة علامة المنشور، فزرار «عرض المنشور» يفضل شغال.
     const ok =
-      (await createPostStoryCard(currentUserId, post, 'all', setStoryPct).catch(() => false)) ||
-      (await createTextStory(currentUserId, text).catch(() => false));
+      (await createPostStoryCard(currentUserId, post, 'all', setStoryPct, storyBgId).catch(() => false)) ||
+      (await createTextStory(currentUserId, text, 'all', storyBgId, post.id).catch(() => false));
     setAddingStory(false);
     setStoryPct(null);
     if (!ok) { appAlert(t('common.error'), t('timeline.shareSendFailed')); return; }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     setStoryDone(true);
-    setTimeout(onClose, 650);
+    // قفل تلقائي بس لو الورقة لسه مفتوحة — قفل/فتح يدوي في
+    // النص ثانية ما يقفلش فتح جديد بالغلط.
+    setTimeout(() => {
+      if (visibleRef.current) onClose();
+    }, 650);
   };
   const allFilteredSelected = filtered.length > 0 && filtered.every((u) => selected.has(u.user_id));
   const toggleSelectAll = () => setSelected((prev) => {
@@ -272,7 +317,72 @@ export function SharePostSheet({
   });
 
   return (
-    <SmoothSheet visible={visible} onClose={onClose} dragHandleOnly keyboardAvoiding sheetStyle={styles.sheet}>
+    <SmoothSheet visible={visible} onClose={() => { setStoryPicker(false); onClose(); }} dragHandleOnly keyboardAvoiding sheetStyle={styles.sheet}>
+      {storyPicker ? (
+        <ScrollView
+          style={styles.pickerScroll}
+          contentContainerStyle={styles.pickerWrap}
+          showsVerticalScrollIndicator={false}>
+          <View style={styles.pickerHeader}>
+            <TouchableOpacity style={styles.pickerBack} disabled={addingStory}
+              onPress={() => setStoryPicker(false)}
+              accessibilityLabel={t('common.back')}>
+              <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
+            </TouchableOpacity>
+            <Text style={styles.pickerTitle}>{t('timeline.shareStoryBackground')}</Text>
+            <View style={styles.pickerBack} />
+          </View>
+          {(() => {
+            const bg = storyShareBackground(storyBgId);
+            const previewBody = stripUrls(effectiveBody);
+            const previewH = Math.max(280, Math.min(398, Math.round(winH * 0.42)));
+            const align = isAppRTL() ? 'right' : 'left';
+            return (
+              <LinearGradient
+                colors={[bg.from, bg.to]}
+                style={[styles.storyPreview, { height: previewH, width: Math.round(previewH * 0.5625) }]}>
+                <View style={[styles.storyCard, { backgroundColor: bg.card, borderColor: bg.cardStroke }]}>
+                  <Text style={[styles.storyAuthor, { color: bg.text, textAlign: align }]} numberOfLines={1}>{stripUrls(post.shown_name) || 'DARKLINK'}</Text>
+                  {post.username ? (
+                    <Text style={[styles.storyUsername, { color: bg.muted, textAlign: align }]} numberOfLines={1}>@{post.username}</Text>
+                  ) : null}
+                  {storyPhoto ? (
+                    <ExpoImage source={{ uri: storyPhoto }} style={[styles.storyPhoto, { height: Math.round(previewH * 0.44) }]} contentFit="contain" cachePolicy="memory-disk" recyclingKey={storyPhoto} />
+                  ) : null}
+                  {previewBody ? (
+                    <Text style={[styles.storyBody, { color: bg.text, textAlign: align }]} numberOfLines={6}>{previewBody}</Text>
+                  ) : null}
+                  <Text style={[styles.storyMark, { color: bg.accent }]}>DARKLINK</Text>
+                </View>
+              </LinearGradient>
+            );
+          })()}
+          <View style={styles.swatchRow}>
+            {STORY_SHARE_BACKGROUNDS.map((bg) => (
+              <TouchableOpacity key={bg.id} activeOpacity={0.8} disabled={addingStory}
+                onPress={() => { storyBgTouchedRef.current = true; setStoryBgId(bg.id); saveStoryBackground(currentUserId, bg.id); }}
+                accessibilityLabel={t(`timeline.storyBg${bg.id[0].toUpperCase()}${bg.id.slice(1)}`)}
+                accessibilityState={{ selected: storyBgId === bg.id }}
+                style={[styles.swatch, storyBgId === bg.id && styles.swatchOn]}>
+                <LinearGradient colors={[bg.from, bg.to]} style={styles.swatchFill} />
+              </TouchableOpacity>
+            ))}
+          </View>
+          <TouchableOpacity
+            style={[styles.publishBtn, (addingStory || storyDone) && styles.publishBtnOff]}
+            disabled={addingStory || storyDone}
+            onPress={() => void addToStory()}>
+            {addingStory ? (
+              <Text style={styles.publishText}>{storyPct ?? 0}%</Text>
+            ) : (
+              <Text style={styles.publishText}>
+                {storyDone ? t('timeline.shareStoryDone') : t('timeline.shareStoryPublish')}
+              </Text>
+            )}
+          </TouchableOpacity>
+        </ScrollView>
+      ) : (
+        <>
       <View style={styles.searchWrap}>
         <View style={styles.searchRow}>
           <Ionicons name="search-outline" size={18} color={colors.muted} />
@@ -347,7 +457,22 @@ export function SharePostSheet({
           </View>
           <Text style={styles.actionLabel} numberOfLines={1}>WhatsApp</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.action} activeOpacity={0.7} disabled={addingStory} onPress={() => void addToStory()}>
+        <TouchableOpacity style={styles.action} activeOpacity={0.7} disabled={addingStory} onPress={() => {
+              setStoryDone(false);
+              storyBgTouchedRef.current = false;
+              void loadStoryBackground(currentUserId).then((id) => {
+                if (!storyBgTouchedRef.current) setStoryBgId(id);
+              });
+              setStoryPicker(true);
+              // صورة منشور سابق ما تظهرش في معاينة منشور جديد
+              const token = ++storyPhotoTokenRef.current;
+              setStoryPhoto(null);
+              if (effectiveMediaType === 'image' && effectiveMediaPath) {
+                postMediaUrl(effectiveMediaPath)
+                  .then((u) => { if (storyPhotoTokenRef.current === token) setStoryPhoto(u); })
+                  .catch(() => { if (storyPhotoTokenRef.current === token) setStoryPhoto(null); });
+              }
+            }}>
           <View style={styles.actionCircle}>
             {addingStory ? <Text style={{ color: colors.accent, fontWeight: '800', fontSize: 13 }}>{storyPct ?? 0}%</Text> :
               <Ionicons name={storyDone ? 'checkmark' : 'add-circle-outline'} size={26} color={colors.text} />}
@@ -367,6 +492,8 @@ export function SharePostSheet({
           <Text style={styles.actionLabel} numberOfLines={1}>{t('timeline.shareMore')}</Text>
         </TouchableOpacity>
       </View>
+        </>
+      )}
     </SmoothSheet>
   );
 }
@@ -432,4 +559,44 @@ const makeStyles = (colors: ThemeColors, isDark: boolean) =>
       alignItems: 'center', justifyContent: 'center',
     },
     actionLabel: { color: colors.text, fontSize: 11, textAlign: 'center' },
+    pickerScroll: { flex: 1 },
+    pickerWrap: { alignItems: 'center', paddingBottom: spacing.sm },
+    pickerHeader: {
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+      alignSelf: 'stretch', marginBottom: spacing.sm,
+    },
+    pickerBack: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+    pickerTitle: { color: colors.text, fontWeight: '800', fontSize: fonts.sizes.md },
+    storyPreview: {
+      width: 224, height: 398, borderRadius: 28, alignItems: 'center',
+      justifyContent: 'center', paddingHorizontal: 22,
+    },
+    storyCard: {
+      alignSelf: 'stretch', borderRadius: 22, borderWidth: 1,
+      paddingHorizontal: 18, paddingVertical: 18, gap: 6,
+    },
+    storyAuthor: { fontWeight: '800', fontSize: 17, textAlign: 'right' },
+    storyUsername: { fontSize: 13, textAlign: 'right' },
+    storyPhoto: { width: '100%', height: 190, borderRadius: 14, marginVertical: 8 },
+    storyBody: { fontSize: 16, lineHeight: 26, textAlign: 'right' },
+    storyMark: {
+      fontWeight: '800', letterSpacing: 3, textAlign: 'center',
+      marginTop: 14, fontSize: 13,
+    },
+    swatchRow: {
+      flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center',
+      gap: 10, marginTop: spacing.md, maxWidth: 340,
+    },
+    swatch: {
+      width: 44, height: 44, borderRadius: 22, padding: 3,
+      borderWidth: 2.5, borderColor: 'transparent',
+    },
+    swatchOn: { borderColor: colors.accent },
+    swatchFill: { flex: 1, borderRadius: 19 },
+    publishBtn: {
+      alignSelf: 'stretch', backgroundColor: colors.accent, borderRadius: radius.full,
+      minHeight: 52, alignItems: 'center', justifyContent: 'center', marginTop: spacing.md,
+    },
+    publishBtnOff: { opacity: 0.55 },
+    publishText: { color: colors.white, fontWeight: '800', fontSize: fonts.sizes.md },
   });

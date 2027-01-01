@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -19,6 +18,7 @@ import type { SharedPostPreview } from '../lib/types';
 import { fetchSharedPost } from '../services/chat';
 import { avatarSignedUrl } from '../services/profile';
 import { postMediaUrl } from '../services/timeline';
+import { Image as ExpoImage } from 'expo-image';
 
 /**
  * كارت منشور/فيديو مشترك جوه الشات (بند 3): معاينة من get_shared_post
@@ -162,10 +162,12 @@ export function SharedPostCard({
       {mediaType === 'image' || mediaType === 'video' ? (
         <View style={[styles.mediaWrap, mine && styles.mediaWrapMine]}>
           {mediaUrl && mediaType === 'image' ? (
-            <Image
+            <ExpoImage
               source={{ uri: mediaUrl }}
               style={styles.media}
-              resizeMode="contain"
+              contentFit="contain"
+              cachePolicy="memory-disk"
+              recyclingKey={mediaUrl}
             />
           ) : (
             <View style={[styles.media, styles.mediaPlaceholder]}>

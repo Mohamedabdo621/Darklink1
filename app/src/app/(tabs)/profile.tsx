@@ -360,6 +360,8 @@ export default function ProfileTab() {
         <View style={styles.identityRow}>
           <TouchableOpacity
             activeOpacity={avatar ? 0.7 : 1}
+            accessibilityRole="button"
+            accessibilityLabel={t('misc.a11yViewAvatar')}
             onPress={() => {
               // صورة الغلاف المدورة تفتح دائرة كاملة في النص
               if (avatar) setAvatarViewerOpen(true);

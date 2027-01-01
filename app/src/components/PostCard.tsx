@@ -732,6 +732,8 @@ function PostCard({
       <View style={styles.post}>
         <View style={styles.header}>
           <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={t('misc.a11yOpenProfile', { name: post.shown_name })}
             onPress={() =>
               router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
             }
@@ -864,6 +866,8 @@ function PostCard({
                     ) : (
                       <TouchableOpacity
                         activeOpacity={1}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('misc.a11yViewPhoto')}
                         onPress={(e) => handlePhotoPress(index, e)}
                         style={{ width: carouselWidth || undefined }}>
                         <NaturalImage
@@ -904,6 +908,8 @@ function PostCard({
               ) : (
                 <TouchableOpacity
                   activeOpacity={1}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('misc.a11yViewPhoto')}
                   onPress={(e) => handlePhotoPress(0, e)}
                   style={styles.mediaBleed}>
                   <NaturalImage
@@ -917,6 +923,8 @@ function PostCard({
                 {mediaUrl && post.media_type === 'image' ? (
                   <TouchableOpacity
                     activeOpacity={1}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('misc.a11yViewPhoto')}
                     onPress={(e) => handlePhotoPress(0, e)}
                     style={styles.mediaBleed}>
                     <NaturalImage

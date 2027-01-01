@@ -8,6 +8,7 @@ import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { createSignalProtocolClient } from '@open-e2ee/signal-protocol-sdk';
 import { expoStore } from '@open-e2ee/signal-protocol-sdk/local/store/expo';
+import { generateCompositeSafetyNumber } from '@open-e2ee/signal-protocol-sdk/safety';
 import { supabase } from './supabase';
 import { gcm } from '@noble/ciphers/aes.js';
 
@@ -200,27 +201,92 @@ function fromBase64(b64: string): Uint8Array {
 // ---------- Relay على Supabase (نفس أشكال تجربة spike) ----------
 function makeRelay(myId: string) {
   const relay: any = {
+    // تسجيل جهاز على الريلاي بتاعنا (Supabase) بيحصل فعليًا في
+    // provisionIdentityKey + uploadPreKeys وقت syncToServer، لأن
+    // صف الهوية محتاج مادة المفتاح العام (NOT NULL) ومفيش جدول
+    // أجهزة منفصل. الدالة دي بتتحقق من الطلب وترجع الرقم المؤكد:
+    // الجهاز الأساسي ١ دايمًا، وأي جهاز مربوط (٢-٥) لازم يكون
+    // مسجل أصلًا بهوية الحساب نفسها — ربط جهاز جديد محتاج نقل
+    // هوية الحساب له بقناة مشفرة بين الجهازين (SDK: transfer /
+    // hosted link)، وده مش متاح على الريلاي المخصص ده، فبنرفض
+    // بصوت عالي بدل ما ندّعي إن الجهاز اتسجل.
     async registerDevice(userId: string, device: any) {
-      return device?.deviceId ?? 1;
-    },
-    async getDevices(userId: string) {
-      const { data } = await supabase
+      if (userId !== myId) throw new Error('signal_device_not_own_account');
+      const deviceId = device?.deviceId ?? 1;
+      if (!Number.isInteger(deviceId) || deviceId < 1 || deviceId > 5) {
+        throw new Error('signal_device_id_out_of_range');
+      }
+      if (deviceId === 1) return 1;
+      const { data, error } = await supabase
         .from('signal_identities')
         .select('device_id')
-        .eq('user_id', userId);
+        .eq('user_id', userId)
+        .eq('device_id', deviceId)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('signal_linked_device_not_provisioned');
+      return deviceId;
+    },
+    async getDevices(userId: string) {
+      // خطأ الشبكة بيرمي: قائمة فاضية كاذبة ممكن تخلي الإرسال
+      // يتخطى أجهزة حقيقية أو يأرشف جلساتها.
+      const { data, error } = await supabase
+        .from('signal_identities')
+        .select('device_id,created_at,updated_at')
+        .eq('user_id', userId)
+        .order('device_id', { ascending: true });
+      if (error) throw error;
       return (data ?? []).map((r: any) => ({
         deviceId: r.device_id,
         registered: true,
         linked: r.device_id !== 1,
         enabled: true,
+        createdAt: r.created_at ? new Date(r.created_at).getTime() : undefined,
+        lastSeenAt: r.updated_at ? new Date(r.updated_at).getTime() : null,
       }));
     },
     async getActiveDevices(userId: string) {
       const devices = await relay.getDevices(userId);
       return devices.map((d: any) => ({ userId, deviceId: d.deviceId }));
     },
-    async removeDevice() {},
+    // إزالة حقيقية: الظروف المعلقة والمفاتيح العامة والهوية
+    // للجهاز ده تتمسح، فمحدش يقدر يبعتله ولا هو يستقبل جديد.
+    // الجهاز الأساسي (١) ما بيتمسحش من هنا — مسحه = مسح هوية
+    // الحساب كلها، وده قرار حذف حساب مش إزالة جهاز. ملحوظة
+    // صادقة (نفس حد SDK): الإزالة إلغاء من السيرفر بس؛ الجهاز
+    // نفسه بيحتفظ بمفاتيحه المحلية والرسائل اللي عنده.
+    async removeDevice(userId: string, deviceId: number) {
+      if (userId !== myId) throw new Error('signal_device_not_own_account');
+      if (deviceId === 1) throw new Error('signal_primary_device_removal');
+      const ok = await removeSignalDevice(userId, deviceId);
+      if (!ok) throw new Error('signal_device_removal_failed');
+    },
     async provisionIdentityKey(req: any) {
+      if (req.userId !== myId) throw new Error('signal_device_not_own_account');
+      if (
+        !Number.isInteger(req.deviceId) ||
+        req.deviceId < 1 ||
+        req.deviceId > 5
+      ) {
+        throw new Error('signal_device_id_out_of_range');
+      }
+      if (req.deviceId !== 1) {
+        // جهاز مربوط لازم يحمل هوية الحساب نفسها بالضبط (عقد
+        // SDK): هوية مختلفة لكل جهاز تكسر رقم الأمان والثقة.
+        const { data: primary, error: primaryError } = await supabase
+          .from('signal_identities')
+          .select('identity')
+          .eq('user_id', req.userId)
+          .eq('device_id', 1)
+          .maybeSingle();
+        if (primaryError) throw primaryError;
+        if (
+          !primary ||
+          JSON.stringify(primary.identity) !== JSON.stringify(req.identity)
+        ) {
+          throw new Error('signal_linked_device_identity_mismatch');
+        }
+      }
       const { error } = await supabase.from('signal_identities').upsert({
         user_id: req.userId,
         device_id: req.deviceId,
@@ -766,42 +832,204 @@ export async function importDecryptedStore(
 
 export interface SignalDevice {
   deviceId: number;
+  /** الموبايل ده هو الجهاز الأساسي (١) دايمًا في البنية الحالية:
+   *  التطبيق بيهيئ عميل سيجنال برقم ١ ومخزن لكل حساب، فمفيش ربط
+   *  جهاز تاني من الواجهة لحد ما يتنفذ نقل هوية مشفر بين
+   *  الجهازين وموافقة الجهاز الأساسي (حد SDK على ريلاي مخصص:
+   *  الربط الجاهز hosted-relay بس). الإرسال نفسه بيوزع على كل
+   *  الأجهزة المسجلة (getDevices) لو وجدت. */
   isCurrent: boolean;
+  createdAt: string | null;
   updatedAt: string | null;
 }
 
-/** الأجهزة اللي تقدر تقرا رسائلك (هويات سيجنال المنشورة لحسابك). */
+/** الأجهزة اللي تقدر تقرا رسائلك (هويات سيجنال المنشورة لحسابك).
+ *  خطأ الجلب بيرمي عشان الواجهة ما تعرضش «مفيش أجهزة» كذبًا. */
 export async function listSignalDevices(
   accountId: string,
 ): Promise<SignalDevice[]> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('signal_identities')
-    .select('device_id,updated_at')
+    .select('device_id,created_at,updated_at')
     .eq('user_id', accountId)
     .order('device_id', { ascending: true });
+  if (error) throw error;
   return (data ?? []).map((r: any) => ({
     deviceId: r.device_id,
     isCurrent: r.device_id === 1,
+    createdAt: r.created_at ?? null,
     updatedAt: r.updated_at ?? null,
   }));
 }
 
-/** إزالة جهاز: هويته ومفاتيحه العامة تتمسح، فمحدش يقدر يبعتله
- *  رسائل جديدة. الجهاز الحالي ما بيتمسحش من هنا. */
+/** إزالة جهاز: ظروفه المعلقة ومفاتيحه العامة وهويته تتمسح،
+ *  فمحدش يقدر يبعتله رسائل جديدة ولا اللي مستنيه يوصله.
+ *  الجهاز الحالي (١) ما بيتمسحش من هنا. بيرجع true بس لو صف
+ *  الهوية اتمسح فعلًا (RLS ممكن يخلي الحذف صفر صفوف بصمت).
+ *  الإزالة من السيرفر بس: الجهاز نفسه بيحتفظ برسائله المحلية. */
 export async function removeSignalDevice(
   accountId: string,
   deviceId: number,
 ): Promise<boolean> {
   if (deviceId === 1) return false;
+  const { error: e0 } = await supabase
+    .from('signal_envelopes')
+    .delete()
+    .eq('target_user_id', accountId)
+    .eq('target_device_id', deviceId);
   const { error: e1 } = await supabase
     .from('signal_prekeys')
     .delete()
     .eq('user_id', accountId)
     .eq('device_id', deviceId);
-  const { error: e2 } = await supabase
+  const { data: removed, error: e2 } = await supabase
     .from('signal_identities')
     .delete()
     .eq('user_id', accountId)
-    .eq('device_id', deviceId);
-  return !e1 && !e2;
+    .eq('device_id', deviceId)
+    .select('device_id');
+  return !e0 && !e1 && !e2 && (removed?.length ?? 0) > 0;
+}
+
+// ---------- رقم الأمان ----------
+export interface SafetyPeer {
+  id: string;
+  name: string;
+  username: string | null;
+}
+
+/** الناس اللي بتكلمهم وعندهم هوية سيجنال منشورة (رقم أمانهم
+ *  قابل للمقارنة). اللي لسه على الجسر المؤقت مش بيظهروا. */
+export async function listSafetyPeers(
+  accountId: string,
+): Promise<SafetyPeer[]> {
+  const { data: convs, error: convError } = await supabase
+    .from('conversations')
+    .select('user_a,user_b,last_message_at')
+    .order('last_message_at', { ascending: false })
+    .limit(200);
+  if (convError) throw convError;
+  const peerIds: string[] = [];
+  for (const c of convs ?? []) {
+    const peerId = c.user_a === accountId ? c.user_b : c.user_a;
+    if (peerId && peerId !== accountId && !peerIds.includes(peerId)) {
+      peerIds.push(peerId);
+    }
+  }
+  if (!peerIds.length) return [];
+  const { data: identities, error: idError } = await supabase
+    .from('signal_identities')
+    .select('user_id')
+    .eq('device_id', 1)
+    .in('user_id', peerIds);
+  if (idError) throw idError;
+  const withSignal = new Set((identities ?? []).map((r: any) => r.user_id));
+  const ids = peerIds.filter((id) => withSignal.has(id)).slice(0, 50);
+  if (!ids.length) return [];
+  const { data: profiles, error: profileError } = await supabase
+    .from('profiles')
+    .select('id,display_name,username')
+    .in('id', ids);
+  if (profileError) throw profileError;
+  const byId = new Map((profiles ?? []).map((p: any) => [p.id, p]));
+  return ids.map((id) => {
+    const p = byId.get(id);
+    return {
+      id,
+      name: p?.display_name || p?.username || 'مستخدم DARKLINK',
+      username: p?.username ?? null,
+    };
+  });
+}
+
+export type SafetyNumberResult =
+  | {
+      status: 'ok';
+      /** ٦٠ رقم في مجموعات من ٥ — نفس الرقم عند الطرفين */
+      numeric: string;
+      /** pinned: من الهوية المثبتة محليًا (قابل للتأكيد)؛
+       *  published: من المفاتيح المنشورة قبل أول رسالة مشفرة */
+      source: 'pinned' | 'published';
+      verified: boolean;
+    }
+  | { status: 'mismatch' }
+  | { status: 'unavailable' };
+
+// رمز تأكيد الرقم المعروض بيقعد هنا بس، ما بيطلعش للواجهة:
+// التأكيد بيتم على نفس القيمة اللي اتعرضت بالضبط (عقد SDK).
+const pendingConfirmations = new Map<string, unknown>();
+
+/** رقم الأمان بيني وبين شخص: بيشتق من هويتينا المركبتين
+ *  (X25519 + Ed25519). لو الهوية المنشورة اختلفت عن المثبتة
+ *  عندي من محادثاتنا، بنرجع mismatch من غير رقم — دي علامة
+ *  تغيير موبايل أو عبث، والمستخدم لازم يعرف قبل ما يثق. */
+export async function getSafetyNumber(
+  accountId: string,
+  peerId: string,
+): Promise<SafetyNumberResult> {
+  if (!(await initSignal(accountId)) || !client) {
+    return { status: 'unavailable' };
+  }
+  try {
+    const sn = await client.verify(peerId);
+    pendingConfirmations.set(peerId, sn.confirmation);
+    return {
+      status: 'ok',
+      numeric: sn.numeric,
+      source: 'pinned',
+      verified: sn.trustState === 'VERIFIED',
+    };
+  } catch (e: any) {
+    if (e?.code === 'IDENTITY_MISMATCH') return { status: 'mismatch' };
+    if (e?.code !== 'UNTRUSTED_IDENTITY') return { status: 'unavailable' };
+    // لسه مفيش هوية مثبتة (ما تبادلناش رسائل مشفرة): الرقم من
+    // المفاتيح المنشورة للطرفين، قابل للمقارنة بره التطبيق،
+    // بس ما يتأكدش كثقة لحد ما تتثبت الهوية بمحادثة حقيقية.
+    const { data, error } = await supabase
+      .from('signal_identities')
+      .select('user_id,identity')
+      .eq('device_id', 1)
+      .in('user_id', [accountId, peerId]);
+    if (error) return { status: 'unavailable' };
+    const mine = (data ?? []).find((r: any) => r.user_id === accountId);
+    const theirs = (data ?? []).find((r: any) => r.user_id === peerId);
+    if (!mine?.identity || !theirs?.identity) {
+      return { status: 'unavailable' };
+    }
+    try {
+      const sn = generateCompositeSafetyNumber(
+        mine.identity,
+        theirs.identity,
+        accountId,
+        peerId,
+      );
+      return {
+        status: 'ok',
+        numeric: sn.numeric,
+        source: 'published',
+        verified: false,
+      };
+    } catch {
+      return { status: 'unavailable' };
+    }
+  }
+}
+
+/** المستخدم قارن الرقم بره التطبيق ولقاه متطابق: نثبت الثقة
+ *  على نفس القيمة المعروضة. من غير عرض سابق بيرجع false. */
+export async function confirmSafetyNumber(
+  accountId: string,
+  peerId: string,
+): Promise<boolean> {
+  const confirmation = pendingConfirmations.get(peerId);
+  if (!confirmation || !(await initSignal(accountId)) || !client) {
+    return false;
+  }
+  try {
+    await client.confirmSafetyNumber(confirmation);
+    pendingConfirmations.delete(peerId);
+    return true;
+  } catch {
+    return false;
+  }
 }

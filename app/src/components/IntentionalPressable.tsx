@@ -19,7 +19,7 @@ const MIN_PRESS_MS = 40;
 const MAX_MOVE_DP = 12;
 const REPEAT_GUARD_MS = 350;
 
-export function IntentionalPressable({ onPress, ...rest }: PressableProps) {
+export function IntentionalPressable({ onPress, accessibilityRole = 'button', ...rest }: PressableProps) {
   const startRef = useRef<{ x: number; y: number; at: number } | null>(null);
   const cancelledRef = useRef(false);
   /** آخر ضغطة مقبولة على الصف ده بس — حارس تكرار محلي لا عام */
@@ -27,6 +27,7 @@ export function IntentionalPressable({ onPress, ...rest }: PressableProps) {
 
   return (
     <Pressable
+      accessibilityRole={accessibilityRole}
       {...rest}
       onPressIn={(e) => {
         startRef.current = {

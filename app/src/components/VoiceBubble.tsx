@@ -24,6 +24,7 @@ import { markVoicePlayed } from '../services/chat';
 import { isAppRTL } from '../lib/direction';
 import { fonts, radius } from '../theme';
 import { Avatar } from './Avatar';
+import i18n from '../i18n';
 
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -325,7 +326,7 @@ export default function VoiceBubble({
               {subLabel}
             </Text>
           ) : null}
-          <TouchableOpacity onPress={cycleSpeed} onLongPress={onLongPress} style={styles.speedBtn} hitSlop={6}>
+          <TouchableOpacity onPress={cycleSpeed} onLongPress={onLongPress} style={styles.speedBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel={i18n.t('misc.a11yVoiceSpeed')}>
             <Text style={[styles.speedText, mine && { color: '#ffffff' }]}>
               {SPEEDS[speedIdx]}x
             </Text>
@@ -335,6 +336,8 @@ export default function VoiceBubble({
       <TouchableOpacity
         onPress={toggle}
         onLongPress={onLongPress}
+        accessibilityRole="button"
+        accessibilityLabel={i18n.t(playback.playing ? 'misc.a11yPauseVoice' : 'misc.a11yPlayVoice')}
         style={[styles.playBtn, mine && styles.playBtnMine]}>
         {preparing || waiting ? (
           <ActivityIndicator size="small" color={colors.onPrimary} />

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   Animated,
+  Easing,
+  type GestureResponderEvent,
   ScrollView,
   StyleSheet,
   Text,
@@ -16,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { LinearGradient } from 'expo-linear-gradient';
+import { BlurTargetView, BlurView } from 'expo-blur';
 import { Image as ExpoImage } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
@@ -30,10 +33,12 @@ import { Avatar } from '../components/Avatar';
 import { IntentionalPressable } from '../components/IntentionalPressable';
 import { GlassIconButton } from '../components/GlassIconButton';
 import { SmoothSheet } from '../components/SmoothSheet';
+import { celebrateLike } from '../components/LikeCelebration';
 import { formatTimeAr } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
 import { focusComposerInput } from '../lib/focusComposer';
+import { useComposerBottomMargin } from '../lib/composerKeyboardMargin';
 import type { Story } from '../lib/types';
 import {
   addStoryComment,
@@ -42,7 +47,9 @@ import {
   getStoryComments,
   getStoryLikeState,
   getStoryStats,
-  POST_STORY_CAPTION_PREFIX,
+  isStoryBackgroundCaption,
+  storyBackgroundFromCaption,
+  storyPostIdFromCaption,
   recordStoryView,
   storySignedUrl,
   toggleStoryLike,
@@ -100,7 +107,6 @@ export default function StoryViewer() {
   const [avatar, setAvatar] = useState<string | null>(null);
   // تفاعلات الستوري: قلب + تعليقات + إحصائيات المالك
   const [liked, setLiked] = useState(false);
-  const [likesCount, setLikesCount] = useState(0);
   const [comments, setComments] = useState<StoryComment[]>([]);
   const [commentText, setCommentText] = useState('');
   const [commentFocused, setCommentFocused] = useState(false);
@@ -126,16 +132,28 @@ export default function StoryViewer() {
   // قلب القصة: مرآة فورية للحالة + طابور كتابات متسلسل — الضغطات
   // السريعة بتتنفذ بالترتيب على السيرفر وآخر رد هو المعتمد،
   // فالعدد عمره ما يتلخبط من سباق طلبات متوازية.
-  const likeRef = useRef({ storyId: '', liked: false, count: 0 });
+  const likeRef = useRef({ storyId: '', liked: false });
+  // حالة اللايك معروفة فعلًا من السيرفر لقصة معينة؟ الدوسة
+  // المزدوجة ما تلغيش لايك موجود لو الحالة لسه ما حملتش.
+  const likeKnownRef = useRef<string | null>(null);
+  // هدف بلور صندوق التعليق على أندرويد: من غير BlurTargetView
+  // الـ dimezis ما بيبلورش حاجة أصلًا وبيقع لطبقة شفافة.
+  const blurTargetRef = useRef<React.ComponentRef<typeof View> | null>(null);
   const likeChainRef = useRef<Promise<void>>(Promise.resolve());
   const likePendingRef = useRef(0);
   const currentStoryIdRef = useRef<string | null>(null);
-  const [stats, setStats] = useState<StoryStats | null>(null);
+  // الإحصائيات مربوطة بمعرّف قصتها: أعداد/مشاهدو قصة سابقة عمرهم
+  // ما يظهروش على قصة تانية للمالك لحد ما إحصائياتها تحمل.
+  const [statsState, setStatsState] = useState<{ id: string; stats: StoryStats } | null>(null);
   const [sheet, setSheet] = useState<'none' | 'views' | 'comments'>('none');
   const viewedRef = useRef(new Set<string>());
   // شريط التقدم المتحرك: القيمة الحالية (0→1) + آخر قيمة وصلها عند الإيقاف
   const [barAnim] = useState(() => new Animated.Value(0));
   const barValueRef = useRef(0);
+  // تشغيل الشريط الحالي بوقته: الإيقاف/الاستئناف بيحسب التقدم
+  // من الوقت المنقضي مباشرة، مش من كولباك stopAnimation على
+  // خيط الواجهة اللي ممكن يوصل بعد الاستئناف ويرجّع الشريط.
+  const barRunRef = useRef<{ startedAt: number; from: number; duration: number } | null>(null);
   // ضغطة مطولة على الستوري = إيقاف مؤقت (زي واتساب)
   const [holding, setHolding] = useState(false);
 
@@ -147,6 +165,11 @@ export default function StoryViewer() {
   const dismissDragRef = useRef(false);
   const dismissStartYRef = useRef(0);
   const bottomBarTopRef = useRef(Number.POSITIVE_INFINITY);
+  // صندوق التعليق بيطلع مع الكيبورد ويلزق فيه (6 والكيبورد مفتوح،
+  // insets.bottom + 10 وهو مقفول) — نفس قاعدة كمبوزر الشات والكاميرا.
+  // الـ KAV لوحده على حاوية absolute ما كانش بيرفع الصندوق كفاية
+  // فالكيبورد كان بيغطي الكلام وزر الإرسال.
+  const composerMarginStyle = useComposerBottomMargin(insets.bottom + 10);
   const dismissStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: dragY.value }],
     opacity: interpolate(dragY.value, [0, winH * 0.6], [1, 0.35], 'clamp'),
@@ -272,7 +295,7 @@ export default function StoryViewer() {
     if (isMine) {
       void getStoryStats(current.id)
         .then((s) => {
-          if (live && s) setStats(s);
+          if (live && s) setStatsState({ id: current.id, stats: s });
         })
         .catch(() => {
           // الإحصائيات المعروضة تفضل عند فشل الشبكة
@@ -292,9 +315,9 @@ export default function StoryViewer() {
           // لو المستخدم ضغط القلب قبل ما التحميل يخلص، الحالة
           // المتفائلة/رد السيرفر أحدث — التحميل القديم ما يرجّعهاش.
           if (live && s && !(likeRef.current.storyId === current.id && likePendingRef.current > 0)) {
-            likeRef.current = { storyId: current.id, liked: s.liked, count: s.likes };
+            likeRef.current = { storyId: current.id, liked: s.liked };
+            likeKnownRef.current = current.id;
             setLiked(s.liked);
-            setLikesCount(s.likes);
           }
         })
         .catch(() => {
@@ -306,7 +329,6 @@ export default function StoryViewer() {
     // قلب/عدد قصة سابقة ما يتسربوش لقصة جديدة لحد ما حالتها تحمل
     if (likeRef.current.storyId !== current.id) {
       setLiked(false);
-      setLikesCount(0);
     }
     // تعليقات/ورقة قصة سابقة ما تتسربش لقصة جديدة
     setComments([]);
@@ -340,60 +362,231 @@ export default function StoryViewer() {
   const HOLD_TAP_MS = 250;
   const holdZoneRef = useRef<'start' | 'center' | 'end'>('center');
   const holdPressAtRef = useRef(0);
+  // دوسة مزدوجة على الستوري = لايك + احتفال بسيط (قلب صغير
+  // وجزئيات قليلة) من مكان الصباع — قرار Alex. الدوسة الواحدة
+  // بتستنى لحظة صغيرة عشان لو جت تانية وراها ما تتنقلش،
+  // والضغطة المطولة إيقاف مؤقت زي ما هي من غير لايك.
+  const DOUBLE_TAP_MS = 320;
+  const lastTapRef = useRef<{ at: number; storyId: string } | null>(null);
+  const pendingNavRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // معالج اللايك بالدوسة المزدوجة بيتركّب تحت بعد تعريف
+  // onToggleLike — لايك بس، عمره ما يلغي لايك موجود.
+  const doubleTapLikeRef = useRef<() => void>(() => {});
+  const cancelPendingNav = useCallback(() => {
+    if (pendingNavRef.current) {
+      clearTimeout(pendingNavRef.current);
+      pendingNavRef.current = null;
+    }
+  }, []);
+  useEffect(
+    () => () => {
+      cancelPendingNav();
+    },
+    [cancelPendingNav],
+  );
+  // قصة جديدة (تنقّل/تقدم تلقائي): أي دوسة معلّقة من القصة
+  // اللي فاتت تتلغي، فما تتنقلش ولا تعمل لايك بالغلط.
+  useEffect(() => {
+    cancelPendingNav();
+    lastTapRef.current = null;
+  }, [idx, cancelPendingNav]);
   const holdGrant = (zone: 'start' | 'center' | 'end') => {
     holdZoneRef.current = zone;
     holdPressAtRef.current = Date.now();
     setHolding(true);
   };
-  const holdRelease = () => {
+  const holdRelease = (e?: GestureResponderEvent) => {
     const pressMs = Date.now() - holdPressAtRef.current;
     setHolding(false);
     // سحبة إغلاق لتحت حصلت — متتنقلش لقصة تانية بالغلط عند الإفلات
     if (dismissDragRef.current) {
       dismissDragRef.current = false;
+      cancelPendingNav();
+      lastTapRef.current = null;
       return;
     }
-    if (pressMs < HOLD_TAP_MS) {
-      if (holdZoneRef.current === 'start') {
-        if (idx > 0) setIdx(idx - 1);
-      } else if (holdZoneRef.current === 'end') {
-        if (idx < stories.length - 1) setIdx(idx + 1);
+    // ضغطة مطولة = إيقاف مؤقت بس، لا تنقّل ولا لايك
+    if (pressMs >= HOLD_TAP_MS || !current) return;
+    const now = Date.now();
+    const last = lastTapRef.current;
+    if (last && last.storyId === current.id && now - last.at <= DOUBLE_TAP_MS) {
+      // دوسة تانية سريعة: إلغاء تنقّل الدوسة الأولى، واحتفال
+      // بسيط من مكان الصباع + لايك (من غير إلغاء لو موجود)
+      cancelPendingNav();
+      lastTapRef.current = null;
+      // قصتي أنا: لا احتفال ولا لايك
+      if (isMyIdentityId(current.user_id)) return;
+      const x = e?.nativeEvent.pageX;
+      const y = e?.nativeEvent.pageY;
+      if (typeof x === 'number' && typeof y === 'number') {
+        celebrateLike(x, y, true);
+      }
+      doubleTapLikeRef.current();
+      return;
+    }
+    lastTapRef.current = { at: now, storyId: current.id };
+    const zone = holdZoneRef.current;
+    const fromIdx = idx;
+    const total = stories.length;
+    const fromStoryId = current.id;
+    cancelPendingNav();
+    pendingNavRef.current = setTimeout(() => {
+      pendingNavRef.current = null;
+      lastTapRef.current = null;
+      // القصة اتغيرت في النص (تقدم تلقائي/إعادة جلب): ما نتنقلش
+      if (currentStoryIdRef.current !== fromStoryId) return;
+      if (zone === 'start') {
+        if (fromIdx > 0) setIdx(fromIdx - 1);
+      } else if (zone === 'end') {
+        if (fromIdx < total - 1) setIdx(fromIdx + 1);
         else router.back();
       }
-    }
+    }, DOUBLE_TAP_MS);
   };
   const holdTerminate = () => {
     // النظام قتل اللمسة من برّه — عاملها زي الإفلات
     holdRelease();
   };
+  const currentId = current?.id ?? null;
   useEffect(() => {
     // قصة جديدة = شريط من الصفر
     barValueRef.current = 0;
+    barRunRef.current = null;
     barAnim.setValue(0);
-  }, [idx, barAnim]);
+  }, [currentId, barAnim]);
   useEffect(() => {
     // حالة الانتهاء ما لهاش شريط — ما تخرجش لوحدها بعد ٥ ثواني
-    if (!stories.length || !current || storyMissing) return;
+    if (!stories.length || !currentId || storyMissing) return;
     if (paused) {
-      barAnim.stopAnimation((v) => {
-        barValueRef.current = v;
-      });
+      barAnim.stopAnimation();
       return;
     }
-    const storyMs = STORY_MS;
-    const remaining = Math.max(200, (1 - barValueRef.current) * storyMs);
+    const remaining = Math.max(200, (1 - barValueRef.current) * STORY_MS);
+    const run = { startedAt: Date.now(), from: barValueRef.current, duration: remaining };
+    barRunRef.current = run;
     const anim = Animated.timing(barAnim, {
       toValue: 1,
       duration: remaining,
-      useNativeDriver: false,
+      // حركة خطية ثابتة السرعة على خيط الواجهة — الشريط يمشي
+      // بنعومة من غير تسارع/تباطؤ ومن غير ما يهنج مع الريندر
+      easing: Easing.linear,
+      useNativeDriver: true,
     });
     anim.start(({ finished }) => {
       if (!finished) return;
+      barRunRef.current = null;
+      barValueRef.current = 1;
       if (idx < stories.length - 1) setIdx(idx + 1);
       else router.back();
     });
-    return () => anim.stop();
-  }, [idx, paused, stories.length, current, barAnim, storyMissing]);
+    return () => {
+      // إيقاف/إعادة تشغيل: التقدم الحقيقي من الوقت المنقضي،
+      // فالاستئناف يكمل من نفس النقطة من غير قفزة لورا.
+      if (barRunRef.current === run) {
+        const elapsed = Date.now() - run.startedAt;
+        barValueRef.current = Math.min(1, run.from + (1 - run.from) * (elapsed / run.duration));
+        barRunRef.current = null;
+      }
+      anim.stop();
+    };
+    // currentId مش current: إعادة جلب نفس القصة (رجوع من بروفايل)
+    // ما تعيدش تشغيل الشريط من قيمة قديمة وتمدد مدة العرض.
+  }, [idx, paused, stories.length, currentId, barAnim, storyMissing]);
+
+  /** قلب / إلغاء قلب — تحديث متفائل فوري، والكتابات بتتسلسل
+   *  في طابور واحد: ضغطات سريعة ما تبعتش طلبات متوازية تتسابق
+   *  على العدد، وآخر رد من السيرفر هو الحالة المعتمدة. */
+  const onToggleLike = () => {
+    if (!current) return;
+    const storyId = current.id;
+    const base =
+      likeRef.current.storyId === storyId
+        ? likeRef.current
+        : { storyId, liked };
+    const next = { storyId, liked: !base.liked };
+    likeRef.current = next;
+    likeKnownRef.current = storyId;
+    setLiked(next.liked);
+    likePendingRef.current += 1;
+    likeChainRef.current = likeChainRef.current.then(async () => {
+      let res: { liked: boolean } | null = null;
+      try {
+        res = await toggleStoryLike(storyId);
+      } catch {
+        res = null;
+      }
+      likePendingRef.current -= 1;
+      // لسه فيه ضغطات في الطابور: حالتها المتفائلة أحدث، وآخر
+      // طلب في الطابور هو اللي هيعتمد رد السيرفر.
+      if (likePendingRef.current > 0) return;
+      const apply = (likedValue: boolean) => {
+        if (likeRef.current.storyId === storyId) {
+          likeRef.current = { storyId, liked: likedValue };
+        }
+        if (currentStoryIdRef.current === storyId) setLiked(likedValue);
+      };
+      if (res) {
+        apply(res.liked);
+        return;
+      }
+      // آخر كتابة فشلت: ارجع لحقيقة السيرفر، ولو الجلب فشل
+      // كمان اعكس آخر خطوة متفائلة بس.
+      try {
+        const truth = await getStoryLikeState(storyId);
+        // ضغطة جديدة دخلت الطابور أثناء الجلب: حالتها أحدث،
+        // وآخر طلب هيعتمد رد السيرفر — ما نكتبش فوقها.
+        if (likePendingRef.current > 0) return;
+        if (truth) {
+          apply(truth.liked);
+          return;
+        }
+      } catch {
+        if (likePendingRef.current > 0) return;
+        // نكمل للعكس المحلي تحت
+      }
+      const cur = likeRef.current;
+      if (cur.storyId === storyId) {
+        apply(!cur.liked);
+      }
+    });
+  };
+
+  // لايك الدوسة المزدوجة: قصتي أنا ما يتعملش عليها لايك،
+  // ولو اللايك موجود أصلًا الاحتفال بس — عمره ما يلغي.
+  useEffect(() => {
+    doubleTapLikeRef.current = () => {
+      if (!current || isMyIdentityId(current.user_id)) return;
+      const storyId = current.id;
+      if (likeKnownRef.current === storyId) {
+        const base =
+          likeRef.current.storyId === storyId
+            ? likeRef.current
+            : { storyId, liked };
+        if (!base.liked) onToggleLike();
+        return;
+      }
+      // الحالة لسه مش معروفة: نجلبها الأول، فدوسة مزدوجة على
+      // قصة معجب بيها أصلًا عمرها ما تلغي اللايك بالغلط.
+      void getStoryLikeState(storyId)
+        .then((s) => {
+          if (!s || s.liked) {
+            if (s) {
+              likeRef.current = { storyId, liked: true };
+              likeKnownRef.current = storyId;
+              if (currentStoryIdRef.current === storyId) setLiked(true);
+            }
+            return;
+          }
+          if (currentStoryIdRef.current !== storyId) return;
+          if (likePendingRef.current > 0 || likeKnownRef.current === storyId) return;
+          likeRef.current = { storyId, liked: false };
+          likeKnownRef.current = storyId;
+          onToggleLike();
+        })
+        .catch(() => {});
+    };
+  });
+
 
   // مفيش قصة معروضة: تحميل حقيقي قبل أول جلب، وبعده يا خطأ شبكة
   // يا قصة منتهية/مش موجودة — في الحالتين رجوع وإعادة محاولة بدل
@@ -450,17 +643,18 @@ export default function StoryViewer() {
     );
   }
 
+  const stats = statsState?.id === current.id ? statsState.stats : null;
   const mine = isMyIdentityId(current.user_id);
   const mediaUrl = media?.id === current.id ? media.url : null;
 
   /** تعليق القصة — عمود stories.caption (مش في نوع Story لسه).
    *  كارت منشور مشترك لستوري بيخزن علامة darklink-post:<id> هنا:
    *  ما تتعرضش كنص، وزرار «عرض المنشور» بيفتح المنشور نفسه. */
-  const rawCaption = (current as Story & { caption?: string | null }).caption ?? null;
-  const sharedPostId = rawCaption?.startsWith(POST_STORY_CAPTION_PREFIX)
-    ? rawCaption.slice(POST_STORY_CAPTION_PREFIX.length) || null
-    : null;
-  const caption = sharedPostId ? null : rawCaption;
+  const rawCaption = current.caption ?? null;
+  const sharedPostId = storyPostIdFromCaption(rawCaption);
+  // علامات داخلية (منشور/خلفية) ما تتعرضش كنص أبدًا
+  const caption =
+    sharedPostId || isStoryBackgroundCaption(rawCaption) ? null : rawCaption;
 
   /** فتح قائمة اللي عجبتهم القصة */
   const openLikers = () => {
@@ -479,72 +673,6 @@ export default function StoryViewer() {
         },
       },
     ]);
-  };
-
-  /** قلب / إلغاء قلب — تحديث متفائل فوري، والكتابات بتتسلسل
-   *  في طابور واحد: ضغطات سريعة ما تبعتش طلبات متوازية تتسابق
-   *  على العدد، وآخر رد من السيرفر هو الحالة المعتمدة. */
-  const onToggleLike = () => {
-    if (!current) return;
-    const storyId = current.id;
-    const base =
-      likeRef.current.storyId === storyId
-        ? likeRef.current
-        : { storyId, liked, count: likesCount };
-    const next = {
-      storyId,
-      liked: !base.liked,
-      count: Math.max(0, base.count + (base.liked ? -1 : 1)),
-    };
-    likeRef.current = next;
-    setLiked(next.liked);
-    setLikesCount(next.count);
-    likePendingRef.current += 1;
-    likeChainRef.current = likeChainRef.current.then(async () => {
-      let res: { liked: boolean; likes: number } | null = null;
-      try {
-        res = await toggleStoryLike(storyId);
-      } catch {
-        res = null;
-      }
-      likePendingRef.current -= 1;
-      // لسه فيه ضغطات في الطابور: حالتها المتفائلة أحدث، وآخر
-      // طلب في الطابور هو اللي هيعتمد رد السيرفر.
-      if (likePendingRef.current > 0) return;
-      const apply = (likedValue: boolean, count: number) => {
-        if (likeRef.current.storyId === storyId) {
-          likeRef.current = { storyId, liked: likedValue, count };
-        }
-        // ما نكتبش على عرض قصة تانية لو المستخدم اتنقل خلاص
-        if (currentStoryIdRef.current === storyId) {
-          setLiked(likedValue);
-          setLikesCount(count);
-        }
-      };
-      if (res) {
-        apply(res.liked, res.likes);
-        return;
-      }
-      // آخر كتابة فشلت: ارجع لحقيقة السيرفر، ولو الجلب فشل
-      // كمان اعكس آخر خطوة متفائلة بس.
-      try {
-        const truth = await getStoryLikeState(storyId);
-        // ضغطة جديدة دخلت الطابور أثناء الجلب: حالتها أحدث،
-        // وآخر طلب هيعتمد رد السيرفر — ما نكتبش فوقها.
-        if (likePendingRef.current > 0) return;
-        if (truth) {
-          apply(truth.liked, truth.likes);
-          return;
-        }
-      } catch {
-        if (likePendingRef.current > 0) return;
-        // نكمل للعكس المحلي تحت
-      }
-      const cur = likeRef.current;
-      if (cur.storyId === storyId) {
-        apply(!cur.liked, Math.max(0, cur.count + (cur.liked ? -1 : 1)));
-      }
-    });
   };
 
   const onSendComment = async () => {
@@ -577,7 +705,7 @@ export default function StoryViewer() {
       try {
         setComments(await getStoryComments(storyId));
         const s = await getStoryStats(storyId);
-        if (s) setStats(s);
+        if (s) setStatsState({ id: storyId, stats: s });
       } catch {
         // التعليقات/الإحصائيات المعروضة تفضل عند فشل إعادة الجلب
       }
@@ -653,12 +781,8 @@ export default function StoryViewer() {
               <Animated.View
                 style={[
                   styles.barFill,
-                  {
-                    width: barAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: ['0%', '100%'],
-                    }),
-                  },
+                  styles.barFillActive,
+                  { transform: [{ scaleX: barAnim }] },
                 ]}
               />
             ) : (
@@ -670,26 +794,31 @@ export default function StoryViewer() {
       <View style={styles.header}>
         <IntentionalPressable
           hitSlop={6}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}
+          style={styles.headerPerson}
           onPress={() =>
             mine
               ? router.navigate('/(tabs)/profile')
               : router.push({ pathname: '/user/[id]', params: { id: userId } })
           }>
-          <Avatar uri={avatar} name={name} size={34} />
-          <Text style={styles.name}>{name}</Text>
+          <Avatar uri={avatar} name={name} size={36} />
+          <View style={styles.headerPersonText}>
+            <Text style={styles.name} numberOfLines={1}>{name}</Text>
+            <Text style={styles.time} numberOfLines={1}>
+              {formatTimeAr(current.created_at, 'relative')}
+            </Text>
+          </View>
         </IntentionalPressable>
-        <Text style={styles.time}>
-          {formatTimeAr(current.created_at, 'relative')}
-        </Text>
         <View style={{ flex: 1 }} />
         {mine ? (
-          <GlassIconButton name="trash-outline" size={18} inverse danger onPress={onDelete} accessibilityLabel={t('common.delete')} />
+          <GlassIconButton name="trash-outline" size={18} inverse danger circular onPress={onDelete} accessibilityLabel={t('common.delete')} />
         ) : null}
-        <GlassIconButton name="close" size={20} inverse onPress={() => router.back()} accessibilityLabel={t('common.close')} />
+        <GlassIconButton name="close" size={20} inverse circular onPress={() => router.back()} accessibilityLabel={t('common.close')} />
       </View>
       </View>
 
+      {/* هدف بلور صندوق التعليق: الوسائط نفسها هي اللي بتتبلور
+          ورا الصندوق على أندرويد (من غيره البلور ما بيشتغلش) */}
+      <BlurTargetView ref={blurTargetRef} style={styles.mediaTarget}>
       {current.type === 'video' ? (
         <StoryVideo />
       ) : current.type === 'image' ? (
@@ -721,22 +850,33 @@ export default function StoryViewer() {
           <Text style={styles.loading}>…</Text>
         )
       ) : (
-        <View style={[styles.textBox, { backgroundColor: colors.primary }]}>
-          <Text style={styles.storyText}>{current.body}</Text>
-        </View>
+        (() => {
+          const bg = storyBackgroundFromCaption(rawCaption);
+          return (
+            <LinearGradient
+              colors={[bg.from, bg.to]}
+              style={[
+                styles.textBox,
+                { paddingTop: insets.top + 96, paddingBottom: 124 },
+              ]}>
+              <Text style={[styles.storyText, { color: bg.text }]}>{current.body}</Text>
+            </LinearGradient>
+          );
+        })()
       )}
+      </BlurTargetView>
 
       {/* تعليق قصة الصورة — فوق الصورة وتحت شريط التفاعل، واللمس بيعدّي
           من تحته (pointerEvents none) عشان التنقل بالضغطة يفضل شغال */}
       {(current.type === 'image' || current.type === 'video') && caption ? (
-        <View style={styles.captionWrap} pointerEvents="none">
+        <View style={[styles.captionWrap, { bottom: insets.bottom + 92 }]} pointerEvents="none">
           <Text style={styles.captionText}>{caption}</Text>
         </View>
       ) : null}
 
       {/* كارت منشور في الستوري: دوسة تفتح المنشور نفسه */}
       {sharedPostId ? (
-        <View style={[styles.captionWrap, styles.viewPostWrap]}>
+        <View style={[styles.captionWrap, styles.viewPostWrap, { bottom: insets.bottom + 92 }]}>
           <TouchableOpacity
             style={styles.viewPostBtn}
             activeOpacity={0.8}
@@ -812,69 +952,108 @@ export default function StoryViewer() {
             </View>
           </View>
         ) : null}
-        <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 10 }]}>
-          {mine ? (
-            <>
-              <TouchableOpacity style={styles.barBtn} onPress={() => setSheet('views')}>
-                <Ionicons name="eye-outline" size={22} color={colors.white} />
-                <Text style={styles.barBtnText}>{stats?.views ?? 0}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.barBtn} onPress={() => setSheet('comments')}>
-                <Ionicons name="chatbubble-outline" size={22} color={colors.white} />
-                <Text style={styles.barBtnText}>
-                  {stats?.comments ?? comments.length}
-                </Text>
-              </TouchableOpacity>
-              <View style={styles.barBtn}>
-                <Ionicons name="heart" size={22} color={colors.pink} />
-                <TouchableOpacity onPress={openLikers} hitSlop={6} style={styles.likeBtn}>
+        {/* صندوق كتابة أكبر لأي ستوري (بتاعتي أو بتاعة غيري) +
+            مجموعة متقاربة جنبه: قلب/تعليق/رد للمشاهد، وعدّادات
+            المشاهدات/التعليقات/القلوب لاصقة في أيقوناتها للمالك
+            بس — المشاهد ما يشوفش أي عدد. */}
+        <Reanimated.View style={[styles.bottomBar, composerMarginStyle]}>
+          <View style={styles.commentBox}>
+            {/* بلور تقيل حقيقي (هدف الوسائط) + تعتيم غامق ورا
+                الكلام عشان يبان فوق أي صورة أو خلفية فاتحة */}
+            <BlurView
+              intensity={90}
+              blurReductionFactor={6}
+              tint="dark"
+              blurMethod="dimezisBlurView"
+              blurTarget={blurTargetRef}
+              pointerEvents="none"
+              style={StyleSheet.absoluteFill}
+            />
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.commentTint]} />
+            <TextInput
+              ref={commentInputRef}
+              value={commentText}
+              onChangeText={setCommentText}
+              placeholder={t('stories.addComment')}
+              placeholderTextColor="rgba(255,255,255,0.78)"
+              cursorColor={colors.primaryBright}
+              selectionColor={colors.primaryBright}
+              style={styles.commentInput}
+              onFocus={() => setCommentFocused(true)}
+              onBlur={() => setCommentFocused(false)}
+              multiline
+              maxLength={500}
+            />
+            <TouchableOpacity
+              onPress={() => void onSendComment()}
+              hitSlop={6}
+              style={styles.commentSendBtn}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.send')}>
+              <Ionicons name="send" size={19} color={colors.white} style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }} />
+            </TouchableOpacity>
+          </View>
+          <View style={styles.actionGroup}>
+            {mine ? (
+              <>
+                <TouchableOpacity style={styles.barBtn} onPress={() => setSheet('views')} accessibilityRole="button" accessibilityLabel={t('stories.viewers')}>
+                  <Ionicons name="eye-outline" size={23} color={colors.white} />
+                  <Text style={styles.barBtnText}>{stats?.views ?? 0}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.barBtn} onPress={() => setSheet('comments')} accessibilityRole="button" accessibilityLabel={t('stories.comments')}>
+                  <Ionicons name="chatbubble-outline" size={22} color={colors.white} />
+                  <Text style={styles.barBtnText}>
+                    {stats?.comments ?? comments.length}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.barBtn}
+                  onPress={openLikers}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('stories.likes')}>
+                  <Ionicons name="heart" size={22} color={colors.pink} />
                   <Text style={styles.barBtnText}>{stats?.likes ?? 0}</Text>
                 </TouchableOpacity>
-              </View>
-            </>
-          ) : (
-            <>
-              <View style={styles.commentBox}>
-                <TextInput
-                  ref={commentInputRef}
-                  value={commentText}
-                  onChangeText={setCommentText}
-                  placeholder={t('stories.addComment')}
-                  placeholderTextColor="rgba(255,255,255,0.6)"
-                  style={styles.commentInput}
-                  onFocus={() => setCommentFocused(true)}
-                  onBlur={() => setCommentFocused(false)}
-                  maxLength={500}
-                />
-                <TouchableOpacity onPress={() => void onSendComment()} hitSlop={6}>
-                  <Ionicons name="send" size={20} color={colors.white} style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }} />
-                </TouchableOpacity>
-              </View>
-              <View style={styles.barBtn}>
-                <TouchableOpacity onPress={onToggleLike} hitSlop={6} style={styles.likeBtn}>
+              </>
+            ) : (
+              <>
+                <TouchableOpacity
+                  onPress={onToggleLike}
+                  style={styles.actionBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('stories.likes')}
+                  accessibilityState={{ selected: liked }}>
                   <Ionicons
                     name={liked ? 'heart' : 'heart-outline'}
-                    size={24}
+                    size={26}
                     color={liked ? colors.pink : colors.white}
                   />
                 </TouchableOpacity>
-                <TouchableOpacity onPress={openLikers} hitSlop={6} style={styles.likeBtn}>
-                  <Text style={styles.barBtnText}>{likesCount}</Text>
+                {/* تعليق: يفتح الكيبورد للكتابة، ولو فيه نص يبعته —
+                    قائمة التعليقات نفسها لصاحب الستوري بس */}
+                <TouchableOpacity
+                  onPress={() => {
+                    if (commentText.trim()) void onSendComment();
+                    else focusComposerInput(commentInputRef);
+                  }}
+                  style={styles.actionBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('stories.addComment')}>
+                  <Ionicons name="chatbubble-outline" size={24} color={colors.white} />
                 </TouchableOpacity>
-              </View>
-              {/* لا زر تعليقات للمشاهد: تعليقات الستوري لصاحبها بس */}
-              {/* رد خاص لصاحب القصة (رسالة خاصة مش تعليق عام) */}
-              <TouchableOpacity
-                style={[styles.barBtn, { opacity: dmSending ? 0.45 : 1 }]}
-                onPress={() => void onReplyDM()}
-                disabled={dmSending}
-                hitSlop={6}>
-                <Ionicons name="chatbubble-ellipses-outline" size={22} color={colors.white} />
-                <Text style={styles.barBtnText}>{t('misc.reply')}</Text>
-              </TouchableOpacity>
-            </>
-          )}
-        </View>
+                {/* رد خاص لصاحب القصة (رسالة خاصة مش تعليق عام) */}
+                <TouchableOpacity
+                  style={[styles.actionBtn, { opacity: dmSending ? 0.45 : 1 }]}
+                  onPress={() => void onReplyDM()}
+                  disabled={dmSending}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('misc.reply')}>
+                  <Ionicons name="chatbubble-ellipses-outline" size={24} color={colors.white} />
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        </Reanimated.View>
       </KeyboardAvoidingView>
 
       {/* ورقة المشاهدات / التعليقات */}
@@ -976,15 +1155,20 @@ function PersonAvatar({
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000' },
-  bars: { flexDirection: 'row', gap: 4, paddingHorizontal: spacing.sm, marginTop: spacing.xs },
+  bars: { flexDirection: 'row', gap: 6, paddingHorizontal: spacing.md, marginTop: spacing.sm },
   barTrack: {
     flex: 1,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.3)',
+    height: 2.5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.35)',
     overflow: 'hidden',
   },
-  barFill: { height: '100%', backgroundColor: colors.white },
+  barFill: { height: '100%', borderRadius: 999, backgroundColor: colors.white },
+  // الامتلاء من جهة البداية (يمين في العربي، شمال في الإنجليزي)
+  barFillActive: {
+    width: '100%',
+    transformOrigin: isAppRTL() ? '100% 50%' : '0% 50%',
+  },
   /** الهيدر فوق الوسائط — عايم فوق الستوري (مش واخد مكان من التخطيط) */
   headerOverlay: {
     position: 'absolute',
@@ -997,16 +1181,28 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    padding: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
   },
+  // اسم طويل يتقص وما يزقش أزرار الحذف/الإغلاق برّه الشاشة
+  headerPerson: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexShrink: 1,
+    minWidth: 0,
+    minHeight: 44,
+  },
+  headerPersonText: { flexShrink: 1, minWidth: 0 },
+  mediaTarget: { flex: 1 },
   avatar: { width: 34, height: 34, borderRadius: 17 },
   avatarFallback: {
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { color: colors.white, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  time: { color: 'rgba(255,255,255,0.7)', fontSize: fonts.sizes.xs },
+  name: { color: colors.white, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold, lineHeight: 20 },
+  time: { color: 'rgba(255,255,255,0.75)', fontSize: fonts.sizes.xs, lineHeight: 15 },
   imageWrap: { flex: 1, width: '100%', backgroundColor: '#000' },
   imageBackdropDim: {
     position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
@@ -1061,7 +1257,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     position: 'absolute',
     start: spacing.md,
     end: spacing.md,
-    bottom: 96,
+    bottom: 112,
     alignItems: 'center',
   },
   captionText: {
@@ -1104,17 +1300,24 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingTop: spacing.sm,
   },
+  // قلب/تعليق/رد (أو عدّادات المالك) مجموعة واحدة متقاربة
+  actionGroup: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  actionBtn: {
+    width: 42,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // أيقونة وعددها لازقين في بعض (فجوة 5) وهدف اللمس 44 طولًا
   barBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    padding: 4,
-    minHeight: 44,
-    minWidth: 44,
+    paddingHorizontal: 2,
+    minHeight: 48,
+    minWidth: 42,
   },
-  // هدف لمس القلب (والعدد جنبه) 44×44 كاملة، مش 32 + hitSlop
-  likeBtn: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   dmNoticeWrap: { alignItems: 'center', paddingHorizontal: spacing.md, marginBottom: spacing.xs },
   dmNotice: {
     flexDirection: 'row',
@@ -1136,16 +1339,34 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: 'rgba(255,255,255,0.16)',
-    borderRadius: radius.full,
+    // بلور تقيل + تعتيم (طبقات جوه الصندوق) — الكلام يبان فوق أي صورة
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.35)',
+    borderRadius: 28,
+    minHeight: 56,
     paddingHorizontal: spacing.md,
     paddingVertical: 8,
+  },
+  commentTint: { backgroundColor: 'rgba(12,9,20,0.68)' },
+  commentSendBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primary,
   },
   commentInput: {
     flex: 1,
     color: colors.white,
-    fontSize: fonts.sizes.md,
+    fontSize: fonts.sizes.md + 1,
+    lineHeight: 22,
+    minHeight: 40,
+    maxHeight: 88,
+    paddingVertical: 6,
     textAlign: isAppRTL() ? 'right' : 'left',
+    textAlignVertical: 'center',
   },
   sheet: {
     backgroundColor: colors.sheet,

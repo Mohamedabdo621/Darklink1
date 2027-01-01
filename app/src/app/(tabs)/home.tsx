@@ -16,7 +16,6 @@ import HomeFeedList, {
 } from '../../components/HomeFeedList';
 import { subscribeHomeTabScrollRefresh } from '../../lib/homeTabPress';
 import CreateSheet from '../../components/CreateSheet';
-import { NovaAvatar, type NovaExpression } from '../../components/NovaAvatar';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fetchTimeline } from '../../services/timeline';
@@ -725,7 +724,6 @@ export default function Home() {
   // الشيت/الحوار: خيارات البوست شيت داخلي في PostCard ومفيش إشارة
   // بتوصل هنا، فإخفاؤها معاه محتاج منطق جديد بره النطاق — متعملش.
   const [novaHidden, setNovaHidden] = useState(false);
-  const [novaExpression, setNovaExpression] = useState<NovaExpression>('greeting');
   const [novaAnim] = useState(() => new Animated.Value(1));
   const [novaFloatAnim] = useState(() => new Animated.Value(0));
   const [homeFocused, setHomeFocused] = useState(false);
@@ -770,9 +768,7 @@ export default function Home() {
   useFocusEffect(
     useCallback(() => {
       setHomeFocused(true);
-      setNovaExpression('greeting');
-      const timer = setTimeout(() => setNovaExpression('idle'), 2200);
-      return () => { setHomeFocused(false); clearTimeout(timer); };
+      return () => setHomeFocused(false);
     }, []),
   );
 
@@ -1100,10 +1096,16 @@ export default function Home() {
             ],
           }}>
           <TouchableOpacity
-            onPress={() => { setNovaExpression('happy'); router.push('/ai-chat'); }}
+            onPress={() => router.push('/ai-chat')}
+            accessibilityRole="button"
             accessibilityLabel="Nova AI"
             style={styles.novaFab}>
-            <NovaAvatar expression={novaExpression} size={58} />
+            <Text
+              accessible={false}
+              importantForAccessibility="no-hide-descendants"
+              style={styles.novaAiText}>
+              AI
+            </Text>
           </TouchableOpacity>
         </Animated.View>
       </Animated.View>
@@ -1177,19 +1179,28 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   novaWrap: {
     position: 'absolute',
     // bottom بيتحسب في الـ JSX فوق الشريط مباشرة
-    start: spacing.md,
+    right: spacing.md,
     zIndex: 6,
   },
   novaFab: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.35,
-    shadowRadius: 16,
-    elevation: 6,
+    // دايرة بنفسجية صلبة وكلمة AI بيضاء ناعمة، من غير صورة ولا حدود ولا ظل.
+    backgroundColor: colors.primary,
+    shadowColor: 'transparent',
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
+  },
+  novaAiText: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+    includeFontPadding: false,
+    textAlign: 'center',
   },
 });

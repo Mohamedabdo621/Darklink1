@@ -749,6 +749,9 @@ export default function PostDetail() {
                   style={styles.interactHit}
                   hitSlop={8}
                   disabled={likeBusy}
+                  accessibilityRole="button"
+                  accessibilityLabel={t(post.liked_by_me ? 'misc.a11yUnlike' : 'misc.a11yLike')}
+                  accessibilityState={{ selected: !!post.liked_by_me, disabled: likeBusy }}
                   onPress={() => void onToggleLike()}>
                   <Ionicons
                     name={post.liked_by_me ? 'heart' : 'heart-outline'}
@@ -840,7 +843,7 @@ export default function PostDetail() {
                   ? t('misc.editComment')
                   : t('misc.replyToName', { name: replyTo?.shown_name ?? '' })}
               </Text>
-              <TouchableOpacity onPress={cancelComposerMode} hitSlop={12}>
+              <TouchableOpacity onPress={cancelComposerMode} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('misc.a11yCancelMode')}>
                 <Ionicons name="close-circle-outline" size={20} color={colors.muted} />
               </TouchableOpacity>
             </View>

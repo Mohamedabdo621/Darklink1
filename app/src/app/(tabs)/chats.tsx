@@ -946,6 +946,10 @@ export default function Chats() {
         onScroll={(e) => reportTabBarScroll(e.nativeEvent.contentOffset.y)}
         data={filtered}
         keyExtractor={(r) => chatRowKey(r)}
+        initialNumToRender={12}
+        maxToRenderPerBatch={8}
+        updateCellsBatchingPeriod={50}
+        windowSize={7}
         // مساحة سفلية: الشريط عايم فوق المحتوى، ومن غيرها آخر
         // الصفوف بتقعد تحته. على الديسكتوب الشريط مخفي أصلًا.
         style={{ flex: 1 }}
@@ -993,11 +997,14 @@ export default function Chats() {
         onHoverOut={() =>
           setHoveredId((cur) => (cur === chatRowKey(item) ? null : cur))
         }
+        accessibilityRole="button"
+        accessibilityLabel={t('misc.a11yOpenChat', { name: item.other?.shown_name ?? '' })}
         onLongPress={() => onRowLongPress(item)}
         onPress={() => void openRow(item)}>
         {/* صورة الشخص تدخل بروفايله، وباقي الصف يفتح المحادثة */}
         <IntentionalPressable
           hitSlop={6}
+          accessibilityLabel={t('misc.a11yOpenProfile', { name: item.other?.shown_name ?? '' })}
           onPress={() =>
             router.push({
               pathname: '/user/[id]',

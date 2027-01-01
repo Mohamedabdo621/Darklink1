@@ -20,8 +20,13 @@ import { appAlert } from '../lib/dialog';
 import { formatTimeAr } from '../lib/format';
 import { deferFocusWork } from '../lib/deferFocusWork';
 import {
+  confirmSafetyNumber,
+  getSafetyNumber,
+  listSafetyPeers,
   listSignalDevices,
   removeSignalDevice,
+  type SafetyNumberResult,
+  type SafetyPeer,
   type SignalDevice,
 } from '../lib/signal';
 import {
@@ -49,16 +54,26 @@ export default function MessageProtection() {
   const [restoring, setRestoring] = useState(false);
   const [restorePct, setRestorePct] = useState<number | null>(null);
   const [devices, setDevices] = useState<SignalDevice[]>([]);
+  const [peers, setPeers] = useState<SafetyPeer[] | null>(null);
+  const [selectedPeer, setSelectedPeer] = useState<SafetyPeer | null>(null);
+  const [safety, setSafety] = useState<SafetyNumberResult | null>(null);
+  const [safetyLoading, setSafetyLoading] = useState(false);
+  const [safetyCopied, setSafetyCopied] = useState(false);
+  const [confirming, setConfirming] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!myId) return;
-    const [status, list] = await Promise.all([
+    const [status, list, peerList] = await Promise.allSettled([
       recoveryStatus(myId),
       listSignalDevices(myId),
+      listSafetyPeers(myId),
     ]);
-    setHasBackup(status.hasBackup);
-    setUpdatedAt(status.updatedAt);
-    setDevices(list);
+    if (status.status === 'fulfilled') {
+      setHasBackup(status.value.hasBackup);
+      setUpdatedAt(status.value.updatedAt);
+    }
+    if (list.status === 'fulfilled') setDevices(list.value);
+    setPeers(peerList.status === 'fulfilled' ? peerList.value : null);
   }, [myId]);
 
   useEffect(() => deferFocusWork(() => void refresh(), 0), [refresh]);
@@ -115,10 +130,51 @@ export default function MessageProtection() {
         text: t('messageProtection.removeDevice'),
         style: 'destructive',
         onPress: () => {
-          void removeSignalDevice(myId, device.deviceId).then(refresh);
+          void removeSignalDevice(myId, device.deviceId)
+            .then(async (ok) => {
+              if (!ok) appAlert(t('messageProtection.removeFailed'));
+              await refresh();
+            })
+            .catch(() => appAlert(t('messageProtection.removeFailed')));
         },
       },
     ]);
+  };
+
+  const safetyRef = useRef(false);
+  const onPickPeer = async (peer: SafetyPeer) => {
+    if (!myId || safetyRef.current) return;
+    safetyRef.current = true;
+    setSelectedPeer(peer);
+    setSafety(null);
+    setSafetyCopied(false);
+    setSafetyLoading(true);
+    try {
+      setSafety(await getSafetyNumber(myId, peer.id));
+    } catch {
+      setSafety({ status: 'unavailable' });
+    } finally {
+      safetyRef.current = false;
+      setSafetyLoading(false);
+    }
+  };
+
+  const onConfirmSafety = async () => {
+    if (!myId || !selectedPeer || confirming) return;
+    setConfirming(true);
+    try {
+      const ok = await confirmSafetyNumber(myId, selectedPeer.id);
+      if (ok) {
+        setSafety((prev) =>
+          prev?.status === 'ok' ? { ...prev, verified: true } : prev,
+        );
+        appAlert(t('messageProtection.safetyConfirmed'));
+      } else {
+        appAlert(t('messageProtection.safetyUnavailable'));
+      }
+    } finally {
+      setConfirming(false);
+    }
   };
 
   const savedDate = updatedAt ? formatTimeAr(updatedAt, 'date') : null;
@@ -241,11 +297,22 @@ export default function MessageProtection() {
             devices.map((d) => (
               <View key={d.deviceId} style={styles.deviceRow}>
                 <GlassIconChip name="phone-portrait-outline" size={14} />
-                <Text style={styles.deviceName}>
-                  {d.isCurrent
-                    ? t('messageProtection.thisPhone')
-                    : t('messageProtection.otherDevice')}
-                </Text>
+                <View style={styles.deviceInfo}>
+                  <Text style={styles.deviceName}>
+                    {d.isCurrent
+                      ? t('messageProtection.thisPhone')
+                      : t('messageProtection.otherDevice', {
+                          number: d.deviceId,
+                        })}
+                  </Text>
+                  {d.createdAt ? (
+                    <Text style={styles.deviceMeta}>
+                      {t('messageProtection.deviceSince', {
+                        date: formatTimeAr(d.createdAt, 'date'),
+                      })}
+                    </Text>
+                  ) : null}
+                </View>
                 {!d.isCurrent ? (
                   <TouchableOpacity
                     style={styles.removeBtn}
@@ -262,6 +329,104 @@ export default function MessageProtection() {
           <Text style={styles.meta}>
             {t('messageProtection.unknownDevice')}
           </Text>
+          <Text style={styles.meta}>{t('messageProtection.onePhone')}</Text>
+        </GlowCard>
+
+        <Text style={styles.section}>{t('messageProtection.safety')}</Text>
+        <GlowCard>
+          <Text style={styles.desc}>{t('messageProtection.safetyDesc')}</Text>
+          {peers === null ? (
+            <Text style={styles.desc}>
+              {t('messageProtection.safetyLoadFailed')}
+            </Text>
+          ) : peers.length === 0 ? (
+            <Text style={styles.desc}>{t('messageProtection.safetyNone')}</Text>
+          ) : (
+            <>
+              <Text style={styles.meta}>
+                {t('messageProtection.safetyPick')}
+              </Text>
+              {peers.map((peer) => (
+                <TouchableOpacity
+                  key={peer.id}
+                  style={styles.deviceRow}
+                  accessibilityRole="button"
+                  onPress={() => void onPickPeer(peer)}>
+                  <GlassIconChip name="person-outline" size={14} />
+                  <Text style={styles.deviceName}>{peer.name}</Text>
+                  <Ionicons
+                    name={
+                      selectedPeer?.id === peer.id
+                        ? 'chevron-down'
+                        : 'chevron-back'
+                    }
+                    size={18}
+                    color={colors.faint}
+                  />
+                </TouchableOpacity>
+              ))}
+              {selectedPeer ? (
+                <View style={styles.safetyBox}>
+                  {safetyLoading || !safety ? (
+                    <Text style={styles.desc}>…</Text>
+                  ) : safety.status === 'mismatch' ? (
+                    <Text style={styles.warning}>
+                      {t('messageProtection.safetyMismatch')}
+                    </Text>
+                  ) : safety.status === 'unavailable' ? (
+                    <Text style={styles.desc}>
+                      {t('messageProtection.safetyUnavailable')}
+                    </Text>
+                  ) : (
+                    <>
+                      <Text style={styles.safetyNumber} selectable>
+                        {safety.numeric}
+                      </Text>
+                      {safety.verified ? (
+                        <Text style={styles.verified}>
+                          {t('messageProtection.safetyVerified')}
+                        </Text>
+                      ) : safety.source === 'published' ? (
+                        <Text style={styles.desc}>
+                          {t('messageProtection.safetyPublished')}
+                        </Text>
+                      ) : null}
+                      <View style={styles.codeActions}>
+                        <TouchableOpacity
+                          style={styles.copyBtn}
+                          accessibilityRole="button"
+                          onPress={() => {
+                            void Clipboard.setStringAsync(
+                              safety.numeric,
+                            ).then(() => setSafetyCopied(true));
+                          }}>
+                          <Ionicons
+                            name={safetyCopied ? 'checkmark' : 'copy-outline'}
+                            size={18}
+                            color={colors.primary}
+                          />
+                          <Text style={styles.copyText}>
+                            {safetyCopied
+                              ? t('messageProtection.copied')
+                              : t('messageProtection.safetyCopy')}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                      {safety.source === 'pinned' && !safety.verified ? (
+                        <NeonButton
+                          title={t('messageProtection.safetyConfirm')}
+                          icon="shield-checkmark-outline"
+                          variant="ghost"
+                          loading={confirming}
+                          onPress={() => void onConfirmSafety()}
+                        />
+                      ) : null}
+                    </>
+                  )}
+                </View>
+              ) : null}
+            </>
+          )}
         </GlowCard>
         <View style={{ height: spacing.xl }} />
       </ScrollView>
@@ -342,7 +507,31 @@ function makeStyles(colors: ThemeColors) {
       gap: spacing.sm,
       minHeight: 48,
     },
+    deviceInfo: { flex: 1 },
     deviceName: { flex: 1, color: colors.text, fontSize: fonts.sizes.md },
+    deviceMeta: { color: colors.faint, fontSize: fonts.sizes.sm },
+    safetyBox: { marginTop: spacing.sm },
+    safetyNumber: {
+      color: colors.text,
+      fontSize: fonts.sizes.lg,
+      fontWeight: '700',
+      letterSpacing: 1,
+      lineHeight: 32,
+      writingDirection: 'ltr',
+      textAlign: 'center',
+      marginVertical: spacing.sm,
+    },
+    verified: {
+      color: colors.primary,
+      fontSize: fonts.sizes.sm,
+      marginBottom: spacing.sm,
+    },
+    warning: {
+      color: colors.danger,
+      fontSize: fonts.sizes.sm,
+      lineHeight: 22,
+      marginBottom: spacing.sm,
+    },
     removeBtn: {
       minHeight: 44,
       justifyContent: 'center',

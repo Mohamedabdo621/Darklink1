@@ -3415,6 +3415,8 @@ export default function ChatScreen({
             else router.back();
           }}
           hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={t('misc.a11yBack')}
           style={styles.backBtn}>
           <Ionicons
             name={isRTL ? 'chevron-forward' : 'chevron-back'}
@@ -3504,12 +3506,16 @@ export default function ChatScreen({
           <TouchableOpacity
             onPress={() => goToSearchMatch(searchIdx - 1)}
             disabled={!searchMatches.length}
+            accessibilityRole="button"
+            accessibilityLabel={t('misc.a11yPrevResult')}
             hitSlop={8}>
             <Ionicons name="chevron-up" size={22} color={colors.text} />
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => goToSearchMatch(searchIdx + 1)}
             disabled={!searchMatches.length}
+            accessibilityRole="button"
+            accessibilityLabel={t('misc.a11yNextResult')}
             hitSlop={8}>
             <Ionicons name="chevron-down" size={22} color={colors.text} />
           </TouchableOpacity>

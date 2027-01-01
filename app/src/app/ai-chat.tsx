@@ -5,16 +5,7 @@
 // فقاعات المستخدم: تدرج بنفسجي غامق→فوشيا + نص أبيض (لا فقاعات
 // فاتحة/شفافة — اترفضت مرتين). رسائل المساعد: زجاجية.
 // لا BlurView هنا أصلًا (بيحجب اللمس والنص) — زجاج عادي فقط.
-// الأفاتار هو Nova المتحرك (GIF شفاف، 100 فريم) — السبعة في
-// assets/nova-*.gif: greeting للترحيب، idle للهيدر وجنب رسايل
-// المساعد، thinking في الهيدر والأفاتار أثناء الانتظار (وفقاعة
-// ٣ نقط بتنط مكان الرد لحد أول كلمة)، error لحالة الفشل،
-// وanswering/celebrate/dontknow محجوزين لمحفزات جاية (مش
-// متوصلين لسلوك ظاهر لسه). الصور الثابتة القديمة اتشالت —
-// كل الأفاتار من الـ GIFs دي بس.
-// thinking وerror بيتحملوا مسبقًا من أول ما الشاشة تتفتح (صورتين
-// مخفيتين 1×1) — لأنهم بيتركبوا بس لما يُحتاجوا، والملف ~1.9MB
-// مكانش بيلحق يتحمل قبل ما فقاعة الانتظار تختفي.
+// شات عادي من غير مجسم أو صورة — الاسم والحالة نص بس.
 // رسايل المساعد بتعدّي على isolateLtrRuns قبل الماركداون — الروابط
 // والمعرّفات (@...) بتتغلّف بعلامات LRI/PDI عشان خوارزمية الاتجاه
 // ماتعكسهاش جوه العربي (كانت «@darklink.app» بتظهر «darklink.app@»
@@ -31,6 +22,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  Pressable,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -51,6 +43,7 @@ import { useComposerBottomMargin } from '../lib/composerKeyboardMargin';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
@@ -58,7 +51,6 @@ import * as Speech from 'expo-speech';
 import * as Sharing from 'expo-sharing';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { fetchDiscover } from '../services/social';
-import { NovaAvatar, type NovaExpression } from '../components/NovaAvatar';
 import Markdown from 'react-native-markdown-display';
 import { useTranslation } from 'react-i18next';
 import { Screen } from '../components/ui';
@@ -72,6 +64,8 @@ import { appAlert } from '../lib/dialog';
 import { formatTimeAr } from '../lib/format';
 
 type NovaMode = 'general' | 'writing' | 'simple' | 'postIdeas';
+type NovaStatus = 'idle' | 'thinking' | 'typing' | 'speaking' | 'happy' | 'surprised' | 'error' | 'listening';
+const NOVA_MODES: NovaMode[] = ['general', 'writing', 'simple', 'postIdeas'];
 
 interface NovaAction {
   kind: 'profile' | 'post';
@@ -169,6 +163,139 @@ function isolateLtrRuns(text: string): string {
   );
 }
 
+// أثناء الإظهار التدريجي بنعرض نصًا نظيفًا من علامات Markdown
+// (** و# وروابط...) بدل الرموز الخام، والتنسيق الكامل يظهر عند
+// الاكتمال — أرخص من إعادة تحليل Markdown مع كل كلمة.
+function stripMarkdownMarkers(text: string): string {
+  return text
+    .replace(/```[a-zA-Z0-9_-]*\n?/g, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/(\*\*|__|~~|`)/g, '')
+    .replace(/(^|\s)[*_]([^*_\n]+)[*_]/g, '$1$2');
+}
+
+// تجهيز الرد للنطق الطبيعي المتصل: نشيل تنسيق Markdown والروابط
+// والكود اللي بيخلوا محرك الصوت يقف عند كل رمز/كلمة، ونسيب علامات
+// الترقيم الحقيقية عشان النَّفَس والوقفات تبقى طبيعية. الرد كله
+// بيتبعت للمحرك مرة واحدة؛ التقسيم على حدود الجمل بيحصل بس لو
+// النص أطول من حد المنصة، وكل الأجزاء بتتحط في الطابور فورًا.
+function spokenText(content: string): string {
+  const arabic = isArabic(content);
+  const lines = content
+    .replace(/```[\s\S]*?```/g, arabic ? ' كود مكتوب في الرد. ' : ' Code is included in the reply. ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/[^\s)>\]]+/g, arabic ? 'رابط' : 'a link')
+    .replace(/`([^`]*)`/g, '$1')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => !/^\|?[\s:|-]+\|?$/.test(line))
+    .map((line) =>
+      line
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^>\s?/, '')
+        .replace(/^[-*+•]\s+/, '')
+        .replace(/^\d+[.)]\s+/, '')
+        .replace(/\|/g, arabic ? '، ' : ', ')
+        .replace(/(\*\*|__|~~)/g, '')
+        .replace(/(^|\s)[*_]([^*_\n]+)[*_]/g, '$1$2')
+        .trim(),
+    )
+    .filter(Boolean);
+
+  let text = '';
+  for (const line of lines) {
+    if (!text) {
+      text = line;
+    } else if (/[.!؟?؛;:]$/.test(text)) {
+      text += ` ${line}`;
+    } else {
+      // سطر جديد من غير علامة نهاية = وقفة قصيرة طبيعية، مش نقطة
+      // تقطع الكلام ولا فراغ يخلي المحرك يتهجّى.
+      text += `${arabic ? '،' : ','} ${line}`;
+    }
+  }
+  return text
+    .replace(/([.!؟?])\1+/g, '$1')
+    .replace(/([،,؛;])\1+/g, '$1')
+    .replace(/\s+([.!؟?،,؛;:])/g, '$1')
+    .replace(/([.!؟?])(?=[^\s.!؟?])/g, '$1 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function speechChunks(text: string): string[] {
+  const platformMax = Speech.maxSpeechInputLength;
+  const max = Number.isFinite(platformMax) && platformMax > 0 ? platformMax : text.length;
+  if (text.length <= max) return [text];
+  const sentences = text.match(/[^.!؟?]+[.!؟?]+["'»)]?\s*|[^.!؟?]+$/g) ?? [text];
+  const chunks: string[] = [];
+  let current = '';
+  const pushLong = (part: string) => {
+    let rest = part.trim();
+    while (rest.length > max) {
+      const window = rest.slice(0, max);
+      const cut = Math.max(window.lastIndexOf('، '), window.lastIndexOf(', '), window.lastIndexOf(' '));
+      const at = cut > max * 0.5 ? cut + 1 : max;
+      chunks.push(rest.slice(0, at).trim());
+      rest = rest.slice(at).trim();
+    }
+    if (rest) current = current ? `${current} ${rest}` : rest;
+  };
+  for (const sentence of sentences) {
+    const part = sentence.trim();
+    if (!part) continue;
+    if (part.length > max) {
+      if (current) { chunks.push(current); current = ''; }
+      pushLong(part);
+    } else if (!current || current.length + part.length + 1 <= max) {
+      current = current ? `${current} ${part}` : part;
+    } else {
+      chunks.push(current);
+      current = part;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.filter(Boolean);
+}
+
+// اختيار أفضل صوت متاح على الجهاز للغة الرد (المحسّن أولًا، ثم
+// نفس اللهجة، ثم نفس اللغة) بدل ترك المحرك لصوت افتراضي ممكن
+// يكون رديئًا ويقرأ كلمة كلمة. النتيجة بتتخزن فمفيش تأخير بعد أول مرة.
+const voiceCache = new Map<string, Promise<string | undefined>>();
+function bestVoice(language: string): Promise<string | undefined> {
+  const cached = voiceCache.get(language);
+  if (cached) return cached;
+  const promise = Speech.getAvailableVoicesAsync()
+    .then((voices) => {
+      const base = language.split('-')[0].toLowerCase();
+      const score = (voice: Speech.Voice) => {
+        const lang = voice.language.toLowerCase().replace('_', '-');
+        if (!lang.startsWith(base)) return -1;
+        let value = lang === language.toLowerCase() ? 40 : 20;
+        if (voice.quality === Speech.VoiceQuality.Enhanced) value += 30;
+        const id = `${voice.identifier} ${voice.name}`.toLowerCase();
+        if (/compact|low|embedded/.test(id)) value -= 15;
+        if (/network/.test(id)) value -= 5;
+        return value;
+      };
+      return voices
+        .map((voice) => ({ voice, value: score(voice) }))
+        .filter((entry) => entry.value >= 0)
+        .sort((a, b) => b.value - a.value)[0]?.voice.identifier;
+    })
+    .catch(() => undefined)
+    .then((voice) => {
+      // محرك الصوت ممكن ما يكونش جاهز أول مرة — ما نخزنش الفشل.
+      if (!voice) voiceCache.delete(language);
+      return voice;
+    });
+  voiceCache.set(language, promise);
+  return promise;
+}
+
 export default function AiChat() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -208,13 +335,14 @@ export default function AiChat() {
   const [memory, setMemory] = useState('');
   const [memoryDraft, setMemoryDraft] = useState('');
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
-  const [selectedImage, setSelectedImage] = useState<{ uri: string; base64: string } | null>(null);
-  const [expressionOverride, setExpressionOverride] = useState<NovaExpression | null>(null);
+  const [selectedImage, setSelectedImage] = useState<{ uri: string; base64: string; width: number; height: number } | null>(null);
+  const [expressionOverride, setExpressionOverride] = useState<NovaStatus | null>(null);
   const expressionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const flashExpression = useCallback((expression: NovaExpression, ms = 1800) => {
+  const flashExpression = useCallback((expression: NovaStatus, ms = 1800) => {
     setExpressionOverride(expression);
     if (expressionTimerRef.current) clearTimeout(expressionTimerRef.current);
     expressionTimerRef.current = setTimeout(() => setExpressionOverride(null), ms);
@@ -229,6 +357,16 @@ export default function AiChat() {
   // حارس فوري ضد ضغطتين قبل ما حالة sending تتحدث
   const sendingRef = useRef(false);
   const revealGenerationRef = useRef(0);
+  // جيل النطق: إيقاف/بدء جديد يلغي أي رد صوتي قديم أو اختيار صوت
+  // لسه شغال، فزر الإيقاف يشتغل فورًا حتى قبل ما النطق يبدأ فعليًا.
+  const speechGenerationRef = useRef(0);
+  // جيل تحميل المحادثة/السجل: رد تحميل قديم ما يكتبش فوق محادثة أحدث.
+  const loadGenerationRef = useRef(0);
+  const historyGenerationRef = useRef(0);
+  // إيقاف أثناء التفكير: الرد اللي يوصل بعدها يتزامن في مكانه
+  // (المحادثة اتحفظت على الخادم) بدل ما تبقى يتيمة بره الشاشة.
+  const stoppedGenerationRef = useRef<number | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const updateInput = useCallback((value: string) => {
     inputRef.current = value;
     setInput(value);
@@ -242,7 +380,7 @@ export default function AiChat() {
       .then((raw) => {
         if (!alive || !raw) return;
         const prefs = JSON.parse(raw) as { mode?: NovaMode; memory?: string; autoSpeak?: boolean };
-        if (prefs.mode) setMode(prefs.mode);
+        if (prefs.mode && NOVA_MODES.includes(prefs.mode)) setMode(prefs.mode);
         if (typeof prefs.memory === 'string') { setMemory(prefs.memory); setMemoryDraft(prefs.memory); }
         if (typeof prefs.autoSpeak === 'boolean') setAutoSpeak(prefs.autoSpeak);
       })
@@ -292,26 +430,55 @@ export default function AiChat() {
     }
   }, [i18n.language, listening, t]);
 
+  const stopSpeaking = useCallback(() => {
+    speechGenerationRef.current += 1;
+    Speech.stop();
+    setSpeakingId(null);
+  }, []);
+
   const speakMessage = useCallback((m: AiMessage) => {
     if (speakingId === m.id) {
-      Speech.stop();
-      setSpeakingId(null);
+      stopSpeaking();
       return;
     }
-    const clean = m.content.replace(/[#>*_`\[\]()]/g, ' ').replace(/\s+/g, ' ').trim();
+    const clean = spokenText(m.content);
     if (!clean) return;
+    // لغة النطق من أغلبية الرد، مش من أول كلمة عربي عابرة جوه رد إنجليزي.
+    const arabicLetters = (clean.match(/[\u0600-\u06FF]/g) ?? []).length;
+    const latinLetters = (clean.match(/[A-Za-z]/g) ?? []).length;
+    const arabic = arabicLetters >= latinLetters;
+    const language = arabic ? 'ar-EG' : 'en-US';
+    const generation = speechGenerationRef.current + 1;
+    speechGenerationRef.current = generation;
     Speech.stop();
     setSpeakingId(m.id);
-    Speech.speak(clean.slice(0, 3500), {
-      language: isArabic(clean) ? 'ar-EG' : 'en-US',
-      rate: 0.98,
-      onDone: () => setSpeakingId((cur) => (cur === m.id ? null : cur)),
-      onStopped: () => setSpeakingId((cur) => (cur === m.id ? null : cur)),
-      onError: () => setSpeakingId((cur) => (cur === m.id ? null : cur)),
+    void bestVoice(language).then((voice) => {
+      if (speechGenerationRef.current !== generation) return;
+      const chunks = speechChunks(clean);
+      const clearIfCurrent = () => {
+        if (speechGenerationRef.current === generation) setSpeakingId(null);
+      };
+      chunks.forEach((chunk, index) => {
+        const last = index === chunks.length - 1;
+        Speech.speak(chunk, {
+          language,
+          voice,
+          // إيقاع طبيعي على مهله: العربي أهدى سنة، من غير تهجئة كلمة كلمة.
+          rate: arabic ? 0.95 : 0.98,
+          pitch: 1,
+          onDone: last ? clearIfCurrent : undefined,
+          onStopped: clearIfCurrent,
+          onError: clearIfCurrent,
+        });
+      });
     });
-  }, [speakingId]);
+  }, [speakingId, stopSpeaking]);
 
-  useEffect(() => () => { Speech.stop(); ExpoSpeechRecognitionModule.abort(); }, []);
+  useEffect(() => () => {
+    speechGenerationRef.current += 1;
+    Speech.stop();
+    ExpoSpeechRecognitionModule.abort();
+  }, []);
 
   const pickImage = useCallback(async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -319,22 +486,41 @@ export default function AiChat() {
     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
     if (res.canceled || !res.assets[0]) return;
     try {
-      const ctx = ImageManipulator.manipulate(res.assets[0].uri);
-      ctx.resize({ width: 1024 });
+      const asset = res.assets[0];
+      const ctx = ImageManipulator.manipulate(asset.uri);
+      if (asset.width > 1024) ctx.resize({ width: 1024 });
       const rendered = await ctx.renderAsync();
       const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.72, base64: true });
-      if (saved.base64) setSelectedImage({ uri: saved.uri, base64: saved.base64 });
+      if (saved.base64) setSelectedImage({ uri: saved.uri, base64: saved.base64, width: saved.width, height: saved.height });
     } catch {
       setInlineError(t('ai.imageFailed'));
     }
   }, [t]);
 
-  const mdStyle = useMemo(
-    () => ({
-      body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 22 },
-      heading1: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: '700' as const },
-      heading2: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '700' as const },
-      heading3: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '700' as const },
+  const mdStyles = useMemo(() => {
+    const make = (rtl: boolean) => ({
+      body: {
+        color: colors.text,
+        fontSize: fonts.sizes.md,
+        lineHeight: 24,
+        width: '100%' as const,
+        textAlign: rtl ? 'right' as const : 'left' as const,
+        writingDirection: rtl ? 'rtl' as const : 'ltr' as const,
+      },
+      paragraph: {
+        marginTop: 4,
+        marginBottom: 8,
+        flexWrap: 'wrap' as const,
+        flexDirection: rtl ? 'row-reverse' as const : 'row' as const,
+        alignItems: 'flex-start' as const,
+        justifyContent: 'flex-start' as const,
+        width: '100%' as const,
+      },
+      text: { flexShrink: 1 },
+      textgroup: { flexShrink: 1 },
+      heading1: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: '700' as const, flexDirection: rtl ? 'row-reverse' as const : 'row' as const, width: '100%' as const, marginTop: 10, marginBottom: 6 },
+      heading2: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '700' as const, flexDirection: rtl ? 'row-reverse' as const : 'row' as const, width: '100%' as const, marginTop: 10, marginBottom: 6 },
+      heading3: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '700' as const, flexDirection: rtl ? 'row-reverse' as const : 'row' as const, width: '100%' as const, marginTop: 8, marginBottom: 4 },
       strong: { color: colors.text, fontWeight: '700' as const },
       link: { color: colors.primaryBright },
       code_inline: {
@@ -348,29 +534,43 @@ export default function AiChat() {
         backgroundColor: colors.glassStrong,
         borderRadius: radius.md,
         padding: spacing.sm,
+        width: '100%' as const,
       },
       code_block: {
         color: colors.text,
         backgroundColor: colors.glassStrong,
         borderRadius: radius.md,
         padding: spacing.sm,
+        width: '100%' as const,
       },
       blockquote: {
         backgroundColor: colors.glass,
-        // شريط الاقتباس في بداية السطر: شمال في الإنجليزي، يمين في العربي
         borderStartColor: colors.primary,
         borderStartWidth: 3,
+        paddingHorizontal: spacing.sm,
+        width: '100%' as const,
       },
-      bullet_list: { color: colors.text },
-      ordered_list: { color: colors.text },
-      table: { borderRadius: radius.sm },
+      bullet_list: { color: colors.text, width: '100%' as const, marginBottom: 8 },
+      ordered_list: { color: colors.text, width: '100%' as const, marginBottom: 8 },
+      list_item: {
+        flexDirection: rtl ? 'row-reverse' as const : 'row' as const,
+        justifyContent: 'flex-start' as const,
+        alignItems: 'flex-start' as const,
+        width: '100%' as const,
+        marginBottom: 4,
+      },
+      bullet_list_icon: { marginStart: 4, marginEnd: 8, color: colors.primaryBright },
+      bullet_list_content: { flex: 1, flexShrink: 1 },
+      ordered_list_icon: { marginStart: 4, marginEnd: 8, color: colors.primaryBright },
+      ordered_list_content: { flex: 1, flexShrink: 1 },
+      table: { borderRadius: radius.sm, width: '100%' as const },
       thead: { backgroundColor: colors.glassStrong },
-      th: { color: colors.text, fontWeight: '700' as const, padding: 6 },
-      td: { color: colors.text, padding: 6 },
-      tr: {},
-    }),
-    [colors],
-  );
+      th: { color: colors.text, fontWeight: '700' as const, padding: 6, flex: 1 },
+      td: { color: colors.text, padding: 6, flex: 1 },
+      tr: { flexDirection: rtl ? 'row-reverse' as const : 'row' as const, width: '100%' as const },
+    });
+    return { rtl: make(true), ltr: make(false) };
+  }, [colors]);
 
   // العدّاد مخفي في العادي؛ الصفر بس هو اللي يظهر (رسالة هادية
   // وحظر قبل الكتابة). المجهول (null) ما يحظرش — الخادم هو الحكم.
@@ -378,7 +578,8 @@ export default function AiChat() {
 
   const loadRemaining = useCallback(async () => {
     if (!profile) return;
-    const today = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     // الحد الحقيقي من app_config عبر public_app_info (نفس نمط
     // updateCheck) — مش الرقم الثابت؛ لو الجلب فشل نقع على الافتراضي.
     const [usageRes, cfgRes] = await Promise.all([
@@ -407,7 +608,7 @@ export default function AiChat() {
     setRemaining(Math.max(0, limit - used));
   }, [profile]);
 
-  const loadMessages = useCallback(async (convId: string) => {
+  const loadMessages = useCallback(async (convId: string, generation?: number) => {
     const { data, error } = await supabase
       .from('ai_messages')
       .select('id, role, content, created_at')
@@ -416,6 +617,7 @@ export default function AiChat() {
     // فشل الجلب ما يمسحش المعروض — خصوصًا بعد إرسال ناجح،
     // الرسالة المتفائلة تفضل ظاهرة بدل ما تختفي فجأة. وبنقول
     // الحقيقة بخطأ ظاهر بدل شاشة فاضية توحي إن مفيش رسايل.
+    if (generation !== undefined && generation !== loadGenerationRef.current) return;
     if (error || !data) {
       setInlineError(t('common.loadFailed'));
       return;
@@ -424,12 +626,14 @@ export default function AiChat() {
   }, [t]);
 
   const loadHistory = useCallback(async () => {
+    const generation = ++historyGenerationRef.current;
     setHistoryLoading(true);
     const { data, error } = await supabase
       .from('ai_conversations')
       .select('id, title, updated_at')
       .order('updated_at', { ascending: false })
       .limit(50);
+    if (generation !== historyGenerationRef.current) return;
     setHistoryLoading(false);
     if (error || !data) {
       // فشل الشبكة مش سجل فاضي: نقول الحقيقة ونسيب أي قائمة
@@ -468,12 +672,14 @@ export default function AiChat() {
   }, []);
 
   const cancelReveal = useCallback(() => {
+    stoppedGenerationRef.current = null;
     revealGenerationRef.current += 1;
+    stopSpeaking();
     setStreamingReply(null);
     sendingRef.current = false;
     setSending(false);
     setThinking(false);
-  }, []);
+  }, [stopSpeaking]);
 
   useFocusEffect(
     useCallback(() => {
@@ -484,6 +690,7 @@ export default function AiChat() {
   const openConversation = useCallback(
     async (conv: AiConversation) => {
       cancelReveal();
+      const generation = ++loadGenerationRef.current;
       setConversationId(conv.id);
       setInlineError(null);
       setFailedText(null);
@@ -491,14 +698,16 @@ export default function AiChat() {
       setMessages([]);
       setView('chat');
       setLoading(true);
-      await loadMessages(conv.id);
-      setLoading(false);
+      await loadMessages(conv.id, generation);
+      if (generation === loadGenerationRef.current) setLoading(false);
     },
     [cancelReveal, loadMessages],
   );
 
   const startNewChat = useCallback(() => {
     cancelReveal();
+    loadGenerationRef.current += 1;
+    setLoading(false);
     setConversationId(null);
     setMessages([]);
     setInlineError(null);
@@ -543,10 +752,6 @@ export default function AiChat() {
       if (!text && image) text = t('ai.explainImage');
       if (!text || sendingRef.current) return;
       if (text.length > MAX_INPUT && !opts?.backendText) return;
-      // الحد اليومي خلص: الحظر قبل ما أي حاجة تتبعت أو تتمسح من
-      // الصندوق — الرسالة الهادية ظاهرة أصلًا فوق الكمبوزر.
-      if (limitReached) return;
-
       // بحث داخل التطبيق: نتائج حقيقية قابلة للفتح، من غير استهلاك حد Nova.
       const searchMatch = !regenerate && !image
         ? text.match(/^(?:ابحث|دور|دوّر|search|find)(?:\s+عن|\s+على)?\s+(.+)$/i)
@@ -556,7 +761,10 @@ export default function AiChat() {
         if (inputRef.current.trim() === text) updateInput('');
         const userMsg: AiMessage = { id: `tmp-${makeRequestId()}`, role: 'user', content: text, created_at: new Date().toISOString() };
         setMessages((prev) => [...prev, userMsg]);
+        revealGenerationRef.current += 1;
         const searchGeneration = revealGenerationRef.current;
+        sendingRef.current = true;
+        setSending(true);
         setThinking(true);
         try {
           const [profiles, postsRes] = await Promise.all([
@@ -585,7 +793,11 @@ export default function AiChat() {
             created_at: new Date().toISOString(), actions,
           }]);
         } finally {
-          if (revealGenerationRef.current === searchGeneration) setThinking(false);
+          if (revealGenerationRef.current === searchGeneration) {
+            sendingRef.current = false;
+            setSending(false);
+            setThinking(false);
+          }
         }
         return;
       }
@@ -598,22 +810,50 @@ export default function AiChat() {
         setSelectedImage(null);
         const userMsg: AiMessage = { id: `tmp-${makeRequestId()}`, role: 'user', content: text, created_at: new Date().toISOString(), imageUri: image.uri };
         setMessages((prev) => [...prev, userMsg]);
+        revealGenerationRef.current += 1;
+        const editGeneration = revealGenerationRef.current;
+        sendingRef.current = true;
+        setSending(true);
+        setThinking(true);
         try {
           const ctx = ImageManipulator.manipulate(image.uri);
-          if (/مربع|square/i.test(text)) ctx.crop({ originX: 0, originY: 0, width: 1024, height: 1024 });
+          if (/مربع|قص|square|crop/i.test(text)) {
+            // مربع من المنتصف بأصغر بُعد — الصورة العرضية ارتفاعها
+            // أقل من 1024 فقص 1024×1024 من الزاوية كان بيفشل/يقطع.
+            const side = Math.min(image.width, image.height);
+            ctx.crop({
+              originX: Math.floor((image.width - side) / 2),
+              originY: Math.floor((image.height - side) / 2),
+              width: side,
+              height: side,
+            });
+          }
           else if (/لف|دوّر|تدوير|rotate/i.test(text)) ctx.rotate(90);
           else if (/رأسي|vertical/i.test(text)) ctx.flip('vertical');
           else if (/اقلب|قلب|flip/i.test(text)) ctx.flip('horizontal');
-          else ctx.resize({ width: 640 });
+          else if (image.width > 640) ctx.resize({ width: 640 });
           const rendered = await ctx.renderAsync();
           const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.9 });
+          if (revealGenerationRef.current !== editGeneration) return;
           setMessages((prev) => [...prev, {
             id: `edit-${makeRequestId()}`, role: 'assistant', content: t('ai.editedImage'),
             created_at: new Date().toISOString(), imageUri: saved.uri,
           }]);
-        } catch { setInlineError(t('ai.imageFailed')); }
+        } catch {
+          if (revealGenerationRef.current === editGeneration) setInlineError(t('ai.imageFailed'));
+        } finally {
+          if (revealGenerationRef.current === editGeneration) {
+            sendingRef.current = false;
+            setSending(false);
+            setThinking(false);
+          }
+        }
         return;
       }
+
+      // الحد اليومي بيحظر رسائل Nova بس — البحث والتعديل المحليين
+      // فوق ما بيستهلكوش الحد وبيشتغلوا حتى لو خلص.
+      if (limitReached) return;
 
       // ذاكرة صريحة: «افتكر إن...» تتخزن لحسابك على الجهاز.
       let effectiveMemory = memory;
@@ -688,9 +928,22 @@ export default function AiChat() {
             image_mime: image ? 'image/jpeg' : undefined,
           },
         });
-        // إيقاف أثناء الانتظار (أو محادثة جديدة) يلغي هذا الرد محليًا:
-        // لا فقاعة ولا خطأ يظهران بعد ما المستخدم وقّف بنفسه.
-        if (revealGenerationRef.current !== generation) return;
+        // إيقاف أثناء الانتظار: الرد اتحفظ على الخادم خلاص، فنزامن
+        // المحادثة في مكانها بدل ما تبقى يتيمة والرسالة الجاية تبدأ
+        // محادثة جديدة. محادثة جديدة/فتح سجل بعد الإيقاف يلغي المزامنة.
+        if (revealGenerationRef.current !== generation) {
+          const stoppedHere =
+            stoppedGenerationRef.current === generation &&
+            revealGenerationRef.current === generation + 1;
+          stoppedGenerationRef.current = null;
+          const orphan = (data as { conversation_id?: string; remaining_today?: number } | null) ?? {};
+          if (!error && stoppedHere && orphan.conversation_id) {
+            if (typeof orphan.remaining_today === 'number') setRemaining(orphan.remaining_today);
+            setConversationId(orphan.conversation_id);
+            await loadMessages(orphan.conversation_id, loadGenerationRef.current);
+          }
+          return;
+        }
         if (error) {
           // جرّب نقرأ جسم الخطأ (الحد اليومي بييجي برسالة عربية جاهزة)
           let serverAr: string | null = null;
@@ -733,12 +986,23 @@ export default function AiChat() {
         // وبعد الاكتمال/الإيقاف نزامن السجل المحفوظ من قاعدة البيانات.
         setThinking(false);
         revealStarted = true;
+        const streamId = `stream-${tempId}`;
         setStreamingReply({
-          id: `stream-${tempId}`,
+          id: streamId,
           content: fullReply,
           created_at: new Date().toISOString(),
           conversationId: reply.conversation_id,
         });
+        // الصوت مستقل عن الإظهار كلمة كلمة: يبدأ بالرد الكامل فور
+        // وصوله ويتكلم طبيعي على مهله، مش يستنى الإظهار يخلص.
+        if (autoSpeak) {
+          speakMessage({
+            id: streamId,
+            role: 'assistant',
+            content: fullReply,
+            created_at: new Date().toISOString(),
+          });
+        }
         // sending يفضل مقفولًا أثناء الإظهار؛ زر الإيقاف ينهيه فورًا.
         return;
       } catch {
@@ -751,7 +1015,7 @@ export default function AiChat() {
         }
       }
     },
-    [conversationId, loadMessages, t, failedText, updateInput, selectedImage, memory, mode, savePrefs, flashExpression, limitReached, loadRemaining],
+    [conversationId, loadMessages, t, failedText, updateInput, selectedImage, memory, mode, savePrefs, flashExpression, limitReached, loadRemaining, autoSpeak, speakMessage],
   );
 
   // إعادة محاولة النص الفاشل نفسه — ولو الصندوق فيه مسودة تانية
@@ -790,9 +1054,6 @@ export default function AiChat() {
       setSending(false);
       setThinking(false);
       flashExpression('happy');
-      if (autoSpeak) {
-        speakMessage({ id: reply.id, role: 'assistant', content: reply.content, created_at: reply.created_at });
-      }
       void (async () => {
         const { data, error } = await supabase
           .from('ai_messages')
@@ -806,12 +1067,25 @@ export default function AiChat() {
         setMessages(data as AiMessage[]);
       })();
     },
-    [autoSpeak, flashExpression, speakMessage],
+    [flashExpression],
   );
 
+  // إيقاف أثناء التفكير/البحث/التعديل: نعلّم الجيل الحالي عشان
+  // الرد اللي يوصل بعده يتزامن (محادثة الخادم) بدل ما يضيع.
+  const stopThinking = useCallback(() => {
+    stoppedGenerationRef.current = revealGenerationRef.current;
+    revealGenerationRef.current += 1;
+    sendingRef.current = false;
+    setSending(false);
+    setThinking(false);
+  }, []);
+
   const stopReveal = useCallback(() => {
-    if (streamingReply) setStopRevealNonce((n) => n + 1);
-  }, [streamingReply]);
+    if (!streamingReply) return;
+    // زر الإيقاف أثناء الرد يوقف الإظهار والصوت معًا.
+    if (speakingId === streamingReply.id) stopSpeaking();
+    setStopRevealNonce((n) => n + 1);
+  }, [speakingId, stopSpeaking, streamingReply]);
 
   const summarizeConversation = useCallback(() => {
     const transcript = messages.slice(-20)
@@ -829,18 +1103,72 @@ export default function AiChat() {
     void send(undefined, { regenerate: true });
   }, [conversationId, sending, send]);
 
+  const copyText = useCallback(async (id: string, text: string) => {
+    await Clipboard.setStringAsync(text);
+    void Haptics.selectionAsync().catch(() => undefined);
+    setCopiedId(id);
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = setTimeout(
+      () => setCopiedId((cur) => (cur === id ? null : cur)),
+      1800,
+    );
+  }, []);
+
   const copyMessage = useCallback(
-    async (m: AiMessage) => {
-      await Clipboard.setStringAsync(m.content);
-      setCopiedId(m.id);
-      setTimeout(() => setCopiedId((cur) => (cur === m.id ? null : cur)), 1500);
+    (m: AiMessage) => copyText(m.id, m.content),
+    [copyText],
+  );
+
+  // قائمة ضغطة مطوّلة واحدة للطرفين: نسخ دايمًا، واستماع/إعادة
+  // توليد لرسائل Nova — و«اتنسخ» بتظهر جوه الفقاعة نفسها.
+  const openMessageMenu = useCallback(
+    (m: AiMessage, canRegenerate: boolean) => {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+      appAlert(m.role === 'assistant' ? 'Nova AI' : t('ai.you'), undefined, [
+        { text: t('common.copy'), onPress: () => void copyMessage(m) },
+        ...(m.role === 'assistant'
+          ? [{
+              text: speakingId === m.id ? t('ai.stopListening') : t('ai.listen'),
+              onPress: () => speakMessage(m),
+            }]
+          : []),
+        ...(canRegenerate && conversationId && !sending && !limitReached
+          ? [{ text: t('ai.regenerate'), onPress: regenerateLast }]
+          : []),
+        { text: t('common.cancel'), style: 'cancel' as const },
+      ]);
     },
-    [],
+    [copyMessage, speakMessage, speakingId, conversationId, sending, limitReached, regenerateLast, t],
+  );
+
+  // أثناء الإظهار: النسخ بيفرّق بوضوح بين الجزء الظاهر والرد كاملًا.
+  const openStreamingMenu = useCallback(
+    (reply: StreamingReply, visibleText: string) => {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+      const partial = visibleText.trim().length > 0 && visibleText.length < reply.content.length;
+      appAlert('Nova AI', undefined, [
+        ...(partial
+          ? [{ text: t('ai.copyVisible'), onPress: () => void copyText(reply.id, visibleText) }]
+          : []),
+        { text: partial ? t('ai.copyFull') : t('common.copy'), onPress: () => void copyText(reply.id, reply.content) },
+        {
+          text: speakingId === reply.id ? t('ai.stopListening') : t('ai.listen'),
+          onPress: () => speakMessage({
+            id: reply.id,
+            role: 'assistant',
+            content: partial ? visibleText : reply.content,
+            created_at: reply.created_at,
+          }),
+        },
+        { text: t('common.cancel'), style: 'cancel' as const },
+      ]);
+    },
+    [copyText, speakMessage, speakingId, t],
   );
 
   const listData = useMemo(() => [...messages].reverse(), [messages]);
 
-  const novaExpression: NovaExpression = listening
+  const novaExpression: NovaStatus = listening
     ? 'listening'
     : inlineError
       ? 'error'
@@ -850,83 +1178,25 @@ export default function AiChat() {
           ? speakingId ? 'speaking' : 'typing'
           : speakingId
             ? 'speaking'
-            : expressionOverride ?? (messages.length === 0 ? 'greeting' : 'idle');
+            : expressionOverride ?? 'idle';
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
   const renderMessage = useCallback(
-    ({ item }: { item: AiMessage }) => {
-      const rtl = isArabic(item.content);
-      if (item.role === 'user') {
-        return (
-          <View style={[styles.msgRow, styles.msgRowUser]}>
-            <View style={[styles.userBubble, { backgroundColor: colors.primaryCalm }]}>
-              {item.imageUri ? <Image source={{ uri: item.imageUri }} style={styles.msgImage} /> : null}
-              <Text style={[styles.userText, rtl ? { textAlign: 'right', writingDirection: 'rtl' } : null]}>
-                {item.content}
-              </Text>
-              <Text style={styles.userTime}>{fmtTime(item.created_at)}</Text>
-            </View>
-          </View>
-        );
-      }
-      return (
-        <View style={[styles.msgRow, styles.msgRowAi]}>
-          <NovaAvatar expression={item.id === lastAssistantId ? novaExpression : 'idle'} size={34} style={styles.aiMiniAvatar} />
-          <View style={[styles.aiBubble, { flexShrink: 1 }]}>
-            <Markdown
-              style={mdStyle}
-              onLinkPress={(url) => {
-                Linking.openURL(url);
-                return false;
-              }}
-            >
-              {isolateLtrRuns(item.content)}
-            </Markdown>
-            {item.imageUri ? (
-              <>
-                <Image source={{ uri: item.imageUri }} style={styles.msgImage} />
-                <TouchableOpacity
-                  style={styles.actionBtn}
-                  onPress={() => Sharing.shareAsync(item.imageUri!).catch(() => undefined)}>
-                  <Text style={styles.copyBtn}>{t('ai.shareImage')}</Text>
-                </TouchableOpacity>
-              </>
-            ) : null}
-            {item.actions?.map((action) => (
-              <TouchableOpacity
-                key={`${action.kind}-${action.id}`}
-                style={styles.actionCard}
-                onPress={() => router.push(action.kind === 'post'
-                  ? { pathname: '/post/[id]', params: { id: action.id } }
-                  : { pathname: '/user/[id]', params: { id: action.id } })}>
-                <Ionicons name={action.kind === 'post' ? 'document-text-outline' : 'person-outline'} size={20} color={colors.primaryBright} />
-                <View style={{ flex: 1, flexShrink: 1 }}>
-                  <Text style={styles.actionTitle} numberOfLines={2}>{action.title}</Text>
-                  {action.subtitle ? <Text style={styles.actionSub} numberOfLines={1}>{action.subtitle}</Text> : null}
-                </View>
-                <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.muted} />
-              </TouchableOpacity>
-            ))}
-            <View style={styles.aiMeta}>
-              <Text style={styles.aiTime}>{fmtTime(item.created_at)}</Text>
-              <View style={styles.metaActions}>
-                <TouchableOpacity onPress={() => copyMessage(item)} hitSlop={{ top: 13, bottom: 13, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={t('common.copy')}>
-                  <Text style={styles.copyBtn}>{copiedId === item.id ? t('ai.copied') : t('common.copy')}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => speakMessage(item)} hitSlop={{ top: 13, bottom: 13, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={t('ai.listen')} accessibilityState={{ selected: speakingId === item.id }}>
-                  <Ionicons name={speakingId === item.id ? 'stop-circle-outline' : 'volume-high-outline'} size={19} color={colors.primaryBright} />
-                </TouchableOpacity>
-                {item.id === lastAssistantId && conversationId ? (
-                  <TouchableOpacity onPress={regenerateLast} disabled={sending || limitReached} hitSlop={{ top: 13, bottom: 13, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={t('ai.regenerate')} accessibilityState={{ disabled: sending || limitReached }} style={{ opacity: limitReached ? 0.45 : 1 }}>
-                    <Ionicons name="refresh-outline" size={19} color={colors.primaryBright} />
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-            </View>
-          </View>
-        </View>
-      );
-    },
-    [styles, mdStyle, copyMessage, copiedId, t, colors, lastAssistantId, conversationId, regenerateLast, sending, speakMessage, speakingId, novaExpression, limitReached],
+    ({ item }: { item: AiMessage }) => (
+      <MessageBubble
+        item={item}
+        styles={styles}
+        mdStyles={mdStyles}
+        colors={colors}
+        copied={copiedId === item.id}
+        speaking={speakingId === item.id}
+        copiedLabel={t('ai.copied')}
+        speakingLabel={t('ai.status_speaking')}
+        optionsHint={t('ai.messageOptions')}
+        shareLabel={t('ai.shareImage')}
+        onLongPress={() => openMessageMenu(item, item.id === lastAssistantId)}
+      />
+    ),
+    [styles, mdStyles, t, colors, copiedId, speakingId, lastAssistantId, openMessageMenu],
   );
 
   if (!profile) return <Screen>{null}</Screen>;
@@ -936,23 +1206,17 @@ export default function AiChat() {
       <KeyboardAvoidingView automaticOffset
         style={{ flex: 1 }}
         behavior="padding">
-        {/* تحميل مسبق: thinking وerror بيتركبوا بس لما يُحتاجوا (أثناء
-            انتظار الرد / عند الفشل)، والملف ~1.9MB مكانش بيلحق يتحمل
-            قبل ما الفقاعة تختفي — فبنحملهم من أول ما الشاشة تتفتح في
-            صورتين مخفيتين 1×1، عشان يبقوا في الكاش جاهزين للعرض فورًا.
-            (Image.prefetch مخصص للروابط البعيدة، مش للأصول المضمّنة.) */}
         {/* الهيدر — زر رجوع دايمًا موجود */}
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.back()} style={styles.headerBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('misc.a11yBack')}>
             <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <NovaAvatar expression={novaExpression} size={44} style={styles.headerAvatar} />
             <View>
               <Text style={styles.headerTitle}>Nova AI</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.success }} />
-                <Text style={styles.headerStatus}>{t(`ai.status_${novaExpression}`)}</Text>
+                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: novaExpression === 'error' ? colors.danger : colors.success }} />
+                <Text style={[styles.headerStatus, novaExpression === 'error' && { color: colors.danger }]}>{t(`ai.status_${novaExpression}`)}</Text>
               </View>
             </View>
           </View>
@@ -976,7 +1240,7 @@ export default function AiChat() {
         </View>
 
         {view === 'history' ? (
-          <View style={{ flex: 1, paddingHorizontal: spacing.md }}>
+          <View style={{ flex: 1, marginHorizontal: spacing.md - spacing.lg }}>
             <Text style={styles.sectionTitle}>{t('ai.history')}</Text>
             {historyLoading && conversations.length === 0 ? (
               <SkeletonList />
@@ -1013,63 +1277,52 @@ export default function AiChat() {
                 keyExtractor={(c) => c.id}
                 showsVerticalScrollIndicator={false}
                 renderItem={({ item }) => (
-                  <TouchableOpacity style={styles.convCard} onPress={() => openConversation(item)}>
-                    <View style={{ flex: 1, flexShrink: 1 }}>
+                  <View style={styles.convCard}>
+                    <TouchableOpacity
+                      style={{ flex: 1, flexShrink: 1, minHeight: 44, justifyContent: 'center' }}
+                      onPress={() => openConversation(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={item.title || 'Nova AI'}>
                       <Text style={styles.convTitle} numberOfLines={1}>
                         {item.title || 'Nova AI'}
                       </Text>
                       <Text style={styles.convDate}>{fmtDate(item.updated_at)}</Text>
-                    </View>
+                    </TouchableOpacity>
                     <TouchableOpacity
                       onPress={() => deleteConversation(item)}
                       hitSlop={12}
+                      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
                       accessibilityRole="button"
                       accessibilityLabel={`${t('common.delete')} ${item.title || 'Nova AI'}`}>
                       <Ionicons name="trash-outline" size={20} color={colors.danger} />
                     </TouchableOpacity>
-                  </TouchableOpacity>
+                  </View>
                 )}
               />
               </>
             )}
           </View>
         ) : loading ? (
-          <View style={{ flex: 1, paddingHorizontal: spacing.md, paddingTop: spacing.md }}>
+          <View style={{ flex: 1, marginHorizontal: spacing.md - spacing.lg, paddingTop: spacing.md }}>
             <SkeletonChatRow />
             <SkeletonChatRow />
             <SkeletonChatRow />
           </View>
         ) : messages.length === 0 ? (
-          <ScrollView
-            style={{ flex: 1 }}
-            contentContainerStyle={styles.welcomeWrap}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled">
-            <NovaAvatar expression="greeting" size={140} style={styles.welcomeAvatar} />
-            <Text style={styles.welcomeTitle}>{t('ai.welcomeTitle')}</Text>
-            <Text style={styles.welcomeBody}>{t('ai.welcomeBody')}</Text>
-            <View style={styles.chips}>
-              {[t('ai.s2'), t('ai.s3'), t('ai.s4'), t('ai.s5'), t('ai.s6'), t('ai.s7')].map((s) => (
-                <TouchableOpacity
-                  key={s}
-                  style={[styles.chip, limitReached && { opacity: 0.45 }]}
-                  disabled={limitReached}
-                  accessibilityState={{ disabled: limitReached }}
-                  onPress={() => send(s)}>
-                  <Text style={styles.chipText}>{s}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </ScrollView>
+          <View style={{ flex: 1 }} />
         ) : (
           <FlatList
-            style={{ flex: 1 }}
+            style={{ flex: 1, marginHorizontal: spacing.md - spacing.lg }}
             ref={flatRef}
             data={listData}
             keyExtractor={(m) => m.id}
             inverted
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: spacing.md, paddingVertical: spacing.sm }}
+            contentContainerStyle={{ paddingVertical: spacing.sm }}
+            initialNumToRender={12}
+            maxToRenderPerBatch={8}
+            windowSize={11}
+            updateCellsBatchingPeriod={50}
             renderItem={renderMessage}
             ListHeaderComponent={
               streamingReply ? (
@@ -1081,15 +1334,9 @@ export default function AiChat() {
                   onDone={finishReveal}
                   styles={styles}
                   copied={copiedId === streamingReply.id}
-                  copyLabel={copiedId === streamingReply.id ? t('ai.copied') : t('common.copy')}
-                  onCopy={() =>
-                    copyMessage({
-                      id: streamingReply.id,
-                      role: 'assistant',
-                      content: streamingReply.content,
-                      created_at: streamingReply.created_at,
-                    })
-                  }
+                  copiedLabel={t('ai.copied')}
+                  optionsHint={t('ai.messageOptions')}
+                  onLongPress={(visibleText) => openStreamingMenu(streamingReply, visibleText)}
                 />
               ) : thinking ? (
                 <NovaWaitingBubble
@@ -1107,7 +1354,6 @@ export default function AiChat() {
           <Reanimated.View style={[styles.composerWrap, composerMarginStyle]}>
             {inlineError ? (
               <View style={styles.errorBubble}>
-                <NovaAvatar expression="error" size={56} style={styles.errorGif} />
                 <Text style={styles.errorText}>{inlineError}</Text>
                 <View style={styles.errorActions}>
                   {failedText && !limitReached ? (
@@ -1134,6 +1380,20 @@ export default function AiChat() {
                 </View>
               </View>
             ) : null}
+            <View style={styles.optionsRow}>
+              <TouchableOpacity
+                style={styles.optionsBtn}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: optionsOpen }}
+                accessibilityLabel={t('common.more')}
+                onPress={() => setOptionsOpen((v) => !v)}>
+                <Ionicons name="options-outline" size={18} color={colors.muted} />
+                <Text style={styles.optionsText}>{t('common.more')}</Text>
+                <Ionicons name={optionsOpen ? 'chevron-down' : 'chevron-up'} size={15} color={colors.muted} />
+              </TouchableOpacity>
+            </View>
+            {optionsOpen ? (
+            <>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolbar}>
               {([
                 ['general', t('ai.modeGeneral')], ['writing', t('ai.modeWriting')],
@@ -1188,11 +1448,13 @@ export default function AiChat() {
             {messages.length > 0 && !sending && !streamingReply ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolbar}>
                 {[t('ai.followSimple'), t('ai.followExample'), t('ai.followPostIdeas'), t('ai.followSearch')].map((suggestion) => (
-                  <TouchableOpacity key={suggestion} style={[styles.modeChip, limitReached && { opacity: 0.45 }]} disabled={limitReached} accessibilityState={{ disabled: limitReached }} onPress={() => suggestion === t('ai.followSearch') ? updateInput(`${t('ai.searchPrefix')} `) : send(suggestion)}>
+                  <TouchableOpacity key={suggestion} style={[styles.modeChip, limitReached && { opacity: 0.45 }]} disabled={limitReached} accessibilityState={{ disabled: limitReached }} onPress={() => { setOptionsOpen(false); if (suggestion === t('ai.followSearch')) updateInput(`${t('ai.searchPrefix')} `); else send(suggestion); }}>
                     <Text style={styles.modeChipText}>{suggestion}</Text>
                   </TouchableOpacity>
                 ))}
               </ScrollView>
+            ) : null}
+            </>
             ) : null}
             {selectedImage ? (
               <View style={styles.selectedImageWrap}>
@@ -1209,18 +1471,16 @@ export default function AiChat() {
               </View>
             ) : null}
             <View style={styles.composer}>
-              <TouchableOpacity onPress={pickImage} disabled={sending || limitReached} hitSlop={4} accessibilityRole="button" accessibilityState={{ disabled: sending || limitReached }} accessibilityLabel={t('ai.attachImage')} style={[styles.composerIconBtn, limitReached && { opacity: 0.45 }]}>
+              <TouchableOpacity onPress={pickImage} disabled={sending} hitSlop={4} accessibilityRole="button" accessibilityState={{ disabled: sending }} accessibilityLabel={t('ai.attachImage')} style={styles.composerIconBtn}>
                 <Ionicons name="image-outline" size={23} color={colors.muted} />
               </TouchableOpacity>
-              <TouchableOpacity onPress={toggleListening} disabled={sending || limitReached} hitSlop={4} accessibilityRole="button" accessibilityState={{ disabled: sending || limitReached }} accessibilityLabel={t('ai.voiceInput')} style={[styles.composerIconBtn, limitReached && { opacity: 0.45 }]}>
+              <TouchableOpacity onPress={toggleListening} disabled={sending} hitSlop={4} accessibilityRole="button" accessibilityState={{ disabled: sending }} accessibilityLabel={listening ? t('ai.stopListening') : t('ai.voiceInput')} style={styles.composerIconBtn}>
                 <Ionicons name={listening ? 'stop-circle' : 'mic-outline'} size={23} color={listening ? colors.danger : colors.muted} />
               </TouchableOpacity>
               <TextInput
                 value={input}
                 onChangeText={updateInput}
-                editable={!limitReached}
-                accessibilityState={{ disabled: limitReached }}
-                placeholder={limitReached ? t('ai.limitReached') : t('ai.placeholder')}
+                placeholder={t('ai.placeholder')}
                 placeholderTextColor={colors.muted}
                 multiline
                 maxLength={MAX_INPUT}
@@ -1233,7 +1493,7 @@ export default function AiChat() {
               />
               {streamingReply || thinking ? (
                 <TouchableOpacity
-                  onPress={streamingReply ? stopReveal : cancelReveal}
+                  onPress={streamingReply ? stopReveal : stopThinking}
                   hitSlop={4}
                   accessibilityRole="button"
                   accessibilityLabel={t('ai.stop')}>
@@ -1244,12 +1504,12 @@ export default function AiChat() {
               ) : (
                 <TouchableOpacity
                   onPress={() => send()}
-                  disabled={(!input.trim() && !selectedImage) || sending || limitReached}
+                  disabled={(!input.trim() && !selectedImage) || sending}
                   hitSlop={4}
                   accessibilityRole="button"
                   accessibilityLabel={t('misc.a11ySend')}
-                  accessibilityState={{ disabled: (!input.trim() && !selectedImage) || sending || limitReached }}
-                  style={{ opacity: (!input.trim() && !selectedImage) || sending || limitReached ? 0.45 : 1 }}>
+                  accessibilityState={{ disabled: (!input.trim() && !selectedImage) || sending }}
+                  style={{ opacity: (!input.trim() && !selectedImage) || sending ? 0.45 : 1 }}>
                   <View style={[styles.sendBtn, { backgroundColor: colors.primary }]}>
                     <Ionicons name="send" size={18} color={colors.onPrimary} style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }} />
                   </View>
@@ -1262,6 +1522,118 @@ export default function AiChat() {
     </Screen>
   );
 }
+
+/**
+ * فقاعة رسالة واحدة (مذكّرة): تغيّر «اتنسخ»/الاستماع في رسالة
+ * ما يعيدش رسم كل الفقاعات ولا إعادة تحليل Markdown بتاعها —
+ * مهم مع الردود الطويلة. الضغطة المطوّلة للطرفين بنفس القائمة.
+ */
+const MessageBubble = React.memo(function MessageBubble({
+  item,
+  styles,
+  mdStyles,
+  colors,
+  copied,
+  speaking,
+  copiedLabel,
+  speakingLabel,
+  optionsHint,
+  shareLabel,
+  onLongPress,
+}: {
+  item: AiMessage;
+  styles: ReturnType<typeof makeStyles>;
+  mdStyles: { rtl: object; ltr: object };
+  colors: ThemeColors;
+  copied: boolean;
+  speaking: boolean;
+  copiedLabel: string;
+  speakingLabel: string;
+  optionsHint: string;
+  shareLabel: string;
+  onLongPress: () => void;
+}) {
+  const rtl = isArabic(item.content);
+  const a11y = {
+    accessibilityHint: optionsHint,
+    accessibilityActions: [{ name: 'longpress' as const, label: optionsHint }],
+    onAccessibilityAction: (event: { nativeEvent: { actionName: string } }) => {
+      if (event.nativeEvent.actionName === 'longpress') onLongPress();
+    },
+  };
+  if (item.role === 'user') {
+    return (
+      <View style={[styles.msgRow, styles.msgRowUser]}>
+        <View style={[styles.userBubble, { backgroundColor: colors.primaryCalm }]}>
+          <Pressable onLongPress={onLongPress} delayLongPress={350} {...a11y}>
+            {item.imageUri ? <Image source={{ uri: item.imageUri }} style={styles.msgImage} /> : null}
+            <Text style={[styles.userText, rtl ? { textAlign: 'right', writingDirection: 'rtl' } : null]}>
+              {item.content}
+            </Text>
+          </Pressable>
+          <View style={styles.bubbleMeta}>
+            {copied ? (
+              <Text style={styles.copiedTextUser} accessibilityLiveRegion="polite">{copiedLabel}</Text>
+            ) : null}
+            <Text style={styles.userTime}>{fmtTime(item.created_at)}</Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View style={[styles.msgRow, styles.msgRowAi]}>
+      <View style={styles.aiBubble}>
+        <Pressable onLongPress={onLongPress} delayLongPress={350} {...a11y}>
+          <Markdown
+            style={rtl ? mdStyles.rtl : mdStyles.ltr}
+            onLinkPress={(url) => {
+              Linking.openURL(url);
+              return false;
+            }}
+          >
+            {isolateLtrRuns(item.content)}
+          </Markdown>
+        </Pressable>
+        {item.imageUri ? (
+          <>
+            <Image source={{ uri: item.imageUri }} style={styles.msgImage} />
+            <TouchableOpacity
+              style={styles.actionBtn}
+              accessibilityRole="button"
+              onPress={() => Sharing.shareAsync(item.imageUri!).catch(() => undefined)}>
+              <Text style={styles.copyBtn}>{shareLabel}</Text>
+            </TouchableOpacity>
+          </>
+        ) : null}
+        {item.actions?.map((action) => (
+          <TouchableOpacity
+            key={`${action.kind}-${action.id}`}
+            style={styles.actionCard}
+            accessibilityRole="button"
+            onPress={() => router.push(action.kind === 'post'
+              ? { pathname: '/post/[id]', params: { id: action.id } }
+              : { pathname: '/user/[id]', params: { id: action.id } })}>
+            <Ionicons name={action.kind === 'post' ? 'document-text-outline' : 'person-outline'} size={20} color={colors.primaryBright} />
+            <View style={{ flex: 1, flexShrink: 1 }}>
+              <Text style={styles.actionTitle} numberOfLines={2}>{action.title}</Text>
+              {action.subtitle ? <Text style={styles.actionSub} numberOfLines={1}>{action.subtitle}</Text> : null}
+            </View>
+            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.muted} />
+          </TouchableOpacity>
+        ))}
+        {copied || speaking ? (
+          <View style={styles.bubbleMeta}>
+            {copied ? (
+              <Text style={styles.copiedText} accessibilityLiveRegion="polite">{copiedLabel}</Text>
+            ) : null}
+            {speaking ? <Text style={styles.copiedText}>{speakingLabel}</Text> : null}
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+});
 
 function SkeletonList() {
   return (
@@ -1276,6 +1648,7 @@ function SkeletonList() {
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     header: {
+      marginHorizontal: spacing.md - spacing.lg,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
@@ -1284,11 +1657,7 @@ const makeStyles = (colors: ThemeColors) =>
       paddingVertical: spacing.sm,
     },
     headerBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-    // مخفي تمامًا (1×1 + شفاف) لكنه بيجبر تحميل وفك ترميز الـ GIF —
-    // شوف التعليق فوق الهيدر.
-    preloader: { position: 'absolute', width: 1, height: 1, opacity: 0 },
     headerCenter: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 },
-    headerAvatar: { width: 40, height: 40 },
     headerTitle: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
     headerStatus: { color: colors.success, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
     headerActions: { flexDirection: 'row', alignItems: 'center' },
@@ -1311,43 +1680,11 @@ const makeStyles = (colors: ThemeColors) =>
     },
     convTitle: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
     convDate: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
-    welcomeWrap: {
-      flexGrow: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: spacing.lg,
-      paddingBottom: 40,
-    },
-    welcomeAvatar: { width: 140, height: 140, marginBottom: spacing.lg },
-    welcomeTitle: {
-      color: colors.text,
-      fontSize: fonts.sizes.xl,
-      fontWeight: fonts.weights.bold,
-      textAlign: 'center',
-    },
-    welcomeBody: {
-      color: colors.muted,
-      fontSize: fonts.sizes.md,
-      textAlign: 'center',
-      marginTop: spacing.sm,
-      lineHeight: 22,
-    },
-    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, justifyContent: 'center', marginTop: spacing.lg },
-    chip: {
-      backgroundColor: colors.glass,
-      borderRadius: radius.full,
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.sm,
-      // هدف لمس ≥٤٤ دايمًا
-      minHeight: 44,
-      justifyContent: 'center',
-    },
-    chipText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.bold },
-    msgRow: { flexDirection: 'row', marginBottom: spacing.md, alignItems: 'flex-end' },
+    msgRow: { flexDirection: 'row', width: '100%', marginBottom: spacing.md, alignItems: 'flex-end' },
     msgRowUser: { justifyContent: 'flex-end' },
     msgRowAi: { justifyContent: 'flex-start' },
     userBubble: {
-      maxWidth: '78%',
+      maxWidth: '82%',
       borderRadius: radius.lg,
       borderBottomEndRadius: radius.sm,
       paddingHorizontal: spacing.md,
@@ -1355,7 +1692,6 @@ const makeStyles = (colors: ThemeColors) =>
     },
     userText: { color: colors.onPrimary, fontSize: fonts.sizes.md, lineHeight: 22 },
     userTime: { color: colors.onPrimary, opacity: 0.75, fontSize: fonts.sizes.xs, marginTop: 4, textAlign: isAppRTL() ? 'left' : 'right' },
-    aiMiniAvatar: { width: 30, height: 30, marginEnd: spacing.sm },
     // فقاعة الانتظار: نفس مكان وحجم فقاعة الرد، ٣ نقط بتنط لحد أول كلمة
     waitingBubble: {
       backgroundColor: colors.glass,
@@ -1368,17 +1704,21 @@ const makeStyles = (colors: ThemeColors) =>
     },
     waitingDots: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 12 },
     waitingDot: { width: 8, height: 8, borderRadius: 4 },
-    /** رد الذكاء: نص عادي بلا فقاعة */
+    /** رد نوفا: فقاعة في الجهة المقابلة لفقاعة المستخدم */
     aiBubble: {
-      maxWidth: '88%',
-      paddingVertical: spacing.xs,
+      maxWidth: '82%',
+      backgroundColor: colors.glass,
+      borderRadius: radius.lg,
+      borderBottomStartRadius: radius.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
     },
-    aiLabel: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold, marginBottom: 2 },
-    aiMeta: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, gap: spacing.md },
-    aiTime: { color: colors.faint, fontSize: fonts.sizes.xs },
-    streamingText: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 22 },
+    streamingText: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 24, width: '100%' },
     streamingCursor: { color: colors.primaryBright },
     copyBtn: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
+    bubbleMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm },
+    copiedText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold, marginTop: 4 },
+    copiedTextUser: { color: colors.onPrimary, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold, marginTop: 4 },
     // المسافة السفلية مش هنا — الـ marginBottom المتحرك من
     // useComposerBottomMargin هو اللي بيحددها حسب الكيبورد.
     // هامش سالب ٤: حشو الشاشة ١٦ وكبسولة المحادثات على ١٢ من الحافة،
@@ -1391,7 +1731,6 @@ const makeStyles = (colors: ThemeColors) =>
       marginBottom: spacing.sm,
       alignItems: 'center',
     },
-    errorGif: { width: 56, height: 56, marginBottom: spacing.xs },
     errorText: { color: colors.white, fontSize: fonts.sizes.sm, textAlign: 'center' },
     // زر إعادة المحاولة — هدف لمس ≥٤٤
     retryBtn: {
@@ -1441,8 +1780,8 @@ const makeStyles = (colors: ThemeColors) =>
      *  (chat/[id].tsx): سطح هادي، نصف قطر ٢٦، حشو ٥. */
     composer: {
       flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
+      alignItems: 'flex-end',
+      gap: 2,
       backgroundColor: colors.surfaceLight,
       borderRadius: 26,
       padding: 5,
@@ -1454,37 +1793,41 @@ const makeStyles = (colors: ThemeColors) =>
       flexShrink: 1,
       color: colors.text,
       fontSize: fonts.sizes.md,
+      minHeight: 44,
       maxHeight: 110,
       paddingHorizontal: 6,
-      paddingVertical: 8,
+      paddingVertical: 10,
+      textAlign: isAppRTL() ? 'right' : 'left',
       // إزالة مستطيل التركيز على الويب: outlineWidth لوحده لا يكفي
       outlineWidth: 0,
       outlineStyle: 'none' as 'solid',
     },
     sendBtn: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    toolbar: { flexDirection: 'row', gap: spacing.sm, paddingVertical: spacing.xs, paddingHorizontal: 2 },
-    modeChip: { backgroundColor: colors.glass, borderRadius: radius.full, paddingHorizontal: spacing.md, minHeight: 44, justifyContent: 'center' },
+    optionsRow: { flexDirection: 'row', justifyContent: 'flex-start' },
+    optionsBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 44, paddingHorizontal: spacing.sm },
+    optionsText: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.bold },
+    toolbar: { flexDirection: 'row', gap: spacing.xs, paddingVertical: 2, paddingHorizontal: 2, paddingEnd: spacing.md },
+    modeChip: { backgroundColor: colors.glass, borderRadius: radius.full, paddingHorizontal: spacing.sm, minHeight: 40, justifyContent: 'center', flexShrink: 0 },
     modeChipActive: { backgroundColor: colors.primary },
-    modeChipText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.bold },
+    modeChipText: { color: colors.text, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
     modeChipTextActive: { color: colors.onPrimary },
     memoryPanel: { backgroundColor: colors.glass, borderRadius: radius.lg, padding: spacing.sm, marginBottom: spacing.sm },
     memoryInput: { color: colors.text, fontSize: fonts.sizes.md, minHeight: 64, textAlignVertical: 'top' },
     memoryActions: { flexDirection: 'row', gap: spacing.md, justifyContent: 'flex-end' },
     selectedImageWrap: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.glass, borderRadius: radius.lg, padding: spacing.sm, marginBottom: spacing.sm },
     selectedImage: { width: 52, height: 52, borderRadius: radius.md },
-    composerIconBtn: { width: 38, height: 44, alignItems: 'center', justifyContent: 'center' },
+    composerIconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
     msgImage: { width: 220, height: 220, borderRadius: radius.lg, marginBottom: spacing.sm },
     actionCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.glass, borderRadius: radius.lg, padding: spacing.md, marginTop: spacing.sm },
     actionTitle: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
     actionSub: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
     actionBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.sm },
-    metaActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   });
 
 
@@ -1516,11 +1859,15 @@ function NovaWaitingBubble({
   return (
     <Reanimated.View
       style={[styles.msgRow, styles.msgRowAi, enterStyle]}
+      accessible
+      accessibilityRole="progressbar"
       accessibilityLiveRegion="polite"
       accessibilityLabel={accessibilityLabel}>
-      <NovaAvatar expression="thinking" size={34} style={styles.aiMiniAvatar} />
       <View style={styles.waitingBubble}>
-        <View style={styles.waitingDots}>
+        <View
+          style={styles.waitingDots}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants">
           {[0, 1, 2].map((i) => (
             <NovaWaitingDot
               key={i}
@@ -1559,7 +1906,9 @@ function NovaWaitingDot({
         withSequence(
           withTiming(1, { duration: 360 }),
           withTiming(0, { duration: 360 }),
-          withDelay(480 - index * 150, withTiming(0, { duration: 0 })),
+          // دورة ثابتة 1200ms لكل نقطة — الإزاحة من التأخير الأول بس،
+          // فالموجة ما تنحرفش مع الوقت.
+          withDelay(480, withTiming(0, { duration: 0 })),
         ),
         -1,
       ),
@@ -1586,8 +1935,9 @@ function StreamingAssistantBubble({
   onDone,
   styles,
   copied,
-  copyLabel,
-  onCopy,
+  copiedLabel,
+  optionsHint,
+  onLongPress,
 }: {
   reply: StreamingReply;
   reduceMotion: boolean;
@@ -1595,11 +1945,19 @@ function StreamingAssistantBubble({
   onDone: (reply: StreamingReply) => void;
   styles: ReturnType<typeof makeStyles>;
   copied: boolean;
-  copyLabel: string;
-  onCopy: () => void;
+  copiedLabel: string;
+  optionsHint: string;
+  onLongPress: (visibleText: string) => void;
 }) {
   const tokens = useMemo(() => reply.content.split(/(\s+)/).filter(Boolean), [reply.content]);
   const wordCount = useMemo(() => tokens.filter((token) => token.trim()).length, [tokens]);
+  // إزاحات تراكمية: النص الظاهر substring واحد بدل slice/join كل
+  // نبضة (كان O(n²) مع الردود الطويلة).
+  const offsets = useMemo(() => {
+    const out = [0];
+    for (const token of tokens) out.push(out[out.length - 1] + token.length);
+    return out;
+  }, [tokens]);
   const [visibleTokens, setVisibleTokens] = useState(0);
   const doneRef = useRef(false);
   const onDoneRef = useRef(onDone);
@@ -1642,7 +2000,7 @@ function StreamingAssistantBubble({
         finish();
         return;
       }
-      const lastWord = tokens.slice(0, index).reverse().find((token) => token.trim()) ?? '';
+      const lastWord = tokens[index - 1]?.trim() ? tokens[index - 1] : tokens[index - 2] ?? '';
       const pause = /[.!؟?،,؛:]$/.test(lastWord) ? 90 : 34;
       timer = setTimeout(tick, pause);
     };
@@ -1652,7 +2010,7 @@ function StreamingAssistantBubble({
     };
   }, [finish, reduceMotion, tokens, wordCount]);
 
-  const visibleText = tokens.slice(0, visibleTokens).join('');
+  const visibleText = reply.content.slice(0, offsets[visibleTokens] ?? reply.content.length);
   const rtl = isArabic(reply.content);
   // دخول ناعم في نفس مكان فقاعة النقط — انتقال بلا قفزة لأول كلمة.
   const enter = useSharedValue(reduceMotion ? 1 : 0);
@@ -1665,26 +2023,29 @@ function StreamingAssistantBubble({
   }));
   return (
     <Reanimated.View style={[styles.msgRow, styles.msgRowAi, enterStyle]}>
-      <NovaAvatar expression="typing" size={34} style={styles.aiMiniAvatar} />
-      <View style={[styles.aiBubble, { flexShrink: 1 }]}>
-        <Text
-          accessibilityLiveRegion="polite"
-          style={[
-            styles.streamingText,
-            rtl ? { textAlign: 'right', writingDirection: 'rtl' } : { textAlign: 'left', writingDirection: 'ltr' },
-          ]}>
-          {visibleText}
-          <Text style={styles.streamingCursor}>▍</Text>
-        </Text>
-        <View style={styles.aiMeta}>
-          <Text style={styles.aiTime}>{fmtTime(reply.created_at)}</Text>
-          <TouchableOpacity
-            onPress={onCopy}
-            hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
-            accessibilityRole="button">
-            <Text style={styles.copyBtn}>{copyLabel}</Text>
-          </TouchableOpacity>
-        </View>
+      <View style={styles.aiBubble}>
+        <Pressable
+          onLongPress={() => onLongPress(visibleText)}
+          delayLongPress={350}
+          accessibilityHint={optionsHint}
+          accessibilityActions={[{ name: 'longpress', label: optionsHint }]}
+          onAccessibilityAction={(event) => {
+            if (event.nativeEvent.actionName === 'longpress') onLongPress(visibleText);
+          }}>
+          <Text
+            style={[
+              styles.streamingText,
+              rtl ? { textAlign: 'right', writingDirection: 'rtl' } : { textAlign: 'left', writingDirection: 'ltr' },
+            ]}>
+            {stripMarkdownMarkers(visibleText)}
+            <Text style={styles.streamingCursor} accessibilityElementsHidden importantForAccessibility="no">▍</Text>
+          </Text>
+        </Pressable>
+        {copied ? (
+          <View style={styles.bubbleMeta}>
+            <Text style={styles.copiedText} accessibilityLiveRegion="polite">{copiedLabel}</Text>
+          </View>
+        ) : null}
       </View>
     </Reanimated.View>
   );

@@ -489,7 +489,7 @@ export default function UserProfile() {
             </Text>
           </View>
           {!isSelf ? (
-            <TouchableOpacity onPress={onTopMenu} hitSlop={2} style={styles.menuButton}>
+            <TouchableOpacity onPress={onTopMenu} hitSlop={2} style={styles.menuButton} accessibilityRole="button" accessibilityLabel={t('misc.a11yOptions')}>
               <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
             </TouchableOpacity>
           ) : null}
@@ -499,6 +499,8 @@ export default function UserProfile() {
         <View style={styles.identityRow}>
           <TouchableOpacity
             activeOpacity={avatar ? 0.7 : 1}
+            accessibilityRole="button"
+            accessibilityLabel={t('misc.a11yViewAvatar')}
             onPress={() => {
               // صورة الغلاف المدورة تفتح دائرة كاملة في النص؛
               // تحميلها لصاحبها بس (downloadable تحت)
