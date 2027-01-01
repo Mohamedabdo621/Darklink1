@@ -1,5 +1,5 @@
 import React, { useCallback, useState, useMemo, useRef } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Keyboard, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -90,14 +90,27 @@ export default function FollowList() {
     }, [load]),
   );
 
-  const visible = rows.filter((r) => {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      r.shown_name.toLowerCase().includes(q) ||
-      (r.username ?? '').toLowerCase().includes(q)
-    );
-  });
+  const visible = (() => {
+    const q = query.trim().toLowerCase().replace(/^@+/, '');
+    if (!q) return rows;
+    const qCode = q.replace(/[\s-]/g, '').toUpperCase();
+    const rank = (r: FollowUser): number => {
+      const username = (r.username ?? '').toLowerCase();
+      const name = r.shown_name.toLowerCase();
+      const code = (r.public_code ?? '').replace(/-/g, '').toUpperCase();
+      if (username === q || name === q || (code !== '' && code === qCode)) return 0;
+      if (username.startsWith(q) || name.startsWith(q) || (code !== '' && code.startsWith(qCode)))
+        return 1;
+      if (username.includes(q) || name.includes(q) || (code !== '' && code.includes(qCode)))
+        return 2;
+      return -1;
+    };
+    return rows
+      .map((r, i) => ({ r, i, rank: rank(r) }))
+      .filter((x) => x.rank >= 0)
+      .sort((a, b) => a.rank - b.rank || a.i - b.i)
+      .map((x) => x.r);
+  })();
 
   return (
     <Screen>
@@ -141,7 +154,22 @@ export default function FollowList() {
           onChangeText={setQuery}
           placeholder={t('common.search')}
           placeholderTextColor={colors.faint}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          autoComplete="off"
+          returnKeyType="search"
+          onSubmitEditing={() => Keyboard.dismiss()}
         />
+        {query ? (
+          <TouchableOpacity
+            onPress={() => setQuery('')}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={t('common.cancel')}>
+            <Ionicons name="close-circle" size={18} color={colors.faint} />
+          </TouchableOpacity>
+        ) : null}
       </View>
       ) : null}
 

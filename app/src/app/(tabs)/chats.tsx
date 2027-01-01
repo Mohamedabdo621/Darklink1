@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react'
 import {
   AppState,
   FlatList,
+  Keyboard,
   Platform,
   Pressable,
   StyleSheet,
@@ -37,6 +38,7 @@ import {
   toggleConversationFlag,
 } from '../../services/chat';
 import { avatarSignedUrl } from '../../services/profile';
+import { loadAllChatDrafts } from '../../lib/drafts';
 import { blockUser } from '../../services/social';
 import {
   TAB_CACHE_TTL_MS,
@@ -46,6 +48,7 @@ import {
   writeTabCache,
 } from '../../lib/tabCache';
 import { reportTabBarScroll } from '../../lib/tabBarScroll';
+import { releaseChatOpenLock } from '../../lib/navGuard';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { ROW_FETCH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fonts, spacing } from '../../theme';
@@ -83,6 +86,34 @@ function chatRowKey(r: ChatRow): string {
   return r.conversationId ?? `pending:${r.otherId}`;
 }
 
+/** رتبة مطابقة صف لبحث المحادثات: -1 لا مطابقة، 0 دقيقة
+ *  (يوزر/كود/اسم)، 1 بداية يوزر/كود/اسم، 2 احتواء في أيٍّ منها.
+ *  «@username» والكود بصيغه (A-1/a-1/a1) بيشتغلوا زي الاسم. */
+function chatSearchRank(r: ChatRow, rawQuery: string): number {
+  const q = rawQuery.trim().toLowerCase().replace(/^@+/, '');
+  if (!q) return 2;
+  const qCode = q.replace(/[\s-]/g, '').toUpperCase();
+  const username = (r.other?.username ?? '').toLowerCase();
+  const code = (r.other?.public_code ?? '').replace(/-/g, '').toUpperCase();
+  const names = [r.other?.shown_name, r.other?.display_name, r.other?.anonymous_alias]
+    .filter((x): x is string => !!x)
+    .map((x) => x.toLowerCase());
+  if (username === q || (code !== '' && code === qCode) || names.some((n) => n === q)) return 0;
+  if (
+    username.startsWith(q) ||
+    (code !== '' && qCode !== '' && code.startsWith(qCode)) ||
+    names.some((n) => n.startsWith(q))
+  )
+    return 1;
+  if (
+    username.includes(q) ||
+    (code !== '' && qCode !== '' && code.includes(qCode)) ||
+    names.some((n) => n.includes(q))
+  )
+    return 2;
+  return -1;
+}
+
 /** ترتيب القائمة: المثبتة أولًا، وبعدها أحدث نشاط. */
 function sortChatRows(rows: ChatRow[]): ChatRow[] {
   return rows.sort(
@@ -108,6 +139,11 @@ export default function Chats() {
   // هتسكرول بدل القايمة. الخلفية (wallpaper) مبتتلمسش.
   const { height: winH } = useWindowDimensions();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** قفل فتح متزامن: أول دوسة على صف تقفل كل الصفوف فورًا لحد ما
+   *  القائمة ترجع للتركيز — دوسات سريعة أثناء انتقال بطيء كانت
+   *  بتفتح نفس الشات 4 مرات فوق بعض. */
+  const openingRef = useRef(false);
+  const [openingKey, setOpeningKey] = useState<string | null>(null);
   /** الصف اللي الماوس فوقه على الويب (hover) — بيتظبط من onHoverIn/Out */
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   /** null = لسه بيتحمل (هياكل)؛ [] بعد التحميل = مفيش محادثات فعلًا */
@@ -116,6 +152,16 @@ export default function Chats() {
    *  بدل هياكل للأبد؛ الصفوف المعروضة/الكاش بيفضلوا زي ما هما تحته */
   const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState('');
+  /** مسودات الشاتات المحفوظة محليًا (conversationId → نص) —
+   *  معاينتها «مسودة: …» بتغطي معاينة آخر رسالة زي واتساب */
+  const [draftsByConv, setDraftsByConv] = useState<Record<string, string>>({});
+  const refreshDrafts = useCallback(async () => {
+    if (!activeIdentityId) return;
+    const map = await loadAllChatDrafts(activeIdentityId);
+    setDraftsByConv((prev) =>
+      JSON.stringify(prev) === JSON.stringify(map) ? prev : map,
+    );
+  }, [activeIdentityId]);
   /** فلترة نصية محلية: الكل / غير المقروء — من الصفوف المحملة بس */
   const [unreadOnly, setUnreadOnly] = useState(false);
   /** عرض قائمة طلبات الرسائل الواردة بدل القائمة الرئيسية */
@@ -129,6 +175,7 @@ export default function Chats() {
   /** مرآة الصفوف الحالية — تحديث الرقم بيقراها من غير ما يغيّر
    *  هوية الكولباك ويعيد تشغيل تأثير التركيز. */
   const rowsRef = useRef<ChatRow[] | null>(null);
+  const decideBusyRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     rowsRef.current = rows;
   }, [rows]);
@@ -430,16 +477,20 @@ export default function Chats() {
   }, [load]);
 
   useFocusEffect(
-    useCallback(
-      () =>
-        deferFocusWork(() => {
+    useCallback(() => {
+      // رجعنا للقائمة: حرّر قفل الفتح فورًا (فتح مقصود جديد يشتغل)
+      openingRef.current = false;
+      setOpeningKey(null);
+      releaseChatOpenLock();
+      return deferFocusWork(() => {
           load();
           // الرقم بيتحدث حتى لو القايمة نفسها جاية من الكاش (60 ثانية):
           // القراية حصلت من جوه الشات والكاش لسه فيه الرقم القديم.
           void refreshUnreadCounts();
-        }),
-      [load, refreshUnreadCounts],
-    ),
+          // المسودة اتكتبت/اتبعتت جوه الشات — معاينتها تتجدد مع الرجوع
+          void refreshDrafts();
+        });
+    }, [load, refreshUnreadCounts, refreshDrafts]),
   );
 
   /**
@@ -577,9 +628,27 @@ export default function Chats() {
    *  لسه ما اتعملش. */
   const openRow = async (item: ChatRow) => {
     if (!me || !item.otherId) return;
+    // قفل متزامن قبل أي حاجة: دوسة واحدة بس تفتح، والباقي يتجاهل
+    if (!isDesktopWeb) {
+      if (openingRef.current) return;
+      openingRef.current = true;
+      setOpeningKey(chatRowKey(item));
+      // مهلة أمان: لو الفتح فشل والقائمة لسه في المقدمة، حرّر
+      setTimeout(() => {
+        openingRef.current = false;
+        setOpeningKey(null);
+      }, 6000);
+    }
+    // بذرة هيدر الشات: الاسم والصورة من الصف نفسه من أول إطار،
+    // من غير حرف أولي وبعدين صورة
+    const seed = {
+      peerId: item.otherId,
+      peerName: item.other?.shown_name ?? '',
+      peerAvatar: item.avatar ?? '',
+    };
     if (item.conversationId) {
       if (isDesktopWeb) setSelectedId(item.conversationId);
-      else router.push({ pathname: '/chat/[id]', params: { id: item.conversationId } });
+      else router.push({ pathname: '/chat/[id]', params: { id: item.conversationId, ...seed } });
       return;
     }
     const cid = await getOrCreateConversation(item.otherId);
@@ -587,7 +656,7 @@ export default function Chats() {
       // الـ RPC فشل — افتح الشات الموجود لو فيه (مش هنمنع فتح الشات)
       if (item.conversationId) {
         if (isDesktopWeb) setSelectedId(item.conversationId);
-        else router.push({ pathname: '/chat/[id]', params: { id: item.conversationId } });
+        else router.push({ pathname: '/chat/[id]', params: { id: item.conversationId, ...seed } });
       }
       return;
     }
@@ -598,12 +667,19 @@ export default function Chats() {
       ),
     );
     if (isDesktopWeb) setSelectedId(cid);
-    else router.push({ pathname: '/chat/[id]', params: { id: cid } });
+    else router.push({ pathname: '/chat/[id]', params: { id: cid, ...seed } });
   };
 
   /** ديسكتوب: الشات المضمّن اتحلّ لشات تاني — ثبّت الدالة عشان
    *  الشات ميعيدش التحميل مع كل رسم (load بيعتمد عليها). */
   const onChatResolved = useCallback((id: string) => setSelectedId(id), []);
+
+  // ديسكتوب: تبديل/قفل الشات المضمّن بيحفظ مسودته عند الفك —
+  // القراءة بتعدّي على سلسلة المسودات نفسها فبتشوف الحفظ ده
+  useEffect(() => {
+    const timer = setTimeout(() => void refreshDrafts(), 0);
+    return () => clearTimeout(timer);
+  }, [selectedId, refreshDrafts]);
 
   const removeRow = (item: ChatRow) => {
     setRows((prev) => {
@@ -723,6 +799,10 @@ export default function Chats() {
    *  القبول بينقل الصف للقائمة الرئيسية، والرفض بيشيله خالص. */
   const decideRequest = async (item: ChatRow, accept: boolean) => {
     if (!item.conversationId) return;
+    const decideKey = chatRowKey(item);
+    if (decideBusyRef.current.has(decideKey)) return;
+    decideBusyRef.current.add(decideKey);
+    try {
     const prevRows = rowsRef.current;
     let next: ChatRow[] = prevRows ?? [];
     // متفائل في العرض بس — الكاش مبيتكتبش إلا بعد تأكيد الخادم
@@ -747,6 +827,9 @@ export default function Chats() {
       // نجاح مؤكد — يتسجل حتى لو النتيجة فراغ (رفض آخر طلب)
       void writeTabCache(cacheKey, next, { allowEmpty: true });
     }
+    } finally {
+      decideBusyRef.current.delete(decideKey);
+    }
   };
 
   /** بحث بالاسم في المحادثات — الكتم هنا هو نفسه muted_for في القاعدة
@@ -754,15 +837,19 @@ export default function Chats() {
    *  الاسم؛ الكتم ده هو اللي بيوقف إشعارات الدفع كمان (الخادم بيقرأه).
    *  الطلبات الواردة pending بره القائمة الرئيسية — ليها قائمتها. */
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     const base = showRequests
       ? requestRows
       : (rows ?? []).filter((r) => !isIncomingRequest(r));
-    return base.filter(
-      (r) =>
-        (!unreadOnly || r.unread > 0) &&
-        (!q || (r.other?.shown_name ?? '').toLowerCase().includes(q)),
-    );
+    const visible = base.filter((r) => !unreadOnly || r.unread > 0);
+    if (!q) return visible;
+    // بحث بالاسم/اليوزر/الكود — المطابقة الدقيقة أولًا، وجوه
+    // نفس الرتبة ترتيب القائمة (مثبت/أحدث) بيفضل زي ما هو
+    return visible
+      .map((r, i) => ({ r, i, rank: chatSearchRank(r, q) }))
+      .filter((x) => x.rank >= 0)
+      .sort((a, b) => a.rank - b.rank || a.i - b.i)
+      .map((x) => x.r);
   }, [rows, requestRows, showRequests, isIncomingRequest, query, unreadOnly]);
 
   // جسم القايمة (هيدر + بحث + صفوف) — بيتشارك بين عرض الموبايل
@@ -815,13 +902,19 @@ export default function Chats() {
           placeholderTextColor={colors.faint}
           cursorColor={colors.primaryBright}
           selectionColor={colors.primaryBright}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          autoComplete="off"
           returnKeyType="search"
+          onSubmitEditing={() => Keyboard.dismiss()}
         />
         {query ? (
           <TouchableOpacity
             onPress={() => setQuery('')}
             style={styles.searchClear}
-            accessibilityRole="button">
+            accessibilityRole="button"
+            accessibilityLabel={t('misc.a11yClearSearch')}>
             <Ionicons name="close-circle" size={18} color={colors.muted} />
           </TouchableOpacity>
         ) : null}
@@ -881,7 +974,12 @@ export default function Chats() {
             </Text>
           )
         }
-        renderItem={({ item }) => (
+        renderItem={({ item }) => {
+          // مسودة محفوظة للشات ده؟ معاينتها بتغطي آخر رسالة
+          const draft = item.conversationId
+            ? (draftsByConv[item.conversationId] ?? '').replace(/\s+/g, ' ').trim()
+            : '';
+          return (
       <Pressable
         style={({ pressed }) => [
           styles.row,
@@ -889,6 +987,7 @@ export default function Chats() {
           isDesktopWeb && selectedId === item.conversationId && styles.rowSelected,
           hoveredId === chatRowKey(item) && Platform.OS === 'web' && styles.rowHover,
           pressed && { opacity: 0.75 },
+          openingKey !== null && openingKey !== chatRowKey(item) && { opacity: 0.55 },
         ]}
         onHoverIn={() => setHoveredId(chatRowKey(item))}
         onHoverOut={() =>
@@ -916,7 +1015,7 @@ export default function Chats() {
             {item.muted ? t('misc.mutedChat') : ''}
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}>
-            {item.previewIcon ? (
+            {!draft && item.previewIcon ? (
               <Ionicons
                 name={item.previewIcon}
                 size={14}
@@ -927,12 +1026,21 @@ export default function Chats() {
               style={[
                 styles.preview,
                 { marginTop: 0, flexShrink: 1 },
-                !item.preview && styles.previewEmpty,
-                item.unread > 0 && styles.previewUnread,
+                !draft && !item.preview && styles.previewEmpty,
+                !draft && item.unread > 0 && styles.previewUnread,
               ]}
               numberOfLines={1}>
-              {item.mine && item.preview ? t('chats.you') : ''}
-              {item.preview || t('chats.noMessages')}
+              {draft ? (
+                <>
+                  <Text style={styles.draftLabel}>{t('chats.draft')} </Text>
+                  {draft}
+                </>
+              ) : (
+                <>
+                  {item.mine && item.preview ? t('chats.you') : ''}
+                  {item.preview || t('chats.noMessages')}
+                </>
+              )}
             </Text>
           </View>
         </View>
@@ -964,7 +1072,8 @@ export default function Chats() {
           </View>
         )}
       </Pressable>
-        )}
+          );
+        }}
       />
     </>
   );
@@ -1143,6 +1252,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.accent,
   },
   previewUnread: { color: colors.text, fontWeight: fonts.weights.bold },
+  /** «مسودة:» بنفسجية عريضة — العلامة الوحيدة الملونة في المعاينة */
+  draftLabel: { color: colors.primaryBright, fontWeight: fonts.weights.bold },
   /** صف طلبات الرسائل + شارة العدد */
   requestsRow: {
     flexDirection: 'row',

@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   Share,
   StyleSheet,
   Text,
@@ -28,6 +29,7 @@ import {
 } from '../services/chat';
 import { appAlert } from '../lib/dialog';
 import * as Clipboard from 'expo-clipboard';
+import { createPostStoryCard, createTextStory } from '../services/stories';
 
 /**
  * ورقة «ابعتها لحد» زي إنستجرام (قرار Alex 2026-12-16): سهم الإرسال
@@ -48,8 +50,8 @@ export function SharePostSheet({
   visible: boolean;
   onClose: () => void;
 }) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { colors, resolved } = useTheme();
+  const styles = useMemo(() => makeStyles(colors, resolved === 'dark'), [colors, resolved]);
   const { t } = useTranslation();
   const [people, setPeople] = useState<FollowUser[]>([]);
   const [avatars, setAvatars] = useState<Record<string, string | null>>({});
@@ -90,13 +92,25 @@ export function SharePostSheet({
   }, [visible, currentUserId]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim().toLowerCase().replace(/^@+/, '');
     if (!q) return people;
-    return people.filter(
-      (u) =>
-        u.shown_name.toLowerCase().includes(q) ||
-        (u.username ?? '').toLowerCase().includes(q),
-    );
+    const qCode = q.replace(/[\s-]/g, '').toUpperCase();
+    const rank = (u: FollowUser): number => {
+      const username = (u.username ?? '').toLowerCase();
+      const name = u.shown_name.toLowerCase();
+      const code = (u.public_code ?? '').replace(/-/g, '').toUpperCase();
+      if (username === q || name === q || (code !== '' && code === qCode)) return 0;
+      if (username.startsWith(q) || name.startsWith(q) || (code !== '' && code.startsWith(qCode)))
+        return 1;
+      if (username.includes(q) || name.includes(q) || (code !== '' && code.includes(qCode)))
+        return 2;
+      return -1;
+    };
+    return people
+      .map((u, i) => ({ u, i, rank: rank(u) }))
+      .filter((x) => x.rank >= 0)
+      .sort((a, b) => a.rank - b.rank || a.i - b.i)
+      .map((x) => x.u);
   }, [people, query]);
 
   const toggle = (id: string) =>
@@ -107,8 +121,17 @@ export function SharePostSheet({
       return next;
     });
 
+  const shareBusyRef = useRef(false);
   const doSend = async () => {
-    if (selected.size === 0 || sending) return;
+    if (selected.size === 0 || sending || shareBusyRef.current) return;
+    shareBusyRef.current = true;
+    try {
+      await doSendOnce();
+    } finally {
+      shareBusyRef.current = false;
+    }
+  };
+  const doSendOnce = async () => {
     // إرسال المنشور بنفس نبضة إرسال الشات
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setSending(true);
@@ -164,8 +187,6 @@ export function SharePostSheet({
     }
   };
 
-  const isVideo = false;
-
   // مشاركة خارج البرنامج (قرار Alex 2027-01-01): ورقة نظام التشغيل
   // لأي تطبيق — نص المنشور + رابط صفحته على الموقع، والصورة كملف
   // لو المنشور فيه صورة. الرابط بيفتح صفحة المنشور/التحميل على
@@ -175,7 +196,8 @@ export function SharePostSheet({
   const [linkCopied, setLinkCopied] = useState(false);
 
   const shareOutside = async () => {
-    if (sharingOutside) return;
+    if (sharingOutside || shareBusyRef.current) return;
+    shareBusyRef.current = true;
     setSharingOutside(true);
     try {
       // دايمًا رسالة واحدة: النص + الكاتب + رابط المنشور، ومنشور
@@ -201,6 +223,7 @@ export function SharePostSheet({
     } catch {
       // إلغاء المستخدم أو فشل صامت — الورقة تفضل مفتوحة
     } finally {
+      shareBusyRef.current = false;
       setSharingOutside(false);
     }
   };
@@ -211,194 +234,202 @@ export function SharePostSheet({
     setTimeout(() => setLinkCopied(false), 1600);
   };
 
+  const [addingStory, setAddingStory] = useState(false);
+  const [storyPct, setStoryPct] = useState<number | null>(null);
+  const [storyDone, setStoryDone] = useState(false);
+  const addToStory = async () => {
+    if (addingStory || storyDone || shareBusyRef.current) return;
+    shareBusyRef.current = true;
+    try {
+      await addToStoryOnce();
+    } finally {
+      shareBusyRef.current = false;
+    }
+  };
+  const addToStoryOnce = async () => {
+    setAddingStory(true);
+    setStoryPct(0);
+    const body = (post.body ?? '').trim();
+    const text = [body, t('timeline.shareOutsideText', { body: '', author: post.shown_name, link: postLink }).trim()]
+      .filter(Boolean).join('\n\n').slice(0, 500);
+    // الكارت المرسوم الأول، وأي فشل فيه بيقع بصمت على ستوري نصية
+    const ok =
+      (await createPostStoryCard(currentUserId, post, 'all', setStoryPct).catch(() => false)) ||
+      (await createTextStory(currentUserId, text).catch(() => false));
+    setAddingStory(false);
+    setStoryPct(null);
+    if (!ok) { appAlert(t('common.error'), t('timeline.shareSendFailed')); return; }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    setStoryDone(true);
+    setTimeout(onClose, 650);
+  };
+  const allFilteredSelected = filtered.length > 0 && filtered.every((u) => selected.has(u.user_id));
+  const toggleSelectAll = () => setSelected((prev) => {
+    const next = new Set(prev);
+    if (allFilteredSelected) filtered.forEach((u) => next.delete(u.user_id));
+    else filtered.forEach((u) => next.add(u.user_id));
+    return next;
+  });
+
   return (
-    <SmoothSheet
-      visible={visible}
-      onClose={onClose}
-      dragHandleOnly
-      keyboardAvoiding
-      sheetStyle={styles.sheet}>
-  <Text style={styles.title}>
-    {isVideo ? t('timeline.shareSendVideo') : t('timeline.shareSendPost')}
-  </Text>
-  <View style={styles.outsideRow}>
-    <TouchableOpacity
-      style={styles.outsideBtn}
-      activeOpacity={0.7}
-      disabled={sharingOutside}
-      onPress={() => void shareOutside()}>
-      {sharingOutside ? (
-        <ActivityIndicator color={colors.accent} />
+    <SmoothSheet visible={visible} onClose={onClose} dragHandleOnly keyboardAvoiding sheetStyle={styles.sheet}>
+      <View style={styles.searchWrap}>
+        <View style={styles.searchRow}>
+          <Ionicons name="search-outline" size={18} color={colors.muted} />
+          <TextInput style={styles.searchInput} value={query} onChangeText={setQuery}
+            placeholder={t('timeline.shareSearch')} placeholderTextColor={colors.faint} returnKeyType="search"
+            autoCapitalize="none" autoCorrect={false} spellCheck={false} autoComplete="off"
+            onSubmitEditing={() => Keyboard.dismiss()} />
+          {query ? (
+            <TouchableOpacity style={styles.clearBtn} onPress={() => setQuery('')} accessibilityLabel={t('common.cancel')}>
+              <Ionicons name="close-circle" size={18} color={colors.muted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+        <TouchableOpacity style={[styles.groupBtn, allFilteredSelected && styles.groupBtnOn]} activeOpacity={0.7}
+          onPress={toggleSelectAll} accessibilityLabel={t('timeline.shareSelectAll')}>
+          <Ionicons name="people-outline" size={21} color={allFilteredSelected ? colors.white : colors.text} />
+          <Ionicons name="add" size={13} color={allFilteredSelected ? colors.white : colors.text} style={styles.groupPlus} />
+        </TouchableOpacity>
+      </View>
+
+      {loading ? (
+        <ActivityIndicator color={colors.accent} style={styles.loading} />
       ) : (
-        <Ionicons name="share-outline" size={20} color={colors.accent} />
+        <FlatList
+          data={filtered}
+          keyExtractor={(u) => u.user_id}
+          numColumns={3}
+          style={styles.grid}
+          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={styles.gridContent}
+          showsVerticalScrollIndicator={false}
+          ListEmptyComponent={<Text style={styles.empty}>{t('timeline.shareNoPeople')}</Text>}
+          renderItem={({ item }) => {
+            const on = selected.has(item.user_id);
+            return (
+              <TouchableOpacity style={styles.cell} activeOpacity={0.75} onPress={() => toggle(item.user_id)}
+                accessibilityLabel={item.shown_name} accessibilityState={{ selected: on }}>
+                <View style={[styles.avatarRing, on && styles.avatarRingOn]}>
+                  <Avatar uri={avatars[item.user_id] ?? null} name={item.shown_name} size={68} />
+                  {on ? (
+                    <View style={styles.checkBadge}>
+                      <Ionicons name="checkmark" size={14} color={colors.white} />
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={[styles.name, on && styles.nameOn]} numberOfLines={2}>{item.shown_name}</Text>
+              </TouchableOpacity>
+            );
+          }}
+        />
       )}
-      <Text style={styles.outsideText}>{t('timeline.shareOutside')}</Text>
-    </TouchableOpacity>
-    <TouchableOpacity
-      style={styles.outsideBtn}
-      activeOpacity={0.7}
-      onPress={() => void copyLink()}>
-      <Ionicons
-        name={linkCopied ? 'checkmark' : 'link-outline'}
-        size={20}
-        color={colors.accent}
-      />
-      <Text style={styles.outsideText}>{t('timeline.shareCopyLink')}</Text>
-    </TouchableOpacity>
-  </View>
-  <View style={styles.searchRow}>
-    <Ionicons name="search" size={18} color={colors.muted} />
-    <TextInput
-      style={styles.searchInput}
-      value={query}
-      onChangeText={setQuery}
-      placeholder={t('timeline.shareSearch')}
-      placeholderTextColor={colors.faint}
-    />
-  </View>
-  {loading ? (
-    <ActivityIndicator color={colors.accent} style={styles.loading} />
-  ) : (
-    <FlatList
-      data={filtered}
-      keyExtractor={(u) => u.user_id}
-      style={styles.list}
-      ListEmptyComponent={<Text style={styles.empty}>{t('timeline.shareNoPeople')}</Text>}
-      renderItem={({ item }) => {
-        const on = selected.has(item.user_id);
-        return (
-          <TouchableOpacity
-            style={styles.row}
-            activeOpacity={0.7}
-            onPress={() => toggle(item.user_id)}>
-            <Avatar uri={avatars[item.user_id] ?? null} name={item.shown_name} size={44} />
-            <View style={styles.rowText}>
-              <Text style={styles.name} numberOfLines={1}>
-                {item.shown_name}
+
+      {selected.size > 0 ? (
+        <View style={styles.sendWrap}>
+          <TextInput style={styles.messageInput} value={message} onChangeText={setMessage}
+            placeholder={t('timeline.shareMessagePlaceholder')} placeholderTextColor={colors.faint} />
+          <TouchableOpacity style={styles.sendBtn} disabled={sending} onPress={() => void doSend()}>
+            {sending ? <ActivityIndicator color={colors.white} /> : (
+              <Text style={styles.sendText}>
+                {selected.size > 1 ? t('timeline.shareSendToCount', { count: selected.size }) : t('timeline.send')}
               </Text>
-              {item.username ? (
-                <Text style={styles.username} numberOfLines={1}>
-                  @{item.username}
-                </Text>
-              ) : null}
-            </View>
-            <View style={[styles.check, on && styles.checkOn]}>
-              {on ? <Ionicons name="checkmark" size={16} color={colors.white} /> : null}
-            </View>
+            )}
           </TouchableOpacity>
-        );
-      }}
-    />
-  )}
-  <TextInput
-    style={styles.messageInput}
-    value={message}
-    onChangeText={setMessage}
-    placeholder={t('timeline.shareMessagePlaceholder')}
-    placeholderTextColor={colors.faint}
-  />
-  <TouchableOpacity
-    style={[styles.sendBtn, selected.size === 0 && styles.sendBtnOff]}
-    disabled={selected.size === 0 || sending}
-    onPress={() => void doSend()}>
-    {sending ? (
-      <ActivityIndicator color={colors.white} />
-    ) : (
-      <Text style={styles.sendText}>
-        {selected.size > 1
-          ? t('timeline.shareSendToCount', { count: selected.size })
-          : t('timeline.send')}
-      </Text>
-    )}
-  </TouchableOpacity>
+        </View>
+      ) : null}
+
+      <View style={styles.actionRow}>
+        <TouchableOpacity style={styles.action} activeOpacity={0.7} disabled={sharingOutside} onPress={() => void shareOutside()}>
+          <View style={styles.actionCircle}>
+            {sharingOutside ? <ActivityIndicator color={colors.white} /> :
+              <Ionicons name="chatbubble-ellipses-outline" size={24} color={colors.text} />}
+          </View>
+          <Text style={styles.actionLabel} numberOfLines={1}>WhatsApp</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.action} activeOpacity={0.7} disabled={addingStory} onPress={() => void addToStory()}>
+          <View style={styles.actionCircle}>
+            {addingStory ? <Text style={{ color: colors.accent, fontWeight: '800', fontSize: 13 }}>{storyPct ?? 0}%</Text> :
+              <Ionicons name={storyDone ? 'checkmark' : 'add-circle-outline'} size={26} color={colors.text} />}
+          </View>
+          <Text style={styles.actionLabel} numberOfLines={1}>{storyDone ? t('timeline.shareStoryDone') : t('timeline.shareAddStory')}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.action} activeOpacity={0.7} onPress={() => void copyLink()}>
+          <View style={styles.actionCircle}>
+            <Ionicons name={linkCopied ? 'checkmark' : 'link-outline'} size={24} color={colors.text} />
+          </View>
+          <Text style={styles.actionLabel} numberOfLines={1}>{t('timeline.shareCopyLink')}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.action} activeOpacity={0.7} disabled={sharingOutside} onPress={() => void shareOutside()}>
+          <View style={styles.actionCircle}>
+            <Ionicons name="share-outline" size={24} color={colors.text} />
+          </View>
+          <Text style={styles.actionLabel} numberOfLines={1}>{t('timeline.shareMore')}</Text>
+        </TouchableOpacity>
+      </View>
     </SmoothSheet>
   );
 }
 
-const makeStyles = (colors: ThemeColors) =>
+const makeStyles = (colors: ThemeColors, isDark: boolean) =>
   StyleSheet.create({
     sheet: {
-      backgroundColor: colors.sheet,
+      backgroundColor: isDark ? '#12101c' : colors.sheet,
       borderTopStartRadius: 28,
       borderTopEndRadius: 28,
       paddingHorizontal: spacing.md,
-      paddingBottom: spacing.lg,
+      paddingBottom: spacing.md,
       paddingTop: spacing.sm,
-      maxHeight: '82%',
+      height: '88%',
     },
-    title: {
-      color: colors.text,
-      fontSize: fonts.sizes.lg,
-      fontWeight: '800',
-      textAlign: 'center',
-      marginBottom: spacing.md,
-    },
-    outsideRow: {
-      flexDirection: 'row',
-      gap: spacing.sm,
-      marginBottom: spacing.md,
-    },
-    outsideBtn: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: spacing.xs,
-      backgroundColor: colors.surface,
-      borderRadius: radius.full,
-      minHeight: 48,
-      paddingHorizontal: spacing.sm,
-    },
-    outsideText: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.sm },
+    searchWrap: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
     searchRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.sm,
-      backgroundColor: colors.surface,
-      borderRadius: radius.full,
-      paddingHorizontal: spacing.md,
-      minHeight: 44,
+      flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+      backgroundColor: colors.surface, borderRadius: radius.full,
+      paddingHorizontal: spacing.md, minHeight: 48,
     },
-    // بلا صندوق/إطار حوالين الحقل — المؤشر بس (قاعدة الحقول الثابتة)
     searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md, paddingVertical: 8 },
-    loading: { paddingVertical: spacing.xl },
-    list: { marginTop: spacing.sm },
+    clearBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+    groupBtn: {
+      width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface,
+      alignItems: 'center', justifyContent: 'center',
+    },
+    groupBtnOn: { backgroundColor: colors.accent },
+    groupPlus: { position: 'absolute', top: 7, end: 7 },
+    loading: { flex: 1, paddingVertical: spacing.xl },
+    grid: { flex: 1 },
+    gridContent: { paddingBottom: spacing.sm },
+    gridRow: { justifyContent: 'space-between' },
     empty: { color: colors.muted, textAlign: 'center', paddingVertical: spacing.xl },
-    row: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.sm,
-      minHeight: 60,
-      paddingVertical: spacing.xs,
+    cell: { width: '31%', alignItems: 'center', paddingVertical: spacing.sm, minHeight: 112 },
+    avatarRing: {
+      width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center',
+      borderWidth: 2.5, borderColor: 'transparent',
     },
-    rowText: { flex: 1, minWidth: 0 },
-    name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
-    username: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 1 },
-    check: {
-      width: 26,
-      height: 26,
-      borderRadius: 13,
-      borderWidth: 1.5,
-      borderColor: colors.sheetHandle,
-      alignItems: 'center',
-      justifyContent: 'center',
+    avatarRingOn: { borderColor: colors.accent },
+    checkBadge: {
+      position: 'absolute', bottom: 0, end: 0, width: 24, height: 24, borderRadius: 12,
+      backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center',
+      borderWidth: 2, borderColor: isDark ? '#12101c' : colors.sheet,
     },
-    checkOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-    messageInput: {
-      color: colors.text,
-      fontSize: fonts.sizes.md,
-      minHeight: 44,
-      marginTop: spacing.sm,
-      paddingVertical: spacing.xs,
-    },
+    name: { color: colors.text, fontSize: fonts.sizes.sm, textAlign: 'center', marginTop: 6, lineHeight: 17 },
+    nameOn: { fontWeight: '800' },
+    sendWrap: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.surfaceLight, paddingTop: spacing.xs },
+    messageInput: { color: colors.text, fontSize: fonts.sizes.md, minHeight: 44, paddingVertical: spacing.xs },
     sendBtn: {
-      backgroundColor: colors.accent,
-      borderRadius: radius.full,
-      minHeight: 50,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: spacing.sm,
+      backgroundColor: colors.accent, borderRadius: radius.full, minHeight: 50,
+      alignItems: 'center', justifyContent: 'center', marginBottom: spacing.sm,
     },
-    sendBtnOff: { opacity: 0.45 },
     sendText: { color: colors.white, fontWeight: '800', fontSize: fonts.sizes.md },
+    actionRow: {
+      flexDirection: 'row', justifyContent: 'space-between',
+      borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.surfaceLight,
+      paddingTop: spacing.sm,
+    },
+    action: { flex: 1, alignItems: 'center', gap: 5, minHeight: 72, justifyContent: 'center' },
+    actionCircle: {
+      width: 54, height: 54, borderRadius: 27, backgroundColor: colors.surface,
+      alignItems: 'center', justifyContent: 'center',
+    },
+    actionLabel: { color: colors.text, fontSize: 11, textAlign: 'center' },
   });

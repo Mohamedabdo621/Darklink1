@@ -13,14 +13,22 @@ function retentionCutoffISO(): string {
   ).toISOString();
 }
 
-export async function fetchNotifications(userId: string): Promise<AppNotification[]> {
+/** حجم صفحة الإشعارات — الشاشة بتكمّل بعدها عند التمرير لآخر القائمة */
+export const NOTIFICATIONS_PAGE_SIZE = 60;
+
+export async function fetchNotifications(
+  userId: string,
+  offset = 0,
+): Promise<AppNotification[]> {
   const { data, error } = await supabase
     .from('notifications')
     .select('*')
     .eq('user_id', userId)
     .gte('created_at', retentionCutoffISO())
+    // ترتيب ثانوي بالمعرف: صفحات ثابتة حتى لو إشعارين بنفس اللحظة
     .order('created_at', { ascending: false })
-    .limit(60);
+    .order('id', { ascending: false })
+    .range(offset, offset + NOTIFICATIONS_PAGE_SIZE - 1);
   if (error) throw error;
   return (data ?? []) as AppNotification[];
 }
@@ -136,15 +144,17 @@ export async function markAllNotificationsRead(userId: string): Promise<void> {
     .eq('is_read', false);
 }
 
-/** تعليم إشعارات اتشافت فعلًا بس — فتح الشاشة أوفلاين والمغادرة
- *  ما يعلّمش الكل مقروء وهو ما اتعرضش أصلًا. */
-export async function markNotificationsRead(ids: string[]): Promise<void> {
-  if (!ids.length) return;
-  await supabase
+/** تعليم إشعارات اتشافت فعلًا بس — فتح الشاشة أوفلاين ما يعلّمش
+ *  حاجة ما اتعرضتش أصلًا. بيرجع نجاح الخادم عشان الشارة التفاؤلية
+ *  ترجع لو التعليم فشل بدل ما تختفي كذبًا. */
+export async function markNotificationsRead(ids: string[]): Promise<boolean> {
+  if (!ids.length) return true;
+  const { error } = await supabase
     .from('notifications')
     .update({ is_read: true })
     .in('id', ids)
     .eq('is_read', false);
+  return !error;
 }
 
 /** تفاصيل عرض الإشعار: الفاعل (اسم/صورة) ومقتطف النص إن توفر فعلاً.

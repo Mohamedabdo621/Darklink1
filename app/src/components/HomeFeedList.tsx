@@ -40,6 +40,7 @@ import {
   type PostMediaItem,
 } from '../services/feed';
 import type { Post } from '../lib/types';
+import { FEED_DECELERATION_RATE } from '../lib/scrollPhysics';
 
 /** ثابت على مستوى الوحدة: FlatList بيمنع تغيير viewabilityConfig
  *  بعد التركيب، فمينفعش يتعاد إنشاؤه مع كل رسم. */
@@ -296,6 +297,11 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
       removeClippedSubviews={false}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
+      // فيزياء طبيعية: تباطؤ أهدى من الافتراضي فالسحبة الصغيرة
+      // ما تفضلش ماشية بسرعة (scrollPhysics) — بلا snap/momentum
+      // hacks. throttle 16 = كل فريم، لازم لسلاسة إخفاء الشريط
+      // وNova، والمعالج خفيف (refs وعتبات بس).
+      decelerationRate={FEED_DECELERATION_RATE}
       scrollEventThrottle={16}
       onScroll={(e) => onScrollY(e.nativeEvent.contentOffset.y)}
     />

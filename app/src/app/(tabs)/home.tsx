@@ -16,8 +16,8 @@ import HomeFeedList, {
 } from '../../components/HomeFeedList';
 import { subscribeHomeTabScrollRefresh } from '../../lib/homeTabPress';
 import CreateSheet from '../../components/CreateSheet';
+import { NovaAvatar, type NovaExpression } from '../../components/NovaAvatar';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fetchTimeline } from '../../services/timeline';
 import {
@@ -31,6 +31,11 @@ import { fetchMyViewedStoryIds, fetchStories } from '../../services/stories';
 import { avatarSignedUrl } from '../../services/profile';
 import { fetchPublicProfile } from '../../services/social';
 import { fetchUnreadNotifications } from '../../services/notifications';
+import {
+  isUnreadNotificationsKnown,
+  setUnreadNotificationsCount,
+  useUnreadNotificationsCount,
+} from '../../lib/unreadNotifications';
 import { askNotificationPermissionOnce } from '../../services/push';
 import {
   TAB_CACHE_TTL_MS,
@@ -65,6 +70,17 @@ interface StoryGroup {
   expiresAt?: string | null;
 }
 
+/** ترتيب صف الستوري: قصتي أولًا، ثم اللي فيه جديد مشفتهوش،
+ *  ثم اللي اتشاف كله — وجوّه كل مجموعة الترتيب الأصلي (الأحدث)
+ *  ثابت، فالصف ما بيتنططش بين تحديث والتاني. */
+function sortStoryGroups(groups: StoryGroup[]): StoryGroup[] {
+  return [...groups].sort(
+    (a, b) =>
+      Number(b.mine) - Number(a.mine) ||
+      Number(b.hasUnseen) - Number(a.hasUnseen),
+  );
+}
+
 export default function Home() {
   const { colors } = useTheme();
   const isDesktopWeb = useIsDesktopWeb();
@@ -73,7 +89,9 @@ export default function Home() {
   const { t } = useTranslation();
   const { profile, activeIdentityId, isMyIdentityId } = useAuth();
   const [avatar, setAvatar] = useState<string | null>(null);
-  const [unreadNotifs, setUnreadNotifs] = useState(0);
+  // شارة الجرس من مخزن مشترك: شاشة الإشعارات بتنقّصها لحظيًا عند
+  // التعليم كمقروء، فالرجوع للرئيسية ما يستناش إعادة جلب/كاش
+  const unreadNotifs = useUnreadNotificationsCount();
   // تأرجح هادي للجرس لما يوصل إشعار جديد
   const [bellSwing] = useState(() => new Animated.Value(0));
   const prevUnreadRef = useRef(0);
@@ -125,17 +143,22 @@ export default function Home() {
     readTabCache<HomeCache>(cacheKey).then((c) => {
       if (!live || !c || networkLoadedRef.current) return;
       setAvatar(c.data.avatar);
-      setUnreadNotifs(c.data.unreadNotifs);
+      // كاش قديم ما يغطيش عدد أحدث اتعرف في الجلسة دي (تعليم مقروء)
+      if (!isUnreadNotificationsKnown()) {
+        setUnreadNotificationsCount(c.data.unreadNotifs);
+      }
       // ستوري منتهية ما تظهرش من الكاش أوفلاين: مجموعة انتهاؤها
       // عدى بتتشال، وكاش قديم بلا انتهاء وعمره أكتر من 24 ساعة
       // (عمر الستوري) مجموعاته منتهية حتمًا.
       const nowMs = Date.now();
       const cacheTooOldForStories = nowMs - c.savedAt > 24 * 60 * 60 * 1000;
       setStoryGroups(
-        (c.data.storyGroups ?? []).filter((g) => {
-          if (g.expiresAt) return new Date(g.expiresAt).getTime() > nowMs;
-          return !cacheTooOldForStories;
-        }),
+        sortStoryGroups(
+          (c.data.storyGroups ?? []).filter((g) => {
+            if (g.expiresAt) return new Date(g.expiresAt).getTime() > nowMs;
+            return !cacheTooOldForStories;
+          }),
+        ),
       );
       // كاش فاضي ميختمش طزاجة — التحميل الجاي لازم يحصل فعلًا
       if (!isEmptyTabCacheData(c.data)) lastLoadRef.current = c.savedAt;
@@ -178,7 +201,7 @@ export default function Home() {
     const shownAvatar =
       avatarUrl ?? (profile.avatar_url ? avatarRef.current : null);
     setAvatar(shownAvatar);
-    setUnreadNotifs(unread);
+    setUnreadNotificationsCount(unread);
     // الستوري: تجميع حسب المستخدم + حالة المشاهدة (لافندر / رصاصي)
     const byUser = new Map<string, Story[]>();
     for (const s of stories) {
@@ -217,10 +240,10 @@ export default function Home() {
         };
       }),
     );
-    groups.sort((a, b) => Number(b.mine) - Number(a.mine));
+    const sortedGroups = sortStoryGroups(groups);
     // الوصول هنا = نجاح مؤكد لكل الجلبات (أي فشل بيرمي وبيقع في
     // catch) — حتى ستوري فاضية فعلًا بتتطبق وبتتختم وبتتكتب
-    setStoryGroups(groups);
+    setStoryGroups(sortedGroups);
     setFirstLoaded(true);
     setHeaderLoadError(false);
     lastLoadRef.current = Date.now();
@@ -231,7 +254,7 @@ export default function Home() {
         {
           avatar: shownAvatar,
           unreadNotifs: unread,
-          storyGroups: groups,
+          storyGroups: sortedGroups,
         } satisfies HomeCache,
         { allowEmpty: true },
       );
@@ -267,14 +290,17 @@ export default function Home() {
     // مجموعة فاضية = لا معلومة (فشل بيرجع فاضي زي «مشفتش حاجة») —
     // متقلبش براويز اتشافت خلاص لرصاصي/لافندر بالغلط
     if (viewed.size === 0) return;
+    // اللي اتشاف بيتراجع ورا اللي لسه فيه جديد فورًا عند الرجوع
     setStoryGroups((prev) =>
-      prev.map((g) =>
-        g.mine
-          ? g
-          : {
-              ...g,
-              hasUnseen: (g.storyIds ?? []).some((id) => !viewed.has(id)),
-            },
+      sortStoryGroups(
+        prev.map((g) =>
+          g.mine
+            ? g
+            : {
+                ...g,
+                hasUnseen: (g.storyIds ?? []).some((id) => !viewed.has(id)),
+              },
+        ),
       ),
     );
   }, [profile]);
@@ -699,6 +725,7 @@ export default function Home() {
   // الشيت/الحوار: خيارات البوست شيت داخلي في PostCard ومفيش إشارة
   // بتوصل هنا، فإخفاؤها معاه محتاج منطق جديد بره النطاق — متعملش.
   const [novaHidden, setNovaHidden] = useState(false);
+  const [novaExpression, setNovaExpression] = useState<NovaExpression>('greeting');
   const [novaAnim] = useState(() => new Animated.Value(1));
   const [novaFloatAnim] = useState(() => new Animated.Value(0));
   const [homeFocused, setHomeFocused] = useState(false);
@@ -743,7 +770,9 @@ export default function Home() {
   useFocusEffect(
     useCallback(() => {
       setHomeFocused(true);
-      return () => setHomeFocused(false);
+      setNovaExpression('greeting');
+      const timer = setTimeout(() => setNovaExpression('idle'), 2200);
+      return () => { setHomeFocused(false); clearTimeout(timer); };
     }, []),
   );
 
@@ -883,7 +912,13 @@ export default function Home() {
             <TouchableOpacity
               onPress={() => router.push('/notifications')}
               style={styles.bell}
-              hitSlop={2}>
+              hitSlop={2}
+              accessibilityRole="button"
+              accessibilityLabel={
+                firstLoaded && unreadNotifs > 0
+                  ? t('misc.a11yNotificationsUnread', { count: unreadNotifs })
+                  : t('misc.a11yNotifications')
+              }>
               <Animated.View
                 style={{
                   transform: [
@@ -904,7 +939,7 @@ export default function Home() {
               {firstLoaded && unreadNotifs > 0 ? (
                 <View style={styles.bellBadge}>
                   <Text style={{ color: colors.white, fontSize: 9, fontWeight: '700' }}>
-                    {unreadNotifs}
+                    {unreadNotifs > 99 ? '99+' : unreadNotifs}
                   </Text>
                 </View>
               ) : null}
@@ -959,6 +994,8 @@ export default function Home() {
                 ستوري جديدة. */}
             <View>
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={myGroup ? t('home.yourStory') : t('home.addStory')}
                 onPress={() =>
                   myGroup
                     ? router.push({
@@ -976,6 +1013,8 @@ export default function Home() {
               <TouchableOpacity
                 style={styles.storyPlus}
                 hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel={t('home.addStory')}
                 onPress={() => router.push('/story-new')}>
                 <Text style={{ color: colors.onPrimary, fontSize: 13, fontWeight: '700' }}>
                   +
@@ -994,6 +1033,8 @@ export default function Home() {
               <View key={g.userId} style={styles.storyItem}>
                 {/* الحلقة تفتح الستوري، والاسم يدخل البروفايل */}
                 <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={t('misc.a11yViewStory', { name: g.shownName ?? g.user?.shown_name ?? '' })}
                   onPress={() =>
                     router.push({
                       pathname: '/story-viewer',
@@ -1059,15 +1100,10 @@ export default function Home() {
             ],
           }}>
           <TouchableOpacity
-            onPress={() => router.push('/ai-chat')}
-            accessibilityLabel="Nova">
-            <LinearGradient
-              colors={[colors.accent, colors.primary]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.novaFab}>
-              <Ionicons name="sparkles-outline" size={22} color={colors.onPrimary} />
-            </LinearGradient>
+            onPress={() => { setNovaExpression('happy'); router.push('/ai-chat'); }}
+            accessibilityLabel="Nova AI"
+            style={styles.novaFab}>
+            <NovaAvatar expression={novaExpression} size={58} />
           </TouchableOpacity>
         </Animated.View>
       </Animated.View>
@@ -1145,9 +1181,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     zIndex: 6,
   },
   novaFab: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: colors.primary,

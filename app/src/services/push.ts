@@ -7,7 +7,8 @@ import { AndroidImportance } from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
-import { sendTextMessage } from './chat';
+import { fetchMessages, sendTextMessage } from './chat';
+import { readChatCache, writeChatCache } from '../lib/chatMessageCache';
 import { logError } from './errorLog';
 import i18n from '../i18n';
 
@@ -199,19 +200,34 @@ function goToNotification(data: { conversation_id?: string | null }) {
  *  options.opensAppToForeground: false عشان الرد يتبعت من غير
  *  ما التطبيق يتفتح — على أندرويد من الستارة مباشرة، وعلى iOS
  *  لما التطبيق يصحى في الخلفية). */
-async function registerMessageReplyCategory(): Promise<void> {
+export async function registerMessageReplyCategory(): Promise<void> {
+  // العناوين لازم تكون نصوص حقيقية: التسجيل كان بيحصل قبل اكتمال
+  // initI18n فـ i18n.t بترجع المفتاح نفسه («misc.reply») أو فاضي،
+  // والفئة تتخزن بعناوين بايظة. أي عنوان مش مترجم يقع على العربي.
+  const title = (key: string, fallback: string) => {
+    const v = i18n.t(key);
+    return v && v !== key ? v : fallback;
+  };
   try {
     await Notifications.setNotificationCategoryAsync(MESSAGE_CATEGORY_ID, [
       {
         identifier: REPLY_ACTION_ID,
-        buttonTitle: i18n.t('misc.reply'),
-        textInput: { submitButtonTitle: i18n.t('common.send'), placeholder: i18n.t('misc.writeReply') },
+        buttonTitle: title('misc.reply', 'رد'),
+        textInput: {
+          submitButtonTitle: title('common.send', 'إرسال'),
+          placeholder: title('misc.writeReply', 'اكتب ردك...'),
+        },
         options: { opensAppToForeground: false },
       },
     ]);
-  } catch {
-    // الفئات غير مدعومة على هذه المنصة (مثلًا الويب) — الرد من
-    // الإشعار مش متاح، وباقي الإشعارات شغالة عادي
+    // تحقق إن الفئة اتخزنت فعلًا على الجهاز — الفشل الصامت هنا
+    // كان بيخلي زر الرد ما يظهرش من غير أي أثر في السجلات.
+    const cats = await Notifications.getNotificationCategoriesAsync();
+    if (!cats.some((c) => c.identifier === MESSAGE_CATEGORY_ID)) {
+      throw new Error('reply category not stored on device');
+    }
+  } catch (e) {
+    void logError(e, 'push/reply-category');
   }
 }
 
@@ -329,6 +345,37 @@ export function setupNotificationHandler() {
     // الاهتزاز بس. مفيش اهتزاز لو المفتاح مقفول، أو نوع الإشعار
     // معطّل، أو المحادثة مكتومة.
     Notifications.addNotificationReceivedListener((notification) => {
+      // تجهيز الشات قبل ما يفتحه: الرسالة الجديدة تتجاب وتتحفظ في
+      // كاش المحادثة لحظة وصول الإشعار، فأول ما يدخل من الإشعار
+      // يلاقيها موجودة فورًا من غير انتظار الشبكة.
+      void (async () => {
+        try {
+          const data = notification.request.content.data as {
+            conversation_id?: string | null;
+          };
+          if (!data?.conversation_id) return;
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          const me = session?.user?.id;
+          if (!me) return;
+          const [msgs, cached] = await Promise.all([
+            fetchMessages(data.conversation_id, me),
+            readChatCache(me, data.conversation_id),
+          ]);
+          if (!msgs.length) return;
+          const hidden = new Set(cached?.hiddenIds ?? []);
+          await writeChatCache(me, data.conversation_id, {
+            messages: msgs.filter((m) => !hidden.has(m.id)),
+            other: cached?.other ?? null,
+            otherId: cached?.otherId ?? null,
+            reactions: cached?.reactions ?? {},
+            hiddenIds: cached?.hiddenIds ?? [],
+          });
+        } catch {
+          // التجهيز اختياري — الفتح العادي بيجلب زي ما هو
+        }
+      })();
       void (async () => {
         try {
           if (!(await isNotificationVibrationEnabled())) return;
@@ -419,32 +466,73 @@ export async function requestNotificationPermission(): Promise<boolean> {
   }
 }
 
-/** مفتاح "اتسأل مرة واحدة" — بيتمنع إعادة السؤال التلقائي للأبد. */
-const NOTIFICATION_PROMPT_KEY = 'darklink:notification-prompt-asked';
+/** مفتاح "اتسأل مرة واحدة" — بيتمنع إعادة السؤال التلقائي للأبد.
+ *  v2: المفتاح القديم كان بيتسجّل قبل الطلب نفسه، فتثبيتات موجودة
+ *  اتعلمت «اتسألت» من غير ما نافذة النظام تظهر فعليًا (أو التطبيق
+ *  اتقفل وسطها) وفضلت من غير إذن ومفيش سؤال تاني. المفتاح الجديد
+ *  بيدي كل تثبيت سؤالًا تلقائيًا واحدًا حقيقيًا عند أول فتح للرئيسية
+ *  بعد الدخول — بشرط الحالة لسه 'undetermined'؛ المرفوض صراحةً
+ *  ما بيتسألش تاني أبدًا. */
+const NOTIFICATION_PROMPT_KEY = 'darklink:notification-prompt-asked-v2';
+
+/** إذن الإشعارات ممنوح حاليًا؟ (لإخفاء زر التفعيل اليدوي لما
+ *  الإذن موجود أصلًا — التفعيل التلقائي عند أول فتح هو الأصل). */
+export async function isNotificationPermissionGranted(): Promise<boolean> {
+  try {
+    if (Platform.OS === 'web') return true;
+    const perm = await Notifications.getPermissionsAsync();
+    return perm.status === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+// حارس تزامن: الرئيسية ممكن تنده مرتين (إعادة تركيب/تبديل حساب)
+// والنافذة ما تطلعش مرتين فوق بعض.
+let notificationPromptInFlight = false;
 
 /** طلب إذن الإشعارات مرة واحدة عند أول فتح للرئيسية بعد الدخول:
  *  لو الحالة 'undetermined' بيطلع نافذة النظام مرة واحدة بس؛ ولو
- *  ممنوحة بيسجّل توكن الجهاز زي العادي؛ ولو مرفوضة مبيعملش حاجة
+ *  ممنوحة بيسجّل توكن الجهاز وفئة الرد؛ ولو مرفوضة مبيعملش حاجة
  *  (التفعيل اليدوي من شاشة الإشعارات لسه متاح). مفيش شاشة مخصصة
- *  ولا أي واجهة إضافية — نافذة النظام بس. العلامة بتتسجّل قبل
- *  الطلب عشان لو التطبيق اتقفل وسط النافذة ميتسألش تاني. */
+ *  ولا أي واجهة إضافية — نافذة النظام بس. العلامة بتتسجّل بعد ما
+ *  الطلب يخلص فعلًا، ففشل/قفل وسط النافذة ما بيحرقش الفرصة. */
 export async function askNotificationPermissionOnce(
   userId: string,
 ): Promise<void> {
+  if (Platform.OS === 'web' || notificationPromptInFlight) return;
+  notificationPromptInFlight = true;
   try {
     const asked = await AsyncStorage.getItem(NOTIFICATION_PROMPT_KEY);
     if (asked) return;
-    await AsyncStorage.setItem(NOTIFICATION_PROMPT_KEY, '1');
     const perm = await Notifications.getPermissionsAsync();
-    if (perm.status === 'undetermined') {
-      const granted = await requestNotificationPermission();
-      if (granted) await registerPushToken(userId);
-    } else if (perm.status === 'granted') {
+    if (perm.status === 'granted') {
+      await AsyncStorage.setItem(NOTIFICATION_PROMPT_KEY, '1');
+      await registerMessageReplyCategory();
+      await registerPushToken(userId);
+      return;
+    }
+    if (perm.status !== 'undetermined' || !perm.canAskAgain) {
+      // مرفوض صراحةً (أو النظام مانع السؤال) — احترام كامل،
+      // مفيش إلحاح كل فتح؛ اليدوي من شاشة الإشعارات بس.
+      await AsyncStorage.setItem(NOTIFICATION_PROMPT_KEY, '1');
+      return;
+    }
+    // أندرويد 13+: نافذة الإذن ما بتظهرش قبل إنشاء قناة إشعارات
+    // واحدة على الأقل — نضمن القنوات قبل الطلب مش بعده.
+    await setupNotificationChannel();
+    const res = await Notifications.requestPermissionsAsync();
+    await AsyncStorage.setItem(NOTIFICATION_PROMPT_KEY, '1');
+    if (res.status === 'granted') {
+      await registerMessageReplyCategory();
       await registerPushToken(userId);
     }
-    // denied → لا شيء؛ التفعيل اليدوي من شاشة الإشعارات.
+    // رفض دلوقتي → العلامة اتسجلت، مفيش سؤال تلقائي تاني.
   } catch {
-    // الإشعارات اختيارية — لا نعطّل الرئيسية لو فشلت
+    // الإشعارات اختيارية — لا نعطّل الرئيسية لو فشلت، والعلامة
+    // ما اتسجلتش فالفرصة تفضل لفتح جاي.
+  } finally {
+    notificationPromptInFlight = false;
   }
 }
 

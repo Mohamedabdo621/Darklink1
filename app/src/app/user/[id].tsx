@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { ActivityIndicator, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,7 +15,7 @@ import { formatTimeAr, lastSeenLabelText } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import type { Post, PublicProfile } from '../../lib/types';
 import PostCard from '../../components/PostCard';
-import { fetchFollowing, fetchUserPosts, toggleFollow } from '../../services/timeline';
+import { fetchFollowing, fetchUserPostsPage, toggleFollow } from '../../services/timeline';
 import { getOrCreateConversation } from '../../services/chat';
 import { readTabCache } from '../../lib/tabCache';
 import { fetchUserLevel } from '../../services/levels';
@@ -68,14 +68,51 @@ export default function UserProfile() {
   const [following, setFollowing] = useState<boolean | null>(null);
   const [requested, setRequested] = useState(false);
   const followBusyRef = React.useRef(false);
+  const [followBusy, setFollowBusy] = useState(false);
+  const [blockBusy, setBlockBusy] = useState(false);
+  /** سحب للتحديث + «المزيد» لمنشوراته بمؤشر تصفح محفوظ */
+  const [refreshing, setRefreshing] = useState(false);
+  const [postsHasMore, setPostsHasMore] = useState(false);
+  const [postsLoadingMore, setPostsLoadingMore] = useState(false);
+  const [postsMoreError, setPostsMoreError] = useState(false);
+  const postsCursorRef = useRef<string | null>(null);
+  const postsLoadingMoreRef = useRef(false);
+  /** مفتاح آخر ملف اتطلب + رقم تسلسل التحميل: تنقل لملف تاني ما
+   *  يعرضش حالة متابعة/حظر صاحب الملف اللي قبله، ونتيجة تحميل
+   *  قديم ما تكتبش فوق الأحدث */
+  const loadKeyRef = useRef<string | null>(null);
+  const loadSeqRef = useRef(0);
+  const loadingRef = useRef(false);
 
   const load = useCallback(async () => {
     if (!id || !me) return;
+    const key = `${me.id}:${id}`;
+    if (loadKeyRef.current !== key) {
+      // ملف جديد: تصفير كامل قبل أي عرض — حالة اللي قبله ما تلمعش
+      loadKeyRef.current = key;
+      setUser(null);
+      setLoaded(false);
+      setFollowing(null);
+      setRequested(false);
+      setBlocked(null);
+      setPosts([]);
+      setPostsLoaded(false);
+      setPostsHasMore(false);
+      setPostsMoreError(false);
+      postsCursorRef.current = null;
+      setLevel(null);
+      setAvatar(null);
+      setSeenText(null);
+      setIsOnline(false);
+    }
+    const seq = ++loadSeqRef.current;
+    loadingRef.current = true;
     setLoadError(false);
     try {
     // الـ id ممكن يكون الكود العام (A-1…) أو UUID قديم — الملف بيرجع
     // الـ UUID الداخلي، وباقي الطلبات (مستوى/حظر/زيارة) بتستخدمه.
     const u = (await fetchPublicProfile(id)) as PrivacyProfile | null;
+    if (seq !== loadSeqRef.current) return;
     if (!u) {
       setUser(null);
       setLoaded(true);
@@ -105,6 +142,7 @@ export default function UserProfile() {
         fetchUserLevel(u.id),
         avatarSignedUrl(u.avatar_url),
       ]);
+    if (seq !== loadSeqRef.current) return;
     const b: boolean | null =
       blockRes.status === 'fulfilled' ? blockRes.value : null;
     if (u.id !== me.id) {
@@ -123,6 +161,7 @@ export default function UserProfile() {
     // فشل أي طلب جانبي = خطأ صادق وإعادة محاولة، والمعروض يفضل —
     // مش قيم فاضية بتتظاهر إنها الحقيقة.
     if (
+      (u.id !== me.id && b === null) ||
       (needFollowing && followingRes.status === 'rejected') ||
       levelRes.status === 'rejected' ||
       avatarRes.status === 'rejected'
@@ -161,7 +200,12 @@ export default function UserProfile() {
     // الحظر غير المؤكد ما يعطّلش المنشورات — الخادم بيفرض الحظر والخصوصية
     if (b !== true && !lockedNow) {
       try {
-        setPosts(await fetchUserPosts(u.id));
+        const page = await fetchUserPostsPage(u.id);
+        if (seq !== loadSeqRef.current) return;
+        setPosts(page.posts);
+        postsCursorRef.current = page.nextBefore;
+        setPostsHasMore(page.hasMore);
+        setPostsMoreError(false);
         setPostsLoaded(true);
       } catch {
         // فشل الشبكة: المنشورات المعروضة تفضل، ومفيش postsLoaded
@@ -170,6 +214,8 @@ export default function UserProfile() {
       }
     } else {
       setPosts([]);
+      postsCursorRef.current = null;
+      setPostsHasMore(false);
       setPostsLoaded(true);
     }
     } catch {
@@ -177,8 +223,52 @@ export default function UserProfile() {
       // أو قيم فاضية (الخدمات بترمي بدل null/[] صالحة). بلا ملف
       // معروض، الخطأ بيظهر صريح مع إعادة محاولة بدل هياكل أبدية.
       setLoadError(true);
+    } finally {
+      if (seq === loadSeqRef.current) loadingRef.current = false;
     }
   }, [id, me, t]);
+
+  /** صفحة تالية من منشوراته من مؤشر التصفح المحفوظ — الفشل يسيب
+   *  المعروض زي ما هو مع خطأ صريح وإعادة محاولة، مش فراغ. */
+  const loadMorePosts = useCallback(async () => {
+    if (!user || postsLoadingMoreRef.current || loadingRef.current) return;
+    const cursor = postsCursorRef.current;
+    if (!cursor) return;
+    const seq = loadSeqRef.current;
+    postsLoadingMoreRef.current = true;
+    setPostsLoadingMore(true);
+    setPostsMoreError(false);
+    try {
+      const page = await fetchUserPostsPage(user.id, cursor);
+      if (seq !== loadSeqRef.current) return;
+      setPosts((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...page.posts.filter((x) => !seen.has(x.id))];
+      });
+      postsCursorRef.current = page.nextBefore;
+      setPostsHasMore(page.hasMore);
+    } catch {
+      if (seq === loadSeqRef.current) setPostsMoreError(true);
+    } finally {
+      postsLoadingMoreRef.current = false;
+      setPostsLoadingMore(false);
+    }
+  }, [user]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      if (loadingRef.current) {
+        while (loadingRef.current) {
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      } else {
+        await load();
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [load]);
 
   useEffect(() => {
     // تحميل الملف عند الفتح (نمط جلب بيانات قياسي)
@@ -226,11 +316,14 @@ export default function UserProfile() {
   // حساب خاص لغير المتابِع: قفل، بلا منشورات ولا قوائم — الأعداد باينة
   const locked = !isSelf && !!user.is_private && following !== true;
   const onFollow = async () => {
-    if (followBusyRef.current) return;
+    // حالة غير مؤكدة أو محظور: الزر معطّل أصلًا، والدوسة ما تنفذش
+    if (followBusyRef.current || following === null || blocked !== false) return;
     Haptics.selectionAsync().catch(() => {});
     followBusyRef.current = true;
+    setFollowBusy(true);
     const res = (await toggleFollow(user.id).finally(() => {
       followBusyRef.current = false;
+      setFollowBusy(false);
     })) as {
       ok: boolean;
       following?: boolean;
@@ -271,7 +364,16 @@ export default function UserProfile() {
   };
 
   const startChat = async () => {
-    if (chatBusyRef.current) return;
+    if (chatBusyRef.current || blocked !== false) return;
+    chatBusyRef.current = true;
+    try {
+      await startChatOnce();
+    } finally {
+      chatBusyRef.current = false;
+      setChatBusy(false);
+    }
+  };
+  const startChatOnce = async () => {
     // محادثة موجودة أصلًا في كاش قائمة الشاتات: دخول فوري بلا أي
     // انتظار شبكة — نفس إصلاح دوسة الشات في القائمة.
     try {
@@ -290,7 +392,6 @@ export default function UserProfile() {
     }
     // محادثة جديدة فعلًا: إنشاء على الخادم بمؤشر ظاهر، والفشل صادق —
     // «محظور» بس لو الحظر مؤكد، وغير كده خطأ شبكة/عام مش تهمة حظر.
-    chatBusyRef.current = true;
     setChatBusy(true);
     try {
       const cid = await getOrCreateConversation(user.id);
@@ -303,12 +404,12 @@ export default function UserProfile() {
       }
       router.push({ pathname: '/chat/[id]', params: { id: cid } });
     } finally {
-      chatBusyRef.current = false;
       setChatBusy(false);
     }
   };
 
   const toggleBlock = async () => {
+    if (blockBusy) return;
     // حالة غير مؤكدة: فحص صامت، ولو فضلت مجهولة نكمل مسار الحظر
     let known = blocked;
     if (known === null) {
@@ -321,7 +422,16 @@ export default function UserProfile() {
     }
     // فك الحظر فوري بلا تأكيد — التأكيد قبل الحظر بس (ضغطة مقصودة).
     if (known) {
-      if (await unblockUser(me.id, user.id)) setBlocked(false);
+      setBlockBusy(true);
+      try {
+        if (await unblockUser(me.id, user.id)) {
+          setBlocked(false);
+          // المنشورات والمتابعة يرجعوا من الخادم بعد فك الحظر
+          void load();
+        }
+      } finally {
+        setBlockBusy(false);
+      }
       return;
     }
     appAlert(t('userProfile.block'), t('chat.blockedNotice'), [
@@ -330,9 +440,18 @@ export default function UserProfile() {
         text: t('userProfile.block'),
         style: 'destructive',
         onPress: async () => {
-          if (await blockUser(me.id, user.id)) {
-            appAlert(t('userProfile.blocked'));
-            setBlocked(true);
+          setBlockBusy(true);
+          try {
+            if (await blockUser(me.id, user.id)) {
+              appAlert(t('userProfile.blocked'));
+              setBlocked(true);
+              setPosts([]);
+              postsCursorRef.current = null;
+              setPostsHasMore(false);
+              setPostsLoaded(true);
+            }
+          } finally {
+            setBlockBusy(false);
           }
         },
       },
@@ -354,7 +473,11 @@ export default function UserProfile() {
 
   return (
     <Screen edgeToEdge>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} />
+        }>
         {/* الشريط العلوي زي الملف العادي: @اسم المستخدم + ⋮ (والرجوع لأنها شاشة داخلية) */}
         <View style={styles.topBar}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 1 }}>
@@ -405,19 +528,19 @@ export default function UserProfile() {
             </View>
             <View style={styles.statsRow}>
             <View style={styles.followStat}>
-              <Text style={styles.followNum}>{locked || !postsLoaded ? '—' : posts.length}</Text>
+              <Text style={styles.followNum}>{locked || blocked || !postsLoaded ? '—' : `${posts.length}${postsHasMore ? '+' : ''}`}</Text>
               <Text style={styles.followLabel}>{t('misc.posts')}</Text>
             </View>
             <TouchableOpacity
               style={styles.followStat}
-              disabled={locked}
+              disabled={locked || blocked === true}
               onPress={() => router.push({ pathname: '/follow-list', params: { userId: user.id, type: 'followers' } })}>
               {user.followers_count !== undefined ? (<RollingCount value={user.followers_count} style={styles.followNum} />) : (<Text style={styles.followNum}>—</Text>)}
               <Text style={styles.followLabel}>{t('misc.followers')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.followStat}
-              disabled={locked}
+              disabled={locked || blocked === true}
               onPress={() => router.push({ pathname: '/follow-list', params: { userId: user.id, type: 'following' } })}>
               {user.following_count !== undefined ? (<RollingCount value={user.following_count} style={styles.followNum} />) : (<Text style={styles.followNum}>—</Text>)}
               <Text style={styles.followLabel}>{t('misc.following')}</Text>
@@ -459,12 +582,40 @@ export default function UserProfile() {
                 <Text style={[styles.identityBtnText, { color: colors.text }]}>{t('misc.shareProfile')}</Text>
               </TouchableOpacity>
             </>
+          ) : following === null || blocked === null ? (
+            <>
+              {/* حالة المتابعة/الحظر لسه مش مؤكدة: مكان محجوز بمؤشر
+                  تحميل بدل زر «متابعة» يلمع وبعدين يقلب — والفشل
+                  الصريح له إعادة محاولة بدل مؤشر للأبد */}
+              <TouchableOpacity
+                style={styles.identityBtn}
+                disabled={!loadError}
+                onPress={() => void load()}
+                accessibilityState={{ disabled: !loadError, busy: !loadError }}
+                accessibilityLabel={loadError ? t('common.loadFailed') : undefined}>
+                {loadError ? (
+                  <Text style={[styles.identityBtnText, { color: colors.primaryBright }]}>
+                    {t('common.retry')}
+                  </Text>
+                ) : (
+                  <ActivityIndicator size="small" color={colors.text} />
+                )}
+              </TouchableOpacity>
+              <View style={[styles.identityBtn, { opacity: 0.45 }]}>
+                <Text style={[styles.identityBtnText, { color: colors.text }]}>{t('profile.sendMessage')}</Text>
+              </View>
+            </>
           ) : (
             <>
               <TouchableOpacity
-                style={[styles.identityBtn, following || requested ? null : styles.identityBtnMain]}
+                style={[
+                  styles.identityBtn,
+                  following || requested ? null : styles.identityBtnMain,
+                  blocked || followBusy ? { opacity: 0.45 } : null,
+                ]}
                 onPress={onFollow}
-                accessibilityState={{ selected: !!following || requested }}>
+                disabled={blocked === true || followBusy}
+                accessibilityState={{ selected: !!following || requested, disabled: blocked === true || followBusy, busy: followBusy }}>
                 <Text style={[styles.identityBtnText, { color: following || requested ? colors.primaryBright : colors.onPrimary }]}>
                   {following
                     ? t('misc.followed')
@@ -476,10 +627,10 @@ export default function UserProfile() {
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.identityBtn, chatBusy ? { opacity: 0.6 } : null]}
+                style={[styles.identityBtn, chatBusy || blocked ? { opacity: 0.45 } : null]}
                 onPress={startChat}
-                disabled={chatBusy}
-                accessibilityState={{ disabled: chatBusy, busy: chatBusy }}>
+                disabled={chatBusy || blocked === true}
+                accessibilityState={{ disabled: chatBusy || blocked === true, busy: chatBusy }}>
                 {chatBusy ? (
                   <ActivityIndicator size="small" color={colors.text} />
                 ) : (
@@ -489,6 +640,30 @@ export default function UserProfile() {
             </>
           )}
         </View>
+
+        {/* محظور: حالة واضحة وزر فك حظر ظاهر — مش بس في قائمة ⋮ */}
+        {blocked === true && !isSelf ? (
+          <View style={styles.blockedBanner}>
+            <Ionicons name="ban-outline" size={22} color={colors.danger} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.blockedTitle}>
+                {ar ? 'حظرت المستخدم ده' : 'You blocked this user'}
+              </Text>
+              <Text style={styles.blockedText}>{t('chat.blockedNotice')}</Text>
+            </View>
+            <TouchableOpacity
+              style={[styles.unblockBtn, blockBusy ? { opacity: 0.5 } : null]}
+              disabled={blockBusy}
+              accessibilityState={{ disabled: blockBusy, busy: blockBusy }}
+              onPress={() => void toggleBlock()}>
+              {blockBusy ? (
+                <ActivityIndicator size="small" color={colors.primaryBright} />
+              ) : (
+                <Text style={styles.unblockText}>{t('userProfile.unblock')}</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {/* صندوق المستوى زي العادي — بيانات الغير فيها رقم المستوى بس،
             مفيش نقاط/حد تالي فمفيش شريط تقدم مخترع */}
@@ -550,6 +725,27 @@ export default function UserProfile() {
             ) : (
               <Text style={styles.emptyText}>{t('userProfile.noPosts')}</Text>
             )}
+            {postsLoaded && posts.length > 0 && postsMoreError ? (
+              <RetryState
+                icon="cloud-offline-outline"
+                text={t('common.loadFailed')}
+                onRetry={() => void loadMorePosts()}
+              />
+            ) : postsLoaded && postsHasMore && posts.length > 0 ? (
+              <TouchableOpacity
+                style={styles.moreBtn}
+                disabled={postsLoadingMore}
+                accessibilityState={{ disabled: postsLoadingMore, busy: postsLoadingMore }}
+                onPress={() => void loadMorePosts()}>
+                {postsLoadingMore ? (
+                  <ActivityIndicator color={colors.primary} />
+                ) : (
+                  <Text style={{ color: colors.primaryBright, fontWeight: fonts.weights.bold }}>
+                    {t('common.more')}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            ) : null}
           </View>
         ) : null}
       </ScrollView>
@@ -682,6 +878,34 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
   },
   privateText: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
+  blockedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    marginHorizontal: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+  },
+  blockedTitle: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
+  blockedText: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+  unblockBtn: {
+    minHeight: 44,
+    minWidth: 88,
+    borderRadius: 99,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    backgroundColor: colors.surfaceLight,
+  },
+  unblockText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.bold },
+  moreBtn: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   emptyText: {
     color: colors.muted,
     textAlign: 'center',

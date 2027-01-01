@@ -51,6 +51,9 @@ import {
 } from '../services/social';
 import { avatarSignedUrl } from '../services/profile';
 import { exportMyData } from '../services/dataExport';
+import { getInstalledVersion } from '../services/updateCheck';
+import Constants from 'expo-constants';
+import * as Application from 'expo-application';
 import type { Language, NotificationType } from '../lib/types';
 import type { ThemeColors, ThemeFamily, ThemeMode } from '../theme';
 import { fonts, radius, spacing, themePalettes } from '../theme';
@@ -59,15 +62,13 @@ import { fonts, radius, spacing, themePalettes } from '../theme';
  *  مع profiles.notif_disabled على الخادم (الخادم هو المرجع: push-send
  *  بيتخطى الأنواع المعطّلة قبل الإرسال). القايمة هنا هي أنواع
  *  الإشعارات في التطبيق (lib/types.ts: NotificationType). */
-const NOTIF_TYPES: { key: NotificationType; label: string; desc: string }[] = [
-  { key: 'new_message', label: 'misc.notifNewMessage', desc: 'misc.notifNewMessageDesc' },
-  { key: 'voice_note', label: 'misc.notifVoice', desc: 'misc.notifVoiceDesc' },
-  { key: 'post_like', label: 'misc.notifPostLike', desc: 'misc.notifPostLikeDesc' },
-  { key: 'post_comment', label: 'misc.notifPostComment', desc: 'misc.notifPostCommentDesc' },
-  { key: 'account', label: 'misc.notifAccount', desc: 'misc.notifAccountDesc' },
-  { key: 'security', label: 'misc.notifSecurity', desc: 'misc.notifSecurityDesc' },
-  { key: 'app_update', label: 'misc.notifAppUpdate', desc: 'misc.notifAppUpdateDesc' },
+const NOTIF_GROUPS: { label: string; keys: NotificationType[] }[] = [
+  { label: 'misc.notifGroupMessages', keys: ['new_message', 'voice_note'] },
+  { label: 'misc.notifGroupInteraction', keys: ['post_like', 'post_comment'] },
+  { label: 'misc.notifGroupFollows', keys: ['follow_request', 'follow_accepted'] },
+  { label: 'misc.notifGroupAccount', keys: ['account', 'security', 'app_update'] },
 ];
+const NOTIF_ALL_KEYS = NOTIF_GROUPS.flatMap((g) => g.keys);
 
 /** مفتاح اسم صوت الإشعار في locales حسب رقمه (settings.notifSound<id>). */
 const soundLabelKey = (id: number) => `settings.notifSound${id}`;
@@ -120,7 +121,7 @@ export default function Settings() {
   const [saverOn, setSaverOn] = React.useState(false);
   const [notifPrefs, setNotifPrefs] = React.useState<Record<NotificationType, boolean>>(
     () =>
-      Object.fromEntries(NOTIF_TYPES.map((n) => [n.key, true])) as Record<
+      Object.fromEntries(NOTIF_ALL_KEYS.map((k) => [k, true])) as Record<
         NotificationType,
         boolean
       >,
@@ -144,7 +145,15 @@ export default function Settings() {
   // «نزّل بياناتي»: تجهيز الملف بياخد وقت حسب حجم الحساب — الصف
   // بيقفل أثناءه عشان ضغطة تانية ما تجهزش نسخة تانية فوقه.
   const [exportingData, setExportingData] = React.useState(false);
+  const [exportPct, setExportPct] = React.useState<number | null>(null);
   const [cacheMsg, setCacheMsg] = React.useState('');
+  // إصدار التطبيق المعروض في الإعدادات — المثبت فعليًا على الجهاز،
+  // وعلى الويب من إعدادات Expo. رقم البناء بيظهر لو متاح.
+  const appVersion =
+    getInstalledVersion() ??
+    (Constants.expoConfig?.version as string | undefined) ??
+    null;
+  const appBuild = Application.nativeBuildVersion ?? null;
   const refreshStorage = async () => {
     try {
       const keys = await AsyncStorage.getAllKeys();
@@ -237,11 +246,30 @@ export default function Settings() {
     await refreshStorage();
   };
 
+  /** تأكيد قبل مسح الكاش — بيقول بالظبط إيه هيتمسح وإيه لأ */
+  const confirmClearCache = () => {
+    if (Platform.OS === 'web' || clearingCache) return;
+    appAlert(
+      t('settings.clearCacheConfirmTitle'),
+      t('settings.clearCacheConfirmBody'),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('misc.clearCache'),
+          style: 'destructive',
+          onPress: () => void onClearCache(),
+        },
+      ],
+      'trash-outline',
+    );
+  };
+
   // قفل تسلسلي: تبديلات سريعة ما تكتبش فوق بعضها على الخادم.
   const notifSaveRef = React.useRef<Promise<void>>(Promise.resolve());
-  const onToggleNotif = (key: NotificationType, v: boolean) => {
+  const onToggleNotif = (keys: NotificationType[], v: boolean) => {
     const prev = notifPrefs;
-    const next = { ...prev, [key]: v };
+    const next = { ...prev };
+    keys.forEach((k) => { next[k] = v; });
     setNotifPrefs(next);
     const disabledOf = (prefs: Record<NotificationType, boolean>) =>
       Object.entries(prefs)
@@ -539,10 +567,12 @@ export default function Settings() {
           text: t('settings.downloadMyData'),
           onPress: async () => {
             setExportingData(true);
+            setExportPct(0);
             try {
               const result = await exportMyData(
                 profile.id,
                 t('settings.downloadMyData'),
+                setExportPct,
               );
               if (result === 'unavailable') {
                 appAlert(
@@ -554,6 +584,7 @@ export default function Settings() {
               appAlert(t('common.error'), t('settings.downloadMyDataFailed'));
             } finally {
               setExportingData(false);
+              setExportPct(null);
             }
           },
         },
@@ -626,13 +657,12 @@ export default function Settings() {
                 <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                   {t('editProfile.title')}
                 </Text>
-                <Text style={styles.rowDesc}>{t('misc.profileRowDesc')}</Text>
               </View>
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.row}
+            style={[styles.row, styles.rowDivider]}
             onPress={() => router.push('/(auth)/forgot-password')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="key-outline" size={14} />
@@ -642,24 +672,27 @@ export default function Settings() {
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
+        </GlowCard>
+
+        <Text style={styles.section}>{t('settings.groupProtection')}</Text>
+        <GlowCard>
           <TouchableOpacity
             style={styles.row}
-            onPress={() => router.push('/edit-profile')}>
+            onPress={() => router.push('/privacy-settings')}
+            accessibilityRole="button"
+            accessibilityLabel={t('privacy.title')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
               <GlassIconChip name="lock-closed-outline" size={14} />
               <View style={{ flex: 1 }}>
                 <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                   {t('privacy.title')}
                 </Text>
-                <Text style={styles.rowDesc}>
-                  {t('privacy.discoverabilityDesc')}
-                </Text>
               </View>
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.row}
+            style={[styles.row, styles.rowDivider]}
             onPress={() => router.push('/message-protection')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
               <GlassIconChip name="shield-checkmark-outline" size={14} />
@@ -667,15 +700,12 @@ export default function Settings() {
                 <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                   {t('messageProtection.title')}
                 </Text>
-                <Text style={styles.rowDesc}>
-                  {t('messageProtection.changePhone')}
-                </Text>
               </View>
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.row}
+            style={[styles.row, styles.rowDivider]}
             onPress={() => router.push('/trust-center')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="shield-checkmark-outline" size={14} />
@@ -685,17 +715,19 @@ export default function Settings() {
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={() => router.push('/support')}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <GlassIconChip name="chatbox-ellipses-outline" size={14} />
-              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                {t('settings.support')}
-              </Text>
-            </View>
-            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
-          </TouchableOpacity>
+          <View style={styles.toggleWrap}>
+            <ToggleRow
+              title={t('settings.appLock')}
+              value={lockOn}
+              onChange={(v) => void onToggleLock(v)}
+            />
+          </View>
+        </GlowCard>
+
+        <Text style={styles.section}>{t('settings.groupData')}</Text>
+        <GlowCard>
           <TouchableOpacity
-            style={[styles.row, { minHeight: 44 }]}
+            style={[styles.row, { minHeight: 56 }]}
             disabled={exportingData}
             accessibilityRole="button"
             accessibilityLabel={t('settings.downloadMyData')}
@@ -706,11 +738,8 @@ export default function Settings() {
               <View style={{ flex: 1 }}>
                 <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                   {exportingData
-                    ? t('settings.preparingData')
+                    ? `${t('settings.preparingData')} ${exportPct ?? 0}%`
                     : t('settings.downloadMyData')}
-                </Text>
-                <Text style={styles.rowDesc}>
-                  {t('settings.downloadMyDataDesc')}
                 </Text>
               </View>
             </View>
@@ -718,10 +747,117 @@ export default function Settings() {
           </TouchableOpacity>
         </GlowCard>
 
-        <Text style={styles.section}>{t('settings.language')}</Text>
+        <View style={styles.sectionRow}>
+          <GlassIconChip name="notifications-outline" size={14} />
+          <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
+            {t('misc.notifPrefs')}
+          </Text>
+        </View>
         <GlowCard>
-          {(['ar', 'en'] as Language[]).map((l) => (
-            <TouchableOpacity key={l} onPress={() => changeLanguage(l)} style={styles.row}>
+          {NOTIF_GROUPS.map((g) => (
+            <View key={g.label} style={styles.toggleWrap}>
+              <ToggleRow
+                title={t(g.label)}
+                value={g.keys.some((k) => notifPrefs[k])}
+                onChange={(v) => void onToggleNotif(g.keys, v)}
+              />
+            </View>
+          ))}
+          <View style={styles.toggleWrap}>
+            <ToggleRow
+              title={t('settings.notifVibrate')}
+              value={vibrateOn}
+              onChange={(v) => void onToggleVibrate(v)}
+            />
+          </View>
+          <Text
+            style={{
+              color: colors.muted,
+              fontSize: fonts.sizes.sm,
+              fontWeight: '700',
+              marginTop: spacing.md,
+              marginBottom: spacing.sm,
+            }}>
+            {t('settings.notifSound')}
+          </Text>
+          <View style={styles.soundChips}>
+            {NOTIFICATION_SOUNDS.map((snd) => {
+              const selected = soundFile === snd.file;
+              const playing = previewId === snd.id && previewStatus.playing;
+              return (
+                <View
+                  key={snd.id}
+                  style={[styles.soundChip, selected && styles.soundChipOn]}>
+                  {/* المعاينة منفصلة عن الاختيار: سماع صوت ما يغيّرش
+                      المختار، والاختيار ما يشغّلش حاجة لوحده */}
+                  <TouchableOpacity
+                    style={styles.soundPreviewBtn}
+                    onPress={() => playPreview(snd)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t(soundLabelKey(snd.id))} — ${
+                      playing
+                        ? t('settings.soundPlaying')
+                        : t('settings.soundPreviewHint')
+                    }`}
+                    accessibilityState={{ selected: playing }}>
+                    <Ionicons
+                      name={playing ? 'pause' : 'play'}
+                      size={16}
+                      color={
+                        selected
+                          ? colors.onPrimary
+                          : playing
+                            ? colors.primaryBright
+                            : colors.muted
+                      }
+                    />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.soundSelectBtn}
+                    onPress={() => void onPickSound(snd.file)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={t(soundLabelKey(snd.id))}>
+                    <Text
+                      style={[
+                        styles.soundChipText,
+                        selected && styles.soundChipTextOn,
+                      ]}>
+                      {t(soundLabelKey(snd.id))}
+                    </Text>
+                    {selected ? (
+                      <Ionicons
+                        name="checkmark"
+                        size={15}
+                        color={colors.onPrimary}
+                      />
+                    ) : null}
+                  </TouchableOpacity>
+                  {playing ? (
+                    <Text
+                      style={[
+                        styles.soundPlayingText,
+                        selected && styles.soundChipTextOn,
+                      ]}>
+                      {t('settings.soundPlaying')}
+                    </Text>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        </GlowCard>
+
+        <Text style={styles.section}>{t('settings.appearance')}</Text>
+        <View style={[styles.sectionRow, { marginTop: 0 }]}>
+          <GlassIconChip name="language-outline" size={14} />
+          <Text style={[styles.subSection, { marginTop: 0, marginBottom: 0 }]}>
+            {t('settings.language')}
+          </Text>
+        </View>
+        <GlowCard>
+          {(['ar', 'en'] as Language[]).map((l, i) => (
+            <TouchableOpacity key={l} onPress={() => changeLanguage(l)} style={[styles.row, i > 0 && styles.rowDivider]}>
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                 {l === 'ar' ? 'العربية' : 'English'}
               </Text>
@@ -732,7 +868,7 @@ export default function Settings() {
 
         <View style={styles.sectionRow}>
           <GlassIconChip name="color-palette-outline" size={14} />
-          <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
+          <Text style={[styles.subSection, { marginTop: 0, marginBottom: 0 }]}>
             {t('settings.themes')}
           </Text>
         </View>
@@ -793,16 +929,16 @@ export default function Settings() {
 
         <View style={styles.sectionRow}>
           <GlassIconChip name="text-outline" size={14} />
-          <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
+          <Text style={[styles.subSection, { marginTop: 0, marginBottom: 0 }]}>
             {t('misc.fontSize')}
           </Text>
         </View>
         <GlowCard>
-          {FONT_OPTIONS.map((f) => (
+          {FONT_OPTIONS.map((f, i) => (
             <TouchableOpacity
               key={f.key}
               onPress={() => void setFontSize(f.key).then((ok) => { if (!ok) appAlert(t('common.error'), t('misc.settingsSaveFailed')); })}
-              style={styles.row}>
+              style={[styles.row, i > 0 && styles.rowDivider]}>
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                 {t(f.label)}
               </Text>
@@ -811,114 +947,21 @@ export default function Settings() {
           ))}
         </GlowCard>
 
-        <View style={styles.sectionRow}>
-          <GlassIconChip name="lock-closed-outline" size={14} />
-          <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
-            {t('settings.appLock')}
-          </Text>
-        </View>
-        {/* حشوة أفقية حوالين المفاتيح: المفتاح كان لازق في طرف الكارت
-            وبيتقصّ جزئيًا في الثيمين — الحشوة دي بتسيب مسافة أمان. */}
-        <GlowCard>
-          <View style={styles.toggleWrap}>
-            <ToggleRow
-              title={t('settings.appLock')}
-              desc={t('settings.appLockDesc')}
-              value={lockOn}
-              onChange={(v) => void onToggleLock(v)}
-            />
-          </View>
-          <View style={styles.toggleWrap}>
-            <ToggleRow
-              title={t('settings.dataSaver')}
-              desc={t('settings.dataSaverDesc')}
-              value={saverOn}
-              onChange={(v) => void onToggleSaver(v)}
-            />
-          </View>
-        </GlowCard>
-
-        <View style={styles.sectionRow}>
-          <GlassIconChip name="notifications-outline" size={14} />
-          <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
-            {t('misc.notifPrefs')}
-          </Text>
-        </View>
-        <GlowCard>
-          {NOTIF_TYPES.map((n) => (
-            <View key={n.key} style={styles.toggleWrap}>
-              <ToggleRow
-                title={t(n.label)}
-                desc={t(n.desc)}
-                value={notifPrefs[n.key]}
-                onChange={(v) => void onToggleNotif(n.key, v)}
-              />
-            </View>
-          ))}
-          <View style={styles.toggleWrap}>
-            <ToggleRow
-              title={t('settings.notifVibrate')}
-              desc={t('settings.notifVibrateDesc')}
-              value={vibrateOn}
-              onChange={(v) => void onToggleVibrate(v)}
-            />
-          </View>
-          <Text
-            style={{
-              color: colors.muted,
-              fontSize: fonts.sizes.sm,
-              fontWeight: '700',
-              marginTop: spacing.md,
-              marginBottom: spacing.sm,
-            }}>
-            {t('settings.notifSound')}
-          </Text>
-          {NOTIFICATION_SOUNDS.map((s) => (
-            <TouchableOpacity
-              key={s.id}
-              style={styles.row}
-              onPress={() => void onPickSound(s.file)}>
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: spacing.sm,
-                  flex: 1,
-                }}>
-                <GlassIconChip
-                  name={
-                    soundFile === s.file
-                      ? 'checkmark-circle'
-                      : 'ellipse-outline'
-                  }
-                  size={14}
-                />
-                <Text
-                  style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                  {t(soundLabelKey(s.id))}
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => playPreview(s)} hitSlop={8}>
-                <GlassIconChip
-                  name={
-                    previewId === s.id && previewStatus.playing
-                      ? 'pause-outline'
-                      : 'play-outline'
-                  }
-                  size={14}
-                />
-              </TouchableOpacity>
-            </TouchableOpacity>
-          ))}
-        </GlowCard>
-
-        <View style={styles.sectionRow}>
+        <Text style={styles.section}>{t('settings.groupStorageBlocked')}</Text>
+        <View style={[styles.sectionRow, { marginTop: 0 }]}>
           <GlassIconChip name="folder-outline" size={14} />
-          <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
+          <Text style={[styles.subSection, { marginTop: 0, marginBottom: 0 }]}>
             {t('misc.storage')}
           </Text>
         </View>
         <GlowCard>
+          <View style={styles.toggleWrap}>
+            <ToggleRow
+              title={t('settings.dataSaver')}
+              value={saverOn}
+              onChange={(v) => void onToggleSaver(v)}
+            />
+          </View>
           <View style={styles.row}>
             <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
               {t('misc.cacheFiles')}
@@ -935,15 +978,12 @@ export default function Settings() {
               {fmtBytes(localBytes)}
             </Text>
           </View>
-          <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm, lineHeight: 19 }}>
-            {t('misc.clearCacheNote')}
-          </Text>
           <View style={{ height: spacing.md }} />
           <NeonButton
             title={clearingCache ? '...' : t('misc.clearCache')}
             variant="ghost"
             disabled={Platform.OS === 'web' || clearingCache}
-            onPress={() => void onClearCache()}
+            onPress={confirmClearCache}
           />
           {cacheMsg ? (
             <Text style={{ color: colors.success, fontSize: fonts.sizes.sm, marginTop: spacing.sm }}>
@@ -954,7 +994,7 @@ export default function Settings() {
 
         <View style={styles.sectionRow}>
           <GlassIconChip name="ban-outline" size={14} danger />
-          <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>
+          <Text style={[styles.subSection, { marginTop: 0, marginBottom: 0 }]}>
             {t('settings.blockedUsers')}
           </Text>
         </View>
@@ -1023,8 +1063,40 @@ export default function Settings() {
           )}
         </GlowCard>
 
-        {/* حذف الحساب ثم تسجيل الخروج أخيرًا */}
-        <View style={{ marginTop: spacing.lg }}>
+        <Text style={styles.section}>{t('settings.groupHelp')}</Text>
+        <GlowCard>
+          <TouchableOpacity style={styles.row} onPress={() => router.push('/support')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <GlassIconChip name="chatbox-ellipses-outline" size={14} />
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                {t('settings.support')}
+              </Text>
+            </View>
+            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
+          </TouchableOpacity>
+          <View
+            style={[styles.row, styles.rowDivider]}
+            accessibilityLabel={`${t('settings.appVersion')} ${appVersion ?? ''}`}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <GlassIconChip name="information-circle-outline" size={14} />
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                {t('settings.appVersion')}
+              </Text>
+            </View>
+            <Text
+              style={{ color: colors.muted, fontSize: fonts.sizes.md, writingDirection: 'ltr' }}>
+              {appVersion
+                ? appBuild
+                  ? `${appVersion} (${appBuild})`
+                  : appVersion
+                : '—'}
+            </Text>
+          </View>
+        </GlowCard>
+
+        {/* تسجيل الخروج وحذف الحساب أخيرًا في مجموعة لوحدهم */}
+        <View style={{ height: spacing.lg }} />
+        <GlowCard>
           <TouchableOpacity style={styles.row} onPress={doLogout}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="log-out-outline" size={14} />
@@ -1034,7 +1106,7 @@ export default function Settings() {
             </View>
           </TouchableOpacity>
           <HoldToConfirm
-            style={styles.row}
+            style={[styles.row, styles.rowDivider]}
             accessibilityLabel={t('settings.deleteAccount')}
             onConfirm={deleteAccount}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
@@ -1044,7 +1116,7 @@ export default function Settings() {
               </Text>
             </View>
           </HoldToConfirm>
-        </View>
+        </GlowCard>
         <View style={{ height: spacing.xxl }} />
       </WebPageScroll>
     </Screen>
@@ -1065,6 +1137,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     marginTop: spacing.lg,
     marginBottom: spacing.sm,
   },
+  /** عنوان فرعي تحت مجموعة (لغة/ثيمات/تخزين...) — أهدى من عنوان المجموعة */
+  subSection: {
+    color: colors.muted,
+    fontSize: fonts.sizes.sm,
+    fontWeight: fonts.weights.bold,
+  },
   /** صف عنوان قسم: شريحة أيقونة زجاجية + العنوان */
   sectionRow: {
     flexDirection: 'row',
@@ -1078,10 +1156,24 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: spacing.md,
+    minHeight: 56,
+  },
+  /** فاصل هادي داخل المجموعة بس، بين الصفوف */
+  rowDivider: {
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
   },
   /** حشوة أفقية حوالين صفوف المفاتيح (ToggleRow) — بتمنع المفتاح
    *  من اللزوق في طرف الكارت والقصّ من اليمين في الثيمين. */
   toggleWrap: { paddingHorizontal: spacing.sm },
+  soundChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingBottom: spacing.sm },
+  soundChip: { minHeight: 44, flexDirection: 'row', alignItems: 'center', paddingStart: spacing.xs, paddingEnd: spacing.md, borderRadius: 999, borderWidth: 1, borderColor: colors.divider },
+  soundChipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  soundPreviewBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  soundSelectBtn: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4, justifyContent: 'center' },
+  soundChipText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '600' },
+  soundChipTextOn: { color: colors.onPrimary },
+  soundPlayingText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: '700', marginStart: spacing.xs },
   /** بوكس الثيمات: سطح صلب من الثيم، زوايا 28، بلا إطار */
   themeBox: {
     backgroundColor: colors.sheet,

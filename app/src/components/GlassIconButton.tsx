@@ -3,6 +3,7 @@ import { StyleSheet, TouchableOpacity, View, type ViewStyle } from 'react-native
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../contexts/ThemeContext';
 import { radius } from '../theme';
+import { useOncePress } from '../lib/actionGuard';
 
 export type GlassIconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -29,12 +30,16 @@ export function GlassIconButton({
   circular,
   style,
   hitSlop,
+  accessibilityLabel,
 }: CommonProps & {
   onPress: () => void;
   circular?: boolean;
   hitSlop?: number;
+  /** وصف لقارئ الشاشة — إجباري، الزر أيقونة بس */
+  accessibilityLabel: string;
 }) {
   const { colors } = useTheme();
+  const guardedPress = useOncePress(onPress, 450);
   const iconColor =
     color ?? (danger ? colors.danger : inverse ? colors.white : colors.text);
   const box = Math.max(30, size + 14);
@@ -43,7 +48,9 @@ export function GlassIconButton({
   const defaultHitSlop = Math.max(6, Math.ceil((44 - box) / 2));
   return (
     <TouchableOpacity
-      onPress={onPress}
+      onPress={guardedPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       hitSlop={hitSlop ?? defaultHitSlop}
       style={[
         styles.box,

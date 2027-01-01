@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
-import { resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
+import { resolveMediaUrl, uploadMediaWithProgress } from '../lib/mediaStorage';
 import { registerSignedUrlClearer, setCapped } from '../lib/signedUrlCache';
 import type { Profile } from '../lib/types';
 import { PUBLIC_CODE_RE } from './social';
@@ -172,7 +172,11 @@ export async function updatePrivacySetting(
   return !error;
 }
 
-export async function uploadAvatar(userId: string, localUri: string): Promise<string | null> {
+export async function uploadAvatar(
+  userId: string,
+  localUri: string,
+  onProgress?: (ratio: number) => void,
+): Promise<string | null> {
   const path = `${userId}/avatar.jpg`;
   // الصورة الرمزية: أطول ضلع 512 @ 75% — والضغط بيرجع الأصلي لو فشل.
   const uri = await compressImage(localUri, { maxSide: 768, quality: 0.9 });
@@ -181,7 +185,7 @@ export async function uploadAvatar(userId: string, localUri: string): Promise<st
   const bytes = await readLocalFileBytes(uri);
   // رفع جديد → B2 (بيرجع المسار ببادئة b2/) — الـ PUT بيكتب فوق
   // الأفاتار القديم زي upsert.
-  const stored = await uploadMedia('avatars', path, bytes, 'image/jpeg');
+  const stored = await uploadMediaWithProgress('avatars', path, bytes, 'image/jpeg', { onProgress });
   if (!stored) return null;
   // رفع صورة جديدة لا يغيّر share_photo — اختيار المشاركة بتاع
   // المستخدم يفضل زي ما هو (مبيتفرضش عليه المشاركة).

@@ -237,6 +237,8 @@ export interface Message {
   read_at: string | null;
   /** وقت وصول الرسالة لجهاز المستلم — null لسه موصلتش (اختياري للكاش القديم) */
   delivered_at?: string | null;
+  /** وقت سماع المستلم للفويس فعلًا (تشغيل) — علامة المايك الزرقاء */
+  played_at?: string | null;
   reply_to_id: string | null;
   /** رسالة مثبّتة في الشات (عمود اختياري) */
   is_pinned?: boolean;

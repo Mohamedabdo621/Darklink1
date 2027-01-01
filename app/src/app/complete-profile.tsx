@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -70,6 +70,7 @@ export default function CompleteProfile() {
   const [birthErr, setBirthErr] = useState('');
   const [underage, setUnderage] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [avatarPct, setAvatarPct] = useState<number | null>(null);
   // null = لسه مختارش: تحت ١٨ يبدأ خاص، وغيره عام
   const [isPrivateChoice, setIsPrivateChoice] = useState<boolean | null>(null);
   const [photoPermDenied, setPhotoPermDenied] = useState(false);
@@ -144,7 +145,11 @@ export default function CompleteProfile() {
     });
     if (res.canceled || !res.assets[0]) return;
     setBusy(true);
-    const path = await uploadAvatar(profile.id, res.assets[0].uri);
+    setAvatarPct(5);
+    const path = await uploadAvatar(profile.id, res.assets[0].uri, (r) =>
+      setAvatarPct(15 + Math.round(r * 80)),
+    );
+    setAvatarPct(null);
     setBusy(false);
     if (path) setAvatar(res.assets[0].uri);
     else appAlert(t('common.error'), t('misc.photoUploadFailed'));
@@ -160,7 +165,18 @@ export default function CompleteProfile() {
     );
   };
 
+  const nextRef = useRef(false);
+  const saveRef = useRef(false);
   const next = async () => {
+    if (nextRef.current) return;
+    nextRef.current = true;
+    try {
+    await nextOnce();
+    } finally {
+      nextRef.current = false;
+    }
+  };
+  const nextOnce = async () => {
     if (step === 0) {
       const name = displayName.trim();
       if (!name) {
@@ -214,6 +230,16 @@ export default function CompleteProfile() {
   };
 
   const save = async () => {
+    if (!profile || saveRef.current) return;
+    saveRef.current = true;
+    try {
+    await saveOnce();
+    } finally {
+      saveRef.current = false;
+      setBusy(false);
+    }
+  };
+  const saveOnce = async () => {
     if (!profile) return;
     if (ageOfBirthdate(birth) < MIN_AGE) {
       setStep(0);
@@ -462,7 +488,7 @@ export default function CompleteProfile() {
                   size={96}
                 />
                 <Text style={styles.changePhoto}>
-                  {t('completeProfile.changePhoto')}
+                  {avatarPct !== null ? `${avatarPct}%` : t('completeProfile.changePhoto')}
                 </Text>
               </TouchableOpacity>
             </View>

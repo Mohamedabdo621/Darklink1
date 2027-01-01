@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SmoothSheet, SmoothStaggerItem } from './SmoothSheet';
 import { Ionicons } from '@expo/vector-icons';
@@ -27,7 +27,13 @@ export default function CreateSheet({
   const ar = i18n.language?.startsWith('ar');
   const insets = useSafeAreaInsets();
 
+  const chosenRef = useRef(false);
+  useEffect(() => {
+    if (visible) chosenRef.current = false;
+  }, [visible]);
   const close = (then?: () => void) => {
+    if (chosenRef.current) return;
+    chosenRef.current = true;
     onClose();
     // التنقل بعد ما الورقة تنزل بنعومة
     // بعد اكتمال نزول الورقة وفكّ الـ Modal (340ms) — التنقل وهي

@@ -23,7 +23,7 @@ import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
+import Reanimated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import VoiceBubble, { VoiceWaveform } from '../../components/VoiceBubble';
@@ -54,11 +54,14 @@ import {
   loadOutboxFor,
   onOutboxFailed,
   onOutboxSent,
+  onOutboxProgress,
+  outboxProgressOf,
   retryOutboxItem,
   type OutboxItem,
 } from '../../lib/outbox';
 import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
-import { readChatCache, writeChatCache } from '../../lib/chatMessageCache';
+import { peekChatCache,
+  readChatCache, writeChatCache } from '../../lib/chatMessageCache';
 import { loadDataSaver } from '../../lib/dataSaver';
 import { onSignalDecrypted } from '../../lib/signal';
 import { useComposerBottomMargin } from '../../lib/composerKeyboardMargin';
@@ -69,6 +72,7 @@ import {
   EDIT_WINDOW_MS,
   fetchHiddenMessageIds,
   fetchMessages,
+  fetchMessagesAround,
   fetchMessagesBefore,
   fetchReactions,
   fetchReplyPreview,
@@ -87,10 +91,15 @@ import {
   setMyReaction,
   toggleConversationFlag,
   resolveEncryptedMediaUri,
+  searchMessagesInConversation,
 } from '../../services/chat';
 import { dismissNotificationsForConversation } from '../../services/push';
-import { setActiveConversation } from '../../lib/activeChat';
+import {
+  registerMountedChat,
+  setActiveConversation,
+} from '../../lib/activeChat';
 import { clearConversationMessageNotifications } from '../../services/notifications';
+import { releaseChatOpenLock } from '../../lib/navGuard';
 import { avatarSignedUrl } from '../../services/profile';
 import { storySignedUrl } from '../../services/stories';
 import {
@@ -122,6 +131,14 @@ const REC_AXIS_LOCK_PX = 10;
 const REC_AXIS_RELEASE_PX = 8;
 /** مصفوفة تفاعلات فارغة ثابتة — عشان الـ prop ما يتغيرش مع كل ريندر */
 const EMPTY_REACTIONS: { emoji: string; count: number; mine: boolean }[] = [];
+/** مطابقة بحث الشات: رسالة نصية/تعليق منشور غير محذوفة فيها النص */
+function messageMatchesQuery(m: Message, qLower: string): boolean {
+  return (
+    (m.type === 'text' || m.type === 'post') &&
+    !m.is_deleted &&
+    (m.body ?? '').toLowerCase().includes(qLower)
+  );
+}
 type ReactionSummary = { emoji: string; count: number; mine: boolean };
 /**
  * ملخص التفاعلات بعد تثبيت تفاعلي أنا على قيمة مطلقة (null = إزالة):
@@ -306,10 +323,17 @@ export default function ChatScreen({
   const ar = i18n.language?.startsWith('ar');
   const L = (key: string, arText: string, enText: string) =>
     t(key, { defaultValue: ar ? arText : enText });
-  const { id: paramId } = useLocalSearchParams<{ id: string }>();
+  const { id: paramId, peerId, peerName, peerAvatar } =
+    useLocalSearchParams<{ id: string; peerId?: string; peerName?: string; peerAvatar?: string }>();
   const conversationId = conversationIdProp ?? paramId;
   const { profile: me, activeIdentityId, isMyIdentityId, identityIds } = useAuth();
-  const [messages, setMessages] = useState<Message[]>([]);
+  // أول إطار بالرسايل المحفوظة من الذاكرة متزامنًا — صفر انتظار،
+  // والشبكة بتحدّث في الخلفية من غير ما تفرّغ أو تعطّل المعروض
+  const [messages, setMessages] = useState<Message[]>(() =>
+    me?.id && conversationId
+      ? (peekChatCache(me.id, conversationId)?.messages ?? [])
+      : [],
+  );
   const messagesRef = useRef<Message[]>([]);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   // نص مشفر اتفك على الجهاز: املأ body في مكانه فورًا بصمت —
@@ -338,11 +362,34 @@ export default function ChatScreen({
   const olderEndedRef = useRef(false);
   /** فشل تحميل الرسائل: الشات ما يبانش فاضي كأنه اختفى — بانر إعادة */
   const [messagesLoadFailed, setMessagesLoadFailed] = useState(false);
+  /** محادثة أكّد الخادم قائمتها في الجلسة دي — تلميح «ابدأ
+   *  المحادثة» بيظهر لو القائمة فاضية بعد التأكيد ده بس، مش
+   *  أثناء التحميل ولا مع فشل شبكة (فراغ كاذب) */
+  const [serverConfirmedConv, setServerConfirmedConv] = useState<string | null>(null);
+  /** فاصل «رسائل غير مقروءة» زي واتساب: أول رسالة ما اتقرتش عند
+   *  الدخول + عددها — بيتحدد مرة واحدة قبل تعليم القراءة ويفضل
+   *  طول الجلسة، والدخول الجاي بعد القراءة من غير فاصل. */
+  const [unreadMark, setUnreadMark] = useState<{ firstId: string; count: number } | null>(null);
+  const unreadMarkConvRef = useRef<string | null>(null);
+  const unreadScrolledRef = useRef<string | null>(null);
   const loadInFlightRef = useRef<Promise<void> | null>(null);
   const loadRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadRef = useRef<((attempt?: number) => Promise<void>) | null>(null);
-  const [other, setOther] = useState<PublicProfile | null>(null);
-  const [otherAvatar, setOtherAvatar] = useState<string | null>(null);
+  // بذرة من قائمة الشاتات: الاسم والصورة من أول إطار، من غير
+  // حرف أولي (E) وبعدين الصورة توصل
+  const [other, setOther] = useState<PublicProfile | null>(() =>
+    peerId && peerName
+      ? ({
+          id: peerId,
+          shown_name: peerName,
+          username: null,
+          avatar_url: null,
+          bio: null,
+          identity_mode: 'public',
+        } as PublicProfile)
+      : null,
+  );
+  const [otherAvatar, setOtherAvatar] = useState<string | null>(peerAvatar || null);
   /** شريط الإرفاق (صورة/كاميرا) — بيتفتح بضغطة مطوّلة على الكاميرا أو من قائمة ⋯ */
   const [attachOpen, setAttachOpen] = useState(false);
   // ---- مرة واحدة: معاينة صورة قبل الإرسال + اختيار ١ للصورة/الفويس
@@ -401,7 +448,7 @@ export default function ChatScreen({
       );
     };
   }, [viewOnceActive]);
-  const [otherId, setOtherId] = useState<string | null>(null);
+  const [otherId, setOtherId] = useState<string | null>(peerId || null);
   /** الستوريهات الأصلية لردود الستوري — null للّي اتمسحت، وغياب
    *  المفتاح يعني لسه متجابتش (عشان المعاينة متظهرش "انتهت" بالغلط). */
   const [storyMap, setStoryMap] = useState<Record<string, Story | null>>({});
@@ -458,6 +505,11 @@ export default function ChatScreen({
     conversationIdRef.current = conversationId;
   }, [messages.length, conversationId]);
   useEffect(() => {
+    if (unreadMarkConvRef.current !== conversationId) {
+      unreadMarkConvRef.current = null;
+      unreadScrolledRef.current = null;
+      setUnreadMark(null);
+    }
     if (!conversationId || !me?.id) return;
     if (cacheConvRef.current === conversationId) return;
     let live = true;
@@ -472,7 +524,12 @@ export default function ChatScreen({
         ]);
       }
       if (cached?.messages.length) {
-        setMessages(cached.messages);
+        // المعروض من الذاكرة أحدث من القرص (تجهيز إشعار لسه بيكتب)
+        // — ما نرجعش بالرسايل لورا أبدًا
+        const shownLatest = messagesRef.current[0]?.created_at ?? '';
+        if (cached.messages[0].created_at >= shownLatest) {
+          setMessages(cached.messages);
+        }
         if (cached.other) setOther(cached.other);
         if (cached.otherId) setOtherId(cached.otherId);
         if (cached.reactions) {
@@ -480,11 +537,12 @@ export default function ChatScreen({
           setReactions(cached.reactions);
         }
         setMessagesLoadFailed(false);
-      } else {
-        // تبديل لشات مالوش كاش: ما نعرضش رسائل الشات اللي قبله
+      } else if (!messagesRef.current.length) {
+        // تبديل لشات مالوش كاش: ما نعرضش رسائل الشات اللي قبله —
+        // بس لو فيه رسايل معروضة فعلًا ما نفرّغهاش أبدًا (وميض)
         setMessages([]);
-        setOther(null);
-        setOtherId(null);
+        if (!peerName) setOther(null);
+        if (!peerId) setOtherId(null);
         reactionsRef.current = {};
         setReactions({});
       }
@@ -492,7 +550,7 @@ export default function ChatScreen({
     return () => {
       live = false;
     };
-  }, [conversationId, me?.id]);
+  }, [conversationId, me?.id, peerId, peerName]);
   // حفظ المعروض على الجهاز (مؤجل ثانية عشان دفعات realtime ما
   // تكتبش كل لحظة) — الدخول الجاي يلاقيه جاهز فورًا
   useEffect(() => {
@@ -616,10 +674,20 @@ export default function ChatScreen({
    *  بتتحدّث متفائلًا عند التثبيت/إلغاء التثبيت؛ الريلتايم بيحدّث
    *  messages فالبار المشتق بيوصله التغيير من الطرف التاني برضه */
   const [pinnedList, setPinnedList] = useState<Message[]>([]);
-  /** بحث داخل الشات: بيطابق الرسايل النصية المحمّلة في النافذة */
+  /** بحث داخل الشات: مطابقات محلية فورية من المحمّل + بحث خادمي
+   *  في كل التاريخ (الأقدم من النافذة) بيندمج فوقها */
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchIdx, setSearchIdx] = useState(0);
+  const [serverMatches, setServerMatches] = useState<{
+    query: string;
+    matches: Message[];
+  } | null>(null);
+  const [searchingServer, setSearchingServer] = useState(false);
+  /** تسلسل بحث الخادم: آخر طلب بس بيطبّق نتيجته */
+  const searchSeqRef = useRef(0);
+  /** ملء فجوة التاريخ بعد النطّ لنافذة قديمة شغال؟ */
+  const gapFillRef = useRef(false);
   /** رسالة بانتظار اختيار نوع الحذف (لدي / للجميع) */
   const [deleteMsg, setDeleteMsg] = useState<Message | null>(null);
   /** IDs الرسايل اللي خفيتها لنفسي ("الحذف لدي") — بتتستبعد من العرض */
@@ -700,6 +768,11 @@ export default function ChatScreen({
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const channelRef = useRef<any>(null);
   const typingTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** مرآة الطرف الآخر للتحقق من بث «بيكتب» من غير إعادة اشتراك */
+  const otherIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    otherIdRef.current = otherId;
+  }, [otherId]);
   const lastTypingSent = useRef(0);
 
   // ---- التسجيل الصوتي (ستايل واتساب: ضغط مطول، إفلات للإرسال،
@@ -806,6 +879,9 @@ export default function ChatScreen({
   /** true من لحظة ما record() ينجح لحد ما التسجيل يتوقف/يتلغي —
    *  بيمنع إيقاف/إرسال ملف قديم من تسجيل سابق */
   const recStartedRef = useRef(false);
+  const stopSendRef = useRef(false);
+  const pendingPhotoSendRef = useRef(false);
+  const decideRef = useRef(false);
   /** المسجل متجهز وجاهز — لو true، startRecording بيتخطى
    *  prepareToRecordAsync (التجهيز اتعمل في الخلفية بعد التسجيل اللي فات) */
   const recPreparedRef = useRef(false);
@@ -980,6 +1056,15 @@ export default function ChatScreen({
   /** إيقاف التسجيل وإرسال الفويس فورًا (من غير معاينة) — بيوقف حتى لو
    *  التسجيل متوقف مؤقتًا (isRecording بيبقى false وقت الإيقاف المؤقت) */
   const stopAndSendRecording = async () => {
+    if (stopSendRef.current) return;
+    stopSendRef.current = true;
+    try {
+      await stopAndSendRecordingOnce();
+    } finally {
+      stopSendRef.current = false;
+    }
+  };
+  const stopAndSendRecordingOnce = async () => {
     recSessionRef.current += 1;
     setMicPressed(false);
     setRecPaused(false);
@@ -1292,6 +1377,12 @@ export default function ChatScreen({
       const run = (async () => {
         try {
           let convRequestStatus: string | null = null;
+          let myReadAt: string | null = null;
+          // الرسايل تبدأ فورًا بالتوازي مع المحادثة والبروفايل —
+          // قبل كده كانت بتستنى ٣-٤ رحلات شبكة ورا بعض، فالرسالة
+          // اللي جت من الإشعار بتظهر بعد ثواني من فتح الشات.
+          const msgsPromise = fetchMessages(conversationId, activeIdentityId);
+          msgsPromise.catch(() => {});
           const { data: conv, error: convError } = await supabase
             .from('conversations')
             .select('*')
@@ -1301,13 +1392,18 @@ export default function ChatScreen({
     if (conv) {
       const oid = conv.user_a === me.id ? conv.user_b : conv.user_a;
       setOtherId(oid);
-      const pub = await fetchPublicProfile(oid);
-      if (pub) {
-        setOther(pub);
-        setOtherAvatar(await avatarSignedUrl(pub.avatar_url));
-      } else {
-        setOther(null);
-      }
+      // آخر قراءة ليّ قبل ما الشات يعلّم قراءة — منها فاصل غير المقروء
+      myReadAt = (conv.user_a === me.id ? conv.read_a_at : conv.read_b_at) ?? null;
+      // البروفايل والصورة في الخلفية — ما يعطّلوش ظهور الرسايل
+      void (async () => {
+        const pub = await fetchPublicProfile(oid);
+        if (pub) {
+          setOther(pub);
+          setOtherAvatar(await avatarSignedUrl(pub.avatar_url));
+        }
+        // فشل جلب البروفايل: البذرة/المعروض يفضل زي ما هو،
+        // الاسم ما يختفيش ويرجع (وميض)
+      })();
       // فحص الحظر صامت تمامًا: بيشتغل في الخلفية من غير ما يعطّل
       // فتح الشات، والمستخدم ما يشوفش أي رسالة أثناء التحقق أو عند
       // فشل عابر — إعادة محاولة صامتة، و«محظور» بتظهر بس لو مؤكدة.
@@ -1337,7 +1433,7 @@ export default function ChatScreen({
           (priv.media_download_blocked_for ?? []).length > 0,
       );
     }
-    const msgs = await fetchMessages(conversationId, activeIdentityId);
+    const msgs = await msgsPromise;
     // الرسايل وصلت جهازي — علّمها مُسلَّمة حتى لو إيصالات القراءة
     // مقفولة (الوصول غير القراءة، زي واتساب). صامت وبلا انتظار.
     void markMessagesDelivered(conversationId);
@@ -1358,6 +1454,24 @@ export default function ChatScreen({
     }
     hiddenIdsRef.current = hidden;
     const visible = msgs.filter((m) => !hidden.has(m.id));
+    setServerConfirmedConv(conversationId);
+    // فاصل غير المقروء: مرة واحدة لكل دخول، قبل تعليم القراءة تحت
+    if (unreadMarkConvRef.current !== conversationId) {
+      unreadMarkConvRef.current = conversationId;
+      const unread = visible.filter(
+        (m) =>
+          !isMyIdentityId(m.sender_id) &&
+          (myReadAt ? m.created_at > myReadAt : m.read_at === null),
+      );
+      if (unread.length) {
+        setUnreadMark({
+          firstId: unread[unread.length - 1].id,
+          count: unread.length,
+        });
+      } else {
+        setUnreadMark(null);
+      }
+    }
     cacheConvRef.current = conversationId;
     // دمج الجديد فوق المحفوظ من غير قفز مكان: الطازج يكسب، والأقدم
     // من نافذته (تاريخ اتحمّل قبل كده) يفضل، واللي اختفى من النافذة
@@ -1450,7 +1564,7 @@ export default function ChatScreen({
         if (loadInFlightRef.current === run) loadInFlightRef.current = null;
       }
     },
-    [conversationId, me, activeIdentityId, identityIds, loadStoryInfo, loadPinned],
+    [conversationId, me, activeIdentityId, identityIds, isMyIdentityId, loadStoryInfo, loadPinned],
   );
 
   useEffect(() => {
@@ -1534,6 +1648,19 @@ export default function ChatScreen({
       }
     })();
   }, [ensureRecPrepared]);
+
+  // تسجيل النسخة المركّبة في الـ Stack طول عمرها (مش بس وهي
+  // مركّزة): حارس التنقل بيمنع دفع نسخة تانية لنفس المحادثة
+  // فوقها — الرجوع كان بيخرج من نفس الشات مرتين. المضمّن
+  // (ديسكتوب) مش مسار فما بيتسجلش.
+  useEffect(() => {
+    if (conversationIdProp || !conversationId) return;
+    const unregister = registerMountedChat(conversationId);
+    return () => {
+      unregister();
+      releaseChatOpenLock();
+    };
+  }, [conversationId, conversationIdProp]);
 
   // التجهيز يتجدد كل مرة ترجع للشات — الضغطة متستناش التجهيز أبدًا
   // (الهزة عند دخول منطقة الإلغاء/القفل بقت في updateRecZone)
@@ -1659,13 +1786,6 @@ export default function ChatScreen({
     const suffix = Math.random().toString(36).slice(2, 8);
     const channel = supabase
       .channel(`chat-${conversationId}-${suffix}`)
-      .on('broadcast', { event: 'typing' }, ({ payload }) => {
-        if (payload?.from && payload.from !== activeIdentityId) {
-          setTyping(true);
-          if (typingTimeout.current) clearTimeout(typingTimeout.current);
-          typingTimeout.current = setTimeout(() => setTyping(false), 3200);
-        }
-      })
       .on(
         'postgres_changes',
         {
@@ -1726,6 +1846,7 @@ export default function ChatScreen({
                 }
                 if (receiptsRef.current) markConversationRead(conversationId);
                 // ردّ فعلًا: الطرف التاني بطل يكتب
+                if (typingTimeout.current) clearTimeout(typingTimeout.current);
                 setTyping(false);
               }
               if (r.reply_to_id) {
@@ -1772,7 +1893,28 @@ export default function ChatScreen({
         },
       )
       .subscribe();
-    channelRef.current = channel;
+    // قناة «بيكتب» باسم ثابت مشتق من معرّف المحادثة (UUID غير قابل
+    // للتخمين) — الاسم العشوائي لكل اشتراك كان بيخلي البث ما يوصلش
+    // للطرف التاني أصلًا. بث لحظي بس، من غير أي كتابة في قاعدة البيانات.
+    const typingChannel = supabase
+      .channel(`typing-${conversationId}`)
+      .on('broadcast', { event: 'typing' }, ({ payload }) => {
+        const from = payload?.from as string | undefined;
+        if (!from || from === activeIdentityId) return;
+        // قبول الإشارة من الطرف الآخر بس لما يكون معروفًا
+        if (otherIdRef.current && from !== otherIdRef.current) return;
+        if (payload?.typing === false) {
+          if (typingTimeout.current) clearTimeout(typingTimeout.current);
+          setTyping(false);
+          return;
+        }
+        setTyping(true);
+        if (typingTimeout.current) clearTimeout(typingTimeout.current);
+        // سكوت ٣ ثواني = بطل يكتب
+        typingTimeout.current = setTimeout(() => setTyping(false), 3000);
+      })
+      .subscribe();
+    channelRef.current = typingChannel;
     const rChannel = supabase
       .channel(`reactions-${conversationId}-${suffix}`)
       .on(
@@ -1810,7 +1952,16 @@ export default function ChatScreen({
       )
       .subscribe();
     return () => {
+      // مغادرة الشات: إشارة وقوف صريحة قبل فك الاشتراك
+      void typingChannel.send({
+        type: 'broadcast',
+        event: 'typing',
+        payload: { from: activeIdentityId, typing: false },
+      });
+      if (typingTimeout.current) clearTimeout(typingTimeout.current);
+      setTyping(false);
       supabase.removeChannel(channel);
+      supabase.removeChannel(typingChannel);
       supabase.removeChannel(rChannel);
       channelRef.current = null;
     };
@@ -2322,11 +2473,55 @@ export default function ChatScreen({
     }
   }, [voiceChainNext, messages, activeIdentityId]);
 
-  /** النطّ للرسالة الأصلية لما تدوس على اقتباس (زي واتساب) + وميض ذهبي.
-   *  لو الأصلية أقدم من آخر ١٠٠ رسالة محمّلة، بنحمّل دفعات أقدم الأول
-   *  (٣ دفعات كحد أقصى) وبعدين ننطّ عليها. */
+  /** دمج رسائل جديدة في المعروض: بلا تكرار ومرتبة الأحدث أولًا
+   *  (نافذة قديمة من بحث الخادم بتندمج في مكانها الزمني الصح) */
+  const mergeIntoMessages = useCallback((incoming: Message[]) => {
+    if (!incoming.length) return;
+    setMessages((prev) => {
+      const have = new Set(prev.map((m) => m.id));
+      const fresh = incoming.filter((m) => !have.has(m.id));
+      if (!fresh.length) return prev;
+      return [...prev, ...fresh].sort((a, b) =>
+        b.created_at.localeCompare(a.created_at),
+      );
+    });
+  }, []);
+
+  /** ملء فجوة التاريخ في الخلفية بعد النطّ لنافذة قديمة: دفعات
+   *  أقدم من أقدم محمّل قبل النطّ لحد ما نوصل لأعلى النافذة،
+   *  فالسكرول بين النافذة وباقي المحادثة ما يعدّيش على فراغ.
+   *  صامت تمامًا وبيقف مع تبديل المحادثة. */
+  const fillHistoryGap = useCallback(
+    async (fromIso: string, untilIso: string) => {
+      if (gapFillRef.current || !conversationId) return;
+      gapFillRef.current = true;
+      const conv = conversationId;
+      try {
+        let cursor = fromIso;
+        for (let batch = 0; batch < 50 && cursor > untilIso; batch++) {
+          if (conversationIdRef.current !== conv) return;
+          const older = await fetchMessagesBefore(conv, cursor, activeIdentityId);
+          if (!older.length) return;
+          mergeIntoMessages(
+            older.filter((m) => !hiddenIdsRef.current.has(m.id)),
+          );
+          cursor = older[older.length - 1].created_at;
+        }
+      } catch {
+        // فشل عابر: الفجوة بتفضل لحد الدخول الجاي، بلا أي إزعاج
+      } finally {
+        gapFillRef.current = false;
+      }
+    },
+    [conversationId, activeIdentityId, mergeIntoMessages],
+  );
+
+  /** النطّ لرسالة (اقتباس/مثبتة/مطابقة بحث) + وميض ذهبي. مطابقة
+   *  بحث معروفة وأقدم من المحمّل: بنجيب نافذتها من الخادم على
+   *  طول ونملأ الفجوة في الخلفية. غير كده دفعات أقدم (١٠ كحد
+   *  أقصى) زي ما كان. */
   const jumpToMessage = useCallback(
-    async (id: string) => {
+    async (id: string, known?: Message | null) => {
       // تجمّع محلي بنفس ترتيب listData (معلّقة الحساب الحالي أولًا
       // ثم الرسايل الأحدث أولًا) عشان فهرس النطّ يطابق المعروض
       let pool: (Message | OutboxItem)[] = [
@@ -2337,6 +2532,44 @@ export default function ChatScreen({
         pool.findIndex((x) => !('localId' in x) && x.id === id);
       let idx = findIdx();
       let tries = 0;
+      if (idx === -1 && known && conversationId) {
+        // مطابقة بحث أقدم من النافذة المحمّلة: نافذة حوالينها من
+        // الخادم بدل تحميل كل التاريخ اللي بينها وبين المعروض
+        let windowMsgs: Message[] | null = null;
+        for (let attempt = 0; attempt < 2 && !windowMsgs; attempt++) {
+          try {
+            windowMsgs = await fetchMessagesAround(
+              conversationId,
+              known.created_at,
+              activeIdentityId,
+            );
+          } catch {
+            // إعادة تلقائية صامتة مرة، بلا تنبيه للمستخدم
+          }
+        }
+        if (!windowMsgs) return;
+        const visibleWindow = windowMsgs.filter(
+          (m) => !hiddenIdsRef.current.has(m.id),
+        );
+        const prevOldest = messages[messages.length - 1]?.created_at ?? null;
+        mergeIntoMessages(visibleWindow);
+        const merged = [...messagesRef.current, ...visibleWindow]
+          .filter(
+            (m, i, arr) => arr.findIndex((x) => x.id === m.id) === i,
+          )
+          .sort((a, b) => b.created_at.localeCompare(a.created_at));
+        pool = [
+          ...pending.filter((i) => i.senderId === activeIdentityId),
+          ...merged,
+        ];
+        idx = findIdx();
+        tries = 1;
+        // فجوة بين أعلى النافذة وأقدم ما كان محمّلًا: تتملأ خلفيًا
+        const windowTop = visibleWindow[0]?.created_at ?? null;
+        if (prevOldest && windowTop && windowTop < prevOldest) {
+          void fillHistoryGap(prevOldest, windowTop);
+        }
+      }
       while (idx === -1 && tries < 10) {
         const real = pool.filter((x): x is Message => !('localId' in x));
         const oldest = real[real.length - 1];
@@ -2379,7 +2612,7 @@ export default function ChatScreen({
       highlightTimerRef.current = setTimeout(() => setHighlightId(null), 1600);
       listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.5 });
     },
-    [pending, messages, conversationId, activeIdentityId],
+    [pending, messages, conversationId, activeIdentityId, mergeIntoMessages, fillHistoryGap],
   );
 
   /** تحميل الأقدم تلقائيًا عند السكرول لفوق: صامت، بلا زر وبلا
@@ -2425,30 +2658,139 @@ export default function ChatScreen({
       .slice(0, 5);
   }, [pinnedList, messages]);
 
-  /** نتائج البحث في الرسايل النصية المحمّلة — الأقدم أولًا. */
+  /** بحث الخادم في كل تاريخ المحادثة — حرفين على الأقل عشان
+   *  كل ضغطة ما تضربش استعلام احتواء على التاريخ كله. الفشل
+   *  صامت: المطابقات المحلية بتفضل شغالة لوحدها. */
+  const runServerSearch = useCallback(
+    async (raw: string): Promise<Message[]> => {
+      const q = raw.trim();
+      if (!conversationId || q.length < 2) return [];
+      const seq = ++searchSeqRef.current;
+      setSearchingServer(true);
+      try {
+        const found = await searchMessagesInConversation(
+          conversationId,
+          q,
+          activeIdentityId,
+        );
+        if (seq === searchSeqRef.current) {
+          setServerMatches({
+            query: q,
+            matches: found.filter((m) => !hiddenIdsRef.current.has(m.id)),
+          });
+        }
+        return found;
+      } catch {
+        if (seq === searchSeqRef.current) {
+          setServerMatches({ query: q, matches: [] });
+        }
+        return [];
+      } finally {
+        if (seq === searchSeqRef.current) setSearchingServer(false);
+      }
+    },
+    [conversationId, activeIdentityId],
+  );
+
+  // بحث الخادم مؤجل ٣٥٠ms بعد آخر حرف — المحلي بيظهر فورًا
+  // أثناء الكتابة والقديم بييجي فوقه أول ما يوصل
+  useEffect(() => {
+    if (!searchOpen) return;
+    const q = searchQuery.trim();
+    // أقل من حرفين: محلي بس — نتيجة خادم قديمة بتتجاهل في الدمج
+    // عشان استعلامها ما بيطابقش النص الحالي
+    if (q.length < 2) return;
+    const timer = setTimeout(() => void runServerSearch(q), 350);
+    return () => clearTimeout(timer);
+  }, [searchOpen, searchQuery, runServerSearch]);
+
+  /** نتائج البحث: محلية (من المحمّل، شاملة المفكوك محليًا) +
+   *  خادمية (كل التاريخ) مدموجة بلا تكرار — الأقدم أولًا. */
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
-    return messages
-      .filter(
-        (m) =>
-          (m.type === 'text' || m.type === 'post') &&
-          !m.is_deleted &&
-          (m.body ?? '').toLowerCase().includes(q),
-      )
-      .sort((a, b) => a.created_at.localeCompare(b.created_at));
-  }, [searchQuery, messages]);
+    const byId = new Map<string, Message>();
+    if (serverMatches && serverMatches.query.toLowerCase() === q) {
+      for (const m of serverMatches.matches) {
+        if (messageMatchesQuery(m, q)) byId.set(m.id, m);
+      }
+    }
+    for (const m of messages) {
+      if (!byId.has(m.id) && messageMatchesQuery(m, q)) byId.set(m.id, m);
+    }
+    return [...byId.values()].sort((a, b) =>
+      a.created_at.localeCompare(b.created_at),
+    );
+  }, [searchQuery, messages, serverMatches]);
 
   const goToSearchMatch = useCallback(
     (idx: number) => {
       if (!searchMatches.length) return;
       const n = ((idx % searchMatches.length) + searchMatches.length) % searchMatches.length;
       setSearchIdx(n);
-      void jumpToMessage(searchMatches[n].id);
+      void jumpToMessage(searchMatches[n].id, searchMatches[n]);
     },
     [searchMatches, jumpToMessage],
   );
 
+  /** مسح بحث الشات فوري: النص والنتائج الخادمية والعدّاد */
+  const clearChatSearch = useCallback(() => {
+    searchSeqRef.current++;
+    setSearchQuery('');
+    setSearchIdx(0);
+    setServerMatches(null);
+    setSearchingServer(false);
+  }, []);
+
+  /** زر بحث الكيبورد: بحث خادمي فوري (بلا انتظار التأجيل) وبعدين
+   *  نطّ للمطابقة الحالية — الزر بيشتغل حتى قبل ما النتائج توصل */
+  const submitChatSearch = useCallback(async () => {
+    const q = searchQuery.trim();
+    if (!q) return;
+    Keyboard.dismiss();
+    let matches = searchMatches;
+    if (q.length >= 2 && serverMatches?.query !== q) {
+      const found = await runServerSearch(q);
+      const qLower = q.toLowerCase();
+      const byId = new Map<string, Message>();
+      for (const m of found) {
+        if (!hiddenIdsRef.current.has(m.id) && messageMatchesQuery(m, qLower)) {
+          byId.set(m.id, m);
+        }
+      }
+      for (const m of messagesRef.current) {
+        if (!byId.has(m.id) && messageMatchesQuery(m, qLower)) byId.set(m.id, m);
+      }
+      matches = [...byId.values()].sort((a, b) =>
+        a.created_at.localeCompare(b.created_at),
+      );
+    }
+    if (!matches.length) return;
+    const n = Math.min(searchIdx, matches.length - 1);
+    setSearchIdx(n);
+    void jumpToMessage(matches[n].id, matches[n]);
+  }, [searchQuery, searchMatches, searchIdx, serverMatches, runServerSearch, jumpToMessage]);
+
+  // الوقوف عند فاصل غير المقروء عند الدخول (زي واتساب) — مرة
+  // واحدة، وبس لو الرسايل الجديدة أكتر من اللي الشاشة تشيله
+  useEffect(() => {
+    if (!unreadMark || !conversationId) return;
+    if (unreadScrolledRef.current === conversationId) return;
+    const idx = listData.findIndex(
+      (m) => !('localId' in m) && m.id === unreadMark.firstId,
+    );
+    if (idx < 8) return;
+    unreadScrolledRef.current = conversationId;
+    const timer = setTimeout(() => {
+      listRef.current?.scrollToIndex({
+        index: idx,
+        animated: false,
+        viewPosition: 0.85,
+      });
+    }, 60);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- مرة واحدة عند ظهور الفاصل
+  }, [unreadMark, conversationId]);
 
   /** صف القائمة — ثابت الهوية إلا لما تتغير بياناته (عشان memo الفقاعات
    *  يشتغل: الكتابة بتغيّر النص بس فالفقاعات ما بتترسمش من تاني) */
@@ -2466,9 +2808,20 @@ export default function ChatScreen({
             : nextItem.created_at;
         const itemIso = new Date(item.createdAt).toISOString();
         const showPendingDay = !nextIso || dayKey(nextIso) !== dayKey(itemIso);
+        // نفس مسافات الرسايل العادية: المعلّقة دايمًا مني، فلو اللي
+        // قبلها مني (أو معلّقة زيها) مسافة مجموعة، وغير كده مسافة كاملة
+        const pendingSame =
+          !!nextItem && ('localId' in nextItem || isMyIdentityId(nextItem.sender_id));
+        // الصورة محتاجة هوا أكتر حواليها من النص (Alex): جنب صورة
+        // المسافة أكبر سنة حتى لو نفس الشخص، وثابتة في كل الحالات
+        const pendingMedia =
+          item.type === 'image' ||
+          item.type === 'video' ||
+          (!!nextItem && (nextItem.type === 'image' || nextItem.type === 'video'));
+        const pendingGap = pendingMedia ? (pendingSame ? 12 : 18) : pendingSame ? 6 : 16;
         return (
           <>
-            <PendingBubble item={item} onRetry={retryPending} />
+            <PendingBubble item={item} onRetry={retryPending} gap={pendingGap} />
             {showPendingDay ? (
               <View style={styles.datePill}>
                 <Text style={styles.datePillText}>{dayLabel(itemIso)}</Text>
@@ -2485,7 +2838,15 @@ export default function ChatScreen({
       // مسافة أصغر بين رسائل نفس الشخص المتتالية
       const nextMine =
         !!next && !('localId' in next) && !('uploadId' in next) && next.sender_id === item.sender_id;
-      const gap = nextMine ? 2 : 10;
+      // مريحة بصريًا (Alex: «لزقين في بعض»): مجموعة نفس الشخص 6،
+      // وتبديل الشخص 16 — وجنب صورة/فيديو هوا أكتر: 12 لنفس
+      // الشخص و18 لتبديله، عشان الصورة ما تلزقش في الفقاعة اللي جنبها
+      const mediaAdjacent =
+        item.type === 'image' ||
+        item.type === 'video' ||
+        (!!next && !('localId' in next) && !('uploadId' in next) &&
+          (next.type === 'image' || next.type === 'video'));
+      const gap = mediaAdjacent ? (nextMine ? 12 : 18) : nextMine ? 6 : 16;
       // لا صورة جنب الرسائل (قرار Alex 2026-12-15) — الفقاعات بهامش
       // ثابت من حافة القائمة زي واتساب، بلا عمود محجوز فاضي.
       const bubble = (
@@ -2531,6 +2892,18 @@ export default function ChatScreen({
           <Text style={styles.datePillText}>{dayLabel(item.created_at)}</Text>
         </View>
       ) : null;
+      // فاصل غير المقروء فوق أول رسالة ما اتقرتش — بعد الفقاعة في
+      // JSX عشان inverted، وقبل كبسولة اليوم عشان اليوم يفضل فوقه
+      const unreadPill =
+        unreadMark && item.id === unreadMark.firstId ? (
+          <View style={styles.unreadPill}>
+            <Text style={styles.unreadPillText}>
+              {unreadMark.count > 1
+                ? t('chat.unreadMessages', { count: unreadMark.count })
+                : t('chat.unreadMessage')}
+            </Text>
+          </View>
+        ) : null;
       // القائمة inverted: ترتيب الإخوات جوه الخلية بيبان معكوس
       // بصريًا، فالفاصل بيترسم بعد الفقاعة عشان يظهر فوقها
       // (قبل أول رسالة في اليوم) — إصلاح لقطة Alex 2027-01-01
@@ -2545,6 +2918,7 @@ export default function ChatScreen({
               }}>
               {bubble}
             </View>
+            {unreadPill}
             {pill}
           </>
         );
@@ -2578,12 +2952,15 @@ export default function ChatScreen({
             }}>
             {bubble}
           </Swipeable>
+          {unreadPill}
           {pill}
         </>
       );
     },
     [
       listData,
+      unreadMark,
+      t,
       reactions,
       storyMap,
       dataSaver,
@@ -2638,12 +3015,22 @@ export default function ChatScreen({
       draftTimerRef.current = null;
       if (conversationId) void saveDraft(activeIdentityId, conversationId, textRef.current);
     }, 500);
-    if (v.trim() && Date.now() - lastTypingSent.current > 2500) {
+    if (!v.trim()) {
+      // مسح النص كله = وقوف فوري عند الطرف التاني
+      if (lastTypingSent.current) {
+        lastTypingSent.current = 0;
+        channelRef.current?.send({
+          type: 'broadcast',
+          event: 'typing',
+          payload: { from: activeIdentityId, typing: false },
+        });
+      }
+    } else if (Date.now() - lastTypingSent.current > 2000) {
       lastTypingSent.current = Date.now();
       channelRef.current?.send({
         type: 'broadcast',
         event: 'typing',
-        payload: { from: activeIdentityId },
+        payload: { from: activeIdentityId, typing: true },
       });
     }
   };
@@ -2666,6 +3053,13 @@ export default function ChatScreen({
       }
       setText('');
       textRef.current = '';
+      // الإرسال = وقوف الكتابة عند الطرف التاني فورًا
+      lastTypingSent.current = 0;
+      channelRef.current?.send({
+        type: 'broadcast',
+        event: 'typing',
+        payload: { from: activeIdentityId, typing: false },
+      });
     } else {
       // إيموجي سريع — اللي مكتوب بيفضل: احفظ المسودة فورًا
       flushDraft();
@@ -2820,11 +3214,16 @@ export default function ChatScreen({
   };
 
   const sendPendingPhoto = async () => {
-    if (!pendingPhoto || sending) return;
-    const ok = await sendPickedMedia({ uri: pendingPhoto.uri }, false, photoViewOnce);
-    if (ok) {
-      setPendingPhoto(null);
-      setPhotoViewOnce(false);
+    if (!pendingPhoto || sending || pendingPhotoSendRef.current) return;
+    pendingPhotoSendRef.current = true;
+    try {
+      const ok = await sendPickedMedia({ uri: pendingPhoto.uri }, false, photoViewOnce);
+      if (ok) {
+        setPendingPhoto(null);
+        setPhotoViewOnce(false);
+      }
+    } finally {
+      pendingPhotoSendRef.current = false;
     }
   };
 
@@ -2896,6 +3295,9 @@ export default function ChatScreen({
 
   /** قبول/رفض طلب الرسائل الوارد — متفائل، وبيتراجع لو الـ RPC فشل */
   const decideRequest = async (accept: boolean) => {
+    if (decideRef.current) return;
+    decideRef.current = true;
+    try {
     const prev = requestStatus;
     setRequestStatus(accept ? 'accepted' : 'declined');
     Haptics.selectionAsync().catch(() => {});
@@ -2906,6 +3308,9 @@ export default function ChatScreen({
     if (error) {
       setRequestStatus(prev);
       appAlert(t('common.error'), t('misc.messageRequestFailed'));
+    }
+    } finally {
+      decideRef.current = false;
     }
   };
 
@@ -3035,7 +3440,10 @@ export default function ChatScreen({
               {otherScopedName || '...'}
             </Text>
             {typing ? (
-              <Text style={styles.statusTyping}>{t('chat.typing')}</Text>
+              <View style={styles.statusTypingRow}>
+                <Text style={styles.statusTyping}>{t('chat.typing')}</Text>
+                <TypingDots color={colors.success} />
+              </View>
             ) : otherOnline ? (
               <Text style={styles.statusOnline}>{t('chat.online')}</Text>
             ) : otherLastSeenLabel ? (
@@ -3071,13 +3479,26 @@ export default function ChatScreen({
             }}
             placeholder={t('chat.searchPlaceholder')}
             placeholderTextColor={colors.faint}
+            returnKeyType="search"
+            onSubmitEditing={() => void submitChatSearch()}
             autoFocus
           />
+          {searchQuery ? (
+            <TouchableOpacity
+              onPress={clearChatSearch}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.cancel')}>
+              <Ionicons name="close-circle" size={18} color={colors.muted} />
+            </TouchableOpacity>
+          ) : null}
           {searchQuery.trim() ? (
             <Text style={styles.searchCount}>
               {searchMatches.length
-                ? `${searchIdx + 1}/${searchMatches.length}`
-                : t('chat.noResults')}
+                ? `${Math.min(searchIdx + 1, searchMatches.length)}/${searchMatches.length}`
+                : searchingServer
+                  ? t('chat.searching')
+                  : t('chat.noResults')}
             </Text>
           ) : null}
           <TouchableOpacity
@@ -3095,7 +3516,7 @@ export default function ChatScreen({
           <TouchableOpacity
             onPress={() => {
               setSearchOpen(false);
-              setSearchQuery('');
+              clearChatSearch();
             }}
             hitSlop={8}
             accessibilityLabel={t('misc.a11yCloseSearch')}>
@@ -3139,7 +3560,7 @@ export default function ChatScreen({
           style={styles.loadFailedBar}
           onPress={() => void load()}
           accessibilityRole="button">
-          <Ionicons name="refresh" size={16} color={colors.danger} />
+          <Ionicons name="refresh" size={16} color={colors.primaryBright} />
           <Text style={styles.loadFailedText}>{t('chat.loadMessagesFailed')}</Text>
         </TouchableOpacity>
       ) : null}
@@ -3182,6 +3603,30 @@ export default function ChatScreen({
           );
         }}
       />
+
+      {/* شات جديد فاضي مؤكد من الخادم: تلميح هادي في النص بدل
+          فراغ صامت — طبقة فوق القائمة (المقلوبة) عشان ما تتقلبش،
+          وبلا لمس فالكتابة تحتها شغالة عادي */}
+      {listData.length === 0 &&
+      serverConfirmedConv === conversationId &&
+      !messagesLoadFailed &&
+      !blockedByMe &&
+      requestStatus !== 'declined' &&
+      !incomingRequest ? (
+        <View style={styles.emptyChatHint} pointerEvents="none">
+          <Ionicons
+            name="chatbubble-ellipses-outline"
+            size={40}
+            color={colors.faint}
+          />
+          <Text style={styles.emptyChatTitle}>{t('chat.emptyTitle')}</Text>
+          <Text style={styles.emptyChatText}>
+            {otherScopedName
+              ? t('chat.emptyHintNamed', { name: otherScopedName })
+              : t('chat.emptyHint')}
+          </Text>
+        </View>
+      ) : null}
 
       {showLatest ? (
         <TouchableOpacity
@@ -3234,7 +3679,7 @@ export default function ChatScreen({
       {/* منطقة الإدخال */}
       {blockedByMe ? (
         <View style={styles.blockedBar}>
-          <Text style={{ color: colors.danger }}>{t('chat.blockedNotice')}</Text>
+          <Text style={{ color: colors.muted }}>{t('chat.blockedNotice')}</Text>
         </View>
       ) : incomingRequest ? (
         /* بانر طلب الرسائل الوارد: قبول يفتح الشات، رفض يقفله */
@@ -3341,7 +3786,7 @@ export default function ChatScreen({
           ) : null}
           {!online ? (
             <View style={styles.offlineBar}>
-              <Ionicons name="cloud-offline-outline" size={15} color="#fdba74" />
+              <Ionicons name="cloud-offline-outline" size={15} color={colors.muted} />
               <Text style={styles.offlineBarText}>{t('chat.offlineNotice')}</Text>
             </View>
           ) : null}
@@ -3349,7 +3794,7 @@ export default function ChatScreen({
             <Text style={styles.tooShortHint}>{t('chat.recTooShort')}</Text>
           ) : null}
           {textOnly ? (
-            <Text style={styles.tooShortHint}>
+            <Text style={styles.requestHint}>
               {L(
                 'privacy.requestTextOnly',
                 'طلبك لسه مستني القبول — رسايل نصية بس',
@@ -4012,6 +4457,81 @@ export default function ChatScreen({
 }
 
 /** نقطة حمرا بتنبض أثناء التسجيل (ستايل واتساب) */
+/** ٣ نقط بتنط في الهيدر جنب «يكتب الآن» — Reanimated على خيط
+ *  الواجهة، موجة هادية كل نقطة بعد اللي قبلها، وتقليل الحركة نقط ثابتة. */
+function TypingDots({ color }: { color: string }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((v) => {
+        if (alive) setReduceMotion(v);
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      setReduceMotion,
+    );
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, []);
+  return (
+    <View style={styles.headerTypingDots}>
+      {[0, 1, 2].map((i) => (
+        <TypingDot key={i} index={i} color={color} reduceMotion={reduceMotion} />
+      ))}
+    </View>
+  );
+}
+
+function TypingDot({
+  index,
+  color,
+  reduceMotion,
+}: {
+  index: number;
+  color: string;
+  reduceMotion: boolean;
+}) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const v = useSharedValue(0);
+  useEffect(() => {
+    if (reduceMotion) {
+      v.value = 0.5;
+      return;
+    }
+    v.value = withDelay(
+      index * 160,
+      withRepeat(
+        withSequence(
+          withTiming(1, { duration: 340 }),
+          withTiming(0, { duration: 340 }),
+          withDelay(420, withTiming(0, { duration: 0 })),
+        ),
+        -1,
+      ),
+    );
+    return () => cancelAnimation(v);
+  }, [index, reduceMotion, v]);
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.4 + v.value * 0.6,
+    transform: [
+      { translateY: -3.5 * v.value },
+      { scale: 0.85 + v.value * 0.25 },
+    ],
+  }));
+  return (
+    <Reanimated.View
+      style={[styles.headerTypingDot, { backgroundColor: color }, style]}
+    />
+  );
+}
+
 /** فقاعة مؤشر الكتابة كما المعاينة المعتمدة: ٣ نقط بموجة ناعمة
  *  (دورة 1.2s، كل نقطة بعد اللي قبلها 150ms) في فقاعة بنفس شكل
  *  فقاعات الطرف، تدخل بحركة خفيفة وتختفي عند وصول الرسالة أو
@@ -4420,7 +4940,7 @@ function ViewOnceVoicePlayer({
             alignItems: 'center',
             justifyContent: 'center',
           }}>
-          <Ionicons name="mic-outline" size={12} color={colors.primaryBright} />
+          <Ionicons name="mic-outline" size={12} color="#38BDF8" />
         </View>
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -4829,6 +5349,8 @@ const MessageBubble = React.memo(function MessageBubble({
     // الريأكشن متداخل مع حافة الفقاعة السفلية — مسافة تحتها عشان
     // ميغطيش الرسالة اللي بعدها (زي المعاينة)
     reactions.length ? { marginBottom: 31 } : null,
+    // فقاعة الفويس مضغوطة الارتفاع: حشو أقل من فقاعة النص
+    m.type === 'voice' ? { paddingTop: 6, paddingBottom: 4, paddingHorizontal: 10 } : null,
   ];
   const bubbleInner = (
     <>
@@ -4926,7 +5448,7 @@ const MessageBubble = React.memo(function MessageBubble({
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}>
-                  <Ionicons name="mic-outline" size={12} color={colors.primaryBright} />
+                  <Ionicons name="mic-outline" size={12} color={viewOnceOpened ? '#38BDF8' : colors.muted} />
                 </View>
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -5007,11 +5529,12 @@ const MessageBubble = React.memo(function MessageBubble({
             nextVoiceId={nextVoiceId}
             avatarUri={senderAvatarUri}
             avatarName={senderName}
-            subLabel={t('chat.viewOnceVoice')}
+            subLabel={m.view_once ? t('chat.viewOnce') : undefined}
+            listened={mine ? !!m.played_at && receiptsOn : undefined}
             onLongPress={handleLongPress}
           />
         ) : null}
-        <View style={styles.metaRow}>
+        <View style={[styles.metaRow, m.type === 'voice' && { marginTop: -2 }]}>
           <Text style={[styles.time, mine && { color: MINE_TEXT }]}>
             {metaText}
           </Text>
@@ -5110,9 +5633,14 @@ const MessageBubble = React.memo(function MessageBubble({
                   {captionBar}
                 </View>
               ) : (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Ionicons name="image-outline" size={18} color={colors.muted} />
-                  <Text style={styles.msgText}>…</Text>
+                // مكان محجوز بنفس مقاس الصورة بالظبط قبل ما توصل،
+                // فالمسافة حواليها ثابتة ومفيش قفزة لما تتحمل
+                <View style={[styles.mediaImg, styles.mediaPlaceholder]}>
+                  <Ionicons name="image-outline" size={30} color={colors.muted} />
+                  <View style={styles.mediaTime}>
+                    <Text style={styles.mediaTimeText}>{metaText}</Text>
+                    {ticksEl}
+                  </View>
                 </View>
               )
             ) : (
@@ -5181,10 +5709,20 @@ const MessageBubble = React.memo(function MessageBubble({
 
 
 /** فقاعة رسالة معلّقة (أوفلاين): شفافة شوية، بعلامة ساعة، بتتبعت لما النت يرجع */
-const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { item: OutboxItem; onRetry: (localId: string) => void }) {
+const PendingBubble = React.memo(function PendingBubble({ item, onRetry, gap }: { item: OutboxItem; onRetry: (localId: string) => void; gap: number }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
+  const [uploadRatio, setUploadRatio] = useState<number | null>(() =>
+    item.type === 'text' ? null : outboxProgressOf(item.localId),
+  );
+  useEffect(() => {
+    if (item.type === 'text') return;
+    return onOutboxProgress((localId, ratio) => {
+      if (localId === item.localId) setUploadRatio(ratio);
+    });
+  }, [item.localId, item.type]);
+  const uploadPct = uploadRatio === null ? null : Math.round(uploadRatio * 100);
   const isMedia = item.type === 'image' || item.type === 'video';
   // حل تلقائي صامت: الفقاعة بساعة انتظار هادية بلا أي كلمة،
   // مفيش حالة فشل ولا طلب تدخل — الإعادة شغالة في الخلفية.
@@ -5204,7 +5742,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
         style={{
           alignSelf: 'flex-end',
           maxWidth: '75%',
-          marginBottom: 10,
+          marginBottom: gap,
           opacity: failed ? 1 : 0.65,
         }}>
         <Text style={{ fontSize: 48, lineHeight: 56 }}>{item.body}</Text>
@@ -5228,7 +5766,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
       <Pressable
         disabled={!failed}
         onPress={() => onRetry(item.localId)}
-        style={{ alignSelf: 'flex-end', maxWidth: '75%', marginBottom: 10 }}>
+        style={{ alignSelf: 'flex-end', maxWidth: '75%', marginBottom: gap }}>
         <Image
           source={{ uri: item.localUri }}
           style={[styles.mediaImg, { opacity: failed ? 1 : 0.85 }]}
@@ -5240,7 +5778,9 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
             size={11}
             color={failed ? colors.danger : colors.white}
           />
-
+          {uploadPct !== null ? (
+            <Text style={{ color: colors.white, fontSize: 11, fontWeight: '700' }}>{uploadPct}%</Text>
+          ) : null}
         </View>
       </Pressable>
     );
@@ -5252,7 +5792,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
       style={{
         alignSelf: 'flex-end',
         maxWidth: '75%',
-        marginBottom: 10,
+        marginBottom: gap,
         opacity: failed ? 1 : 0.85,
       }}>
       <LinearGradient
@@ -5291,6 +5831,9 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
             marginTop: 3,
           }}>
           <Ionicons name={failed ? 'alert-circle-outline' : 'time-outline'} size={11} color={colors.onPrimary} />
+          {uploadPct !== null && item.type !== 'text' ? (
+            <Text style={{ color: colors.onPrimary, fontSize: 11, fontWeight: '700' }}>{uploadPct}%</Text>
+          ) : null}
         </View>
       </LinearGradient>
     </Pressable>
@@ -5344,6 +5887,32 @@ const makeStyles = (colors: ThemeColors) => {
   },
   searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md },
   searchCount: { color: colors.muted, fontSize: fonts.sizes.sm },
+  /** تلميح الشات الفاضي: أيقونة خط رفيع + عنوان + سطر هادي في النص */
+  emptyChatHint: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    start: 0,
+    end: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.xxl,
+    paddingTop: 120,
+    paddingBottom: 140,
+  },
+  emptyChatTitle: {
+    color: colors.text,
+    fontSize: fonts.sizes.lg,
+    fontWeight: fonts.weights.bold,
+    textAlign: 'center',
+  },
+  emptyChatText: {
+    color: colors.muted,
+    fontSize: fonts.sizes.md,
+    lineHeight: 22,
+    textAlign: 'center',
+  },
   /** شريط الرسايل المثبتة: تحت الترويسة — شرايح قابلة للسكرول،
    *  الضغطة بتنطّ للرسالة الأصلية */
   pinnedBar: {
@@ -5372,7 +5941,7 @@ const makeStyles = (colors: ThemeColors) => {
     backgroundColor: colors.surfaceLight,
   },
   loadFailedText: {
-    color: colors.danger,
+    color: colors.primaryBright,
     fontSize: fonts.sizes.sm,
     fontWeight: fonts.weights.bold,
     textAlign: 'center',
@@ -5399,7 +5968,10 @@ const makeStyles = (colors: ThemeColors) => {
     justifyContent: 'center',
   },
   headerName: { color: colors.text, fontSize: 16, fontWeight: fonts.weights.bold },
-  statusTyping: { color: colors.success, fontSize: fonts.sizes.xs, marginTop: 1, fontWeight: fonts.weights.bold },
+  statusTyping: { color: colors.success, fontSize: fonts.sizes.xs, fontWeight: fonts.weights.bold },
+  statusTypingRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 },
+  headerTypingDots: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 12 },
+  headerTypingDot: { width: 5, height: 5, borderRadius: 2.5 },
   /** «متصل الآن» في هيدر الشات — من الثيم مش لون ثابت: أخضر غامق
    *  في النهار (واضح على الزجاج الفاتح ومريح للعين) وأخضر ساطع
    *  في الوضع الليلي؛ اللون الفاتح الثابت #4ade80 كان بيبهت في النهار */
@@ -5625,8 +6197,8 @@ const makeStyles = (colors: ThemeColors) => {
   typingRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    marginTop: spacing.sm,
-    marginBottom: spacing.xs,
+    marginTop: 16,
+    marginBottom: 4,
   },
   typingBubble: {
     flexDirection: 'row',
@@ -5664,7 +6236,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   msgText: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 20 },
   /** رسالة إيموجي بس: من غير فقاعة (زي واتساب) — إيموجي كبير والوقت صغير تحته */
-  emojiOnlyWrap: { marginBottom: 2 },
+  emojiOnlyWrap: {},
   emojiOnlyMine: { alignItems: 'flex-end' },
   emojiOnlyOther: { alignItems: 'flex-start' },
   emojiOnlyMeta: {
@@ -5691,6 +6263,11 @@ const makeStyles = (colors: ThemeColors) => {
   },
   time: { color: colors.muted, fontSize: 11 },
   mediaImg: { width: 210, height: 210, borderRadius: 20 },
+  mediaPlaceholder: {
+    backgroundColor: colors.surfaceLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   videoOverlay: {
     color: colors.white,
     position: 'absolute',
@@ -5847,6 +6424,20 @@ const makeStyles = (colors: ThemeColors) => {
     marginVertical: 8,
   },
   datePillText: { color: colors.muted, fontSize: fonts.sizes.xs },
+  /** فاصل «رسائل غير مقروءة» — كبسولة بنفسجية هادية بعرض الشات */
+  unreadPill: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceLight,
+    borderRadius: radius.full,
+    paddingVertical: 5,
+    marginVertical: 10,
+  },
+  unreadPillText: {
+    color: colors.primaryBright,
+    fontSize: fonts.sizes.xs,
+    fontWeight: '700',
+  },
   /** شريط التحرير فوق حقل الكتابة */
   editBar: {
     flexDirection: 'row',
@@ -5873,7 +6464,7 @@ const makeStyles = (colors: ThemeColors) => {
   /** مكان الصورة في وضع توفير البيانات — دوس لتحميلها */
   tapToLoad: {
     width: 210,
-    height: 160,
+    height: 210,
     borderRadius: radius.md,
     backgroundColor: colors.surfaceLight,
     alignItems: 'center',
@@ -5922,10 +6513,18 @@ const makeStyles = (colors: ThemeColors) => {
   recHint: { color: colors.muted, fontSize: fonts.sizes.xs, flexShrink: 1 },
   /** تلميح التسجيل القصير أوي — فوق شريط الكتابة، بيختفي لوحده */
   tooShortHint: {
-    color: colors.danger,
+    color: colors.muted,
     fontSize: fonts.sizes.sm,
     textAlign: 'center',
     marginBottom: 6,
+  },
+  /** طلب مراسلة معلّق — معلومة هادية بلون بنفسجي خافت، مش تنبيه */
+  requestHint: {
+    color: colors.primaryBright,
+    fontSize: fonts.sizes.sm,
+    textAlign: 'center',
+    marginBottom: 6,
+    opacity: 0.85,
   },
   /** أيقونة السلة اللي بتظهر على جهة الإلغاء كل ما السحب يقرّب منه
    *  (start = شمال في الإنجليزي، يمين في العربي — مع اتجاه الواجهة) */
@@ -6167,6 +6766,6 @@ const makeStyles = (colors: ThemeColors) => {
   },
   requestAcceptBtn: { backgroundColor: colors.primary },
   requestAcceptText: { color: colors.white, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
-  requestRejectText: { color: colors.danger, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
+  requestRejectText: { color: colors.muted, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
   });
 };

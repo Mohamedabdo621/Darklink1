@@ -1,13 +1,5 @@
-import React, {
-  forwardRef,
-  memo,
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useRef,
-  useState,
-} from 'react';
-import { Dimensions, Modal, StyleSheet, View } from 'react-native';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { Dimensions, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, {
   cancelAnimation,
@@ -29,34 +21,49 @@ import Animated, {
  * الأداء (شرط Alex: ما يهنّجش):
  * - قيمة تقدم واحدة مشتركة (progress) بتتحرك على خيط الواجهة
  *   بـ Reanimated worklets — مفيش setState ولا حسابات JS لكل فريم.
- * - تجمّع جسيمات ثابت 48 بس، بيتركّب وقت الاحتفال وبيتفك بعده.
+ * - تجمّع جسيمات ثابت 26 بس، بيتركّب وقت الاحتفال وبيتفك بعده.
+ *   (Alex 2027-01-01: الاحتفال المصاحب للقلب كان كتير وكبير —
+ *   العدد قلّ من 48 والحجم والانتشار صغّروا حوالي 40%.)
  * - الطبقة كلها pointerEvents="none" فلا التمرير ولا أي دوسة
- *   بتتعطل أثناء الاحتفال.
+ *   بتتعطل أثناء الاحتفال. مهم: ممنوع Modal هنا — نافذة المودال
+ *   نفسها بتحجز اللمس على أندرويد حتى لو اللي جواها
+ *   pointerEvents="none"، فكان الفيد بيقف ثابت لحد ما الاحتفال
+ *   يخلص (بلاغ Alex 2027-01-01). عشان كده الاحتفال بيترسم في
+ *   طبقة عامة واحدة (LikeCelebrationHost) في جذر التطبيق، في
+ *   نفس النافذة، واللمس بيعدّي من خلالها للفيد تحته والتمرير
+ *   شغال عادي والاحتفال ثابت على الشاشة فوق المحتوى المتحرك.
  * - معاملات كل جسيم بتتحسب مرة واحدة لحظة الاحتفال في JS.
  */
 
-export type LikeCelebrationHandle = {
-  /** x/y إحداثيات الصفحة (pageX/pageY) لمكان الصباع */
-  celebrate: (x: number, y: number) => void;
-};
+type CelebrateListener = (x: number, y: number) => void;
+
+// المضيف العام الوحيد المركّب في جذر التطبيق بيسجّل نفسه هنا،
+// وأي منشور يقدر يطلق الاحتفال من غير ما يركّب طبقة خاصة بيه
+// جوه قائمة التمرير.
+let hostListener: CelebrateListener | null = null;
+
+/** إطلاق احتفال اللايك من مكان الصباع (pageX/pageY). */
+export function celebrateLike(x: number, y: number): void {
+  hostListener?.(x, y);
+}
 
 /** 15 شكل قلب: ميل (درجة)، سماكة أفقية/عمودية، حجم، درجة بنفسجي */
 const HEART_VARIANTS = [
-  { tilt: -6, scaleX: 1.0, scaleY: 1.0, size: 118, color: '#C4B5FD' },
-  { tilt: 5, scaleX: 1.12, scaleY: 1.04, size: 128, color: '#A855F7' },
-  { tilt: -10, scaleX: 0.9, scaleY: 0.94, size: 108, color: '#F0ABFC' },
-  { tilt: 8, scaleX: 1.16, scaleY: 1.08, size: 132, color: '#7C3AED' },
-  { tilt: -4, scaleX: 0.96, scaleY: 1.06, size: 116, color: '#C084FC' },
-  { tilt: 7, scaleX: 1.08, scaleY: 0.98, size: 124, color: '#E879F9' },
-  { tilt: 0, scaleX: 0.94, scaleY: 0.92, size: 110, color: '#DDD6FE' },
-  { tilt: -12, scaleX: 1.2, scaleY: 1.1, size: 136, color: '#9333EA' },
-  { tilt: 11, scaleX: 0.88, scaleY: 0.9, size: 104, color: '#F5D0FE' },
-  { tilt: -8, scaleX: 1.14, scaleY: 1.02, size: 130, color: '#A78BFA' },
-  { tilt: 4, scaleX: 1.02, scaleY: 1.1, size: 120, color: '#D8B4FE' },
-  { tilt: 13, scaleX: 1.1, scaleY: 0.96, size: 126, color: '#8B5CF6' },
-  { tilt: -14, scaleX: 0.98, scaleY: 0.95, size: 112, color: '#E9D5FF' },
-  { tilt: 6, scaleX: 1.22, scaleY: 1.12, size: 140, color: '#7E22CE' },
-  { tilt: -3, scaleX: 0.92, scaleY: 0.88, size: 106, color: '#FAE8FF' },
+  { tilt: -6, scaleX: 1.0, scaleY: 1.0, size: 73, color: '#C4B5FD' },
+  { tilt: 5, scaleX: 1.12, scaleY: 1.04, size: 79, color: '#A855F7' },
+  { tilt: -10, scaleX: 0.9, scaleY: 0.94, size: 67, color: '#F0ABFC' },
+  { tilt: 8, scaleX: 1.16, scaleY: 1.08, size: 82, color: '#7C3AED' },
+  { tilt: -4, scaleX: 0.96, scaleY: 1.06, size: 72, color: '#C084FC' },
+  { tilt: 7, scaleX: 1.08, scaleY: 0.98, size: 77, color: '#E879F9' },
+  { tilt: 0, scaleX: 0.94, scaleY: 0.92, size: 68, color: '#DDD6FE' },
+  { tilt: -12, scaleX: 1.2, scaleY: 1.1, size: 84, color: '#9333EA' },
+  { tilt: 11, scaleX: 0.88, scaleY: 0.9, size: 64, color: '#F5D0FE' },
+  { tilt: -8, scaleX: 1.14, scaleY: 1.02, size: 81, color: '#A78BFA' },
+  { tilt: 4, scaleX: 1.02, scaleY: 1.1, size: 74, color: '#D8B4FE' },
+  { tilt: 13, scaleX: 1.1, scaleY: 0.96, size: 78, color: '#8B5CF6' },
+  { tilt: -14, scaleX: 0.98, scaleY: 0.95, size: 69, color: '#E9D5FF' },
+  { tilt: 6, scaleX: 1.22, scaleY: 1.12, size: 87, color: '#7E22CE' },
+  { tilt: -3, scaleX: 0.92, scaleY: 0.88, size: 66, color: '#FAE8FF' },
 ] as const;
 
 const PARTICLE_COLORS = [
@@ -68,8 +75,8 @@ const PARTICLE_COLORS = [
   '#FFFFFF',
 ] as const;
 
-const PARTICLE_COUNT = 48;
-const DURATION_MS = 1650;
+const PARTICLE_COUNT = 26;
+const DURATION_MS = 1450;
 
 // آخر شكل ظهر — على مستوى التطبيق كله عشان الشكل ما يتكررش
 // مرتين ورا بعض حتى لو الاحتفال من منشور تاني.
@@ -105,7 +112,7 @@ type Burst = {
 
 function makeParticles(): ParticleParams[] {
   const { width, height } = Dimensions.get('window');
-  const maxDistance = Math.hypot(width, height) * 0.62;
+  const maxDistance = Math.hypot(width, height) * 0.38;
   const particles: ParticleParams[] = [];
   for (let i = 0; i < PARTICLE_COUNT; i++) {
     // انتشار في كل الاتجاهات مع ميل لفوق، ومسافات متفاوتة
@@ -115,7 +122,7 @@ function makeParticles(): ParticleParams[] {
     particles.push({
       angle,
       distance: maxDistance * reach,
-      size: 8 + Math.random() * 16,
+      size: 3.6 + Math.random() * 7.2,
       color: PARTICLE_COLORS[i % PARTICLE_COLORS.length],
       delay: Math.random() * 0.12,
       spin: (Math.random() - 0.5) * 540,
@@ -145,7 +152,7 @@ const Particle = memo(function Particle({
     const ease = 1 - (1 - t) * (1 - t);
     const x = Math.cos(angle) * distance * ease;
     const y =
-      Math.sin(angle) * distance * ease - 120 * ease + 340 * t * t;
+      Math.sin(angle) * distance * ease - 70 * ease + 200 * t * t;
     const opacity = t <= 0 ? 0 : t < 0.65 ? 1 : 1 - (t - 0.65) / 0.35;
     const scale = t < 0.15 ? 0.4 + (t / 0.15) * 0.6 : 1;
     return {
@@ -187,123 +194,124 @@ const Particle = memo(function Particle({
   );
 });
 
-export const LikeCelebration = forwardRef<LikeCelebrationHandle>(
-  function LikeCelebration(_props, ref) {
-    const [burst, setBurst] = useState<Burst | null>(null);
-    const progress = useSharedValue(0);
-    const keyRef = useRef(0);
-    const safetyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+/**
+ * طبقة الاحتفال العامة — تتركّب مرة واحدة في جذر التطبيق
+ * (_layout) فوق التنقّل، absoluteFill وpointerEvents="none":
+ * الشاشة كلها احتفال، والتمرير والدوس تحتها شغالين عادي.
+ */
+export function LikeCelebrationHost() {
+  const [burst, setBurst] = useState<Burst | null>(null);
+  const progress = useSharedValue(0);
+  const keyRef = useRef(0);
+  const safetyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const finish = useCallback(() => {
-      if (safetyTimer.current) {
-        clearTimeout(safetyTimer.current);
-        safetyTimer.current = null;
-      }
-      setBurst(null);
-    }, []);
+  const finish = useCallback(() => {
+    if (safetyTimer.current) {
+      clearTimeout(safetyTimer.current);
+      safetyTimer.current = null;
+    }
+    setBurst(null);
+  }, []);
 
-    useEffect(
-      () => () => {
-        if (safetyTimer.current) clearTimeout(safetyTimer.current);
-        cancelAnimation(progress);
-      },
-      [progress],
-    );
+  useEffect(
+    () => () => {
+      if (safetyTimer.current) clearTimeout(safetyTimer.current);
+      cancelAnimation(progress);
+    },
+    [progress],
+  );
 
-    useImperativeHandle(
-      ref,
-      () => ({
-        celebrate: (x: number, y: number) => {
-          keyRef.current += 1;
-          setBurst({
-            key: keyRef.current,
-            x,
-            y,
-            variant: HEART_VARIANTS[nextVariantIndex()],
-            particles: makeParticles(),
-          });
-          cancelAnimation(progress);
-          progress.value = 0;
-          progress.value = withTiming(
-            1,
-            { duration: DURATION_MS, easing: Easing.linear },
-            (done) => {
-              if (done) runOnJS(finish)();
-            },
-          );
-          // أمان: لو كولباك النهاية ضاع لأي سبب، الطبقة تتفك
-          // لوحدها بعد مدة الاحتفال — مفيش طبقة معلّقة أبدًا.
-          if (safetyTimer.current) clearTimeout(safetyTimer.current);
-          safetyTimer.current = setTimeout(finish, DURATION_MS + 250);
+  const celebrate = useCallback(
+    (x: number, y: number) => {
+      keyRef.current += 1;
+      setBurst({
+        key: keyRef.current,
+        x,
+        y,
+        variant: HEART_VARIANTS[nextVariantIndex()],
+        particles: makeParticles(),
+      });
+      cancelAnimation(progress);
+      // eslint-disable-next-line react-hooks/immutability -- قيمة Reanimated مشتركة، الكتابة عليها هي آلية الحركة المقصودة
+      progress.value = 0;
+      progress.value = withTiming(
+        1,
+        { duration: DURATION_MS, easing: Easing.linear },
+        (done) => {
+          if (done) runOnJS(finish)();
         },
-      }),
-      [finish, progress],
-    );
-
-    const variant = burst?.variant;
-    const heartStyle = useAnimatedStyle(() => {
-      const p = progress.value;
-      const scale = interpolate(
-        p,
-        [0, 0.16, 0.28, 0.72, 1],
-        [0.3, 1.16, 1, 1, 1.32],
       );
-      const opacity = interpolate(p, [0, 0.1, 0.68, 1], [0, 1, 1, 0]);
-      const translateY = interpolate(p, [0, 0.68, 1], [0, 0, -52]);
-      const rotate = interpolate(
-        p,
-        [0, 0.28, 1],
-        [(variant?.tilt ?? 0) * 1.8, variant?.tilt ?? 0, (variant?.tilt ?? 0) * 1.5],
-      );
-      return {
-        opacity,
-        transform: [
-          { translateY },
-          { rotate: `${rotate}deg` },
-          { scaleX: scale * (variant?.scaleX ?? 1) },
-          { scaleY: scale * (variant?.scaleY ?? 1) },
-        ],
-      };
-    });
+      // أمان: لو كولباك النهاية ضاع لأي سبب، الطبقة تتفك
+      // لوحدها بعد مدة الاحتفال — مفيش طبقة معلّقة أبدًا.
+      if (safetyTimer.current) clearTimeout(safetyTimer.current);
+      safetyTimer.current = setTimeout(finish, DURATION_MS + 250);
+    },
+    [finish, progress],
+  );
 
-    if (!burst || !variant) return null;
+  useEffect(() => {
+    hostListener = celebrate;
+    return () => {
+      if (hostListener === celebrate) hostListener = null;
+    };
+  }, [celebrate]);
 
-    return (
-      <Modal
-        visible
-        transparent
-        animationType="none"
-        statusBarTranslucent
-        onRequestClose={finish}>
-        <View pointerEvents="none" style={styles.layer}>
-          {burst.particles.map((params, i) => (
-            <Particle
-              key={`${burst.key}-${i}`}
-              params={params}
-              originX={burst.x}
-              originY={burst.y}
-              progress={progress}
-            />
-          ))}
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.bigHeart,
-              {
-                left: burst.x - variant.size / 2,
-                top: burst.y - variant.size / 2,
-                width: variant.size,
-                height: variant.size,
-              },
-              heartStyle,
-            ]}>
-            <Ionicons name="heart" size={variant.size} color={variant.color} />
-          </Animated.View>
-        </View>
-      </Modal>
+  const variant = burst?.variant;
+  const heartStyle = useAnimatedStyle(() => {
+    const p = progress.value;
+    const scale = interpolate(
+      p,
+      [0, 0.16, 0.28, 0.72, 1],
+      [0.3, 1.16, 1, 1, 1.32],
     );
-  },
-);
+    const opacity = interpolate(p, [0, 0.1, 0.68, 1], [0, 1, 1, 0]);
+    const translateY = interpolate(p, [0, 0.68, 1], [0, 0, -52]);
+    const rotate = interpolate(
+      p,
+      [0, 0.28, 1],
+      [(variant?.tilt ?? 0) * 1.8, variant?.tilt ?? 0, (variant?.tilt ?? 0) * 1.5],
+    );
+    return {
+      opacity,
+      transform: [
+        { translateY },
+        { rotate: `${rotate}deg` },
+        { scaleX: scale * (variant?.scaleX ?? 1) },
+        { scaleY: scale * (variant?.scaleY ?? 1) },
+      ],
+    };
+  });
+
+  if (!burst || !variant) return null;
+
+  return (
+    <View pointerEvents="none" style={styles.layer}>
+      {burst.particles.map((params, i) => (
+        <Particle
+          key={`${burst.key}-${i}`}
+          params={params}
+          originX={burst.x}
+          originY={burst.y}
+          progress={progress}
+        />
+      ))}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.bigHeart,
+          {
+            left: burst.x - variant.size / 2,
+            top: burst.y - variant.size / 2,
+            width: variant.size,
+            height: variant.size,
+          },
+          heartStyle,
+        ]}>
+        <Ionicons name="heart" size={variant.size} color={variant.color} />
+      </Animated.View>
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
   layer: {
@@ -312,6 +320,15 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
+    // إحداثيات اللمس (pageX) فيزيائية من الشمال دايمًا، لكن Yoga
+    // في RTL بيقلب left بتاع العناصر المطلقة فالقلب كان بيظهر
+    // معكوس (دوسة يمين تطلع شمال — بلاغ Alex 2027-01-01).
+    // direction:'ltr' على الطبقة بيخلي left فيزيائي زي pageX
+    // بالظبط في العربي والإنجليزي، والقلب والجسيمات نفس النقطة.
+    direction: 'ltr',
+    // فوق التنقّل والمحتوى، من غير ما تحجز أي لمس
+    zIndex: 999,
+    elevation: 999,
   },
   particle: {
     position: 'absolute',

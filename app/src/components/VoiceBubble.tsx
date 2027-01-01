@@ -19,6 +19,8 @@ import {
   useVoicePlayback,
 } from '../lib/voicePlayback';
 import { resolveVoiceUri } from '../lib/voiceUri';
+import { markVoiceListened, useVoiceListened } from '../lib/voiceListened';
+import { markVoicePlayed } from '../services/chat';
 import { isAppRTL } from '../lib/direction';
 import { fonts, radius } from '../theme';
 import { Avatar } from './Avatar';
@@ -71,13 +73,13 @@ export function VoiceWaveform({
         const hi = Math.min(waveform.length - 1, lo + 1);
         const v =
           waveform[lo] + (waveform[hi] - waveform[lo]) * (pos - lo);
-        return 6 + Math.min(1, Math.max(0, v)) * 20;
+        return 4 + Math.min(1, Math.max(0, v)) * 14;
       });
     }
     const seed = (durationSec ?? 7) * 13;
     return Array.from(
       { length: count },
-      (_, i) => Math.abs(Math.sin(seed + i * 1.7)) * 20 + 6,
+      (_, i) => Math.abs(Math.sin(seed + i * 1.7)) * 14 + 4,
     );
   }, [waveform, durationSec, width]);
   const scrub = (x: number) => {
@@ -98,7 +100,7 @@ export function VoiceWaveform({
   );
   return (
     <View
-      style={[waveStyles.bars, { minHeight: 44 }]}
+      style={[waveStyles.bars, { minHeight: 30 }]}
       onLayout={onLayout}
       {...(onScrub ? pan.panHandlers : {})}>
       {width > 0
@@ -132,7 +134,7 @@ const waveStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    height: 30,
+    height: 22,
     width: '100%',
     overflow: 'hidden',
   },
@@ -157,6 +159,7 @@ export default function VoiceBubble({
   avatarUri,
   avatarName,
   subLabel,
+  listened,
   onLongPress,
 }: {
   messageId: string;
@@ -177,6 +180,10 @@ export default function VoiceBubble({
   avatarName?: string | null;
   /** وصف تحت الموجة جنب المدة (رسالة صوتية / مرة واحدة / تم الفتح) */
   subLabel?: string;
+  /** علامة المايك الزرقاء (اتسمع فعلًا): لفويسي المرسل بييجي من
+   *  بره (played_at الخادمي + إيصالات القراءة)، ولفويس الطرف
+   *  التاني بيتحسب محليًا أول ما أشغّله على الجهاز ده */
+  listened?: boolean;
   /** ضغطة طويلة على أي جزء (تشغيل/سرعة) — قائمة التفاعلات في الشات */
   onLongPress?: () => void;
 }) {
@@ -191,6 +198,19 @@ export default function VoiceBubble({
   const [speedIdx, setSpeedIdx] = useState(0);
   /** حالة التشغيل من المشغّل المشترك — التقدم/الوقت للفقاعة النشطة بس */
   const playback = useVoicePlayback(messageId);
+  const listenedLocally = useVoiceListened(activeIdentityId, messageId);
+  // فويس الطرف التاني: أول ما يشتغل عندي يبقى «اتسمع» والمايك
+  // يزرق ويتحفظ على الجهاز، ويتعلّم على السيرفر (played_at) عشان
+  // مايك المرسل يزرق عنده — مرة واحدة خادميًا وباحترام إيصالات
+  // القراءة. فويسي أنا ما بيتلونش بتشغيلي أنا. فويس بوستات
+  // المجتمع (post-media) مش رسالة شات فما بيتبعتش للسيرفر.
+  useEffect(() => {
+    if (!mine && playback.playing) {
+      markVoiceListened(activeIdentityId, messageId);
+      if (bucket === 'voice-notes') void markVoicePlayed(messageId);
+    }
+  }, [mine, playback.playing, activeIdentityId, messageId, bucket]);
+  const micListened = mine ? !!listened : !!listened || listenedLocally;
 
   /** سجّل المصدر والـ uri المحلول في المشغّل المشترك — عشان
    *  التشغيل التلقائي في السلسلة والانتظار يلاقوا الفويس ده حتى
@@ -260,13 +280,23 @@ export default function VoiceBubble({
   };
 
   const waiting = playback.pending;
+  // العرض على قد المدة: فويس قصير ضيق (~46-52% شاشة) وبيكبر
+  // تدريجيًا لحد سقف ~76% — الموجة المرنة بتملأ اللي يتوفر
+  const durForWidth = durationSec ?? duration ?? 0;
+  const rowWidth = Math.round(
+    168 + Math.min(1, Math.max(0, (durForWidth - 2) / 58)) * 104,
+  );
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, { width: rowWidth }]}>
       {avatarName !== undefined ? (
         <View style={styles.avatarWrap}>
-          <Avatar uri={avatarUri} name={avatarName} size={46} />
+          <Avatar uri={avatarUri} name={avatarName} size={32} />
           <View style={[styles.micBadge, { backgroundColor: colors.bg }]}>
-            <Ionicons name="mic-outline" size={12} color={colors.primaryBright} />
+            <Ionicons
+              name="mic-outline"
+              size={10}
+              color={micListened ? '#38BDF8' : colors.muted}
+            />
           </View>
         </View>
       ) : null}
@@ -309,7 +339,7 @@ export default function VoiceBubble({
         {preparing || waiting ? (
           <ActivityIndicator size="small" color={colors.onPrimary} />
         ) : (
-          <Ionicons name={playback.playing ? 'pause' : 'play'} size={17} color={colors.onPrimary} />
+          <Ionicons name={playback.playing ? 'pause' : 'play'} size={15} color={colors.onPrimary} />
         )}
       </TouchableOpacity>
     </View>
@@ -320,18 +350,18 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    minWidth: 232,
-    paddingVertical: 2,
+    gap: 7,
+    maxWidth: '100%',
+    paddingVertical: 0,
   },
-  avatarWrap: { width: 46, height: 46, flexShrink: 0 },
+  avatarWrap: { width: 32, height: 32, flexShrink: 0 },
   micBadge: {
     position: 'absolute',
     bottom: -2,
     end: -2,
-    width: 19,
-    height: 19,
-    borderRadius: 10,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -340,16 +370,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 1,
+    marginTop: -4,
   },
-  subLabel: { color: colors.muted, fontSize: 11.5, flexShrink: 1 },
+  subLabel: { color: colors.muted, fontSize: 11, flexShrink: 1 },
   /** زر تشغيل بنفسجي دائري (زي المعاينة) — على فقاعتي بيبقى أفتح سنة.
    *  ثابت الحجم ومبيتقلصش، والموجة في الجسم المرن بينه وبين
    *  الأفاتار فعمرها ما تتداخل معاه. */
   playBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -358,8 +388,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   playBtnMine: { backgroundColor: 'rgba(255,255,255,0.22)' },
   time: {
     color: colors.muted,
-    fontSize: 12,
-    minWidth: 30,
+    fontSize: 11.5,
+    minWidth: 28,
     fontVariant: ['tabular-nums'],
   },
   speedBtn: {

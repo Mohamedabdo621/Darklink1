@@ -46,6 +46,7 @@ import { fetchRecentErrors, type ErrorLogRow } from '../services/errorLog';
 import type { PostReportRow } from '../lib/types';
 import { fonts, radius, spacing } from '../theme';
 
+import { runOnce } from '../lib/actionGuard';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 type Section = 'overview' | 'users' | 'reports' | 'postReports' | 'errors' | 'ai' | 'tickets' | 'actions';
@@ -465,18 +466,18 @@ export default function Admin() {
                 <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
                   <TouchableOpacity
                     style={[styles.smallBtn, { backgroundColor: colors.primary }]}
-                    onPress={async () => {
+                    onPress={() => runOnce(`report-${r.id}`, async () => {
                       await setReportStatus(r.id, 'reviewed');
                       loadSection('reports');
-                    }}>
+                    })}>
                     <Text style={styles.smallBtnText}>{t('admin.markReviewed')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.smallBtn, { backgroundColor: colors.danger }]}
-                    onPress={async () => {
+                    onPress={() => runOnce(`report-${r.id}`, async () => {
                       await setReportStatus(r.id, 'actioned');
                       loadSection('reports');
-                    }}>
+                    })}>
                     <Text style={styles.smallBtnText}>{t('admin.markActioned')}</Text>
                   </TouchableOpacity>
                 </View>

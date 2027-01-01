@@ -1,8 +1,8 @@
 import { registerSignedUrlClearer, setCapped } from '../lib/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
-import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
-import type { PublicProfile, Story, StoryAudience } from '../lib/types';
+import { deleteMedia, resolveMediaUrl, uploadMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
+import type { Post, PublicProfile, Story, StoryAudience } from '../lib/types';
 
 // ---------------- الستوري ----------------
 
@@ -73,6 +73,156 @@ export async function createImageStory(
     return false;
   }
   return true;
+}
+
+/** علامة كارت منشور في الستوري — بتتخزن في caption وبتتقرأ في
+ *  العارض عشان زرار «عرض المنشور» يفتح المنشور نفسه، ومتظهرش كنص. */
+export const POST_STORY_CAPTION_PREFIX = 'darklink-post:';
+
+function escapeXml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function wrapLines(text: string, maxChars: number, maxLines: number): string[] {
+  const words = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  const lines: string[] = [];
+  let line = '';
+  for (const w of words) {
+    if (line && (line + ' ' + w).length > maxChars) {
+      lines.push(line);
+      line = w;
+      if (lines.length === maxLines) break;
+    } else {
+      line = line ? line + ' ' + w : w;
+    }
+  }
+  if (lines.length < maxLines && line) lines.push(line);
+  if (lines.length === maxLines && words.join(' ').length > lines.join(' ').length) {
+    lines[maxLines - 1] = lines[maxLines - 1].replace(/…?$/, '…');
+  }
+  return lines;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+/**
+ * «أضف لستوري» (قرار Alex 2027-01-01): المنشور بيتنزل ستوري ككارت
+ * صورة مرسوم (SVG بأسلوب DARKLINK الهادي: كاتب + نص/صورة كاملة من
+ * غير قص + علامة DARKLINK) وبيترفع كوسائط ستوري عادية، والعارض
+ * بيعرضه بـ expo-image وبيفتح المنشور من علامة caption.
+ * مفيش مكتبة التقاط شاشة في المشروع، فالكارت بيترسم SVG نقي من
+ * غير أي اعتماد جديد. أي فشل بيرجع false والمستدعي بيقع بصمت على
+ * ستوري نصية زي قبل كده.
+ */
+export async function createPostStoryCard(
+  myId: string,
+  post: Post,
+  audience: StoryAudience = 'all',
+  onProgress?: (percent: number) => void,
+): Promise<boolean> {
+  try {
+    onProgress?.(10);
+    let photoDataUri: string | null = null;
+    if (post.media_type === 'image' && post.media_path) {
+      const url = await resolveMediaUrl('post-media', post.media_path).catch(() => null);
+      if (url) {
+        const res = await fetch(url).catch(() => null);
+        if (res?.ok) {
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          // صورة ضخمة ما تتضمنش base64 — الكارت نصي بس وقتها
+          if (bytes.length > 0 && bytes.length <= 2_500_000) {
+            const mime = /\.png(\?|$)/i.test(post.media_path) ? 'image/png' : 'image/jpeg';
+            photoDataUri = `data:${mime};base64,${bytesToBase64(bytes)}`;
+          }
+        }
+      }
+    }
+
+    const W = 1080;
+    const H = 1920;
+    const cardX = 90;
+    const cardW = W - cardX * 2;
+    const bodyLines = wrapLines(post.body ?? '', photoDataUri ? 30 : 26, photoDataUri ? 5 : 9);
+    const photoH = photoDataUri ? 760 : 0;
+    const textBlockH = bodyLines.length * 64;
+    const cardH = 190 + (photoDataUri ? photoH + 40 : 0) + (bodyLines.length ? textBlockH + 30 : 0) + 90;
+    const cardY = Math.max(240, Math.round((H - cardH) / 2));
+    const author = escapeXml(post.shown_name || 'DARKLINK');
+    const username = post.username ? `@${escapeXml(post.username)}` : '';
+    const initial = escapeXml((post.shown_name || 'D').trim().charAt(0) || 'D');
+    let y = cardY + 110;
+    const parts: string[] = [
+      `<rect width="${W}" height="${H}" fill="url(#bg)"/>`,
+      `<rect x="${cardX}" y="${cardY}" width="${cardW}" height="${cardH}" rx="48" fill="#171321" stroke="#2c2440" stroke-width="2"/>`,
+      `<circle cx="${W - cardX - 80}" cy="${y - 28}" r="46" fill="#2c2440"/>`,
+      `<text x="${W - cardX - 80}" y="${y - 8}" font-size="44" font-weight="700" fill="#c4b5fd" text-anchor="middle" font-family="sans-serif">${initial}</text>`,
+      `<text x="${W - cardX - 150}" y="${y - 34}" font-size="46" font-weight="700" fill="#f4f1ff" text-anchor="end" font-family="sans-serif">${author}</text>`,
+    ];
+    if (username) {
+      parts.push(
+        `<text x="${W - cardX - 150}" y="${y + 18}" font-size="36" fill="#9b93b8" text-anchor="end" font-family="sans-serif">${username}</text>`,
+      );
+    }
+    y += 80;
+    if (photoDataUri) {
+      // الصورة كاملة جوه الكارت من غير قص (meet) على خلفية هادية
+      parts.push(
+        `<rect x="${cardX + 40}" y="${y}" width="${cardW - 80}" height="${photoH}" rx="28" fill="#0b0b12"/>`,
+        `<image href="${photoDataUri}" x="${cardX + 40}" y="${y}" width="${cardW - 80}" height="${photoH}" preserveAspectRatio="xMidYMid meet"/>`,
+      );
+      y += photoH + 70;
+    }
+    for (const line of bodyLines) {
+      parts.push(
+        `<text x="${W - cardX - 50}" y="${y}" font-size="46" fill="#e9e4f7" text-anchor="end" font-family="sans-serif">${escapeXml(line)}</text>`,
+      );
+      y += 64;
+    }
+    parts.push(
+      `<text x="${W / 2}" y="${cardY + cardH - 44}" font-size="40" font-weight="800" letter-spacing="6" fill="#a855f7" text-anchor="middle" font-family="sans-serif">DARKLINK</text>`,
+    );
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">` +
+      `<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">` +
+      `<stop offset="0" stop-color="#12101c"/><stop offset="1" stop-color="#07070d"/>` +
+      `</linearGradient></defs>${parts.join('')}</svg>`;
+
+    const bytes = new TextEncoder().encode(svg);
+    const path = `${myId}/${Date.now()}-post.svg`;
+    onProgress?.(40);
+    const stored = await uploadMediaWithProgress('stories', path, bytes, 'image/svg+xml', {
+      onProgress: (r) => onProgress?.(40 + Math.round(r * 50)),
+    });
+    if (!stored) return false;
+    const { error } = await supabase.from('stories').insert({
+      user_id: myId,
+      type: 'image',
+      audience,
+      media_path: stored,
+      caption: `${POST_STORY_CAPTION_PREFIX}${post.id}`,
+      shown_name: null,
+      author_avatar_url: null,
+    });
+    if (error) {
+      await deleteMedia('stories', stored);
+      return false;
+    }
+    onProgress?.(100);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function deleteStory(story: Story): Promise<boolean> {

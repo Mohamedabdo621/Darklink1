@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { getActiveConversation, isChatMounted } from './activeChat';
 
 /**
  * حارس الدوسة المزدوجة على التنقّل (طلب أليكس 2027-01-01): دوسات
@@ -24,11 +25,23 @@ import { router } from 'expo-router';
  * إيماءة النظام مش router.back وسلوكهم زي ما هو.
  */
 const SAME_TARGET_MS = 1500;
-const ANY_TARGET_MS = 600;
+const ANY_TARGET_MS = 900;
 let lastKey = '';
 let lastAt = 0;
 let lastPushAt = 0;
 let installed = false;
+/** قفل متزامن لفتح شات: من لحظة أول دوسة لحد الرجوع أو مهلة أمان
+ *  طويلة — الانتقال على موبايل بطيء ممكن يعدّي نافذة 1.5 ثانية
+ *  والقائمة لسه قابلة للدوس، فكانت 4 دوسات تفتح الشات 4 مرات. */
+let pendingChatId = '';
+let pendingChatAt = 0;
+const PENDING_CHAT_MS = 10000;
+/** قفل متزامن لأي هدف (رقم 13 في كل حاجة): أول دوسة تقفل الهدف
+ *  لحد ما الشاشة توصل/نرجع، ومهلة أمان 4 ثواني — فبروفايل/منشور/
+ *  ستوري/إعدادات ما يتكدّسوش مهما طال الانتقال على موبايل بطيء. */
+let pendingKey = '';
+let pendingAt = 0;
+const PENDING_MS = 4000;
 let originalBack: typeof router.back | null = null;
 
 type Href = Parameters<typeof router.push>[0];
@@ -49,6 +62,14 @@ function hrefKey(href: Href): string {
       }
       return m;
     });
+    // باراميترات عابرة مش جزء من هوية الشاشة: via=notification
+    // كان بيخلي /chat/X?via=notification مفتاح مختلف عن /chat/X،
+    // فحارس التكرار ما يشوفش إنها نفس الشاشة ويتكدّس الشات مرتين
+    delete params.via;
+    // بذرة الهيدر (اسم/صورة الطرف) مش جزء من هوية الشاشة
+    delete params.peerName;
+    delete params.peerAvatar;
+    delete params.peerId;
     const rest = Object.keys(params)
       .sort()
       .map((k) => `${k}=${String(params[k])}`)
@@ -57,6 +78,13 @@ function hrefKey(href: Href): string {
   } catch {
     return String(href);
   }
+}
+
+/** معرّف المحادثة لو الهدف شات (/chat/<id>)، وإلا null. */
+function chatIdOf(href: Href): string | null {
+  const key = hrefKey(href);
+  const m = key.match(/^\/chat\/([^/?]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
 }
 
 /** true لو الفتحة دي تكرار ولازم تتلغي. */
@@ -73,16 +101,39 @@ function isDuplicate(href: Href): boolean {
 }
 
 /** رجوع عادي لو فيه تاريخ، وإلا الرئيسية — وجهة احتياطية للرابط العميق. */
+let lastBackAt = 0;
 export function goBackOrHome(): void {
+  // رجوع مزدوج سريع ما يطلّعش شاشتين: دوسة واحدة = رجوع واحد
+  const nowBack = Date.now();
+  if (nowBack - lastBackAt < 600) return;
+  lastBackAt = nowBack;
   // رجوع مقصود بيصفّر الحارس: إعادة فتح نفس الشاشة بعده تشتغل فورًا
   lastKey = '';
   lastAt = 0;
   lastPushAt = 0;
+  pendingChatId = '';
+  pendingChatAt = 0;
+  pendingKey = '';
+  pendingAt = 0;
   if (router.canGoBack()) {
     (originalBack ?? router.back.bind(router))();
     return;
   }
   router.replace('/(tabs)/home');
+}
+
+/** تحرير قفل فتح الشات — بيتنادى لما الشات يتفك أو قائمة
+ *  الشاتات ترجع للتركيز (رجوع هاردوير/إيماءة مش router.back). */
+/** تحرير قفل الهدف العام — بيتنادى من الـ layout عند تغيّر المسار
+ *  (الشاشة وصلت) فالدوسة المقصودة اللي بعدها تشتغل فورًا. */
+export function releaseNavLock(): void {
+  pendingKey = '';
+  pendingAt = 0;
+}
+
+export function releaseChatOpenLock(): void {
+  pendingChatId = '';
+  pendingChatAt = 0;
 }
 
 export function installNavGuard(): void {
@@ -91,7 +142,34 @@ export function installNavGuard(): void {
 
   const originalPush = router.push.bind(router);
   router.push = ((href: Href, options?: Parameters<typeof router.push>[1]) => {
+    // نفس الشات ما يتكدّسش أبدًا (مش بس خلال نافذة زمنية): دفع
+    // شات مركّب أصلًا في الـ Stack — من إشعار وانت جواه، أو من
+    // بروفايل فوقه — كان بيفتح نسخة تانية فوقه، والرجوع يخرج
+    // من نفس الشات مرتين وكل نسخة بحالة حضور مختلفة.
+    const chatId = chatIdOf(href);
+    // قفل متزامن قبل أي حاجة: نفس الشات اتطلب فتحه ولسه ما رجعناش
+    // منه — دوسات إضافية (نفس الشات أو غيره أثناء الانتقال) تتلغي
+    if (pendingChatId && Date.now() - pendingChatAt < PENDING_CHAT_MS) {
+      if (chatId) return;
+    }
+    if (chatId && isChatMounted(chatId)) {
+      // هو اللي في المقدمة: إحنا جواه أصلًا، مفيش حاجة تتعمل
+      if (getActiveConversation() === chatId) return;
+      // تحت شاشة تانية: ارجع له وفك اللي فوقه بدل نسخة جديدة
+      lastKey = hrefKey(href);
+      lastAt = Date.now();
+      lastPushAt = lastAt;
+      return router.dismissTo(href as Parameters<typeof router.dismissTo>[0]);
+    }
+    const key = hrefKey(href);
+    if (pendingKey === key && Date.now() - pendingAt < PENDING_MS) return;
     if (isDuplicate(href)) return;
+    pendingKey = key;
+    pendingAt = Date.now();
+    if (chatId) {
+      pendingChatId = chatId;
+      pendingChatAt = Date.now();
+    }
     return originalPush(href, options);
   }) as typeof router.push;
 

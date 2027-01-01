@@ -87,6 +87,8 @@ export default function CameraScreen() {
   const [galleryPermDenied, setGalleryPermDenied] = useState(false);
 
   const flippingRef = useRef(false);
+  const shootingRef = useRef(false);
+  const sendBusyRef = useRef(false);
   const flipTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTapRef = useRef(0);
   const spinTargetRef = useRef(0);
@@ -238,7 +240,8 @@ export default function CameraScreen() {
   }, []);
 
   const takePhoto = useCallback(async () => {
-    if (!cameraRef.current || !ready || flippingRef.current) return;
+    if (!cameraRef.current || !ready || flippingRef.current || shootingRef.current) return;
+    shootingRef.current = true;
     try {
       const photo = await cameraRef.current.takePictureAsync({
         quality: 0.95,
@@ -253,6 +256,8 @@ export default function CameraScreen() {
       }
     } catch {
       appAlert(t('common.error'), t('camera.captureFailed'));
+    } finally {
+      shootingRef.current = false;
     }
   }, [ready, t]);
 
@@ -277,7 +282,8 @@ export default function CameraScreen() {
   }, []);
 
   const sendPhoto = useCallback(async () => {
-    if (!photoUri || !conversationId || !senderId || busy) return;
+    if (!photoUri || !conversationId || !senderId || busy || sendBusyRef.current) return;
+    sendBusyRef.current = true;
     setBusy(true);
     try {
       const extMatch = /\.(\w+)(?:\?.*)?$/.exec(photoUri);
@@ -318,6 +324,7 @@ export default function CameraScreen() {
     } catch {
       appAlert(t('common.error'), t('misc.photoSendFailed'));
     } finally {
+      sendBusyRef.current = false;
       setBusy(false);
     }
   }, [photoUri, photoSource, viewOnce, caption, conversationId, senderId, replyToId, busy, t]);
@@ -619,6 +626,12 @@ const makeStyles = (colors: ThemeColors) =>
       maxHeight: '100%',
       overflow: 'hidden',
       backgroundColor: '#000000',
+      // locationX فيزيائي من الشمال، وYoga في RTL بيقلب left
+      // بتاع مربع التركيز المطلق فكان بيظهر معكوس (دوسة يمين
+      // تطلع شمال — بلاغ Alex 2027-01-01). ltr هنا بيخلي left
+      // فيزيائي زي locationX في العربي والإنجليزي. الإطار جواه
+      // الكاميرا ومربع التركيز بس، مفيش محتوى بيتأثر بالاتجاه.
+      direction: 'ltr',
     },
     cameraWrap: { flex: 1 },
     camera: { flex: 1 },

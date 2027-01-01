@@ -15,6 +15,7 @@ import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { runOnce } from '../lib/actionGuard';
 import {
   NaturalImage,
   frameRatioFor,
@@ -27,10 +28,14 @@ import { VideoPlaceholder } from './VideoPlaceholder';
 import { SharePostSheet } from './SharePostSheet';
 import { ProfilePeek } from './ProfilePeek';
 import { RollingCount } from './RollingCount';
-import { LikeCelebration, type LikeCelebrationHandle } from './LikeCelebration';
+import { celebrateLike } from './LikeCelebration';
 import { appAlert, appPrompt } from '../lib/dialog';
 import { formatTimeAr } from '../lib/format';
 import { loadDataSaver } from '../lib/dataSaver';
+import {
+  getKnownCommentsCount,
+  subscribeCommentsCount,
+} from '../lib/postCommentsCount';
 import { supabase } from '../lib/supabase';
 import type { Post } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
@@ -61,7 +66,8 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
   const { colors } = useTheme();
   const { t } = useTranslation();
   const parts = text.split(/(#[^\s#]+|@[^\s@]+)/g);
-  const openMention = async (name: string) => {
+  const openMention = (name: string) =>
+    runOnce(`mention-${name.toLowerCase()}`, async () => {
     let u: Awaited<ReturnType<typeof findByUsername>>;
     try {
       u = await findByUsername(name);
@@ -75,7 +81,7 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
     } else {
       appAlert(t('common.error'), t('timeline.userNotFound'));
     }
-  };
+    });
   return (
     <Text style={style}>
       {parts.map((part, i) => {
@@ -109,6 +115,20 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
 
 /** حد قص نص البوست الطويل في التايم لاين (البوستات بقت لحد 5000 حرف) */
 const BODY_TRUNCATE_CHARS = 300;
+
+/** قص عند حد كلمة: آخر مسافة/سطر جديد قبل الحد، عشان النص ما
+ *  يتقطعش في نص كلمة (ولا منشن/هاشتاج). لو مفيش حد كلمة قريب
+ *  (رابط أو كلمة واحدة طويلة) بنقص عند الحد نفسه. */
+function truncateAtWordBoundary(body: string, limit: number): string {
+  if (body.length <= limit) return body;
+  const slice = body.slice(0, limit);
+  // الحرف اللي بعد القص مسافة أصلًا — القص وقع على حد كلمة
+  if (/\s/.test(body[limit])) return slice.trimEnd();
+  for (let i = slice.length - 1; i > limit * 0.6; i--) {
+    if (/\s/.test(slice[i])) return slice.slice(0, i).trimEnd();
+  }
+  return slice;
+}
 
 /**
  * فيديو منشور بعرض كامل من الحافة للحافة وبنسبته الطبيعية من غير قصّ
@@ -163,6 +183,40 @@ function PostCard({
   // يعيد النشر على طول بلا شاشة تعليق، ودوس تاني يلغي.
   const [reposted, setReposted] = useState(post.reposted_by_me);
   const [reposts, setReposts] = useState(post.reposts_count);
+  const [repostBusy, setRepostBusy] = useState(false);
+  // إعادة نشر إعادة النشر تروح للأصلي، والعدّاد والحالة جايين منه
+  // من الخادم (get_timeline/get_post) مش من منشور الغلاف.
+  const repostTargetId = post.repost_of ?? post.id;
+  const suppressRepostPressRef = useRef(0);
+  const [repostSyncKey, setRepostSyncKey] = useState(
+    `${post.id}|${post.reposted_by_me}|${post.reposts_count}`,
+  );
+  const repostKey = `${post.id}|${post.reposted_by_me}|${post.reposts_count}`;
+  if (repostKey !== repostSyncKey) {
+    setRepostSyncKey(repostKey);
+    setReposted(post.reposted_by_me);
+    setReposts(post.reposts_count);
+  }
+  // عدّاد التعليقات: يبدأ من المعروف حيًا (تعليق اتكتب تواً في
+  // التفاصيل) أو من الخادم، ويتحدث فورًا عند أي تعليق جديد على
+  // نفس المنشور — ومنها منشور إعادة النشر/الاقتباس برقمه هو.
+  const [commentsCount, setCommentsCount] = useState(
+    () => getKnownCommentsCount(post.id) ?? post.comments_count,
+  );
+  useEffect(
+    () => subscribeCommentsCount(post.id, setCommentsCount),
+    [post.id],
+  );
+  // عدد جديد من الخادم (تحديث/تحميل المزيد) يزامن العرض — بما فيه
+  // النقصان بعد حذف تعليق؛ من غير المزامنة دي العدد المحلي القديم
+  // يفضل معروض، وMath.max القديم كان بيمنع أي نقصان أصلًا.
+  const [lastPropCommentsCount, setLastPropCommentsCount] = useState(
+    post.comments_count,
+  );
+  if (post.comments_count !== lastPropCommentsCount) {
+    setLastPropCommentsCount(post.comments_count);
+    setCommentsCount(post.comments_count);
+  }
   const [shareOpen, setShareOpen] = useState(false);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -252,9 +306,8 @@ function PostCard({
   const [likePop] = useState(() => new Animated.Value(1));
   // نبضة سهمي إعادة النشر — ناعمة بلا لفة كاملة وبلا ألوان
   const [repostPop] = useState(() => new Animated.Value(1));
-  // احتفال اللايك بالدوسة المزدوجة — طبقة شاشة كاملة من
-  // مكان الصباع (LikeCelebration)، بلا قلوب طايرة مقصوصة.
-  const celebrationRef = useRef<LikeCelebrationHandle>(null);
+  // احتفال اللايك بالدوسة المزدوجة — طبقة عامة شاشة كاملة من
+  // مكان الصباع (celebrateLike)، برّه القائمة فالتمرير ما يقفش.
 
   useEffect(() => {
     Animated.timing(enter, { toValue: 1, duration: 350, useNativeDriver: true }).start();
@@ -372,10 +425,7 @@ function PostCard({
   }, [visibleMedia, mediaUrl, post.media_type]);
 
   const burst = useCallback((e: GestureResponderEvent) => {
-    celebrationRef.current?.celebrate(
-      e.nativeEvent.pageX,
-      e.nativeEvent.pageY,
-    );
+    celebrateLike(e.nativeEvent.pageX, e.nativeEvent.pageY);
   }, []);
 
   const doLike = useCallback(async () => {
@@ -461,10 +511,17 @@ function PostCard({
   );
 
   /** إعادة نشر فورية: متفائلة محليًا، والخادم بيأكد العدّاد.
-   *  السهمين أبيض وخطهم أتخن عند التفعيل — بلا ألوان (قرار Alex). */
+   *  عند التفعيل السهمين والعدد بنفسجي (قرار Alex 2027-01-01)،
+   *  والحالة ثابتة من الخادم في الفييد والتفاصيل والبروفايل. */
   const doRepost = useCallback(async () => {
+    // الضغطة الطويلة بتفتح الاقتباس، وإطلاق الصباع بعدها ما يعملش
+    // إعادة نشر كمان. والقفل المتزامن يمنع أي دوسة تانية طول الطلب،
+    // فمفيش تكرار ولا إلغاء بالغلط من دوسة مزدوجة سريعة.
+    if (Date.now() - suppressRepostPressRef.current < 600) return;
     if (toggleBusyRef.current.repost) return;
     toggleBusyRef.current.repost = true;
+    setRepostBusy(true);
+    Haptics.selectionAsync().catch(() => {});
     const was = reposted;
     setReposted(!was);
     setReposts((n) => Math.max(0, n + (was ? -1 : 1)));
@@ -472,8 +529,9 @@ function PostCard({
       Animated.timing(repostPop, { toValue: 0.82, duration: 110, useNativeDriver: true }),
       Animated.spring(repostPop, { toValue: 1, useNativeDriver: true, speed: 22, bounciness: 6 }),
     ]).start();
-    const res = await toggleRepost(post.id).finally(() => {
+    const res = await toggleRepost(repostTargetId).finally(() => {
       toggleBusyRef.current.repost = false;
+      setRepostBusy(false);
     });
     if (res.ok && res.reposted !== undefined) {
       setReposted(res.reposted);
@@ -487,7 +545,17 @@ function PostCard({
       setReposted(was);
       setReposts((n) => Math.max(0, n + (was ? 1 : -1)));
     }
-  }, [reposted, reposts, repostPop, post, onChanged]);
+  }, [reposted, reposts, repostPop, post, onChanged, repostTargetId]);
+
+  // ضغطة طويلة على نفس السهمين: إعادة نشر بتعليق على الأصلي.
+  const doQuoteRepost = useCallback(() => {
+    suppressRepostPressRef.current = Date.now();
+    Haptics.selectionAsync().catch(() => {});
+    router.push({
+      pathname: '/compose-post',
+      params: { repostOf: repostTargetId },
+    });
+  }, [repostTargetId]);
 
   const doSave = useCallback(async () => {
     if (toggleBusyRef.current.save) return;
@@ -641,7 +709,9 @@ function PostCard({
   // قص النص الطويل في التايم لاين + "عرض المزيد"
   const isLongBody = (post.body?.length ?? 0) > BODY_TRUNCATE_CHARS;
   const shownBody =
-    !expanded && isLongBody ? post.body.slice(0, BODY_TRUNCATE_CHARS) : post.body;
+    !expanded && isLongBody
+      ? truncateAtWordBoundary(post.body, BODY_TRUNCATE_CHARS)
+      : post.body;
   const showMoreLabel = t('misc.showMore');
   const showLessLabel = t('misc.showLess');
 
@@ -710,7 +780,7 @@ function PostCard({
               </Text>
             </TouchableOpacity>
           ) : null}
-          <TouchableOpacity onPress={onMenu} hitSlop={12}>
+          <TouchableOpacity onPress={onMenu} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('misc.a11yPostOptions')}>
             <Ionicons name="ellipsis-horizontal" size={22} color={colors.muted} />
           </TouchableOpacity>
         </View>
@@ -757,6 +827,22 @@ function PostCard({
                   pagingEnabled
                   showsHorizontalScrollIndicator={false}
                   keyExtractor={(_, i) => String(i)}
+                  scrollEventThrottle={16}
+                  onScroll={(e) => {
+                    // العدّاد والنقط بيتحركوا مع السحبة نفسها،
+                    // مش بس بعد ما تقف — وبيتحدثوا عند تغيّر
+                    // الصفحة بس فمفيش إعادة رسم مع كل بكسل
+                    if (carouselWidth > 0) {
+                      const next = Math.max(
+                        0,
+                        Math.min(
+                          visibleMedia.length - 1,
+                          Math.round(e.nativeEvent.contentOffset.x / carouselWidth),
+                        ),
+                      );
+                      if (next !== carouselIndex) setCarouselIndex(next);
+                    }
+                  }}
                   onMomentumScrollEnd={(e) => {
                     if (carouselWidth > 0) {
                       setCarouselIndex(
@@ -792,6 +878,12 @@ function PostCard({
                     )
                   }
                 />
+                {/* عدّاد الصفحات ٢/٥ فوق الصورة — اللمس بيعدّي من تحته */}
+                <View style={styles.carouselCounter} pointerEvents="none">
+                  <Text style={styles.carouselCounterText}>
+                    {Math.min(carouselIndex + 1, visibleMedia.length)}/{visibleMedia.length}
+                  </Text>
+                </View>
                 <View style={styles.carouselDots}>
                   {visibleMedia.map((_, i) => (
                     <View
@@ -935,7 +1027,7 @@ function PostCard({
             والحفظ شمال، والإنجليزي العكس. */}
         <View style={styles.actions}>
           <View style={styles.actionBtn}>
-            <TouchableOpacity onPress={doLike} hitSlop={8} style={styles.actionHit}>
+            <TouchableOpacity onPress={doLike} hitSlop={8} style={styles.actionHit} accessibilityRole="button" accessibilityLabel={t(liked ? 'misc.a11yUnlike' : 'misc.a11yLike')} accessibilityState={{ selected: liked }}>
               <Animated.View style={{ transform: [{ scale: likePop }] }}>
                 <Ionicons
                   name={liked ? 'heart' : 'heart-outline'}
@@ -944,30 +1036,45 @@ function PostCard({
                 />
               </Animated.View>
             </TouchableOpacity>
-            <TouchableOpacity onPress={openLikers} hitSlop={8} style={styles.actionHit}>
+            <TouchableOpacity onPress={openLikers} hitSlop={8} style={styles.actionHit} accessibilityRole="button" accessibilityLabel={t('timeline.likesCount', { count: likes })}>
               <RollingCount value={likes} style={styles.actionCount} />
             </TouchableOpacity>
           </View>
-          <TouchableOpacity onPress={() => onOpenComments(post)} hitSlop={8} style={styles.actionBtn}>
+          <TouchableOpacity onPress={() => onOpenComments(post)} hitSlop={8} style={styles.actionBtn} accessibilityRole="button" accessibilityLabel={`${t('misc.a11yComments')} (${commentsCount})`}>
             <Ionicons name="chatbubble-outline" size={24} color={colors.text} />
-            <Text style={styles.actionCount}>{post.comments_count}</Text>
+            <Text style={styles.actionCount}>{commentsCount}</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => void doRepost()} hitSlop={8} style={styles.actionBtn}>
+          <TouchableOpacity
+            onPress={() => void doRepost()}
+            onLongPress={doQuoteRepost}
+            delayLongPress={350}
+            disabled={repostBusy}
+            accessibilityRole="button"
+            accessibilityLabel={t(reposted ? 'timeline.undoRepost' : 'timeline.repost')}
+            accessibilityState={{ selected: reposted, disabled: repostBusy }}
+            hitSlop={8}
+            style={[styles.actionBtn, repostBusy && { opacity: 0.55 }]}>
             <Animated.View style={{ transform: [{ scale: repostPop }] }}>
               <Ionicons
                 name={reposted ? 'repeat' : 'repeat-outline'}
                 size={25}
-                color={colors.text}
+                color={reposted ? colors.pink : colors.text}
               />
             </Animated.View>
-            <Text style={styles.actionCount}>{reposts}</Text>
+            <Text
+              style={[styles.actionCount, reposted && { color: colors.pink }]}>
+              {reposts}
+            </Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setShareOpen(true)} hitSlop={12} style={styles.actionBtn}>
+          <TouchableOpacity onPress={() => setShareOpen(true)} hitSlop={12} style={styles.actionBtn} accessibilityRole="button" accessibilityLabel={t('misc.a11yShare')}>
             <Ionicons name="paper-plane-outline" size={23} color={colors.text} />
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => void doSave()}
             hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel={t(saved ? 'misc.a11yUnsavePost' : 'misc.a11ySavePost')}
+            accessibilityState={{ selected: saved }}
             style={[styles.actionBtn, styles.actionSave]}>
             <Ionicons
               name={saved ? 'bookmark' : 'bookmark-outline'}
@@ -988,7 +1095,6 @@ function PostCard({
           userId={peek ? post.author_id : null}
           onClose={() => setPeek(false)}
         />
-        <LikeCelebration ref={celebrationRef} />
       </View>
     </Animated.View>
   );
@@ -1046,7 +1152,18 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   /** كاروسيل الوسائط المتعددة + النقط */
   // الميديا من الحافة للحافة: شاشات الفيد (رئيسية/مجتمع/بروفايل)
   // edgeToEdge بلا حشو أفقي، والنصوص بهوامشها جوّه PostCard نفسه.
-  carouselWrap: { marginTop: spacing.sm },
+  carouselWrap: { marginTop: spacing.sm, position: 'relative' },
+  carouselCounter: {
+    position: 'absolute',
+    top: spacing.sm,
+    end: spacing.sm,
+    zIndex: 2,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderRadius: radius.full,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  carouselCounterText: { color: '#fff', fontSize: fonts.sizes.xs, fontWeight: '700' },
   carouselDots: {
     flexDirection: 'row',
     justifyContent: 'center',

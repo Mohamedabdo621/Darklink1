@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useSyncExternalStore, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore, useMemo } from 'react';
 import {
   StyleSheet,
   Text,
@@ -38,6 +38,7 @@ export default function AppDialog() {
   const [pv, setPv] = useState<{ id: number; v: string }>({ id: 0, v: '' });
   // آخر حوار ظاهر — يفضل مرسوم وهو بيقفل بنعومة بدل ما يختفي فجأة
   const [shown, setShown] = useState<AppDialogState | null>(null);
+  const actedIdRef = useRef(-1);
   if (dialog && dialog !== shown) setShown(dialog);
 
   useEffect(() => {
@@ -51,7 +52,12 @@ export default function AppDialog() {
   const promptValue = pv.id === current.id ? pv.v : '';
   const setPromptValue = (v: string) => setPv({ id: current.id, v });
 
+  // دوسة واحدة = إجراء واحد: أول اختيار يقفل الحوار ده فورًا،
+  // فالدوس أثناء أنيميشن القفل ما يجدولش الإجراء مرتين (حذف/حظر/
+  // خروج/حذف حساب…). كل حوار جديد بهوية جديدة يبدأ مفتوح.
   const press = (b: AppDialogButton) => {
+    if (actedIdRef.current === current.id) return;
+    actedIdRef.current = current.id;
     if (b.style === 'destructive') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     } else {
@@ -77,7 +83,11 @@ export default function AppDialog() {
   const hasCancel = buttons.some((b) => b.style === 'cancel');
   // الورقة بتقفل بلمس بره حتى من غير صف إلغاء (قاعدة Alex للأوراق)
   const dismiss = () => {
-    if (isSheet || hasCancel || !buttons.length) closeDialog();
+    if (actedIdRef.current === current.id) return;
+    if (isSheet || hasCancel || !buttons.length) {
+      actedIdRef.current = current.id;
+      closeDialog();
+    }
   };
 
   const content = (
@@ -114,6 +124,8 @@ export default function AppDialog() {
             <TouchableOpacity
               style={[styles.btn, styles.btnPrimary]}
               onPress={() => {
+                if (actedIdRef.current === current.id) return;
+                actedIdRef.current = current.id;
                 const v = promptValue;
                 const submit = current.prompt?.onSubmit;
                 closeDialog();

@@ -17,7 +17,7 @@
       "predictiveBackGestureEnabled": false,
       "googleServicesFile": "./google-services.json",
       "softwareKeyboardLayoutMode": "resize",
-      "versionCode": 20
+      "versionCode": 21
     },
     "experiments": {
       "baseUrl": "",
@@ -60,6 +60,7 @@
         }
       ],
       "expo-status-bar",
+      "expo-speech-recognition",
       "expo-localization",
       [
         "expo-notifications",

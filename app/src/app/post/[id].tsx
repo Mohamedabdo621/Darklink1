@@ -3,9 +3,10 @@ import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, type G
 import { isAppRTL } from '../../lib/direction';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { NaturalImage } from '../../components/NaturalImage';
-import { LikeCelebration, type LikeCelebrationHandle } from '../../components/LikeCelebration';
+import { celebrateLike } from '../../components/LikeCelebration';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
 import { Screen, Skeleton } from '../../components/ui';
@@ -15,6 +16,7 @@ import { appAlert } from '../../lib/dialog';
 import { formatTimeAr } from '../../lib/format';
 import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
 import { focusComposerInput } from '../../lib/focusComposer';
+import { publishCommentsCount } from '../../lib/postCommentsCount';
 import { supabase } from '../../lib/supabase';
 import { avatarSignedUrl } from '../../services/profile';
 import {
@@ -25,6 +27,7 @@ import {
   postMediaUrl,
   toggleFollow,
   togglePostLike,
+  toggleRepost,
 } from '../../services/timeline';
 import type { Post, PostComment } from '../../lib/types';
 import { fonts, radius, spacing } from '../../theme';
@@ -78,13 +81,15 @@ async function addPostCommentReply(
 export default function PostDetail() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const ar = i18n.language?.startsWith('ar');
   const { profile, activeIdentityId, isMyIdentityId } = useAuth();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [post, setPost] = useState<Post | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [postAvatar, setPostAvatar] = useState<string | null>(null);
   const [imgUrl, setImgUrl] = useState<string | null>(null);
+  const [repostImgUrl, setRepostImgUrl] = useState<string | null>(null);
   const [comments, setComments] = useState<CommentRow[]>([]);
   const [avatars, setAvatars] = useState<Record<string, string>>({});
   const [body, setBody] = useState('');
@@ -102,8 +107,11 @@ export default function PostDetail() {
   const [following, setFollowing] = useState(false);
   // إعجاب متفائل بقفل وتراجع عند الفشل — القلب كان عرضًا بس بلا دوس
   const [likeBusy, setLikeBusy] = useState(false);
+  const [repostBusy, setRepostBusy] = useState(false);
+  const repostBusyRef = useRef(false);
+  const submitRef = useRef(false);
+  const suppressRepostPressRef = useRef(0);
   // احتفال اللايك بالدوسة المزدوجة من مكان الصباع
-  const celebrationRef = useRef<LikeCelebrationHandle>(null);
   const lastTapRef = useRef(0);
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
@@ -232,8 +240,19 @@ export default function PostDetail() {
     // صورة الكاتب لقطة مجمّدة (author_avatar_url الجديد، وavatar_url بديل)
     setPostAvatar(await avatarSignedUrl(found?.author_avatar_url ?? found?.avatar_url ?? null));
     if (found?.media_path) setImgUrl(await postMediaUrl(found.media_path));
+    // صورة المنشور الأصلي جوه إعادة النشر/الاقتباس
+    setRepostImgUrl(
+      found?.repost_media_path && found.repost_media_type === 'image'
+        ? await postMediaUrl(found.repost_media_path)
+        : null,
+    );
     const cs = await fetchPostComments(id);
     setComments(cs as CommentRow[]);
+    // العدد الحقيقي من التعليقات المحملة — يحدّث التفاصيل والبطاقة
+    if (found) {
+      setPost({ ...found, comments_count: cs.length });
+      publishCommentsCount(id, cs.length);
+    }
     const urls: Record<string, string> = {};
     for (const c of cs) {
       if (c.avatar_url && !urls[c.user_id]) {
@@ -256,7 +275,16 @@ export default function PostDetail() {
   );
 
   const submit = async () => {
-    if (!id || !profile || body.trim().length < 1 || busy) return;
+    if (!id || !profile || body.trim().length < 1 || busy || submitRef.current) return;
+    submitRef.current = true;
+    try {
+      await submitOnce();
+    } finally {
+      submitRef.current = false;
+    }
+  };
+  const submitOnce = async () => {
+    if (!id || !profile || body.trim().length < 1) return;
     // إرسال التعليق بنفس نبضة إرسال الشات
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const text = body.trim();
@@ -308,6 +336,7 @@ export default function PostDetail() {
           topLevel.id,
         );
         if (res.ok) {
+          publishCommentsCount(id, comments.length + 1);
           setReplyTo(null);
           bodyRef.current = draftTextRef.current;
           setBody(draftTextRef.current);
@@ -319,6 +348,7 @@ export default function PostDetail() {
       }
       const res = await addPostComment(id, text);
       if (res.ok) {
+        publishCommentsCount(id, comments.length + 1);
         bodyRef.current = '';
         setBody('');
         clearSentDraft();
@@ -366,6 +396,67 @@ export default function PostDetail() {
     setBody(draftTextRef.current);
   };
 
+  /** حذف تعليقي (RLS: صاحبه بس) بعد تأكيد. حذف تعليق أصلي بيحذف
+   *  ردوده على الخادم (cascade)، فبنحذف الشجرة كلها محليًا والعدد
+   *  ينقص بعددها فعلًا — ويتنشر للبطاقات فورًا، مش بس يزيد عند
+   *  الإضافة. الفشل/صفر صفوف: التعليق والعدد زي ما هم وتنبيه صريح. */
+  const deleteComment = (c: CommentRow) => {
+    appAlert(
+      t('common.delete'),
+      ar ? 'تحذف التعليق ده؟' : 'Delete this comment?',
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('common.delete'),
+          style: 'destructive',
+          onPress: async () => {
+            const { data, error } = await supabase
+              .from('post_comments')
+              .delete()
+              .eq('id', c.id)
+              .select('id');
+            if (error || !data || data.length === 0) {
+              appAlert(
+                t('common.error'),
+                ar
+                  ? 'معرفناش نحذف التعليق — حاول تاني'
+                  : "Couldn't delete the comment — try again",
+              );
+              return;
+            }
+            const removed = new Set<string>([c.id]);
+            let grew = true;
+            while (grew) {
+              grew = false;
+              for (const x of comments) {
+                if (
+                  x.parent_comment_id &&
+                  removed.has(x.parent_comment_id) &&
+                  !removed.has(x.id)
+                ) {
+                  removed.add(x.id);
+                  grew = true;
+                }
+              }
+            }
+            const remaining = comments.filter((x) => !removed.has(x.id));
+            setComments(remaining);
+            setPost((cur) =>
+              cur ? { ...cur, comments_count: remaining.length } : cur,
+            );
+            if (id) publishCommentsCount(id, remaining.length);
+            if (
+              (replyTo && removed.has(replyTo.id)) ||
+              (editingComment && removed.has(editingComment.id))
+            ) {
+              cancelComposerMode();
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const renderComment = (c: CommentRow, nested: boolean) => (
     <View key={c.id} style={nested ? styles.reply : styles.comment}>
       <View style={styles.header}>
@@ -393,11 +484,20 @@ export default function PostDetail() {
           <Text style={styles.actionText}>{t('misc.reply')}</Text>
         </TouchableOpacity>
         {(c.is_mine ?? isMyIdentityId(c.user_id)) ? (
-          <TouchableOpacity
-            onPress={() => startEdit(c)}
-            hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}>
-            <Text style={styles.actionText}>{t('common.edit')}</Text>
-          </TouchableOpacity>
+          <>
+            <TouchableOpacity
+              onPress={() => startEdit(c)}
+              hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}>
+              <Text style={styles.actionText}>{t('common.edit')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => deleteComment(c)}
+              hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}>
+              <Text style={[styles.actionText, { color: colors.danger }]}>
+                {t('common.delete')}
+              </Text>
+            </TouchableOpacity>
+          </>
         ) : null}
       </View>
     </View>
@@ -419,16 +519,72 @@ export default function PostDetail() {
     }
   };
 
+  // نفس زر السهمين في الفييد: دوسة إعادة نشر/إلغاء، وضغطة طويلة
+  // اقتباس بتعليق. إعادة نشر إعادة النشر تروح للأصلي، والقفل
+  // المتزامن يمنع التكرار من الدوسات السريعة. منشورك نفسه مسموح
+  // تعيد نشره مرة واحدة، والدوسة التانية تلغي.
+  const onToggleRepost = async () => {
+    if (!post || repostBusyRef.current) return;
+    if (Date.now() - suppressRepostPressRef.current < 600) return;
+    repostBusyRef.current = true;
+    setRepostBusy(true);
+    Haptics.selectionAsync().catch(() => {});
+    const was = post.reposted_by_me;
+    setPost((cur) =>
+      cur
+        ? {
+            ...cur,
+            reposted_by_me: !was,
+            reposts_count: Math.max(0, cur.reposts_count + (was ? -1 : 1)),
+          }
+        : cur,
+    );
+    try {
+      const res = await toggleRepost(post.repost_of ?? post.id);
+      if (res.ok && res.reposted !== undefined) {
+        setPost((cur) =>
+          cur
+            ? {
+                ...cur,
+                reposted_by_me: res.reposted!,
+                reposts_count: res.reposts_count ?? cur.reposts_count,
+              }
+            : cur,
+        );
+      } else {
+        setPost((cur) =>
+          cur
+            ? {
+                ...cur,
+                reposted_by_me: was,
+                reposts_count: Math.max(0, cur.reposts_count + (was ? 1 : -1)),
+              }
+            : cur,
+        );
+      }
+    } finally {
+      repostBusyRef.current = false;
+      setRepostBusy(false);
+    }
+  };
+
+  const onQuoteRepost = () => {
+    if (!post) return;
+    suppressRepostPressRef.current = Date.now();
+    Haptics.selectionAsync().catch(() => {});
+    router.push({
+      pathname: '/compose-post',
+      params: { repostOf: post.repost_of ?? post.id },
+    });
+  };
+
   /** دوسة مزدوجة على نص/صورة المنشور: لايك بس (عمرها ما تلغي)
    *  + احتفال شاشة كاملة من مكان الصباع. الدوسة الواحدة بلا أثر. */
   const onPostTap = (e: GestureResponderEvent) => {
     const now = Date.now();
     if (now - lastTapRef.current < 300) {
       lastTapRef.current = 0;
-      celebrationRef.current?.celebrate(
-        e.nativeEvent.pageX,
-        e.nativeEvent.pageY,
-      );
+      celebrateLike(e.nativeEvent.pageX, e.nativeEvent.pageY);
       if (post && !post.liked_by_me) void onToggleLike();
     } else {
       lastTapRef.current = now;
@@ -546,30 +702,97 @@ export default function PostDetail() {
                 <NaturalImage uri={imgUrl} style={{ marginTop: spacing.md }} />
               ) : null}
             </TouchableOpacity>
+            {/* المنشور الأصلي جوه إعادة النشر/الاقتباس — دوسه تفتحه
+                برقمه، والتعليق هنا يفضل على منشور إعادة النشر نفسه */}
+            {post.repost_of ? (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                style={styles.repostCard}
+                onPress={() =>
+                  router.push({
+                    pathname: '/post/[id]',
+                    params: { id: post.repost_of },
+                  })
+                }>
+                <Text style={styles.repostName}>
+                  {post.repost_author_name ?? ''}
+                </Text>
+                {post.repost_body ? (
+                  <Text style={styles.repostBody} numberOfLines={6}>
+                    {post.repost_body}
+                  </Text>
+                ) : null}
+                {repostImgUrl ? (
+                  <Image
+                    source={{
+                      uri: repostImgUrl,
+                      cacheKey: post.repost_media_path ?? undefined,
+                    }}
+                    style={styles.repostImg}
+                    contentFit="contain"
+                    cachePolicy="memory-disk"
+                    allowDownscaling
+                    recyclingKey={post.repost_media_path ?? repostImgUrl}
+                  />
+                ) : null}
+              </TouchableOpacity>
+            ) : null}
             {/* وقت النشر (لا توجد بيانات مشاهدات في المنشور المحمل) */}
             <Text style={styles.metaLine}>
               {formatTimeAr(post.created_at, 'relative')}
             </Text>
             <View style={styles.interactRow}>
-              <TouchableOpacity
-                style={styles.interactItem}
-                hitSlop={8}
-                disabled={likeBusy}
-                onPress={() => void onToggleLike()}>
-                <Ionicons
-                  name={post.liked_by_me ? 'heart' : 'heart-outline'}
-                  size={22}
-                  color={post.liked_by_me ? colors.pink : colors.text}
-                />
-              </TouchableOpacity>
-              <TouchableOpacity
-                hitSlop={8}
-                onPress={() => router.push(`/likers?type=post&id=${post.id}`)}>
-                <Text style={styles.interactCount}>{post.likes_count}</Text>
-              </TouchableOpacity>
+              {/* القلب وعدده مجموعة واحدة بمسافة 6 زي الفييد بالظبط،
+                  والعدد يفتح قايمة المعجبين. */}
+              <View style={styles.interactItem}>
+                <TouchableOpacity
+                  style={styles.interactHit}
+                  hitSlop={8}
+                  disabled={likeBusy}
+                  onPress={() => void onToggleLike()}>
+                  <Ionicons
+                    name={post.liked_by_me ? 'heart' : 'heart-outline'}
+                    size={22}
+                    color={post.liked_by_me ? colors.pink : colors.text}
+                  />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.interactHit}
+                  hitSlop={8}
+                  onPress={() => router.push(`/likers?type=post&id=${post.id}`)}>
+                  <Text style={styles.interactCount}>{post.likes_count}</Text>
+                </TouchableOpacity>
+              </View>
               <TouchableOpacity style={styles.interactItem} hitSlop={8} onPress={goToComments}>
                 <Ionicons name="chatbubble-outline" size={21} color={colors.text} />
-                <Text style={styles.interactCount}>{post.comments_count}</Text>
+                <Text style={styles.interactCount}>
+                  {loaded ? comments.length : post.comments_count}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.interactItem, repostBusy && { opacity: 0.55 }]}
+                hitSlop={8}
+                disabled={repostBusy}
+                accessibilityRole="button"
+                accessibilityLabel={t(
+                  post.reposted_by_me ? 'timeline.undoRepost' : 'timeline.repost',
+                )}
+                accessibilityState={{ selected: post.reposted_by_me, disabled: repostBusy }}
+                onPress={() => void onToggleRepost()}
+                onLongPress={onQuoteRepost}
+                delayLongPress={350}>
+                <Ionicons
+                  name={post.reposted_by_me ? 'repeat' : 'repeat-outline'}
+                  size={22}
+                  color={post.reposted_by_me ? colors.pink : colors.text}
+                />
+                <Text
+                  style={[
+                    styles.interactCount,
+                    post.reposted_by_me && { color: colors.pink },
+                  ]}>
+                  {post.reposts_count}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -662,7 +885,6 @@ export default function PostDetail() {
         </View>
       ) : null}
       </KeyboardAvoidingView>
-      <LikeCelebration ref={celebrationRef} />
     </Screen>
   );
 }
@@ -698,6 +920,26 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   name: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.md },
   time: { color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 },
   body: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 23, paddingHorizontal: spacing.md },
+  repostCard: {
+    marginHorizontal: spacing.md,
+    marginTop: spacing.md,
+    backgroundColor: colors.surfaceLight,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+  },
+  repostName: { color: colors.muted, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  repostBody: {
+    color: colors.text,
+    fontSize: fonts.sizes.sm,
+    lineHeight: 20,
+    marginTop: 2,
+  },
+  repostImg: {
+    width: '100%',
+    aspectRatio: 4 / 5,
+    borderRadius: radius.md,
+    marginTop: spacing.sm,
+  },
   metaLine: {
     color: colors.faint,
     fontSize: fonts.sizes.sm,
@@ -707,11 +949,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   interactRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xl,
+    gap: spacing.lg,
     marginTop: spacing.md,
     paddingHorizontal: spacing.md,
   },
-  interactItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  interactItem: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
+  interactHit: { minHeight: 44, justifyContent: 'center' },
   interactCount: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: '600' },
   section: {
     color: colors.text,

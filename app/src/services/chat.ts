@@ -539,11 +539,14 @@ export async function fetchMessages(
   const msgs = ((data ?? []) as Message[]).filter(
     (m) => !(m.is_deleted && myIdentityId && m.sender_id === myIdentityId),
   );
-  await fillDecryptedBodies(msgs, myIdentityId);
-  const previews = await fetchReplyPreviews(
-    msgs.map((m) => m.reply_to_id).filter(Boolean) as string[],
-    myIdentityId,
-  );
+  // فك التشفير ومعاينات الرد بالتوازي — ما يستنوش بعض
+  const [, previews] = await Promise.all([
+    fillDecryptedBodies(msgs, myIdentityId),
+    fetchReplyPreviews(
+      msgs.map((m) => m.reply_to_id).filter(Boolean) as string[],
+      myIdentityId,
+    ),
+  ]);
   for (const m of msgs) {
     if (m.reply_to_id) m.reply_preview = previews.get(m.reply_to_id) ?? null;
   }
@@ -573,11 +576,97 @@ export async function fetchMessagesBefore(
   const msgs = ((data ?? []) as Message[]).filter(
     (m) => !(m.is_deleted && myIdentityId && m.sender_id === myIdentityId),
   );
+  // فك التشفير ومعاينات الرد بالتوازي — ما يستنوش بعض
+  const [, previews] = await Promise.all([
+    fillDecryptedBodies(msgs, myIdentityId),
+    fetchReplyPreviews(
+      msgs.map((m) => m.reply_to_id).filter(Boolean) as string[],
+      myIdentityId,
+    ),
+  ]);
+  for (const m of msgs) {
+    if (m.reply_to_id) m.reply_preview = previews.get(m.reply_to_id) ?? null;
+  }
+  return msgs;
+}
+
+/**
+ * بحث نصي في كل تاريخ المحادثة على الخادم (مش بس آخر ١٠٠ محمّلة):
+ * أحدث ٢٠٠ مطابقة نصية (نص/تعليق منشور مشترك) بلا المحذوفة.
+ * الرسائل المشفرة (enc_version=3) جسمها على الخادم فاضي فمش
+ * بتظهر هنا — مطابقاتها المحلية المفكوكة بتتدمج في الشاشة.
+ * الفشل بيرمي والمستدعي بيكمل بالمطابقات المحلية بصمت.
+ */
+export async function searchMessagesInConversation(
+  conversationId: string,
+  query: string,
+  myIdentityId?: string | null,
+): Promise<Message[]> {
+  const s = query.trim();
+  if (!s) return [];
+  // % و_ و\ بتاعة ilike بتتهرب — بحث حرفي زي ما المستخدم كتبه
+  const esc = s.replace(/\\/g, '\\\\').replace(/[%_]/g, '\\$&');
+  const { data, error } = await supabase
+    .from('messages')
+    .select('*')
+    .eq('conversation_id', conversationId)
+    .in('type', ['text', 'post'])
+    .eq('is_deleted', false)
+    .ilike('body', `%${esc}%`)
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (error) throw error;
+  const msgs = (data ?? []) as Message[];
   await fillDecryptedBodies(msgs, myIdentityId);
-  const previews = await fetchReplyPreviews(
-    msgs.map((m) => m.reply_to_id).filter(Boolean) as string[],
-    myIdentityId,
+  return msgs;
+}
+
+/**
+ * نافذة رسائل حوالين وقت معيّن (للنطّ لمطابقة بحث أقدم من
+ * المحمّل): الرسالة نفسها + اللي قبلها واللي بعدها، الأحدث أولًا
+ * زي باقي قوائم الرسائل. الفشل بيرمي والمستدعي بيخرج بصمت.
+ */
+export async function fetchMessagesAround(
+  conversationId: string,
+  aroundIso: string,
+  myIdentityId?: string | null,
+): Promise<Message[]> {
+  const [olderRes, newerRes] = await Promise.all([
+    supabase
+      .from('messages')
+      .select('*')
+      .eq('conversation_id', conversationId)
+      .lte('created_at', aroundIso)
+      .order('created_at', { ascending: false })
+      .limit(60),
+    supabase
+      .from('messages')
+      .select('*')
+      .eq('conversation_id', conversationId)
+      .gt('created_at', aroundIso)
+      .order('created_at', { ascending: true })
+      .limit(40),
+  ]);
+  if (olderRes.error) throw olderRes.error;
+  if (newerRes.error) throw newerRes.error;
+  const byId = new Map<string, Message>();
+  for (const m of [
+    ...((newerRes.data ?? []) as Message[]),
+    ...((olderRes.data ?? []) as Message[]),
+  ]) {
+    if (m.is_deleted && myIdentityId && m.sender_id === myIdentityId) continue;
+    byId.set(m.id, m);
+  }
+  const msgs = [...byId.values()].sort((a, b) =>
+    b.created_at.localeCompare(a.created_at),
   );
+  const [, previews] = await Promise.all([
+    fillDecryptedBodies(msgs, myIdentityId),
+    fetchReplyPreviews(
+      msgs.map((m) => m.reply_to_id).filter(Boolean) as string[],
+      myIdentityId,
+    ),
+  ]);
   for (const m of msgs) {
     if (m.reply_to_id) m.reply_preview = previews.get(m.reply_to_id) ?? null;
   }
@@ -598,6 +687,17 @@ export async function markMessagesDelivered(conversationId: string): Promise<voi
     });
   } catch {
     // صامت: المحاولة الجاية عند فتح الشات/القائمة هتعلّمها
+  }
+}
+
+/** تعليم فويس الطرف التاني إنه اتسمع فعلًا (أول تشغيل عندي) —
+ *  خادميًا مرة واحدة، وبس لو إيصالات القراءة مفعّلة عند الطرفين.
+ *  فشل صامت دايمًا: المايك المحلي بيزرق عندي في كل الأحوال. */
+export async function markVoicePlayed(messageId: string): Promise<void> {
+  try {
+    await supabase.rpc('mark_voice_played', { p_message_id: messageId });
+  } catch {
+    // صامت
   }
 }
 
@@ -1037,6 +1137,8 @@ export interface SendChatMediaOpts {
   durationSec?: number;
   waveform?: number[] | null;
   clientId?: string | null;
+  /** تقدم رفع الوسائط الحقيقي 0..1 — نسبة صغيرة على الفقاعة */
+  onProgress?: (ratio: number) => void;
 }
 
 /** إرسال صورة/فويس: لو الطرف عنده هوية سيجنال، البايتات بتتشفر
@@ -1074,6 +1176,7 @@ export async function sendChatMediaFile(
       opts.localUri,
       opts.ext,
       opts.contentType,
+      { onProgress: opts.onProgress },
     );
     if (!path) return null;
     const msg =
@@ -1112,11 +1215,12 @@ export async function sendChatMediaFile(
     const { ciphertext, key, nonce } = encryptMediaBytes(plain);
     const path = `${opts.conversationId}/${opts.senderId}/${Date.now()}.bin`;
     clearChatSendError();
-    uploadedPath = await uploadMedia(
+    uploadedPath = await uploadMediaWithProgress(
       bucket,
       path,
       ciphertext,
       'application/octet-stream',
+      { onProgress: opts.onProgress },
     );
     if (!uploadedPath) throw new Error('upload_failed');
     const caption = opts.caption?.trim()

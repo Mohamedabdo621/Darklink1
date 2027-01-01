@@ -18,6 +18,7 @@ import { SkeletonPost } from '../../components/Skeleton';
 import PostCard from '../../components/PostCard';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { TabBarScrollView } from '../../lib/tabBarScroll';
+import { FEED_DECELERATION_RATE } from '../../lib/scrollPhysics';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchTimeline, type TimelineFilter } from '../../services/timeline';
@@ -229,6 +230,7 @@ export default function Timeline() {
           style={{ flex: 1 }}
           contentContainerStyle={{ paddingBottom: 96 }}
           showsVerticalScrollIndicator={false}
+          decelerationRate={FEED_DECELERATION_RATE}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
           }>
@@ -240,6 +242,8 @@ export default function Timeline() {
             <TouchableOpacity
               style={styles.tagChip}
               hitSlop={2}
+              accessibilityRole="button"
+              accessibilityLabel={`${t('misc.a11yClearFilter')} #${activeTag}`}
               onPress={() => switchFilter('all')}>
               <Text style={styles.tagChipText}>#{activeTag}</Text>
               <Ionicons name="close" size={16} color={colors.onPrimary} />
@@ -339,7 +343,9 @@ export default function Timeline() {
                 zIndex: 10,
               } as unknown as ViewStyle),
           ]}
-          hitSlop={8}>
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={t('misc.a11yCompose')}>
           <Ionicons name="add" size={28} color={colors.onPrimary} />
         </TouchableOpacity>
       </Screen>

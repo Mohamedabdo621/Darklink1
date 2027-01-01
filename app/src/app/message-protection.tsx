@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -44,8 +44,10 @@ export default function MessageProtection() {
   const [code, setCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savePct, setSavePct] = useState<number | null>(null);
   const [restoreInput, setRestoreInput] = useState('');
   const [restoring, setRestoring] = useState(false);
+  const [restorePct, setRestorePct] = useState<number | null>(null);
   const [devices, setDevices] = useState<SignalDevice[]>([]);
 
   const refresh = useCallback(async () => {
@@ -61,11 +63,15 @@ export default function MessageProtection() {
 
   useEffect(() => deferFocusWork(() => void refresh(), 0), [refresh]);
 
+  const saveRef = useRef(false);
+  const restoreRef = useRef(false);
   const onSave = async () => {
-    if (!myId || saving) return;
+    if (!myId || saving || saveRef.current) return;
+    saveRef.current = true;
     setSaving(true);
+    setSavePct(0);
     try {
-      const res = await saveRecoveryBackup(myId);
+      const res = await saveRecoveryBackup(myId, setSavePct);
       if (!res) {
         appAlert(t('messageProtection.saveFailed'));
         return;
@@ -74,15 +80,18 @@ export default function MessageProtection() {
       setCopied(false);
       await refresh();
     } finally {
+      saveRef.current = false;
       setSaving(false);
     }
   };
 
   const onRestore = async () => {
-    if (!myId || restoring || !restoreInput.trim()) return;
+    if (!myId || restoring || restoreRef.current || !restoreInput.trim()) return;
+    restoreRef.current = true;
     setRestoring(true);
+    setRestorePct(0);
     try {
-      const res = await restoreRecoveryBackup(myId, restoreInput);
+      const res = await restoreRecoveryBackup(myId, restoreInput, setRestorePct);
       if (!res) {
         appAlert(t('messageProtection.restoreFailed'));
         return;
@@ -93,6 +102,7 @@ export default function MessageProtection() {
       );
       await refresh();
     } finally {
+      restoreRef.current = false;
       setRestoring(false);
     }
   };
@@ -179,12 +189,15 @@ export default function MessageProtection() {
           ) : (
             <NeonButton
               title={
-                hasBackup
-                  ? t('messageProtection.saveAgain')
-                  : t('messageProtection.saveCode')
+                saving
+                  ? `${t('messageProtection.saveCode')} ${savePct ?? 0}%`
+                  : hasBackup
+                    ? t('messageProtection.saveAgain')
+                    : t('messageProtection.saveCode')
               }
               icon="key-outline"
               loading={saving}
+              disabled={restoring}
               onPress={() => void onSave()}
             />
           )}
@@ -205,11 +218,15 @@ export default function MessageProtection() {
             selectionColor={colors.primary}
           />
           <NeonButton
-            title={t('messageProtection.restore')}
+            title={
+              restoring
+                ? `${t('messageProtection.restore')} ${restorePct ?? 0}%`
+                : t('messageProtection.restore')
+            }
             icon="refresh-outline"
             variant="ghost"
             loading={restoring}
-            disabled={!restoreInput.trim()}
+            disabled={!restoreInput.trim() || saving}
             onPress={() => void onRestore()}
           />
         </GlowCard>

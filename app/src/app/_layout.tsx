@@ -1,7 +1,7 @@
 import 'react-native-get-random-values';
 import React, { useEffect, useState } from 'react';
 import { ErrorUtils, Platform, View } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -11,15 +11,20 @@ import { AppBackground } from '../components/AppBackground';
 import AppDialog from '../components/AppDialog';
 import { AppLockGate } from '../components/AppLockGate';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { LikeCelebrationHost } from '../components/LikeCelebration';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { WebShell } from '../components/WebShell';
 import UpdateScreen from '../components/UpdateScreen';
 import i18n, { initI18n } from '../i18n';
 import { isAppRTL } from '../lib/direction';
-import { installNavGuard } from '../lib/navGuard';
+import { installNavGuard, releaseNavLock } from '../lib/navGuard';
 import { AuthProvider } from '../contexts/AuthContext';
 import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
-import { setNavReady, setupNotificationHandler } from '../services/push';
+import {
+  registerMessageReplyCategory,
+  setNavReady,
+  setupNotificationHandler,
+} from '../services/push';
 import { checkForUpdate, type UpdateInfo } from '../services/updateCheck';
 import { logError } from '../services/errorLog';
 
@@ -36,6 +41,14 @@ try {
 
 function ThemedRoot() {
   const { resolved } = useTheme();
+  const pathname = usePathname();
+  // قفل الدوسة المزدوجة العام: يتحرر بعد استقرار الشاشة الجديدة
+  // (700ms بعد تغيّر المسار) فالدوس أثناء الانتقال ما يكدّسش،
+  // والدوسة المقصودة بعد الوصول تشتغل فورًا.
+  useEffect(() => {
+    const t = setTimeout(releaseNavLock, 700);
+    return () => clearTimeout(t);
+  }, [pathname]);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   /** مفتاح إعادة بناء شجرة التنقل: تغيير اللغة بيقلب الاتجاه
@@ -111,6 +124,9 @@ function ThemedRoot() {
         <UpdateScreen info={update} onDismiss={() => setUpdateDismissed(true)} />
       ) : null}
       <OfflineBanner />
+      {/* احتفال اللايك: طبقة عامة pointerEvents="none" في نفس
+          النافذة (مش Modal) فالتمرير والدوس تحتها شغالين أثناءه */}
+      <LikeCelebrationHost />
       <AppDialog />
       <AppLockGate />
     </View>
@@ -125,6 +141,9 @@ export default function RootLayout() {
     initI18n().finally(() => {
       // التنقل من الإشعارات مسموح فقط بعد اكتمال التحميل
       setNavReady();
+      // فئة زر الرد تتعاد بعد اللغة عشان عناوينها تبقى مترجمة
+      // حقيقي، مش مفاتيح i18n من قبل اكتمال التحميل.
+      void registerMessageReplyCategory();
     });
     setupNotificationHandler();
     // احتياطي (ويب بس): شيل اللودر الثابت من غلاف HTML (public/index.html)

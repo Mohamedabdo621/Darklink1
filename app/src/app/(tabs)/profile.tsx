@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { ActivityIndicator, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Platform, RefreshControl, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
@@ -9,7 +9,7 @@ import { deferFocusWork } from '../../lib/deferFocusWork';
 import { TabSwipe } from '../../components/TabSwipe';
 import { TabBarScrollView } from '../../lib/tabBarScroll';
 import { useTranslation } from 'react-i18next';
-import { RetryState, Screen } from '../../components/ui';
+import { Chip, RetryState, Screen } from '../../components/ui';
 import { Skeleton } from '../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
 import { CircularAvatarViewer } from '../../components/CircularAvatarViewer';
@@ -57,6 +57,40 @@ export default function ProfileTab() {
    *  خطأ وإعادة محاولة بدل ما يختفي أو يتغطى بفراغ كاذب */
   const [postsState, setPostsState] = useState<'loading' | 'ready' | 'error'>('loading');
   const postsConfirmedRef = useRef(false);
+  /** تبويب المحفوظة — بروفايلي بس */
+  const [profileTab, setProfileTab] = useState<'mine' | 'saved'>('mine');
+  const [savedPosts, setSavedPosts] = useState<Post[]>([]);
+  const [savedState, setSavedState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [savedHasMore, setSavedHasMore] = useState(false);
+  /** «المزيد» لمنشوراتي + سحب للتحديث — زي المحفوظة بالظبط */
+  const [myHasMore, setMyHasMore] = useState(false);
+  const [myLoadingMore, setMyLoadingMore] = useState(false);
+  const myLoadingMoreRef = useRef(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const savedLoadingRef = useRef(false);
+  const savedLoadedRef = useRef(false);
+
+  const loadSaved = useCallback(async (more = false) => {
+    if (savedLoadingRef.current) return;
+    savedLoadingRef.current = true;
+    if (!more) setSavedState((s) => (s === 'ready' ? s : 'loading'));
+    try {
+      const before = more ? savedPosts[savedPosts.length - 1]?.created_at : undefined;
+      const rows = await fetchTimeline(before, 'saved');
+      setSavedPosts((prev) => {
+        if (!more) return rows;
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...rows.filter((x) => !seen.has(x.id))];
+      });
+      setSavedHasMore(rows.length >= 20);
+      setSavedState('ready');
+      savedLoadedRef.current = true;
+    } catch {
+      setSavedState((s) => (s === 'ready' ? s : 'error'));
+    } finally {
+      savedLoadingRef.current = false;
+    }
+  }, [savedPosts]);
 
   // كود الدعوة هو الكود العام للحساب (A-1…) — من غير مكافآت:
   // رابط الدعوة بيفتح التسجيل بس، ومفيش ربط أكواد ولا جواهر.
@@ -126,6 +160,7 @@ export default function ProfileTab() {
       if (!live || !c || networkLoadedRef.current) return;
       setAvatar(c.data.avatar);
       setMyPosts(c.data.myPosts ?? []);
+      setMyHasMore((c.data.myPosts ?? []).length >= 20);
       setMyPostsCount(c.data.myPostsCount ?? null);
       setFollowersCount(c.data.followersCount ?? null);
       setFollowingCount(c.data.followingCount ?? null);
@@ -183,6 +218,7 @@ export default function ProfileTab() {
       setAvatar(shownAvatar);
       // كل اللي رجع من الخدمة (سقفها 20) — مش أول 3 بس
       setMyPosts(mine);
+      setMyHasMore(mine.length >= 20);
       postsConfirmedRef.current = true;
       setPostsState('ready');
       setMyPostsCount(mine.length);
@@ -222,6 +258,47 @@ export default function ProfileTab() {
   useFocusEffect(
     useCallback(() => deferFocusWork(() => void load()), [load]),
   );
+
+  /** صفحة تالية من منشوراتي بنفس مؤشر المحفوظة (آخر منشور معروض).
+   *  الفشل يسيب المعروض وزر «المزيد» زي ما هم لإعادة المحاولة. */
+  const loadMoreMine = useCallback(async () => {
+    if (myLoadingMoreRef.current || loadingRef.current) return;
+    const last = myPostsRef.current[myPostsRef.current.length - 1];
+    if (!last) return;
+    myLoadingMoreRef.current = true;
+    setMyLoadingMore(true);
+    try {
+      const rows = await fetchTimeline(last.created_at, 'mine');
+      setMyPosts((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...rows.filter((x) => !seen.has(x.id))];
+      });
+      setMyHasMore(rows.length >= 20);
+    } catch {
+      // المعروض يفضل، والزر يفضل لإعادة المحاولة
+    } finally {
+      myLoadingMoreRef.current = false;
+      setMyLoadingMore(false);
+    }
+  }, []);
+
+  /** سحب للتحديث: إعادة جلب صريحة تتجاوز خنق الكاش. لو تحميل
+   *  شغال أصلًا نستناه يخلص بدل ما المؤشر يقفل فورًا. */
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      if (loadingRef.current) {
+        while (loadingRef.current) {
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      } else {
+        await load(true);
+      }
+      if (profileTab === 'saved') await loadSaved();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [load, loadSaved, profileTab]);
   // جلب البروفايل فشل فعلًا — خطأ وإعادة محاولة، مش هيكل معلّق للأبد
   if (!profile && profileError && !authLoading) {
     return (
@@ -259,13 +336,16 @@ export default function ProfileTab() {
       <Screen edgeToEdge>
       <TabBarScrollView
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} />
+        }
         contentContainerStyle={{ paddingBottom: 96 }}>
         {/* الشريط العلوي: اسم المستخدم + قائمة ⋮ (الدعوة والبوستر والزوار جواها) */}
         <View style={styles.topBar}>
           <Text style={styles.topUsername} numberOfLines={1}>
             @{profile.username ?? profile.anonymous_alias}
           </Text>
-          <TouchableOpacity onPress={onTopMenu} hitSlop={2} style={styles.menuButton}>
+          <TouchableOpacity onPress={onTopMenu} hitSlop={2} style={styles.menuButton} accessibilityRole="button" accessibilityLabel={t('profile.options')}>
             <Ionicons name="ellipsis-vertical" size={24} color={colors.text} />
             {followRequestsCount > 0 ? (
               <View style={styles.menuBadge}>
@@ -332,9 +412,17 @@ export default function ProfileTab() {
             </View>
           </View>
         </View>
-        {profile.bio ? (
+        {profile.bio || profile.interests?.length ? (
           <View style={{ marginTop: spacing.md, paddingHorizontal: spacing.md }}>
-            <Text style={styles.bio}>{profile.bio}</Text>
+            {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
+            {/* اهتماماتي على بروفايلي زي ما بتظهر للغير بالظبط */}
+            {profile.interests?.length ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: spacing.sm }}>
+                {profile.interests.map((k) => (
+                  <Chip key={k} label={t(`interests.${k}`)} />
+                ))}
+              </View>
+            ) : null}
           </View>
         ) : null}
         <View style={styles.identityBtns}>
@@ -437,42 +525,142 @@ export default function ProfileTab() {
           />
         </View>
 
-        {/* منشوراتي — القسم موجود دايمًا بحالته الصادقة: تحميل /
-            خطأ+إعادة محاولة / فراغ مؤكد بس بعد نجاح الجلب */}
+        {/* منشوراتي / المحفوظة — تبويبان في بروفايلي بس */}
         <View style={{ marginTop: spacing.lg }}>
-          <Text style={styles.sectionTitle}>{t('profile.myPosts')}</Text>
-          {postsState === 'error' ? (
-            <RetryState
-              icon="cloud-offline-outline"
-              text={t('common.loadFailed')}
-              onRetry={() => void load(true)}
-            />
-          ) : null}
-          {myPosts.length === 0 && postsState === 'loading' ? (
-            <View style={styles.postsStateRow}>
-              <ActivityIndicator color={colors.primary} />
-              <Text style={styles.postsStateText}>{t('common.loading')}</Text>
-            </View>
-          ) : myPosts.length === 0 && postsState === 'ready' ? (
-            <Text style={[styles.postsStateText, { paddingHorizontal: spacing.md }]}>
-              {t('userProfile.noPosts')}
-            </Text>
-          ) : null}
-          {myPosts.map((p) => (
-              <PostCard
-                key={p.id}
-                post={p}
-                currentUserId={activeIdentityId}
-                isAdmin={profile.is_admin}
-                onChanged={(np) =>
-                  setMyPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)))
-                }
-                onDeleted={(id) => setMyPosts((prev) => prev.filter((x) => x.id !== id))}
-                onOpenComments={(pp) =>
-                  router.push({ pathname: '/post/[id]', params: { id: pp.id } })
-                }
+          <View style={styles.profileTabs}>
+            <TouchableOpacity
+              accessibilityRole="tab"
+              accessibilityState={{ selected: profileTab === 'mine' }}
+              style={[styles.profileTab, profileTab === 'mine' && styles.profileTabActive]}
+              onPress={() => setProfileTab('mine')}>
+              <Text style={[styles.profileTabText, profileTab === 'mine' && { color: colors.primaryBright }]}>
+                {t('profile.myPosts')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="tab"
+              accessibilityState={{ selected: profileTab === 'saved' }}
+              style={[styles.profileTab, profileTab === 'saved' && styles.profileTabActive]}
+              onPress={() => {
+                setProfileTab('saved');
+                if (!savedLoadedRef.current) void loadSaved();
+              }}>
+              <Ionicons
+                name="bookmark-outline"
+                size={17}
+                color={profileTab === 'saved' ? colors.primaryBright : colors.muted}
               />
-          ))}
+              <Text style={[styles.profileTabText, profileTab === 'saved' && { color: colors.primaryBright }]}>
+                {t('profile.saved')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {profileTab === 'mine' ? (
+            <>
+              {postsState === 'error' ? (
+                <RetryState
+                  icon="cloud-offline-outline"
+                  text={t('common.loadFailed')}
+                  onRetry={() => void load(true)}
+                />
+              ) : null}
+              {myPosts.length === 0 && postsState === 'loading' ? (
+                <View style={styles.postsStateRow}>
+                  <ActivityIndicator color={colors.primary} />
+                  <Text style={styles.postsStateText}>{t('common.loading')}</Text>
+                </View>
+              ) : myPosts.length === 0 && postsState === 'ready' ? (
+                <Text style={[styles.postsStateText, { paddingHorizontal: spacing.md }]}>
+                  {t('userProfile.noPosts')}
+                </Text>
+              ) : null}
+              {myPosts.map((p) => (
+                <PostCard
+                  key={p.id}
+                  post={p}
+                  currentUserId={activeIdentityId}
+                  isAdmin={profile.is_admin}
+                  onChanged={(np) =>
+                    setMyPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)))
+                  }
+                  onDeleted={(id) => {
+                    setMyPosts((prev) => prev.filter((x) => x.id !== id));
+                    // العدد الدقيق معروف بس تحت سقف الصفحة (20+)
+                    setMyPostsCount((c) =>
+                      c !== null && c < 20 ? Math.max(0, c - 1) : c,
+                    );
+                  }}
+                  onOpenComments={(pp) =>
+                    router.push({ pathname: '/post/[id]', params: { id: pp.id } })
+                  }
+                />
+              ))}
+              {myHasMore && myPosts.length > 0 ? (
+                <TouchableOpacity
+                  style={styles.savedMore}
+                  disabled={myLoadingMore}
+                  accessibilityState={{ disabled: myLoadingMore, busy: myLoadingMore }}
+                  onPress={() => void loadMoreMine()}>
+                  {myLoadingMore ? (
+                    <ActivityIndicator color={colors.primary} />
+                  ) : (
+                    <Text style={{ color: colors.primaryBright, fontWeight: fonts.weights.bold }}>
+                      {t('common.more')}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {savedState === 'error' ? (
+                <RetryState
+                  icon="cloud-offline-outline"
+                  text={t('common.loadFailed')}
+                  onRetry={() => void loadSaved()}
+                />
+              ) : savedState === 'loading' || savedState === 'idle' ? (
+                <View style={styles.postsStateRow}>
+                  <ActivityIndicator color={colors.primary} />
+                  <Text style={styles.postsStateText}>{t('common.loading')}</Text>
+                </View>
+              ) : savedPosts.length === 0 ? (
+                <View style={styles.savedEmpty}>
+                  <Ionicons name="bookmark-outline" size={30} color={colors.faint} />
+                  <Text style={styles.postsStateText}>{t('profile.noSaved')}</Text>
+                </View>
+              ) : null}
+              {savedPosts.map((p) => (
+                <PostCard
+                  key={p.id}
+                  post={p}
+                  currentUserId={activeIdentityId}
+                  isAdmin={profile.is_admin}
+                  onChanged={(np) =>
+                    setSavedPosts((prev) =>
+                      np.saved_by_me
+                        ? prev.map((x) => (x.id === np.id ? np : x))
+                        : prev.filter((x) => x.id !== np.id),
+                    )
+                  }
+                  onDeleted={(id) => setSavedPosts((prev) => prev.filter((x) => x.id !== id))}
+                  onOpenComments={(pp) =>
+                    router.push({ pathname: '/post/[id]', params: { id: pp.id } })
+                  }
+                />
+              ))}
+              {savedHasMore && savedPosts.length > 0 ? (
+                <TouchableOpacity
+                  style={styles.savedMore}
+                  onPress={() => void loadSaved(true)}>
+                  <Text style={{ color: colors.primaryBright, fontWeight: fonts.weights.bold }}>
+                    {t('common.more')}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </>
+          )}
         </View>
 
         {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
@@ -503,6 +691,7 @@ function InfoRow({
   mono?: boolean;
   onCopy?: () => void;
 }) {
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [copied, setCopied] = useState(false);
@@ -525,6 +714,7 @@ function InfoRow({
         {onCopy ? (
           <TouchableOpacity
             accessibilityRole="button"
+            accessibilityLabel={`${t('common.copy')} ${label}`}
             style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
             onPress={() => {
               onCopy();
@@ -747,6 +937,38 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   postsStateText: { color: colors.muted, fontSize: fonts.sizes.sm },
+  profileTabs: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    marginBottom: spacing.md,
+  },
+  profileTab: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 99,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: colors.surface,
+  },
+  profileTabActive: { backgroundColor: withAlpha(colors.primary, 0.14) },
+  profileTabText: {
+    color: colors.muted,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+  },
+  savedEmpty: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.lg,
+  },
+  savedMore: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   sectionTitle: {
     color: colors.text,
     fontSize: fonts.sizes.lg,

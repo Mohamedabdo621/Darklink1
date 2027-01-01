@@ -69,6 +69,7 @@ export default function StoryNew() {
   const { profile: me } = useAuth();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
   // إلغاء نشر الستوري أثناء الرفع: يوقف الرفع فعلًا وما يطردش
   // الشاشة الحالية بتنبيه/رجوع متأخر (نفس إصلاح نشر المنشور).
   const publishControlRef = useRef<{
@@ -237,6 +238,32 @@ export default function StoryNew() {
     if (accountId) void clearDraft(accountId, slot);
   };
 
+  // جمهور الستوري بيفتكر آخر اختيار لكل حساب (نفس خانات المسودات
+  // المعزولة بالحساب): اختيار «مقربون» مرة يفضل هو الافتراضي
+  // لحد ما يغيّره بنفسه. لمسة قبل ما الاسترجاع يخلص ما تتغطاش.
+  const audienceLoadedForRef = useRef<string | null>(null);
+  const audienceTouchedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!accountId) return;
+    if (audienceLoadedForRef.current === accountId) return;
+    const switching = audienceLoadedForRef.current !== null;
+    audienceLoadedForRef.current = accountId;
+    if (switching) setAudience('all');
+    void loadDraft(accountId, 'story-audience')
+      .then((d) => {
+        if (audienceLoadedForRef.current !== accountId) return;
+        if (audienceTouchedForRef.current === accountId) return;
+        if (d === 'all' || d === 'close_friends') setAudience(d);
+      })
+      .catch(() => {});
+  }, [accountId]);
+
+  const onChangeAudience = (a: 'all' | 'close_friends') => {
+    setAudience(a);
+    audienceTouchedForRef.current = accountId || null;
+    if (accountId) void saveDraft(accountId, 'story-audience', a);
+  };
+
   const onChangeStoryText = (v: string) => {
     const value = v.slice(0, 200);
     setText(value);
@@ -275,8 +302,10 @@ export default function StoryNew() {
       })
       .select('id')
       .abortSignal(control.controller.signal);
-    if (publishControlRef.current === control) publishControlRef.current = null;
-    setBusy(false);
+    if (publishControlRef.current === control) {
+      publishControlRef.current = null;
+      setBusy(false);
+    }
     if (control.cancelled) {
       if (!error && data?.[0]?.id) {
         await supabase.from('stories').delete().eq('id', data[0].id);
@@ -319,6 +348,7 @@ export default function StoryNew() {
     const control = { cancelled: false, controller: new AbortController(), abortUpload: null as (() => void) | null };
     publishControlRef.current = control;
     setBusy(true);
+    setUploadPct(5);
     try {
     // لو كبّر/حرّك: نقص المنطقة الظاهرة بس؛ غير كده الأصل كامل.
     const framed = imageSize
@@ -337,7 +367,9 @@ export default function StoryNew() {
     const uri = await compressImage(framed, { maxSide: 2048, quality: 0.92 });
     if (control.cancelled) return;
     const bytes = await readLocalFileBytes(uri);
+    setUploadPct(15);
     const stored = await uploadMediaWithProgress('stories', `${me.id}/${Date.now()}.jpg`, bytes, 'image/jpeg', {
+      onProgress: (r) => setUploadPct(15 + Math.round(r * 80)),
       registerAbort: (abort) => {
         control.abortUpload = abort;
       },
@@ -361,6 +393,7 @@ export default function StoryNew() {
         })
         .select('id')
         .abortSignal(control.controller.signal);
+      setUploadPct(98);
       ok = !error;
       if (control.cancelled) {
         if (ok && data?.[0]?.id) {
@@ -378,12 +411,26 @@ export default function StoryNew() {
     } catch {
       if (!control.cancelled) appAlert(t('common.error'), t('misc.storyPublishFailed'));
     } finally {
-      if (publishControlRef.current === control) publishControlRef.current = null;
-      setBusy(false);
+      // عملية ملغاة خلصت بعد ما بدأت عملية جديدة (X ثم صورة
+      // تانية بسرعة): ما تطفّيش busy/النسبة بتاعة الجديدة
+      if (publishControlRef.current === control) {
+        publishControlRef.current = null;
+        setUploadPct(null);
+        setBusy(false);
+      }
     }
   };
 
   const cancelImage = () => {
+    // X أثناء الرفع بيلغي النشر فعلًا (مش بس يقفل المحرر والقصة
+    // تتنشر وراه): نفس إلغاء onCancel — الرفع بيقف، ولو الصورة
+    // أو الصف وصلوا قبل الإلغاء بيتمسحوا في postImage.
+    const c = publishControlRef.current;
+    if (busy && c) {
+      c.cancelled = true;
+      c.abortUpload?.();
+      c.controller.abort();
+    }
     setImageUri(null);
     setImageSize(null);
     // التعليق مسودة محفوظة — إلغاء الصورة ما يمسحهوش، بيتمسح
@@ -397,7 +444,7 @@ export default function StoryNew() {
         <TouchableOpacity
           key={a}
           hitSlop={6}
-          onPress={() => setAudience(a)}
+          onPress={() => onChangeAudience(a)}
           style={[
             styles.audienceChip,
             onImage && styles.audienceChipOnImage,
@@ -463,7 +510,7 @@ export default function StoryNew() {
             maxLength={200}
           />
           {audienceRow(true)}
-          <NeonButton title={t('stories.post')} onPress={postImage} loading={busy} />
+          <NeonButton title={busy && uploadPct !== null ? `${uploadPct}%` : t('stories.post')} onPress={postImage} loading={busy && uploadPct === null} />
         </View>
         </KeyboardAvoidingView>
       </View>
@@ -524,7 +571,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   audienceChip: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
+    // هدف لمس ≥44 ارتفاعًا فعليًا، مش 35 + hitSlop
+    minHeight: 44,
+    minWidth: 44,
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 999,
@@ -561,9 +612,9 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   editorClose: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(0,0,0,0.45)',
     alignItems: 'center',
     justifyContent: 'center',

@@ -239,6 +239,24 @@ export function onOutboxFailed(fn: OutboxFailedListener): () => void {
 }
 
 type OutboxRateLimitedListener = (item: OutboxItem) => void;
+
+// تقدم رفع وسائط معلّقة (صورة/فويس) — نسبة حقيقية على الفقاعة،
+// النص فوري بلا نسبة. القيمة في الذاكرة بس، مش بتتخزن.
+const progressByLocalId = new Map<string, number>();
+type OutboxProgressListener = (localId: string, ratio: number | null) => void;
+const progressListeners = new Set<OutboxProgressListener>();
+export function onOutboxProgress(fn: OutboxProgressListener): () => void {
+  progressListeners.add(fn);
+  return () => { progressListeners.delete(fn); };
+}
+export function outboxProgressOf(localId: string): number | null {
+  return progressByLocalId.get(localId) ?? null;
+}
+function emitOutboxProgress(localId: string, ratio: number | null): void {
+  if (ratio === null) progressByLocalId.delete(localId);
+  else progressByLocalId.set(localId, ratio);
+  progressListeners.forEach((fn) => fn(localId, ratio));
+}
 const rateLimitedListeners = new Set<OutboxRateLimitedListener>();
 
 /** مستمع لما الإرسال يترفض من حد السرعة على السيرفر (20/دقيقة أو 300/يوم)
@@ -301,6 +319,7 @@ async function sendOutboxItem(item: OutboxItem): Promise<Message | null> {
         contentType: item.contentType ?? 'image/jpeg',
         replyToId: item.replyToId,
         clientId: item.localId,
+        onProgress: (r) => emitOutboxProgress(item.localId, r),
       });
     }
     case 'voice': {
@@ -316,6 +335,7 @@ async function sendOutboxItem(item: OutboxItem): Promise<Message | null> {
         durationSec: item.durationSec ?? 0,
         waveform: item.waveform ?? null,
         clientId: item.localId,
+        onProgress: (r) => emitOutboxProgress(item.localId, r),
       });
     }
   }
@@ -409,6 +429,7 @@ export async function flushOutbox(): Promise<void> {
       } catch {
         msg = null;
       }
+      emitOutboxProgress(item.localId, null);
       if (!msg) {
         const err = getLastChatSendError();
         // حد السرعة: مش فشل شبكة — لا محاولة بتتحسب ولا القائمة بتتقدم،

@@ -67,7 +67,11 @@ export function useTabBarHidden(): boolean {
 
 type TabBarScrollViewProps = Pick<
   ScrollViewProps,
-  'style' | 'contentContainerStyle' | 'refreshControl' | 'showsVerticalScrollIndicator'
+  | 'style'
+  | 'contentContainerStyle'
+  | 'refreshControl'
+  | 'showsVerticalScrollIndicator'
+  | 'decelerationRate'
 > & { children: React.ReactNode };
 
 /**
@@ -82,6 +86,7 @@ export function TabBarScrollView({
   contentContainerStyle,
   refreshControl,
   showsVerticalScrollIndicator,
+  decelerationRate,
 }: TabBarScrollViewProps) {
   if (Platform.OS === 'web') {
     return (
@@ -98,6 +103,7 @@ export function TabBarScrollView({
       contentContainerStyle={contentContainerStyle}
       refreshControl={refreshControl}
       showsVerticalScrollIndicator={showsVerticalScrollIndicator}
+      decelerationRate={decelerationRate}
       scrollEventThrottle={16}
       onScroll={(e) => reportTabBarScroll(e.nativeEvent.contentOffset.y)}>
       {children}

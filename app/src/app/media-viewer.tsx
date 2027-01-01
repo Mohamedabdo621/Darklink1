@@ -365,6 +365,7 @@ export default function MediaViewer() {
   const item = items[activeIndex] ?? null;
   // أثناء تعطيل الفيديو لا زر تحميل لعنصر فيديو قديم
   const [itemFailed, setItemFailed] = useState(false);
+  const [downloadPct, setDownloadPct] = useState<number | null>(null);
   const showDownload =
     canDownload && !!item && !itemFailed && item.type !== 'video';
 
@@ -381,7 +382,11 @@ export default function MediaViewer() {
   const onDownload = async () => {
     if (!showDownload || !item?.url) return;
     const clean = item.url.split('?')[0];
-    const result = await downloadMedia(item.url, fileNameFromPath(clean));
+    setDownloadPct(0);
+    const result = await downloadMedia(item.url, fileNameFromPath(clean), (r) =>
+      setDownloadPct(Math.round(r * 100)),
+    );
+    setDownloadPct(null);
     if (result === 'ok') appAlert(t('common.success'), t('chat.downloaded'));
     else appAlert(t('common.error'), t('chat.downloadFailed'));
   };
@@ -400,6 +405,7 @@ export default function MediaViewer() {
         inverse
         circular
         onPress={() => router.back()}
+        accessibilityLabel={t('common.close')}
         style={{ ...styles.close, top: insets.top + spacing.sm }}
       />
       {items.length > 1 ? (
@@ -410,14 +416,19 @@ export default function MediaViewer() {
         </View>
       ) : null}
       {showDownload ? (
-        <GlassIconButton
-          name="download-outline"
-          size={22}
-          inverse
-          circular
-          onPress={onDownload}
-          style={{ ...styles.download, bottom: insets.bottom + spacing.lg }}
-        />
+        <View style={{ ...styles.download, bottom: insets.bottom + spacing.lg, alignItems: 'center' }}>
+          <GlassIconButton
+            name="download-outline"
+            size={22}
+            inverse
+            circular
+            onPress={onDownload}
+            accessibilityLabel={t('misc.a11yDownload')}
+          />
+          {downloadPct !== null ? (
+            <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700', marginTop: 4 }}>{downloadPct}%</Text>
+          ) : null}
+        </View>
       ) : null}
       </Animated.View>
       {item ? (

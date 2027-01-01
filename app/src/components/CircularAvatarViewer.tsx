@@ -14,6 +14,7 @@ import {
   Modal,
   Platform,
   StyleSheet,
+  Text,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -72,6 +73,7 @@ function CircularAvatarViewerContent({
   );
   // رابط موقّع منتهي: دائرة الحرف الأول بدل دائرة فاضية
   const [imgError, setImgError] = useState(false);
+  const [downloadPct, setDownloadPct] = useState<number | null>(null);
 
   const backdrop = useSharedValue(1);
   const scale = useSharedValue(1);
@@ -243,7 +245,11 @@ function CircularAvatarViewerContent({
   const onDownload = async () => {
     if (!downloadable) return;
     const clean = uri.split('?')[0];
-    const result = await downloadMedia(uri, fileNameFromPath(clean));
+    setDownloadPct(0);
+    const result = await downloadMedia(uri, fileNameFromPath(clean), (r) =>
+      setDownloadPct(Math.round(r * 100)),
+    );
+    setDownloadPct(null);
     if (result === 'ok') appAlert(t('common.success'), t('chat.downloaded'));
     else appAlert(t('common.error'), t('chat.downloadFailed'));
   };
@@ -301,6 +307,7 @@ function CircularAvatarViewerContent({
               circular
               // نفس خروج السحب: الخلفية تخف والصورة تنزل
               onPress={() => runOnUI(closeAnimated)()}
+              accessibilityLabel={t('common.close')}
             />
           </View>
           {downloadable ? (
@@ -315,7 +322,11 @@ function CircularAvatarViewerContent({
                 inverse
                 circular
                 onPress={() => void onDownload()}
+                accessibilityLabel={t('misc.a11yDownload')}
               />
+              {downloadPct !== null ? (
+                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700', marginTop: 4, textAlign: 'center' }}>{downloadPct}%</Text>
+              ) : null}
             </View>
           ) : null}
         </Animated.View>

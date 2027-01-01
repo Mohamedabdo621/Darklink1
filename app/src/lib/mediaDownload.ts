@@ -14,6 +14,7 @@ export type DownloadResult = 'ok' | 'permission' | 'failed';
 export async function downloadMedia(
   url: string,
   filename: string,
+  onProgress?: (ratio: number) => void,
 ): Promise<DownloadResult> {
   try {
     if (Platform.OS === 'web') {
@@ -35,7 +36,11 @@ export async function downloadMedia(
       return 'ok';
     }
     const dest = new File(Paths.cache, filename);
-    const task = File.createDownloadTask(url, dest);
+    const task = File.createDownloadTask(url, dest, {
+      onProgress: ({ bytesWritten, totalBytes }) => {
+        if (totalBytes > 0) onProgress?.(Math.min(1, bytesWritten / totalBytes));
+      },
+    });
     const file = await task.downloadAsync();
     if (!file) return 'failed';
     await Asset.create(file.uri);

@@ -41,27 +41,58 @@ export async function fetchPost(postId: string): Promise<Post | null> {
   return data as Post;
 }
 
-/** منشورات مستخدم معين لبروفايله — لا توجد دالة خادم بفلتر كاتب،
- *  فبنصفح التايم لاين العام (نفس بيانات get_timeline بخصوصيتها وحظرها)
- *  ونفلتر الكاتب محلياً. سقف الصفحات يحمي من تصفح لا نهائي؛ الحل
- *  الجذري لاحقاً دالة خادم مجمعة بفلتر كاتب (قرار Supabase منفصل). */
-export async function fetchUserPosts(userId: string): Promise<Post[]> {
+export interface UserPostsPage {
+  posts: Post[];
+  /** مؤشر استكمال تصفح التايم لاين (آخر صف اتفحص) — null لو خلص */
+  nextBefore: string | null;
+  hasMore: boolean;
+}
+
+/** صفحة من منشورات مستخدم معين لبروفايله — لا توجد دالة خادم بفلتر
+ *  كاتب، فبنصفح التايم لاين العام (نفس بيانات get_timeline
+ *  بخصوصيتها وحظرها) ونفلتر الكاتب محلياً. بنكمل تصفح لحد ما
+ *  نجمع صفحة منشورات كاملة (20) أو التايم لاين يخلص، بسقف صفحات
+ *  لكل نداء يحمي من تصفح لا نهائي؛ والمؤشر بيرجع عشان «المزيد»
+ *  يكمل من نفس المكان بدل ما يعيد من الأول. الصفحة بتتجمع كاملة
+ *  حتى لو عدّت الـ20 بشوية، عشان المؤشر ما يعدّيش منشورات كاتب
+ *  في نفس صفحة التايم لاين ويضيعها. الحل الجذري لاحقاً دالة خادم
+ *  مجمعة بفلتر كاتب (قرار Supabase منفصل). */
+export async function fetchUserPostsPage(
+  userId: string,
+  before?: string,
+): Promise<UserPostsPage> {
   const mine: Post[] = [];
   const seen = new Set<string>();
-  let before: string | undefined;
+  let cursor = before;
+  let exhausted = false;
   for (let page = 0; page < 15; page++) {
-    const rows = await fetchTimeline(before, 'all');
-    if (!rows.length) break;
+    const rows = await fetchTimeline(cursor, 'all');
+    if (!rows.length) {
+      exhausted = true;
+      break;
+    }
     for (const r of rows) {
       if (r.author_id === userId && !seen.has(r.id)) {
         seen.add(r.id);
         mine.push(r);
       }
     }
-    if (rows.length < 20) break;
-    before = rows[rows.length - 1].created_at;
+    cursor = rows[rows.length - 1].created_at;
+    if (rows.length < 20) {
+      exhausted = true;
+      break;
+    }
+    if (mine.length >= 20) break;
   }
-  return mine;
+  return {
+    posts: mine,
+    nextBefore: exhausted ? null : (cursor ?? null),
+    hasMore: !exhausted,
+  };
+}
+
+export async function fetchUserPosts(userId: string): Promise<Post[]> {
+  return (await fetchUserPostsPage(userId)).posts;
 }
 
 export interface PollDraft {

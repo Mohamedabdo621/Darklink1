@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   Animated,
-  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Image as ExpoImage } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   interpolate,
@@ -42,6 +42,7 @@ import {
   getStoryComments,
   getStoryLikeState,
   getStoryStats,
+  POST_STORY_CAPTION_PREFIX,
   recordStoryView,
   storySignedUrl,
   toggleStoryLike,
@@ -82,9 +83,17 @@ export default function StoryViewer() {
   // اتفتح على قصة معينة (إشعار) وهي مش في القائمة: منتهية/اتمسحت،
   // ما نفتحش قصة تانية مكانها بالغلط
   const [storyMissing, setStoryMissing] = useState(false);
-  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  // رابط الوسائط مربوط بمعرّف قصته: رابط قصة سابقة ما يتعرضش
+  // تحت قصة جديدة لحد ما رابطها هي يوصل
+  const [media, setMedia] = useState<{ id: string; url: string } | null>(null);
   // رابط وسائط القصة دي اتحسم وفشل — بدل «…» لحد ما الشريط يخلص
   const [mediaFailedId, setMediaFailedId] = useState<string | null>(null);
+  // قصص الصور اللي صورتها اتحمّلت فعلًا — مؤقّت القصة ما يبدأش
+  // قبل ما الصورة تظهر، والرجوع لقصة اتحمّلت قبل كده فوري
+  const [imageLoadedIds, setImageLoadedIds] = useState<ReadonlySet<string>>(new Set());
+  const markImageLoaded = useCallback((id: string) => {
+    setImageLoadedIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+  }, []);
   // أبعاد الصورة الفعلية — مربوطة بمعرّف القصة عشان أبعاد قصة قديمة
   // متتسربش للجديدة (من غير setState متزامن جوه الـ effect).
   const [name, setName] = useState('');
@@ -233,7 +242,7 @@ export default function StoryViewer() {
     if (current?.type === 'image') {
       storySignedUrl(current.media_path).then((u) => {
         if (!live) return;
-        setMediaUrl(u);
+        setMedia(u ? { id: current.id, url: u } : null);
         // الرابط اتحسم ومفيش رابط: فشل صريح بدل «…» لحد آخر الشريط
         if (!u) setMediaFailedId(current.id);
         else setMediaFailedId((prev) => (prev === current.id ? null : prev));
@@ -242,7 +251,7 @@ export default function StoryViewer() {
       });
     } else {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setMediaUrl(null);
+      setMedia(null);
     }
     return () => {
       live = false;
@@ -310,7 +319,22 @@ export default function StoryViewer() {
   // شريط التقدم بيمتلئ 0→100% خلال مدة القصة، والانتقال للقصة اللي بعدها
   // بيحصل لما الأنيميشن يخلص — فالإيقاف المؤقت (تعليق/ورقة/ضغطة مطولة)
   // بيوقف الشريط والمؤقت مع بعض، والإفلات بيكمل من نفس النقطة
-  const paused = commentFocused || sheet !== 'none' || holding || dmSending;
+  // صورة القصة لسه بتتحمّل (رابط موقّع أو الصورة نفسها): المؤقّت
+  // وشريط التقدم واقفين لحد ما تظهر، فمدة العرض كاملة من لحظة
+  // ظهورها مش من لحظة فتحها. الفشل الصريح بيحرّر المؤقّت.
+  const waitingImage =
+    current?.type === 'image' &&
+    mediaFailedId !== current.id &&
+    !imageLoadedIds.has(current.id);
+  const paused = commentFocused || sheet !== 'none' || holding || dmSending || waitingImage;
+  // سقف انتظار التحميل: شبكة معلّقة ما تحبسش القصة للأبد —
+  // بعد ١٥ ثانية المؤقّت بيكمل عادي (والتنقل باللمس شغال طول الوقت)
+  useEffect(() => {
+    if (!waitingImage || !current) return;
+    const id = current.id;
+    const timer = setTimeout(() => markImageLoaded(id), 15000);
+    return () => clearTimeout(timer);
+  }, [waitingImage, current, markImageLoaded]);
   /** ضغطة سريعة (<250ms) على الثلث الأيمن/الأيسر = تنقّل، والضغطة
    *  المطولة = إيقاف مؤقت طول ما الإصبع على الشاشة */
   const HOLD_TAP_MS = 250;
@@ -427,9 +451,16 @@ export default function StoryViewer() {
   }
 
   const mine = isMyIdentityId(current.user_id);
+  const mediaUrl = media?.id === current.id ? media.url : null;
 
-  /** تعليق القصة — عمود stories.caption (مش في نوع Story لسه) */
-  const caption = (current as Story & { caption?: string | null }).caption ?? null;
+  /** تعليق القصة — عمود stories.caption (مش في نوع Story لسه).
+   *  كارت منشور مشترك لستوري بيخزن علامة darklink-post:<id> هنا:
+   *  ما تتعرضش كنص، وزرار «عرض المنشور» بيفتح المنشور نفسه. */
+  const rawCaption = (current as Story & { caption?: string | null }).caption ?? null;
+  const sharedPostId = rawCaption?.startsWith(POST_STORY_CAPTION_PREFIX)
+    ? rawCaption.slice(POST_STORY_CAPTION_PREFIX.length) || null
+    : null;
+  const caption = sharedPostId ? null : rawCaption;
 
   /** فتح قائمة اللي عجبتهم القصة */
   const openLikers = () => {
@@ -653,9 +684,9 @@ export default function StoryViewer() {
         </Text>
         <View style={{ flex: 1 }} />
         {mine ? (
-          <GlassIconButton name="trash-outline" size={18} inverse danger onPress={onDelete} />
+          <GlassIconButton name="trash-outline" size={18} inverse danger onPress={onDelete} accessibilityLabel={t('common.delete')} />
         ) : null}
-        <GlassIconButton name="close" size={20} inverse onPress={() => router.back()} />
+        <GlassIconButton name="close" size={20} inverse onPress={() => router.back()} accessibilityLabel={t('common.close')} />
       </View>
       </View>
 
@@ -666,17 +697,18 @@ export default function StoryViewer() {
           <View style={styles.imageWrap}>
             {/* خلفية مموهة من نفس الصورة تملا الشاشة، والصورة نفسها
                 كاملة فوقها من غير أي قص — مفيش فراغ ومفيش جزء ضايع */}
-            <Image
+            <ExpoImage
               source={{ uri: mediaUrl }}
               style={StyleSheet.absoluteFill}
-              resizeMode="cover"
+              contentFit="cover"
               blurRadius={40}
             />
             <View style={styles.imageBackdropDim} />
-            <Image
+            <ExpoImage
               source={{ uri: mediaUrl }}
               style={styles.image}
-              resizeMode="contain"
+              contentFit="contain"
+              onLoad={() => markImageLoaded(current.id)}
               onError={() => setMediaFailedId(current.id)}
             />
           </View>
@@ -699,6 +731,22 @@ export default function StoryViewer() {
       {(current.type === 'image' || current.type === 'video') && caption ? (
         <View style={styles.captionWrap} pointerEvents="none">
           <Text style={styles.captionText}>{caption}</Text>
+        </View>
+      ) : null}
+
+      {/* كارت منشور في الستوري: دوسة تفتح المنشور نفسه */}
+      {sharedPostId ? (
+        <View style={[styles.captionWrap, styles.viewPostWrap]}>
+          <TouchableOpacity
+            style={styles.viewPostBtn}
+            activeOpacity={0.8}
+            accessibilityLabel={t('stories.viewPost')}
+            onPress={() =>
+              router.push({ pathname: '/post/[id]', params: { id: sharedPostId } })
+            }>
+            <Ionicons name="open-outline" size={17} color={colors.white} />
+            <Text style={styles.viewPostText}>{t('stories.viewPost')}</Text>
+          </TouchableOpacity>
         </View>
       ) : null}
 
@@ -779,7 +827,7 @@ export default function StoryViewer() {
               </TouchableOpacity>
               <View style={styles.barBtn}>
                 <Ionicons name="heart" size={22} color={colors.pink} />
-                <TouchableOpacity onPress={openLikers} hitSlop={6}>
+                <TouchableOpacity onPress={openLikers} hitSlop={6} style={styles.likeBtn}>
                   <Text style={styles.barBtnText}>{stats?.likes ?? 0}</Text>
                 </TouchableOpacity>
               </View>
@@ -1026,6 +1074,22 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 4,
   },
+  // فوق مناطق لمس التنقل عشان الدوسة توصل للزرار مش للتنقل
+  viewPostWrap: { zIndex: 5, elevation: 5 },
+  viewPostBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 48,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.full,
+    backgroundColor: colors.primary,
+  },
+  viewPostText: {
+    color: colors.white,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+  },
   // userSelect: none عشان المتصفح ما يبدأش تحديد نص / قائمة ضغطة مطولة
   // ويسرق اللمسة من الـ responder
   tapStart: { position: 'absolute', start: 0, top: 0, bottom: 0, width: '35%', userSelect: 'none' },
@@ -1049,7 +1113,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     minHeight: 44,
     minWidth: 44,
   },
-  likeBtn: { minHeight: 44, minWidth: 32, alignItems: 'center', justifyContent: 'center' },
+  // هدف لمس القلب (والعدد جنبه) 44×44 كاملة، مش 32 + hitSlop
+  likeBtn: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   dmNoticeWrap: { alignItems: 'center', paddingHorizontal: spacing.md, marginBottom: spacing.xs },
   dmNotice: {
     flexDirection: 'row',

@@ -138,6 +138,21 @@ function pruneReactions(
   return out;
 }
 
+/**
+ * مراية ذاكرة للكاش: آخر نسخة مقروءة/مكتوبة لكل محادثة، عشان
+ * دخول الشات يرسم الرسايل في أول إطار متزامنًا من غير انتظار
+ * قراءة AsyncStorage أصلًا — صفر ثانية انتظار. بتتعبّى من كل
+ * قراءة وكتابة (ومنها تجهيز الإشعار قبل الفتح).
+ */
+const memoryMirror = new Map<string, ChatCacheData>();
+
+export function peekChatCache(
+  myId: string,
+  conversationId: string,
+): ChatCacheData | null {
+  return memoryMirror.get(chatCacheKey(myId, conversationId)) ?? null;
+}
+
 export async function readChatCache(
   myId: string,
   conversationId: string,
@@ -149,7 +164,7 @@ export async function readChatCache(
   const messages = sanitizeForCache(entry.data.messages)
     .filter((m) => m && typeof m.id === 'string' && !hidden.has(m.id))
     .slice(0, MAX_CACHED_MESSAGES);
-  return {
+  const result: ChatCacheData = {
     ...entry.data,
     hiddenIds,
     messages,
@@ -158,6 +173,8 @@ export async function readChatCache(
       new Set(messages.map((m) => m.id)),
     ),
   };
+  memoryMirror.set(chatCacheKey(myId, conversationId), result);
+  return result;
 }
 
 /**
@@ -184,6 +201,17 @@ export async function writeChatCache(
   const messages = sanitizeForCache(rawMessages)
     .filter((m) => m && typeof m.id === 'string' && !hidden.has(m.id))
     .slice(0, MAX_CACHED_MESSAGES);
+  // المراية تتحدّث فورًا قبل أي كتابة على القرص — الدخول الجاي
+  // يرسم من الذاكرة في أول إطار
+  if (messages.length) {
+    memoryMirror.set(chatCacheKey(myId, conversationId), {
+      messages,
+      other: data.other ?? null,
+      otherId: data.otherId ?? null,
+      reactions: data.reactions ?? {},
+      hiddenIds,
+    });
+  }
 
   if (messages.length === 0) {
     const emptiedLocally = rawMessages.length > 0;

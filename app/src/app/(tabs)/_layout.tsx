@@ -114,6 +114,8 @@ const TabButton = memo(
       <Pressable
         ref={ref}
         {...props}
+        accessibilityRole="tab"
+        accessibilityLabel={badge != null && badge > 0 ? `${label} (${badge > 99 ? '99+' : badge})` : label}
         accessibilityState={{ selected: active }}
         onPressIn={(e) => {
           Haptics.selectionAsync().catch(() => {});

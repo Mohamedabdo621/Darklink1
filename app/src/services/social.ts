@@ -10,29 +10,99 @@ export function isPublicCode(v: string): boolean {
   return PUBLIC_CODE_RE.test(v.trim());
 }
 
+/**
+ * تطبيع إدخال الكود العام: «a-1» و«A-1» و«a1» كلها A-1. الصيغة
+ * بلا شرطة مقبولة لحرف واحد بس (a1) — اليوزر أقصر حاجة ٣ حروف
+ * فمفيش التباس، أما «ab12» فيوزر محتمل وبيتفتش كيوزر مش ككود.
+ */
+export function normalizePublicCodeInput(v: string): string | null {
+  const t = v.trim();
+  const dashed = /^([A-Za-z]+)-(\d+)$/.exec(t);
+  if (dashed) return `${dashed[1].toUpperCase()}-${dashed[2]}`;
+  const bare = /^([A-Za-z])(\d+)$/.exec(t);
+  if (bare) return `${bare[1].toUpperCase()}-${bare[2]}`;
+  return null;
+}
+
+/** ترتيب نتيجة بحث أشخاص: مطابقة دقيقة (يوزر/كود/اسم) أولًا،
+ *  بعدها بداية اليوزر/الكود، بعدها بداية الاسم، وبعدها أي احتواء. */
+function discoverRank(p: PublicProfile, sLower: string, code: string | null): number {
+  const username = (p.username ?? '').toLowerCase();
+  const name = (p.shown_name ?? '').toLowerCase();
+  const pCode = (p.public_code ?? '').toUpperCase();
+  if (username === sLower || name === sLower || (code !== null && pCode === code)) return 0;
+  if (username.startsWith(sLower) || (code !== null && pCode.startsWith(code))) return 1;
+  if (name.startsWith(sLower)) return 2;
+  return 3;
+}
+
 /** صفحة من نتائج الاكتشاف — تأتي من View آمنة لا تعرض بيانات حقيقية */
 export async function fetchDiscover(
   page: number,
   search: string,
   interest?: string | null,
 ): Promise<PublicProfile[]> {
+  // «@username» بتتفتش كـ username — الـ @ مش جزء من اليوزر نفسه
+  const s = search.trim().replace(/^@+/, '');
+  const code = s ? normalizePublicCodeInput(s) : null;
   let q = supabase
     .from('discover_profiles')
     .select('*')
     .order('created_at', { ascending: false })
     .range(page * PAGE, page * PAGE + PAGE - 1);
-  const s = search.trim();
   if (s) {
     // نص البحث ما يتحقنش خام في فلتر PostgREST: فاصلة/قوس في الاسم
     // كانوا بيكسروا الفلتر ويرجعوا «لا نتائج» بصمت. القيمة بتتقتبس
     // وبتتهرب علامات الاقتباس والشرطة المائلة و% و_ بتاعة ilike.
     const esc = s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[%_]/g, '\\$&');
-    q = q.or(`shown_name.ilike."%${esc}%",username.ilike."%${esc}%"`);
+    const clauses = [
+      `shown_name.ilike."%${esc}%"`,
+      `username.ilike."%${esc}%"`,
+      `public_code.ilike."%${esc}%"`,
+    ];
+    // «a1» ما بيطابقش «A-1» بالاحتواء — الكود المطبّع بيتضاف صراحة
+    if (code) clauses.push(`public_code.eq."${code}"`);
+    q = q.or(clauses.join(','));
   }
   if (interest) q = q.contains('interests', [interest]);
-  const { data, error } = await q;
+
+  // المطابقة الدقيقة ممكن تكون بره أول صفحة (ترتيب الخادم بالأحدث
+  // ونتائج الاحتواء كتير) — بتتجاب لوحدها بالتوازي وتتحط أولًا،
+  // فاللي بيدوّر على يوزر/كود بعينه يلاقيه أول نتيجة دايمًا.
+  // فشلها صامت: نتائج الصفحة العادية بتكمل لوحدها.
+  const exactP: Promise<PublicProfile[]> =
+    s && page === 0
+      ? (async () => {
+          const esc = s
+            .replace(/\\/g, '\\\\')
+            .replace(/"/g, '\\"')
+            .replace(/[%_]/g, '\\$&');
+          const clauses = [`username.ilike."${esc}"`, `shown_name.ilike."${esc}"`];
+          if (code) clauses.push(`public_code.eq."${code}"`);
+          let eq = supabase
+            .from('discover_profiles')
+            .select('*')
+            .or(clauses.join(','))
+            .limit(5);
+          if (interest) eq = eq.contains('interests', [interest]);
+          const { data, error } = await eq;
+          if (error) return [];
+          return (data ?? []) as PublicProfile[];
+        })().catch(() => [])
+      : Promise.resolve([]);
+
+  const [{ data, error }, exact] = await Promise.all([q, exactP]);
   if (error) throw error;
-  return (data ?? []) as PublicProfile[];
+  const rows = (data ?? []) as PublicProfile[];
+  if (!s) return rows;
+  const exactIds = new Set(exact.map((p) => p.id));
+  const merged = [...exact, ...rows.filter((p) => !exactIds.has(p.id))];
+  // ترتيب ثابت (stable): جوه نفس الرتبة ترتيب الخادم بالأحدث بيفضل
+  const sLower = s.toLowerCase();
+  return merged
+    .map((p, i) => ({ p, i, rank: discoverRank(p, sLower, code) }))
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .map((x) => x.p);
 }
 
 /** ملف آمن لمستخدم واحد عبر RPC — يعمل بالمعرف حتى لو غير قابل للاكتشاف.

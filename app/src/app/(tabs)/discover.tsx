@@ -24,7 +24,12 @@ import { INTEREST_KEYS } from '../../lib/interests';
 import type { FollowUser, PublicProfile } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
 import { avatarSignedUrl } from '../../services/profile';
-import { fetchDiscover, fetchMutuals, fetchPublicProfile, isPublicCode } from '../../services/social';
+import {
+  fetchDiscover,
+  fetchMutuals,
+  fetchPublicProfile,
+  normalizePublicCodeInput,
+} from '../../services/social';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
@@ -132,7 +137,13 @@ export default function Discover() {
     // الوصول هنا = نجاح مؤكد (الفشل بيرمي وبيقع في catch تحت) —
     // حتى لو النتيجة فاضية فعلًا بتتطبق وبتتختم
     setEnded(rows.length < 20);
-    setItems((prev) => (replace ? rows : [...prev, ...rows]));
+    setItems((prev) => {
+      if (replace) return rows;
+      // المطابقة الدقيقة المقدّمة في أول صفحة ممكن تتكرر في صفحة
+      // تالية بترتيب الخادم — الدمج بلا تكرار عشان المفاتيح ما تصطدمش
+      const have = new Set(prev.map((x) => x.id));
+      return [...prev, ...rows.filter((x) => !have.has(x.id))];
+    });
     setPage(p);
     if (isDefault) {
       lastLoadRef.current = Date.now();
@@ -210,8 +221,15 @@ export default function Discover() {
   const runSearch = useCallback(
     (term: string, force = false) => {
       const t = term.trim();
-      if (UUID_RE.test(t) || isPublicCode(t)) return lookupExact(t);
-      return load(0, t, true, force);
+      if (UUID_RE.test(t)) return lookupExact(t);
+      // الكود بصيغه كلها (A-1 / a-1 / a1) بحث دقيق بالكود —
+      // «a1» مش يوزر محتمل (اليوزر ٣ حروف على الأقل)
+      const code = normalizePublicCodeInput(t);
+      if (code) return lookupExact(code);
+      // مسح البحث لازم يرجّع العرض الافتراضي فورًا: من غير force
+      // خنق كاش الـ60 ثانية كان بيمنع إعادة التحميل ونتائج البحث
+      // تفضل معروضة بعد المسح
+      return load(0, t, true, force || t === '');
     },
     [load, lookupExact],
   );
@@ -239,11 +257,23 @@ export default function Discover() {
   const onSearch = (v: string) => {
     setSearch(v);
     if (searchTimer.current) clearTimeout(searchTimer.current);
+    // مسح النص كله (يدويًا أو بزر المسح) فوري بلا انتظار الـ debounce
+    if (v.trim() === '') {
+      if (session && profile) void runSearch('');
+      return;
+    }
     searchTimer.current = setTimeout(() => {
       // قبل الدخول مفيش بحث ولا تسجيل فراغ
       if (!session || !profile) return;
       void runSearch(v);
     }, 400);
+  };
+
+  /** زر بحث الكيبورد: تنفيذ فوري بلا انتظار الـ debounce */
+  const submitSearch = () => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    if (!session || !profile) return;
+    void runSearch(search);
   };
 
   /** الأصدقاء المشتركون: طلب واحد مجمّع على الخادم لكل الأشخاص
@@ -301,14 +331,19 @@ export default function Discover() {
           cursorColor={colors.primaryBright}
           selectionColor={colors.primaryBright}
           autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          autoComplete="off"
           returnKeyType="search"
+          onSubmitEditing={submitSearch}
           style={styles.searchInput}
         />
         {search ? (
           <TouchableOpacity
             onPress={() => onSearch('')}
             style={styles.searchClear}
-            accessibilityRole="button">
+            accessibilityRole="button"
+            accessibilityLabel={t('misc.a11yClearSearch')}>
             <Ionicons name="close-circle" size={18} color={colors.muted} />
           </TouchableOpacity>
         ) : null}

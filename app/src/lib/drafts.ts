@@ -117,6 +117,39 @@ export async function loadDraft(
   });
 }
 
+/**
+ * كل مسودات محادثات حساب واحد دفعة واحدة (معاينة «مسودة: …» في
+ * قائمة المحادثات) — خريطة conversationId → نص. خانات غير الشات
+ * (تعليق بوست/كومبوزر) بتتستبعد: مفتاحها مش UUID محادثة.
+ * بتعدّي على نفس سلسلة العمليات، فقراءة بعد حفظ خروج الشات
+ * بتشوف الحفظ اللي اتطلب قبلها دايمًا.
+ */
+export async function loadAllChatDrafts(
+  accountId: string,
+): Promise<Record<string, string>> {
+  if (!accountId) return {};
+  return enqueueOp(async () => {
+    try {
+      const prefix = `${PREFIX}${accountId}:`;
+      const keys = (await AsyncStorage.getAllKeys()).filter((k) => {
+        if (!k.startsWith(prefix)) return false;
+        const slot = k.slice(prefix.length);
+        return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slot);
+      });
+      if (!keys.length) return {};
+      const pairs = await AsyncStorage.multiGet(keys);
+      const out: Record<string, string> = {};
+      for (const [k, raw] of pairs) {
+        const text = parseStored(raw)?.t ?? '';
+        if (text.trim()) out[k.slice(prefix.length)] = text;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  });
+}
+
 export async function saveDraft(
   accountId: string,
   conversationId: string,

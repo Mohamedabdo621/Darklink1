@@ -47,10 +47,44 @@ export async function recoveryStatus(
 
 /** حفظ نسخة احتياطية جديدة بكود جديد — الكود بيظهر مرة واحدة
  *  للمستخدم يحفظه، وعمره ما بيتبعت للسيرفر. */
-export async function saveRecoveryBackup(
+// دوسة واحدة = كود واحد: طلبات الحفظ المتزامنة بترجع نفس الوعد
+// ونفس الكود، وكل كتابات النسخة (يدوي + تحديث تلقائي) بتتسلسل
+// على سلسلة واحدة فمفيش سباق كتابة يمسح كود لسه ظاهر للمستخدم.
+let saveInFlight: Promise<{ code: string; count: number } | null> | null = null;
+let saveInFlightAccount: string | null = null;
+let writeChain: Promise<unknown> = Promise.resolve();
+function serializeRecoveryWrite<T>(fn: () => Promise<T>): Promise<T> {
+  const run = writeChain.then(fn, fn);
+  writeChain = run.catch(() => {});
+  return run;
+}
+
+export type RecoveryProgress = (pct: number) => void;
+
+export function saveRecoveryBackup(
   accountId: string,
+  onProgress?: RecoveryProgress,
 ): Promise<{ code: string; count: number } | null> {
+  if (saveInFlight && saveInFlightAccount === accountId) return saveInFlight;
+  saveInFlightAccount = accountId;
+  saveInFlight = serializeRecoveryWrite(() =>
+    saveRecoveryBackupOnce(accountId, onProgress),
+  ).finally(() => {
+    saveInFlight = null;
+    saveInFlightAccount = null;
+  });
+  return saveInFlight;
+}
+
+async function saveRecoveryBackupOnce(
+  accountId: string,
+  onProgress?: RecoveryProgress,
+): Promise<{ code: string; count: number } | null> {
+  // نسبة مرحلية صادقة: كل رقم بعد إنجاز مرحلته فعلًا،
+  // و100 بس لما النسخة تترفع والمفتاح يتحفظ.
+  onProgress?.(5);
   const messages = await exportDecryptedStore(accountId);
+  onProgress?.(25);
   const code = generateRecoveryCode();
   const payload: RecoveryPayload = {
     v: 1,
@@ -59,7 +93,9 @@ export async function saveRecoveryBackup(
   };
   const salt = newRecoverySalt();
   const key = await deriveRecoveryKey(code, salt);
+  onProgress?.(55);
   const blob = encryptRecoveryWithKey(key, salt, JSON.stringify(payload));
+  onProgress?.(75);
   const { error } = await supabase.from('signal_recovery').upsert({
     user_id: accountId,
     salt: blob.salt,
@@ -67,9 +103,11 @@ export async function saveRecoveryBackup(
     updated_at: new Date().toISOString(),
   });
   if (error) return null;
+  onProgress?.(90);
   // المفتاح المشتق في SecureStore عشان النسخة تتحدث لوحدها مع
   // الرسائل الجديدة؛ الكود نفسه ما بيتخزنش أبدًا.
   await storeRecoveryKey(accountId, salt, key);
+  onProgress?.(100);
   return { code, count: messages.length };
 }
 
@@ -79,14 +117,17 @@ export async function saveRecoveryBackup(
 export async function restoreRecoveryBackup(
   accountId: string,
   code: string,
+  onProgress?: RecoveryProgress,
 ): Promise<{ count: number } | null> {
   if (!isValidRecoveryCode(code)) return null;
+  onProgress?.(5);
   const { data } = await supabase
     .from('signal_recovery')
     .select('salt,ciphertext')
     .eq('user_id', accountId)
     .maybeSingle();
   if (!data) return null;
+  onProgress?.(30);
   let payload: RecoveryPayload;
   try {
     const text = await decryptRecovery(code, {
@@ -98,7 +139,9 @@ export async function restoreRecoveryBackup(
     return null;
   }
   if (payload?.v !== 1 || !Array.isArray(payload.messages)) return null;
+  onProgress?.(60);
   const count = await importDecryptedStore(accountId, payload.messages);
+  onProgress?.(80);
   // تفعيل التحديث التلقائي على الجهاز الجديد بنفس الكود والملح
   try {
     const key = await deriveRecoveryKey(code, data.salt);
@@ -106,8 +149,10 @@ export async function restoreRecoveryBackup(
   } catch {
     // التحديث التلقائي تحسين، الاسترجاع نفسه نجح خلاص
   }
+  onProgress?.(90);
   // تسجيل هوية الجهاز الجديد ونشر مفاتيحه للرسائل الجاية
   await initSignal(accountId);
+  onProgress?.(100);
   return { count };
 }
 
@@ -176,6 +221,11 @@ export function startRecoveryAutoRefresh(accountId: string): () => void {
 async function refreshRecoveryBackup(accountId: string): Promise<void> {
   if (refreshing || Platform.OS === 'web') return;
   refreshing = true;
+  // يتسلسل مع الحفظ اليدوي: ما يكتبش فوق كود جديد لسه بيتولد
+  await serializeRecoveryWrite(() => refreshRecoveryBackupOnce(accountId));
+}
+
+async function refreshRecoveryBackupOnce(accountId: string): Promise<void> {
   try {
     const raw = await SecureStore.getItemAsync(recoveryKeyName(accountId));
     if (!raw) return;

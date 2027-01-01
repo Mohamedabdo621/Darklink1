@@ -16,6 +16,7 @@ import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { useOncePress } from '../lib/actionGuard';
 import { useTheme } from '../contexts/ThemeContext';
 import i18n from '../i18n';
 import { fonts, radius, spacing, type ThemeColors } from '../theme';
@@ -162,6 +163,8 @@ export function NeonButton({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const off = disabled || loading;
+  // دوسة واحدة = مرة واحدة: قفل متزامن ضد الإرسال/النشر المزدوج
+  const guardedPress = useOncePress(onPress, 800);
   const [scale] = useState(() => new Animated.Value(1));
   const pressIn = () =>
     Animated.spring(scale, { toValue: 0.96, useNativeDriver: true, speed: 60, bounciness: 4 }).start();
@@ -193,7 +196,7 @@ export function NeonButton({
     return (
       <Animated.View style={{ transform: [{ scale }], opacity: off ? 0.5 : 1 }}>
         <Pressable
-          onPress={onPress}
+          onPress={guardedPress}
           onPressIn={pressIn}
           onPressOut={pressOut}
           onHoverIn={() => setHovered(true)}
@@ -211,7 +214,7 @@ export function NeonButton({
   return (
     <Animated.View style={{ transform: [{ scale }], opacity: off ? 0.5 : 1 }}>
       <Pressable
-        onPress={onPress}
+        onPress={guardedPress}
         onPressIn={pressIn}
         onPressOut={pressOut}
         onHoverIn={() => setHovered(true)}
