@@ -1,3 +1,4 @@
+/* global __dirname */
 const fs = require('fs');
 const path = require('path');
 
@@ -21,6 +22,12 @@ module.exports = {
         monochromeImage: './assets/android-icon-monochrome.png',
       },
       package: 'com.alex.darklink',
+      // versionCode محلي 20 (متسق مع app.json). eas.json فيه
+      // appVersionSource=remote وautoIncrement للإنتاج، فبناء EAS
+      // بياخد الرقم من الخادم (آخره 10) وبيزوّده — الرقم المحلي
+      // ما بيتحكمش فيه. قبل بناء الإنتاج لازم الرقم البعيد يتظبط
+      // على 20 على الأقل (eas build:version:set) عشان ما يطلعش 11
+      // أقل من نسخ تجريبية اتثبتت فعلًا (لحد vc14) فالتثبيت فوقها يفشل.
       versionCode: 20,
       permissions: [
         'android.permission.RECORD_AUDIO',
@@ -57,31 +64,30 @@ module.exports = {
       [
         'expo-camera',
         {
-          cameraPermission: 'DARKLINK needs camera access so you can take photos to share in chats.',
-          microphonePermission: 'DARKLINK needs microphone access only while you record a voice note.',
+          cameraPermission: 'يحتاج DARKLINK إلى الكاميرا عشان تصوّر صور تشاركها في المحادثات والقصص.',
+          microphonePermission: 'يحتاج DARKLINK إلى الميكروفون بس وقت ما تسجّل رسالة صوتية.',
         },
       ],
       [
         'expo-image-picker',
         {
-          cameraPermission: 'DARKLINK needs camera access so you can take photos and videos to share.',
-          photosPermission: 'DARKLINK needs access to your photos so you can send them in chats and set a profile picture.',
+          cameraPermission: 'يحتاج DARKLINK إلى الكاميرا عشان تصوّر صور تشاركها في المحادثات والقصص.',
+          photosPermission: 'يحتاج DARKLINK إلى صورك عشان تبعتها في المحادثات وتحط صورة بروفايل.',
         },
       ],
       [
         'expo-audio',
         {
-          microphonePermission: 'DARKLINK needs microphone access only while you record a voice note.',
+          microphonePermission: 'يحتاج DARKLINK إلى الميكروفون بس وقت ما تسجّل رسالة صوتية.',
         },
       ],
       'expo-status-bar',
       'expo-localization',
-      'expo-video',
       [
         'expo-media-library',
         {
-          photosPermission: 'DARKLINK needs access to your photos and videos so you can post reels and stories.',
-          savePhotosPermission: 'DARKLINK needs permission to save media to your gallery.',
+          photosPermission: 'يحتاج DARKLINK إلى صورك عشان تنشر قصص ومنشورات.',
+          savePhotosPermission: 'يحتاج DARKLINK إذن يحفظ الصور في معرضك.',
         },
       ],
       [
@@ -102,6 +108,7 @@ module.exports = {
         },
       ],
       'expo-secure-store',
+      'expo-sharing',
       ['expo-sqlite', { useSQLCipher: true }],
       'expo-font',
       'expo-asset',

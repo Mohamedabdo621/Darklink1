@@ -305,7 +305,10 @@ export default function Discover() {
           style={styles.searchInput}
         />
         {search ? (
-          <TouchableOpacity onPress={() => onSearch('')} hitSlop={13}>
+          <TouchableOpacity
+            onPress={() => onSearch('')}
+            style={styles.searchClear}
+            accessibilityRole="button">
             <Ionicons name="close-circle" size={18} color={colors.muted} />
           </TouchableOpacity>
         ) : null}
@@ -534,7 +537,7 @@ function DiscoverCard({ item, mutual }: { item: PublicProfile; mutual?: MutualIn
             {item.shown_name}
           </Text>
           {(item as { is_private?: boolean }).is_private ? (
-            <Ionicons name="lock-closed" size={13} color={colors.muted} />
+            <Ionicons name="lock-closed-outline" size={13} color={colors.muted} />
           ) : null}
         </View>
         {handle ? (
@@ -611,6 +614,17 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm + 3,
     paddingTop: spacing.md,
     paddingBottom: spacing.md,
+  },
+  // زر مسح البحث: هدف لمس 44×44 صريح (الأيقونة 18 بس) — hitSlop
+  // لوحده كان ممكن يتقص عند حدود الشريط أو يتداخل مع حقل البحث.
+  // الهوامش السالبة بتعوّض الحجم عشان الشريط ما يكبرش بصريًا.
+  searchClear: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: -10,
+    marginEnd: -13,
   },
   searchInput: {
     flex: 1,

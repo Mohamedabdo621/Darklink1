@@ -1,6 +1,5 @@
-import React, { useCallback, useState, useMemo } from 'react';
+import React, { useCallback, useState, useMemo, useRef } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
-import { BlurView } from 'expo-blur';
 import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
@@ -12,15 +11,16 @@ import { IntentionalPressable } from '../components/IntentionalPressable';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { appAlert } from '../lib/dialog';
+import { formatTimeAr } from '../lib/format';
 import { fetchMyVisitors, type VisitRow } from '../services/profile-visits';
 import { avatarSignedUrl } from '../services/profile';
-import { fonts, spacing } from '../theme';
+import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 /** مين زار بروفايلي */
 export default function ProfileVisitors() {
-  const { colors, resolved } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t, i18n } = useTranslation();
   const ar = i18n.language?.startsWith('ar');
@@ -29,8 +29,9 @@ export default function ProfileVisitors() {
   const { profile: me, refreshProfile } = useAuth();
   const [rows, setRows] = useState<VisitRow[]>([]);
   const [avatars, setAvatars] = useState<Record<string, string | null>>({});
-  const [loaded, setLoaded] = useState(false);
-  /** «شوف مين زارك» — مقفول يعني القائمة مموّهة */
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const hasRowsRef = useRef(false);
+  /** «شوف مين زارك» — مقفول يعني القائمة مخفية */
   const profileShowVisitors =
     (me as { show_visitors?: boolean } | null)?.show_visitors === true;
   const [showVisitors, setShowVisitors] = useState(profileShowVisitors);
@@ -50,7 +51,7 @@ export default function ProfileVisitors() {
       .eq('id', me.id);
     if (error) {
       setShowVisitors(!next);
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.showVisitorsFailed'));
       return;
     }
     void refreshProfile();
@@ -58,20 +59,24 @@ export default function ProfileVisitors() {
 
   const load = useCallback(async () => {
     if (!me) return;
+    if (!hasRowsRef.current) setState('loading');
     let res: VisitRow[];
     try {
       res = await fetchMyVisitors(me.id);
     } catch {
-      // فشل الشبكة: الزوار المعروضين يفضلوا بدل قائمة فاضية
+      // فشل: خطأ صادق سريع مع إعادة محاولة — مش سكيليتون للأبد.
+      // لو فيه زوار معروضين أصلًا يفضلوا كما هم.
+      if (!hasRowsRef.current) setState('error');
       return;
     }
+    hasRowsRef.current = res.length > 0;
     setRows(res);
-    const map: Record<string, string | null> = {};
-    for (const r of res) {
-      map[r.visitor.id] = await avatarSignedUrl(r.visitor.avatar_url);
-    }
-    setAvatars(map);
-    setLoaded(true);
+    setState('ready');
+    // الصور بالتوازي وبعد عرض القائمة — ما تعطلش ظهورها أبدًا.
+    const entries = await Promise.all(
+      res.map(async (r) => [r.visitor.id, await avatarSignedUrl(r.visitor.avatar_url)] as const),
+    );
+    setAvatars(Object.fromEntries(entries));
   }, [me]);
 
   useFocusEffect(
@@ -83,14 +88,17 @@ export default function ProfileVisitors() {
   return (
     <Screen>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.backBtn}
+          accessibilityLabel={t('common.back', { defaultValue: ar ? 'رجوع' : 'Back' })}>
           <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
           <GlassIconChip name="eye-outline" size={15} />
           <Text style={styles.title}>{t('visitors.title')}</Text>
         </View>
-        <View style={{ width: 22 }} />
+        <View style={{ width: 44 }} />
       </View>
 
       {/* مفتاح «شوف مين زارك» */}
@@ -107,36 +115,46 @@ export default function ProfileVisitors() {
         />
       </View>
 
-      <View style={{ flex: 1 }}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        scrollEnabled={showVisitors}
-        pointerEvents={showVisitors ? 'auto' : 'none'}>
-        {!loaded ? (
-          <View>
-            {[0, 1, 2].map((i) => (
-              <View key={i} style={styles.row}>
-                <Skeleton circle height={46} width={46} />
-                <Skeleton height={16} width="50%" />
-              </View>
-            ))}
+      {!showVisitors ? (
+        <View style={styles.lockedWrap}>
+          <View style={styles.lockedCard}>
+            <Ionicons name="lock-closed-outline" size={30} color={colors.muted} />
+            <Text style={styles.lockedText}>
+              {L(
+                'privacy.showVisitorsOff',
+                'فعّل «شوف مين زارك» عشان تشوف الزوار',
+                'Turn on “See who visited you” to see visitors',
+              )}
+            </Text>
           </View>
-        ) : rows.length === 0 && showVisitors ? (
-          <View style={styles.emptyWrap}>
-            <Ionicons name="eye-outline" size={36} color={colors.faint} />
-            <Text style={styles.empty}>{t('visitors.empty')}</Text>
-          </View>
-        ) : rows.length === 0 ? (
-          <View>
-            {[0, 1, 2].map((i) => (
-              <View key={i} style={styles.row}>
-                <Skeleton circle height={46} width={46} />
-                <Skeleton height={16} width="50%" />
-              </View>
-            ))}
-          </View>
-        ) : (
-          rows.map((r) => (
+        </View>
+      ) : state === 'loading' ? (
+        <View>
+          {[0, 1, 2].map((i) => (
+            <View key={i} style={styles.row}>
+              <Skeleton circle height={46} width={46} />
+              <Skeleton height={16} width="50%" />
+            </View>
+          ))}
+        </View>
+      ) : state === 'error' ? (
+        <View style={styles.emptyWrap}>
+          <Ionicons name="cloud-offline-outline" size={36} color={colors.faint} />
+          <Text style={styles.empty}>
+            {L('visitors.loadError', 'ما قدرناش نجيب الزوار دلوقتي', 'Could not load visitors right now')}
+          </Text>
+          <TouchableOpacity style={styles.retryBtn} onPress={() => void load()}>
+            <Text style={styles.retryText}>{L('common.retry', 'حاول تاني', 'Try again')}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : rows.length === 0 ? (
+        <View style={styles.emptyWrap}>
+          <Ionicons name="eye-outline" size={36} color={colors.faint} />
+          <Text style={styles.empty}>{t('visitors.empty')}</Text>
+        </View>
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false}>
+          {rows.map((r) => (
             <IntentionalPressable
               key={r.visitor.id}
               style={({ pressed }) => [styles.row, { opacity: pressed ? 0.6 : 1 }]}
@@ -146,49 +164,19 @@ export default function ProfileVisitors() {
                   params: { id: r.visitor.public_code ?? r.visitor.id },
                 })
               }>
-              <Avatar
-                uri={avatars[r.visitor.id]}
-                name={r.visitor.shown_name}
-                size={46}
-              />
+              <Avatar uri={avatars[r.visitor.id]} name={r.visitor.shown_name} size={46} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.name} numberOfLines={1}>
                   {r.visitor.shown_name}
                 </Text>
                 <Text style={styles.sub}>
-                  {new Date(r.visited_at).toLocaleString([], {
-                    day: 'numeric',
-                    month: 'short',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
+                  {formatTimeAr(r.visited_at, 'relative')}
                 </Text>
               </View>
             </IntentionalPressable>
-          ))
-        )}
-      </ScrollView>
-      {/* المفتاح مقفول: القائمة مموّهة ومقفولة لحد ما يتفتح */}
-      {!showVisitors ? (
-        <View style={styles.blurWrap} pointerEvents="none">
-          <BlurView
-            intensity={22}
-            tint={resolved === 'light' ? 'light' : 'dark'}
-            style={StyleSheet.absoluteFill}
-          />
-          <View style={styles.blurCenter}>
-            <Ionicons name="lock-closed-outline" size={30} color={colors.muted} />
-            <Text style={styles.blurText}>
-              {L(
-                'privacy.showVisitorsOff',
-                'فعّل «شوف مين زارك» عشان تشوف الزوار',
-                'Turn on “See who visited you” to see visitors',
-              )}
-            </Text>
-          </View>
-        </View>
-      ) : null}
-      </View>
+          ))}
+        </ScrollView>
+      )}
     </Screen>
   );
 }
@@ -200,12 +188,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     marginVertical: spacing.md,
   },
+  backBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
   toggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    paddingVertical: spacing.md,
+    minHeight: 52,
+    paddingVertical: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.stroke,
   },
   toggleText: {
     flex: 1,
@@ -213,32 +205,35 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: fonts.sizes.md,
     fontWeight: fonts.weights.bold,
   },
-  blurWrap: { position: 'absolute', top: 0, start: 0, end: 0, bottom: 0 },
-  blurCenter: {
-    flex: 1,
+  lockedWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg },
+  lockedCard: {
     alignItems: 'center',
-    justifyContent: 'center',
     gap: spacing.sm,
-    padding: spacing.xl,
+    paddingVertical: spacing.xl,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    maxWidth: 340,
+    width: '100%',
   },
-  blurText: { color: colors.muted, fontSize: fonts.sizes.md, textAlign: 'center', lineHeight: 23 },
-  emptyWrap: { alignItems: 'center', marginTop: spacing.xxl, gap: spacing.sm },
-  empty: {
-    color: colors.muted,
-    textAlign: 'center',
-    fontSize: fonts.sizes.md,
+  lockedText: { color: colors.muted, fontSize: fonts.sizes.md, textAlign: 'center', lineHeight: 23 },
+  emptyWrap: { alignItems: 'center', marginTop: spacing.xxl, gap: spacing.sm, paddingHorizontal: spacing.lg },
+  empty: { color: colors.muted, textAlign: 'center', fontSize: fonts.sizes.md },
+  retryBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.full,
+    backgroundColor: colors.surface,
+    marginTop: spacing.sm,
   },
+  retryText: { color: colors.primaryBright, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    paddingVertical: spacing.md,
-  },
-  avatar: { width: 46, height: 46, borderRadius: 23 },
-  avatarFallback: {
-    backgroundColor: colors.surfaceLight,
-    alignItems: 'center',
-    justifyContent: 'center',
+    minHeight: 64,
+    paddingVertical: spacing.sm,
   },
   name: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
   sub: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: 2 },

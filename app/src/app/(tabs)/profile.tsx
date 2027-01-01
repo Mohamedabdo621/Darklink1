@@ -15,6 +15,7 @@ import { Avatar } from '../../components/Avatar';
 import { CircularAvatarViewer } from '../../components/CircularAvatarViewer';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
+import { formatTimeAr } from '../../lib/format';
 import type { AppDialogButton } from '../../lib/dialog';
 import { shownNameOf } from '../../lib/types';
 import { fetchTimeline } from '../../services/timeline';
@@ -432,7 +433,7 @@ export default function ProfileTab() {
           />
           <InfoRow
             label={t('profile.memberSince')}
-            value={new Date(profile.created_at).toLocaleDateString()}
+            value={formatTimeAr(profile.created_at, 'date')}
           />
         </View>
 

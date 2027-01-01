@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { getActiveConversation } from '../lib/activeChat';
 import type { AppNotification } from '../lib/types';
 
 /** الإشعارات بتنتهي بعد 3 أيام — القايمة والشارة بيخفوا القديم،
@@ -24,15 +25,107 @@ export async function fetchNotifications(userId: string): Promise<AppNotificatio
   return (data ?? []) as AppNotification[];
 }
 
+export function isMessageNotification(n: { type: string }): boolean {
+  return n.type === 'new_message' || n.type === 'voice_note';
+}
+
+export function notificationConversationId(n: AppNotification): string | null {
+  const cid = n.payload.conversation_id;
+  return typeof cid === 'string' ? cid : null;
+}
+
+/** تجميع إشعارات الرسائل: مدخل واحد لكل محادثة (الأحدث ممثلًا،
+ *  مع عدد الرسائل وكل المعرفات) بدل إغراق القائمة بصف لكل رسالة.
+ *  باقي الأنواع تمر كما هي. الترتيب بالأحدث. */
+export interface AggregatedNotification {
+  item: AppNotification;
+  /** عدد إشعارات الرسائل في المجموعة (1 لغير الرسائل) */
+  count: number;
+  ids: string[];
+}
+
+export function aggregateNotifications(
+  items: AppNotification[],
+): AggregatedNotification[] {
+  const active = getActiveConversation();
+  const byConv = new Map<string, AggregatedNotification>();
+  const out: AggregatedNotification[] = [];
+  for (const n of items) {
+    if (isMessageNotification(n)) {
+      const cid = notificationConversationId(n);
+      // وانت جوه الشات: رسائله ما تظهرش في الإشعارات أصلًا
+      if (cid && cid === active) continue;
+      if (cid) {
+        const existing = byConv.get(cid);
+        if (existing) {
+          existing.count += 1;
+          existing.ids.push(n.id);
+          // الممثل هو الأحدث؛ وغير المقروء يغلب حالة القراءة
+          if (!n.is_read) existing.item = { ...existing.item, is_read: false };
+          continue;
+        }
+        const agg: AggregatedNotification = { item: n, count: 1, ids: [n.id] };
+        byConv.set(cid, agg);
+        out.push(agg);
+        continue;
+      }
+    }
+    out.push({ item: n, count: 1, ids: [n.id] });
+  }
+  return out;
+}
+
+/** الشارة بنفس منطق القائمة: غير الرسائل بعددها، والرسائل
+ *  بمحادثاتها (واحدة لكل محادثة)، ومحادثة الشات المفتوح بره الحساب. */
 export async function fetchUnreadNotifications(userId: string): Promise<number> {
-  const { count, error } = await supabase
+  const { data, error } = await supabase
     .from('notifications')
-    .select('id', { count: 'exact', head: true })
+    .select('type,payload')
     .eq('user_id', userId)
     .eq('is_read', false)
-    .gte('created_at', retentionCutoffISO());
+    .gte('created_at', retentionCutoffISO())
+    .limit(500);
   if (error) throw error;
-  return count ?? 0;
+  const active = getActiveConversation();
+  const convs = new Set<string>();
+  let count = 0;
+  for (const row of (data ?? []) as { type: string; payload: Record<string, unknown> }[]) {
+    if (isMessageNotification(row)) {
+      const cid = typeof row.payload?.conversation_id === 'string'
+        ? row.payload.conversation_id
+        : null;
+      if (cid === active) continue;
+      if (cid) {
+        if (!convs.has(cid)) { convs.add(cid); count += 1; }
+        continue;
+      }
+    }
+    count += 1;
+  }
+  return count;
+}
+
+/** فتح الشات يمسح إشعارات رسائله من القائمة والشارة:
+ *  تعليم كل إشعارات الرسائل غير المقروءة لهذه المحادثة مقروءة.
+ *  فشل صامت — المحاولة الجاية عند رسالة جديدة أو فتح جديد. */
+export async function clearConversationMessageNotifications(
+  userId: string,
+  conversationId: string,
+): Promise<void> {
+  try {
+    const { data, error } = await supabase
+      .from('notifications')
+      .select('id')
+      .eq('user_id', userId)
+      .eq('is_read', false)
+      .in('type', ['new_message', 'voice_note'])
+      .contains('payload', { conversation_id: conversationId })
+      .limit(200);
+    if (error || !data?.length) return;
+    await markNotificationsRead(data.map((r: { id: string }) => r.id));
+  } catch {
+    // صامت
+  }
 }
 
 export async function markAllNotificationsRead(userId: string): Promise<void> {

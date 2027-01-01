@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -10,6 +11,7 @@ import {
 } from 'react-native';
 import { SmoothSheet } from './SmoothSheet';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Avatar } from './Avatar';
@@ -18,13 +20,14 @@ import type { ThemeColors } from '../theme';
 import { fonts, radius, spacing } from '../theme';
 import type { FollowUser, Post } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
-import { fetchFollowers, fetchFollowing } from '../services/timeline';
+import { fetchFollowers, fetchFollowing, postMediaUrl } from '../services/timeline';
 import {
   fetchConversationRequestState,
   getOrCreateConversation,
   sendSharedPostMessage,
 } from '../services/chat';
 import { appAlert } from '../lib/dialog';
+import * as Clipboard from 'expo-clipboard';
 
 /**
  * ورقة «ابعتها لحد» زي إنستجرام (قرار Alex 2026-12-16): سهم الإرسال
@@ -106,6 +109,8 @@ export function SharePostSheet({
 
   const doSend = async () => {
     if (selected.size === 0 || sending) return;
+    // إرسال المنشور بنفس نبضة إرسال الشات
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setSending(true);
     let firstConversation: string | null = null;
     let sent = 0;
@@ -161,6 +166,51 @@ export function SharePostSheet({
 
   const isVideo = false;
 
+  // مشاركة خارج البرنامج (قرار Alex 2027-01-01): ورقة نظام التشغيل
+  // لأي تطبيق — نص المنشور + رابط صفحته على الموقع، والصورة كملف
+  // لو المنشور فيه صورة. الرابط بيفتح صفحة المنشور/التحميل على
+  // الموقع، وداخل التطبيق بيودي للمنشور نفسه.
+  const postLink = `https://darklinkeg.vercel.app/post/${post.id}`;
+  const [sharingOutside, setSharingOutside] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  const shareOutside = async () => {
+    if (sharingOutside) return;
+    setSharingOutside(true);
+    try {
+      // دايمًا رسالة واحدة: النص + الكاتب + رابط المنشور، ومنشور
+      // الصورة بيزيد رابط الصورة نفسه عشان التطبيق المستقبل يعرض
+      // معاينة — ملف الصورة لوحده كان بيضيّع النص والرابط.
+      const body = (post.body ?? '').trim();
+      const imageUrl =
+        post.media_type === 'image' && post.media_path
+          ? await postMediaUrl(post.media_path).catch(() => null)
+          : null;
+      const text = [
+        body,
+        imageUrl,
+        t('timeline.shareOutsideText', {
+          body: '',
+          author: post.shown_name,
+          link: postLink,
+        }).trim(),
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+      await Share.share({ message: text, url: postLink, title: 'DARKLINK' });
+    } catch {
+      // إلغاء المستخدم أو فشل صامت — الورقة تفضل مفتوحة
+    } finally {
+      setSharingOutside(false);
+    }
+  };
+
+  const copyLink = async () => {
+    await Clipboard.setStringAsync(postLink);
+    setLinkCopied(true);
+    setTimeout(() => setLinkCopied(false), 1600);
+  };
+
   return (
     <SmoothSheet
       visible={visible}
@@ -169,8 +219,33 @@ export function SharePostSheet({
       keyboardAvoiding
       sheetStyle={styles.sheet}>
   <Text style={styles.title}>
-    {isVideo ? t('timeline.shareSendReel') : t('timeline.shareSendPost')}
+    {isVideo ? t('timeline.shareSendVideo') : t('timeline.shareSendPost')}
   </Text>
+  <View style={styles.outsideRow}>
+    <TouchableOpacity
+      style={styles.outsideBtn}
+      activeOpacity={0.7}
+      disabled={sharingOutside}
+      onPress={() => void shareOutside()}>
+      {sharingOutside ? (
+        <ActivityIndicator color={colors.accent} />
+      ) : (
+        <Ionicons name="share-outline" size={20} color={colors.accent} />
+      )}
+      <Text style={styles.outsideText}>{t('timeline.shareOutside')}</Text>
+    </TouchableOpacity>
+    <TouchableOpacity
+      style={styles.outsideBtn}
+      activeOpacity={0.7}
+      onPress={() => void copyLink()}>
+      <Ionicons
+        name={linkCopied ? 'checkmark' : 'link-outline'}
+        size={20}
+        color={colors.accent}
+      />
+      <Text style={styles.outsideText}>{t('timeline.shareCopyLink')}</Text>
+    </TouchableOpacity>
+  </View>
   <View style={styles.searchRow}>
     <Ionicons name="search" size={18} color={colors.muted} />
     <TextInput
@@ -258,6 +333,23 @@ const makeStyles = (colors: ThemeColors) =>
       textAlign: 'center',
       marginBottom: spacing.md,
     },
+    outsideRow: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      marginBottom: spacing.md,
+    },
+    outsideBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs,
+      backgroundColor: colors.surface,
+      borderRadius: radius.full,
+      minHeight: 48,
+      paddingHorizontal: spacing.sm,
+    },
+    outsideText: { color: colors.text, fontWeight: '700', fontSize: fonts.sizes.sm },
     searchRow: {
       flexDirection: 'row',
       alignItems: 'center',

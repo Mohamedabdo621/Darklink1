@@ -23,7 +23,7 @@ export default function Login() {
 
   const submit = async () => {
     if (!isSupabaseConfigured) {
-      appAlert('DARKLINK', 'Supabase is not configured yet (stage: backend deploy).');
+      appAlert(t('common.error'), t('auth.serviceUnavailable'));
       return;
     }
     if (!isValidEmail(email)) {
@@ -39,9 +39,7 @@ export default function Login() {
         router.push({ pathname: '/(auth)/check-email', params: { email, mode: 'signup' } });
         return;
       }
-      appAlert(t('common.error'), res.raw ? `${t(res.errorKey)}
-
-${res.raw}` : t(res.errorKey));
+      appAlert(t('common.error'), t(res.errorKey));
       return;
     }
     router.replace('/(tabs)/home');

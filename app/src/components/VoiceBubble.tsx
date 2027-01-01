@@ -266,7 +266,7 @@ export default function VoiceBubble({
         <View style={styles.avatarWrap}>
           <Avatar uri={avatarUri} name={avatarName} size={46} />
           <View style={[styles.micBadge, { backgroundColor: colors.bg }]}>
-            <Ionicons name="mic" size={11} color={colors.primaryBright} />
+            <Ionicons name="mic-outline" size={12} color={colors.primaryBright} />
           </View>
         </View>
       ) : null}

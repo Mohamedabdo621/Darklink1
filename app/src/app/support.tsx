@@ -13,6 +13,8 @@ import { NeonButton, RetryState, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { appAlert } from '../lib/dialog';
+import { clearDraft, loadDraft, saveDraft } from '../lib/drafts';
+import { formatTimeAr } from '../lib/format';
 import { supabase } from '../lib/supabase';
 import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
@@ -35,7 +37,7 @@ interface Ticket {
 export default function Support() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { profile, session, loading: authLoading, profileError, refreshProfile } = useAuth();
   // الموقوف ملفه null قصدًا (مسار الاستئناف هنا) — معرّف الجلسة هو
   // صاحب التذاكر في الحالتين، فما نعلّقش الشاشة على profile وحده
@@ -49,6 +51,82 @@ export default function Support() {
    *  والفشل ما يمسحش تذاكر معروضة قبل كده */
   const [ticketsState, setTicketsState] = useState<'loading' | 'ready' | 'error'>('loading');
   const loadSeqRef = useRef(0);
+  // مسودة رسالة الدعم (نفس نمط مسودات الشات في lib/drafts): محفوظة
+  // محليًا ومعزولة بالحساب — الموقوف كمان (userId من الجلسة) عشان
+  // استئنافه ما يضيعش لو خرج من الشاشة — وبترجع لما يفتحها تاني،
+  // وبتتمسح بعد إرسال التذكرة. الفئة مش جزء من المسودة.
+  const bodyRef = useRef('');
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDraftRef = useRef<{ accountId: string; text: string } | null>(null);
+  const draftLoadedForRef = useRef<string | null>(null);
+  const sentRef = useRef(false);
+
+  // استرجاع المسودة عند فتح الشاشة (أو تبديل الحساب): نص حساب سابق
+  // ما يفضلش ظاهر، والاسترجاع ما يكتبش فوق كتابة بدأت.
+  useEffect(() => {
+    if (!userId) return;
+    if (draftLoadedForRef.current === userId) return;
+    const switching = draftLoadedForRef.current !== null;
+    draftLoadedForRef.current = userId;
+    if (switching) {
+      bodyRef.current = '';
+      setBody('');
+    }
+    void loadDraft(userId, 'support-ticket')
+      .then((d) => {
+        if (draftLoadedForRef.current === userId && bodyRef.current === '' && d) {
+          const v = d.slice(0, 2000);
+          bodyRef.current = v;
+          setBody(v);
+        }
+      })
+      .catch(() => {});
+  }, [userId]);
+
+  // خروج من الشاشة: احفظ أي مسودة مؤجلة فورًا (إلا لو اتبعتت خلاص).
+  useEffect(
+    () => () => {
+      if (draftTimerRef.current) {
+        clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+      }
+      const pending = pendingDraftRef.current;
+      pendingDraftRef.current = null;
+      if (pending && !sentRef.current) {
+        void saveDraft(pending.accountId, 'support-ticket', pending.text);
+      }
+    },
+    [],
+  );
+
+  const onChangeBody = (v: string) => {
+    const text = v.slice(0, 2000);
+    setBody(text);
+    bodyRef.current = text;
+    sentRef.current = false;
+    if (!userId) return;
+    // حفظ مؤجل 500ms زي الشات — الحساب والنص ملتقطين وقت الكتابة،
+    // فتبديل حساب ما يخلطش المسودات.
+    const pending = { accountId: userId, text };
+    pendingDraftRef.current = pending;
+    if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = setTimeout(() => {
+      draftTimerRef.current = null;
+      if (pendingDraftRef.current === pending) pendingDraftRef.current = null;
+      void saveDraft(pending.accountId, 'support-ticket', pending.text);
+    }, 500);
+  };
+
+  /** التذكرة اتحفظت: المسودة تتمسح وما ترجعش بحفظ مؤجل أو عند الخروج. */
+  const clearSentDraft = () => {
+    sentRef.current = true;
+    if (draftTimerRef.current) {
+      clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    pendingDraftRef.current = null;
+    if (userId) void clearDraft(userId, 'support-ticket');
+  };
 
   const loadTickets = useCallback(async () => {
     if (!userId) return;
@@ -132,6 +210,8 @@ export default function Support() {
       emailed = false;
     }
     setSending(false);
+    clearSentDraft();
+    bodyRef.current = '';
     setBody('');
     appAlert(t('common.success'), emailed ? t('support.sent') : t('support.sentEmailFailed'));
     void loadTickets();
@@ -164,7 +244,7 @@ export default function Support() {
           <TextInput
             style={styles.input}
             value={body}
-            onChangeText={setBody}
+            onChangeText={onChangeBody}
             placeholder={t('support.bodyPlaceholder')}
             placeholderTextColor={colors.faint}
             multiline
@@ -226,9 +306,7 @@ export default function Support() {
                 {catLabel(tk.category)} — {statusLabel(tk.status)}
               </Text>
               <Text style={styles.meta}>
-                {new Date(tk.created_at).toLocaleString(
-                  i18n.language === 'ar' ? 'ar-EG' : 'en-GB',
-                )}
+                {formatTimeAr(tk.created_at, 'relative')}
               </Text>
               <Text style={{ color: colors.text }}>{tk.body}</Text>
               {tk.admin_reply ? (

@@ -51,6 +51,7 @@ import type { ThemeColors } from '../theme';
 import { fonts, radius, spacing } from '../theme';
 import { supabase } from '../lib/supabase';
 import { appAlert } from '../lib/dialog';
+import { formatTimeAr } from '../lib/format';
 
 interface AiMessage {
   id: string;
@@ -91,20 +92,14 @@ function isArabic(text: string): boolean {
   return /[\u0600-\u06FF]/.test(text);
 }
 
+// وقت Nova زي فقاعة الشات: ساعة بأرقام لاتينية وبلا ثوانٍ،
+// وسجل المحادثات بنظام قائمة الشات (النهاردة ساعة/أمس/تاريخ)
 function fmtTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return '';
-  }
+  return formatTimeAr(iso);
 }
 
 function fmtDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' });
-  } catch {
-    return '';
-  }
+  return formatTimeAr(iso, 'chatList');
 }
 
 // تجهيز نص رسايل المساعد قبل الماركداون — حاجتين:
@@ -177,8 +172,23 @@ export default function AiChat() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [remaining, setRemaining] = useState<number | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
+  // نص آخر رسالة فشل إرسالها — بيرجع لصندوق الكتابة (لو فاضي) وزر
+  // «حاول تاني» بيبعته، فالنص عمره ما يضيع مع الفشل.
+  const [failedText, setFailedText] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const flatRef = useRef<FlatList<AiMessage>>(null);
+  // مرآة فورية لنص الصندوق: send بيكمل بعد انتظار الشبكة، ولازم
+  // يعرف لو المستخدم كتب مسودة جديدة أثناء الانتظار عشان ما يمسحهاش.
+  const inputRef = useRef('');
+  // هل النص الفاشل رجع للصندوق فعلًا؟ لو أيوه، إرسال الصندوق
+  // (حتى بعد تعديله) بيقفل حالة الفشل بدل ما زر الإعادة يفضل.
+  const failedRestoredRef = useRef(false);
+  // حارس فوري ضد ضغطتين قبل ما حالة sending تتحدث
+  const sendingRef = useRef(false);
+  const updateInput = useCallback((value: string) => {
+    inputRef.current = value;
+    setInput(value);
+  }, []);
 
   const mdStyle = useMemo(
     () => ({
@@ -249,12 +259,15 @@ export default function AiChat() {
   }, [profile]);
 
   const loadMessages = useCallback(async (convId: string) => {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('ai_messages')
       .select('id, role, content, created_at')
       .eq('conversation_id', convId)
       .order('created_at', { ascending: true });
-    setMessages((data ?? []) as AiMessage[]);
+    // فشل الجلب ما يمسحش المعروض — خصوصًا بعد إرسال ناجح،
+    // الرسالة المتفائلة تفضل ظاهرة بدل ما تختفي فجأة.
+    if (error || !data) return;
+    setMessages(data as AiMessage[]);
   }, []);
 
   const loadHistory = useCallback(async () => {
@@ -289,6 +302,9 @@ export default function AiChat() {
     async (conv: AiConversation) => {
       setConversationId(conv.id);
       setInlineError(null);
+      setFailedText(null);
+      failedRestoredRef.current = false;
+      setMessages([]);
       setView('chat');
       setLoading(true);
       await loadMessages(conv.id);
@@ -301,6 +317,10 @@ export default function AiChat() {
     setConversationId(null);
     setMessages([]);
     setInlineError(null);
+    // النص الفاشل يفضل في الصندوق لو كان رجع له — ما نمسحش كتابة
+    // المستخدم، بس زر إعادة المحاولة بتاع المحادثة القديمة يروح.
+    setFailedText(null);
+    failedRestoredRef.current = false;
     setView('chat');
   }, []);
 
@@ -324,11 +344,20 @@ export default function AiChat() {
 
   const send = useCallback(
     async (rawText?: string) => {
-      const text = (rawText ?? input).trim();
-      if (!text || sending) return;
+      const text = (rawText ?? inputRef.current).trim();
+      if (!text || sendingRef.current) return;
       if (text.length > MAX_INPUT) return;
-      setInput('');
-      setInlineError(null);
+      // امسح الصندوق بس لو اللي فيه هو نفس النص المتبعت — اقتراح
+      // جاهز أو إعادة محاولة ما يمسحوش مسودة المستخدم كتبها.
+      if (inputRef.current.trim() === text) updateInput('');
+      // رسالة الخطأ بتاعة فشل سابق تفضل لو بنبعت نص تاني، عشان زر
+      // إعادة المحاولة ما يختفيش والنص الفاشل ما يضيعش.
+      if (failedText === text || (rawText === undefined && failedRestoredRef.current)) {
+        setInlineError(null);
+        setFailedText(null);
+        failedRestoredRef.current = false;
+      }
+      sendingRef.current = true;
       setSending(true);
       setThinking(true);
       // رسالة المستخدم تظهر فورًا (متفائلة) — الرد بييجي من الـ Function.
@@ -340,6 +369,21 @@ export default function AiChat() {
         created_at: new Date().toISOString(),
       };
       setMessages((prev) => [...prev, userMsg]);
+      // فشل الإرسال: شيل الفقاعة المتفائلة ورجّع النص لصندوق
+      // الكتابة لو فاضي، ولو فيه مسودة جديدة النص يفضل محفوظ
+      // لزر «حاول تاني» — النص عمره ما يضيع.
+      const failSend = (message: string) => {
+        setInlineError(message);
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        // فشل سابق لسه ما رجعش للصندوق (كان فيه مسودة): ضمّه
+        // للنص الجديد بدل ما يضيع، والمستخدم يعدّله قبل الإعادة.
+        const prior =
+          failedText && failedText !== text && !failedRestoredRef.current ? failedText : null;
+        const kept = prior ? `${prior}\n${text}` : text;
+        setFailedText(kept);
+        failedRestoredRef.current = !inputRef.current.trim();
+        if (failedRestoredRef.current) updateInput(kept);
+      };
       try {
         const { data, error } = await supabase.functions.invoke('darklink-ai-chat', {
           body: { message: text, conversation_id: conversationId, request_id: makeRequestId() },
@@ -359,30 +403,40 @@ export default function AiChat() {
           const name = (error as Error).name ?? '';
           const msg = (error as Error).message ?? '';
           if (name === 'FunctionsFetchError' || /fetch|network|Failed to fetch/i.test(msg)) {
-            setInlineError(t('ai.offline'));
+            failSend(t('ai.offline'));
           } else {
-            setInlineError(serverAr ?? t('ai.errorGeneric'));
+            failSend(serverAr ?? t('ai.errorGeneric'));
           }
-          // شيل الرسالة المتفائلة لو فشل الإرسال
-          setMessages((prev) => prev.filter((m) => m.id !== tempId));
           return;
         }
         const reply = (data as { reply?: string; conversation_id?: string; remaining_today?: number }) ?? {};
-        if (typeof reply.remaining_today === 'number') setRemaining(reply.remaining_today);
-        if (reply.conversation_id) {
-          setConversationId(reply.conversation_id);
-          await loadMessages(reply.conversation_id);
+        // نجاح حقيقي لازم يرجع بمعرّف محادثة — من غيره الرسالة
+        // ما اتحفظتش، فنعاملها كفشل ونرجّع النص بدل فقاعة وهمية.
+        if (!reply.conversation_id) {
+          failSend(t('ai.errorGeneric'));
+          return;
         }
+        if (typeof reply.remaining_today === 'number') setRemaining(reply.remaining_today);
+        setConversationId(reply.conversation_id);
+        await loadMessages(reply.conversation_id);
       } catch {
-        setInlineError(t('ai.offline'));
-        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        failSend(t('ai.offline'));
       } finally {
+        sendingRef.current = false;
         setSending(false);
         setThinking(false);
       }
     },
-    [input, sending, conversationId, loadMessages, t],
+    [conversationId, loadMessages, t, failedText, updateInput],
   );
+
+  // إعادة محاولة النص الفاشل نفسه — ولو الصندوق فيه مسودة تانية
+  // (أو النص اتعدّل بعد ما رجع) المسودة تفضل زي ما هي، وزر
+  // الإرسال العادي يبعتها هي.
+  const retryFailed = useCallback(() => {
+    if (!failedText || sending) return;
+    void send(failedText);
+  }, [failedText, sending, send]);
 
   const copyMessage = useCallback(
     async (m: AiMessage) => {
@@ -568,6 +622,16 @@ export default function AiChat() {
               <View style={styles.errorBubble}>
                 <Image source={NOVA_GIFS.error} style={styles.errorGif} />
                 <Text style={styles.errorText}>{inlineError}</Text>
+                {failedText ? (
+                  <TouchableOpacity
+                    onPress={retryFailed}
+                    disabled={sending}
+                    hitSlop={4}
+                    style={[styles.retryBtn, { opacity: sending ? 0.45 : 1 }]}>
+                    <Ionicons name="refresh" size={16} color={colors.white} />
+                    <Text style={styles.retryText}>{t('common.retry')}</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
             ) : null}
             {remaining !== null ? (
@@ -576,7 +640,7 @@ export default function AiChat() {
             <View style={styles.composer}>
               <TextInput
                 value={input}
-                onChangeText={setInput}
+                onChangeText={updateInput}
                 placeholder={t('ai.placeholder')}
                 placeholderTextColor={colors.muted}
                 multiline
@@ -719,6 +783,18 @@ const makeStyles = (colors: ThemeColors) =>
     },
     errorGif: { width: 56, height: 56, marginBottom: spacing.xs },
     errorText: { color: colors.white, fontSize: fonts.sizes.sm, textAlign: 'center' },
+    // زر إعادة المحاولة — هدف لمس ≥٤٤
+    retryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs,
+      minHeight: 44,
+      minWidth: 44,
+      paddingHorizontal: spacing.md,
+      marginTop: spacing.xs,
+    },
+    retryText: { color: colors.white, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.bold },
     remaining: { color: colors.faint, fontSize: fonts.sizes.xs, textAlign: 'center', marginBottom: spacing.xs },
     /** كبسولة كتابة بنفس أبعاد كبسولة المحادثات مع الأشخاص بالظبط
      *  (chat/[id].tsx): سطح هادي، نصف قطر ٢٦، حشو ٥. */

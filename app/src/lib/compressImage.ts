@@ -1,4 +1,5 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { Image } from 'react-native';
 
 export interface CompressOptions {
   /** أطول ضلع في الصورة الناتجة بالبكسل — الصورة بتصغّر مع الحفاظ على نسبة الأبعاد. */
@@ -23,6 +24,20 @@ export async function compressImage(uri: string, options: CompressOptions): Prom
   const { maxSide, quality } = options;
   try {
     if (!uri || maxSide <= 0 || quality <= 0 || quality > 1) return uri;
+    // صورة JPEG أصلًا ضمن الحد: ارفعها كما هي — إعادة الترميز هنا
+    // ضغط مزدوج بياكل الجودة من غير أي فايدة في الحجم.
+    if (/\.(jpe?g)(?:\?.*)?$/i.test(uri)) {
+      const size = await new Promise<{ width: number; height: number } | null>(
+        (resolve) => {
+          Image.getSize(
+            uri,
+            (width, height) => resolve({ width, height }),
+            () => resolve(null),
+          );
+        },
+      );
+      if (size && Math.max(size.width, size.height) <= maxSide) return uri;
+    }
     // Downsample أثناء التحميل: الناتج محصور في مربع maxSide×maxSide
     // مع الحفاظ على نسبة الأبعاد، ومن غير تكبير للصور الأصغر.
     let ref = await ImageManipulator.manipulate(uri, {

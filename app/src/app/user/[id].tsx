@@ -3,6 +3,7 @@ import { ActivityIndicator, ScrollView, Share, StyleSheet, Text, TouchableOpacit
 import { isAppRTL } from '../../lib/direction';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { appAlert, appPrompt } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -10,7 +11,7 @@ import { Chip, RetryState, Screen, Skeleton } from '../../components/ui';
 import { RollingCount } from '../../components/RollingCount';
 import { Avatar } from '../../components/Avatar';
 import { CircularAvatarViewer } from '../../components/CircularAvatarViewer';
-import { formatTimeAr } from '../../lib/format';
+import { formatTimeAr, lastSeenLabelText } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import type { Post, PublicProfile } from '../../lib/types';
 import PostCard from '../../components/PostCard';
@@ -86,9 +87,20 @@ export default function UserProfile() {
     // تتجلبش ولا تتعرض لحد ما الحالة تتأكد.
     const needFollowing =
       u.id !== me.id && typeof u.i_follow !== 'boolean';
+    const checkBlocked = async (): Promise<boolean> => {
+      // إعادة محاولة صامتة — المستخدم ما يشوفش فشل فحص الحظر أبدًا
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await isBlockedByMe(me.id, u.id);
+        } catch (e) {
+          if (attempt >= 2) throw e;
+          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        }
+      }
+    };
     const [blockRes, followingRes, levelRes, avatarRes] =
       await Promise.allSettled([
-        isBlockedByMe(me.id, u.id),
+        checkBlocked(),
         needFollowing ? fetchFollowing(me.id) : Promise.resolve(null),
         fetchUserLevel(u.id),
         avatarSignedUrl(u.avatar_url),
@@ -120,19 +132,15 @@ export default function UserProfile() {
     recordProfileVisit(u.id);
     // الحضور من الخادم: online + last_seen_label التقريبي؛
     // last_seen_at الدقيق بييجي للأصدقاء بس. الاحتياطي للخادم القديم.
-    const labelText: Record<string, string> = ar
-      ? { recently: 'مؤخرًا', within_week: 'خلال أسبوع', within_month: 'خلال شهر', long_ago: 'منذ فترة' }
-      : { recently: 'recently', within_week: 'within a week', within_month: 'within a month', long_ago: 'a while ago' };
     if (typeof u.online === 'boolean' || u.last_seen_label) {
       setIsOnline(!!u.online);
       setSeenText(
         u.online
           ? t('chat.online')
-          : u.last_seen_label && labelText[u.last_seen_label]
-            ? `${t('chat.lastSeen')} ${labelText[u.last_seen_label]}`
-            : u.last_seen_at
+          : (lastSeenLabelText(u.last_seen_label) ??
+            (u.last_seen_at
               ? `${t('chat.lastSeen')} ${formatTimeAr(new Date(u.last_seen_at))}`
-              : null,
+              : null)),
       );
     } else if (u.last_seen_at) {
       const seen = new Date(u.last_seen_at);
@@ -150,7 +158,8 @@ export default function UserProfile() {
     // بخصوصيتها وحظرها، بلا أي تجاوز.
     const lockedNow =
       u.id !== me.id && !!u.is_private && u.can_view === false;
-    if (b === false && !lockedNow) {
+    // الحظر غير المؤكد ما يعطّلش المنشورات — الخادم بيفرض الحظر والخصوصية
+    if (b !== true && !lockedNow) {
       try {
         setPosts(await fetchUserPosts(u.id));
         setPostsLoaded(true);
@@ -169,7 +178,7 @@ export default function UserProfile() {
       // معروض، الخطأ بيظهر صريح مع إعادة محاولة بدل هياكل أبدية.
       setLoadError(true);
     }
-  }, [id, me, t, ar]);
+  }, [id, me, t]);
 
   useEffect(() => {
     // تحميل الملف عند الفتح (نمط جلب بيانات قياسي)
@@ -218,6 +227,7 @@ export default function UserProfile() {
   const locked = !isSelf && !!user.is_private && following !== true;
   const onFollow = async () => {
     if (followBusyRef.current) return;
+    Haptics.selectionAsync().catch(() => {});
     followBusyRef.current = true;
     const res = (await toggleFollow(user.id).finally(() => {
       followBusyRef.current = false;
@@ -252,14 +262,7 @@ export default function UserProfile() {
     appAlert(user.shown_name, undefined, [
       { text: t('userProfile.report'), onPress: report },
       {
-        text:
-          blocked === null
-            ? ar
-              ? 'حالة الحظر غير مؤكدة'
-              : 'Block status unverified'
-            : blocked
-              ? t('userProfile.unblock')
-              : t('userProfile.block'),
+        text: blocked ? t('userProfile.unblock') : t('userProfile.block'),
         style: 'destructive',
         onPress: toggleBlock,
       },
@@ -306,12 +309,18 @@ export default function UserProfile() {
   };
 
   const toggleBlock = async () => {
-    if (blocked === null) {
-      appAlert(t('common.error'));
-      return;
+    // حالة غير مؤكدة: فحص صامت، ولو فضلت مجهولة نكمل مسار الحظر
+    let known = blocked;
+    if (known === null) {
+      try {
+        known = await isBlockedByMe(me.id, user.id);
+        setBlocked(known);
+      } catch {
+        known = null;
+      }
     }
     // فك الحظر فوري بلا تأكيد — التأكيد قبل الحظر بس (ضغطة مقصودة).
-    if (blocked) {
+    if (known) {
       if (await unblockUser(me.id, user.id)) setBlocked(false);
       return;
     }
@@ -386,7 +395,7 @@ export default function UserProfile() {
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
               <Text style={styles.name} numberOfLines={1}>{user.shown_name}</Text>
               {user.is_private ? (
-                <Ionicons name="lock-closed" size={16} color={colors.muted} />
+                <Ionicons name="lock-closed-outline" size={16} color={colors.muted} />
               ) : null}
               {user.follows_me ? (
                 <View style={styles.followsYouBadge}>
@@ -496,23 +505,17 @@ export default function UserProfile() {
           <View style={styles.memberSinceRow}>
             <Ionicons name="calendar-outline" size={16} color={colors.muted} />
             <Text style={styles.memberSinceText}>
-              {t('profile.memberSince')} {new Date(user.created_at).toLocaleDateString()}
+              {t('profile.memberSince')} {formatTimeAr(user.created_at, 'date')}
             </Text>
           </View>
         ) : null}
 
 
         {/* حساب خاص لغير المتابِع: قفل بدل المنشورات */}
-        {blocked === null && !isSelf ? (
-          <RetryState
-            icon="cloud-offline-outline"
-            text={ar ? 'مش قادرين نتأكد من حالة الحظر دلوقتي' : "Couldn't verify block status right now"}
-            onRetry={() => void load()}
-          />
-        ) : locked && !blocked ? (
+        {locked && !blocked ? (
           <View style={styles.privateWrap}>
             <View style={styles.privateLock}>
-              <Ionicons name="lock-closed" size={26} color={colors.muted} />
+              <Ionicons name="lock-closed-outline" size={26} color={colors.muted} />
             </View>
             <Text style={styles.privateText}>{ar ? 'حساب خاص' : 'Private account'}</Text>
           </View>

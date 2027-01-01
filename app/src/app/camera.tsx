@@ -31,6 +31,7 @@ import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Reanimated from 'react-native-reanimated';
 import { useComposerBottomMargin } from '../lib/composerKeyboardMargin';
 import { NeonButton } from '../components/ui';
+import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
 import { OnceIcon } from '../components/OnceIcon';
 import { appAlert } from '../lib/dialog';
 import {
@@ -38,7 +39,7 @@ import {
   rateLimitMessage,
   sendChatMediaFile,
 } from '../services/chat';
-import { fonts, spacing, withAlpha } from '../theme';
+import { fonts, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -81,6 +82,9 @@ export default function CameraScreen() {
   const [busy, setBusy] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [focusPoint, setFocusPoint] = useState<{ x: number; y: number } | null>(null);
+  /** رفض إذن المعرض من زرار المعرض — شرح هادي + زر إعدادات،
+   *  وإذن الكاميرا نفسه ليه شاشته الكاملة تحت */
+  const [galleryPermDenied, setGalleryPermDenied] = useState(false);
 
   const flippingRef = useRef(false);
   const flipTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -237,8 +241,9 @@ export default function CameraScreen() {
     if (!cameraRef.current || !ready || flippingRef.current) return;
     try {
       const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.8,
-        skipProcessing: true,
+        quality: 0.95,
+        skipProcessing: false,
+        exif: false,
       });
       if (photo?.uri) {
         setPhotoSource('camera');
@@ -255,10 +260,14 @@ export default function CameraScreen() {
    *  بنفس مسار صورة الكاميرا (من غير ما نمسح ملف المستخدم بعد الإرسال). */
   const pickFromGallery = useCallback(async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
+    if (!perm.granted) {
+      setGalleryPermDenied(true);
+      return;
+    }
+    setGalleryPermDenied(false);
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      quality: 0.85,
+      quality: 1,
     });
     if (res.canceled || !res.assets[0]) return;
     setPhotoSource('gallery');
@@ -331,7 +340,9 @@ export default function CameraScreen() {
             onPress={() => void Linking.openSettings()}
           />
         )}
-        <TouchableOpacity onPress={() => router.back()} style={{ marginTop: spacing.lg }}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.permissionCancel}>
           <Text style={{ color: colors.muted }}>{t('common.cancel')}</Text>
         </TouchableOpacity>
       </View>
@@ -386,7 +397,7 @@ export default function CameraScreen() {
               <TextInput
                 value={caption}
                 onChangeText={(v) => setCaption(v.slice(0, 500))}
-                placeholder={t('reels.caption')}
+                placeholder={t('storyCreate.caption')}
                 placeholderTextColor={colors.muted}
                 style={styles.captionInput}
                 multiline
@@ -439,50 +450,17 @@ export default function CameraScreen() {
   });
 
   // ---- المعاينة الحية ----
+  // زي كاميرا الموبايل: شريط أسود فوق (فلاش/إغلاق) وشريط أسود تحت
+  // (معرض/تصوير/تبديل)، والمعاينة مستطيلة بحواف مستقيمة بينهما.
   return (
-    <View style={styles.black}>
-      <Animated.View style={[styles.cameraWrap, { transform: [{ scaleX: flipScale }] }]}>
-        <CameraView
-          key={retryKey}
-          ref={cameraRef}
-          style={styles.camera}
-          facing={facing}
-          flash={flash}
-          onCameraReady={onCameraReady}
-          onMountError={onMountError}
-        />
-      </Animated.View>
-      {/* غطاء القلب: يخفي تجميد/سواد إعادة ربط الجلسة أثناء التبديل */}
-      <Animated.View
-        pointerEvents="none"
-        style={[styles.flipCover, { opacity: coverOpacity }]}
-      />
-      <Pressable
-        style={StyleSheet.absoluteFill}
-        onPress={(e) => onPreviewPress(e.nativeEvent.locationX, e.nativeEvent.locationY)}
-      />
-      {focusPoint ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.focusRing,
-            {
-              left: focusPoint.x - 37,
-              top: focusPoint.y - 37,
-              opacity: focusAnim,
-              transform: [
-                {
-                  scale: focusAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [1.3, 1],
-                  }),
-                },
-              ],
-            },
-          ]}
-        />
-      ) : null}
-
+    <View
+      style={[
+        styles.screen,
+        {
+          paddingTop: insets.top + spacing.md,
+          paddingBottom: insets.bottom + spacing.md,
+        },
+      ]}>
       <View style={styles.topBar}>
         <TouchableOpacity
           onPress={() => router.back()}
@@ -496,23 +474,80 @@ export default function CameraScreen() {
             {facing === 'back' ? t('camera.backCamera') : t('camera.frontCamera')}
           </Text>
         </View>
-        <TouchableOpacity
-          onPress={cycleFlash}
-          style={[styles.glassBtn, flash !== 'off' && styles.glassBtnLit]}
-          hitSlop={8}
-          accessibilityLabel={flashLabel}>
-          <Ionicons
-            name={flash === 'off' ? 'flash-off-outline' : 'flash-outline'}
-            size={23}
-            color={colors.white}
-          />
+        <View style={styles.flashWrap}>
+          <TouchableOpacity
+            onPress={cycleFlash}
+            style={[styles.glassBtn, flash !== 'off' && styles.glassBtnLit]}
+            hitSlop={8}
+            accessibilityLabel={flashLabel}>
+            <Ionicons
+              name={flash === 'off' ? 'flash-off-outline' : 'flash-outline'}
+              size={23}
+              color={colors.white}
+            />
+          </TouchableOpacity>
           <Text style={styles.flashBadge}>{flashLabel}</Text>
-        </TouchableOpacity>
+        </View>
+      </View>
+
+      <View style={styles.frameArea}>
+        <View style={styles.frame}>
+          <Animated.View
+            style={[styles.cameraWrap, { transform: [{ scaleX: flipScale }] }]}>
+            <CameraView
+              key={retryKey}
+              ref={cameraRef}
+              style={styles.camera}
+              facing={facing}
+              flash={flash}
+              onCameraReady={onCameraReady}
+              onMountError={onMountError}
+            />
+          </Animated.View>
+          {/* غطاء القلب: يخفي تجميد/سواد إعادة ربط الجلسة أثناء التبديل */}
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.flipCover, { opacity: coverOpacity }]}
+          />
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={(e) =>
+              onPreviewPress(e.nativeEvent.locationX, e.nativeEvent.locationY)
+            }
+          />
+          {focusPoint ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.focusRing,
+                {
+                  left: focusPoint.x - 37,
+                  top: focusPoint.y - 37,
+                  opacity: focusAnim,
+                  transform: [
+                    {
+                      scale: focusAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [1.3, 1],
+                      }),
+                    },
+                  ],
+                },
+              ]}
+            />
+          ) : null}
+        </View>
       </View>
 
       <Text style={styles.hint} pointerEvents="none">
         {t('camera.doubleTapFlip')}
       </Text>
+
+      {galleryPermDenied ? (
+        <View style={styles.galleryNotice}>
+          <PhotoPermissionNotice onDismiss={() => setGalleryPermDenied(false)} />
+        </View>
+      ) : null}
 
       <View style={styles.bottomBar}>
         <View style={styles.side}>
@@ -567,6 +602,24 @@ export default function CameraScreen() {
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     black: { flex: 1, backgroundColor: '#000000' },
+    // زي كاميرا الموبايل الأصلية: شريط أسود صلب فوق وتحت، ومعاينة
+    // مستطيلة من الحافة للحافة بحواف مستقيمة بين الشريطين.
+    screen: {
+      flex: 1,
+      backgroundColor: '#000000',
+    },
+    frameArea: {
+      flex: 1,
+      justifyContent: 'center',
+      backgroundColor: '#000000',
+    },
+    frame: {
+      width: '100%',
+      aspectRatio: 3 / 4,
+      maxHeight: '100%',
+      overflow: 'hidden',
+      backgroundColor: '#000000',
+    },
     cameraWrap: { flex: 1 },
     camera: { flex: 1 },
     flipCover: {
@@ -586,22 +639,19 @@ const makeStyles = (colors: ThemeColors) =>
       borderColor: colors.primaryBright,
     },
     topBar: {
-      position: 'absolute',
-      top: spacing.xl,
-      left: spacing.lg,
-      right: spacing.lg,
       flexDirection: 'row',
-      alignItems: 'center',
+      alignItems: 'flex-start',
       justifyContent: 'space-between',
+      backgroundColor: '#000000',
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
     },
-    who: { alignItems: 'center' },
+    flashWrap: { alignItems: 'center', gap: 4 },
+    who: { alignItems: 'center', paddingTop: 13 },
     whoText: {
-      color: 'rgba(255,255,255,0.92)',
+      color: colors.white,
       fontSize: fonts.sizes.sm,
       fontWeight: '700',
-      textShadowColor: 'rgba(0,0,0,0.6)',
-      textShadowOffset: { width: 0, height: 1 },
-      textShadowRadius: 8,
     },
     glassBtn: {
       width: 46,
@@ -609,57 +659,46 @@ const makeStyles = (colors: ThemeColors) =>
       borderRadius: 23,
       borderWidth: 1,
       borderColor: 'rgba(255,255,255,0.16)',
-      backgroundColor: 'rgba(11,11,18,0.42)',
+      backgroundColor: 'rgba(255,255,255,0.08)',
       alignItems: 'center',
       justifyContent: 'center',
     },
     glassBtnLit: {
-      backgroundColor: withAlpha(colors.primary, 0.55),
-      borderColor: withAlpha(colors.primaryPale, 0.6),
+      backgroundColor: colors.primaryCalm,
+      borderColor: colors.primaryCalm,
     },
     flashBadge: {
-      position: 'absolute',
-      bottom: -16,
       fontSize: 10,
       fontWeight: '700',
       color: colors.primaryBright,
     },
     hint: {
-      position: 'absolute',
-      bottom: 132,
-      left: 0,
-      right: 0,
       textAlign: 'center',
       fontSize: fonts.sizes.sm,
-      color: 'rgba(255,255,255,0.75)',
-      textShadowColor: 'rgba(0,0,0,0.8)',
-      textShadowOffset: { width: 0, height: 1 },
-      textShadowRadius: 8,
+      color: 'rgba(255,255,255,0.65)',
+      backgroundColor: '#000000',
+      paddingTop: spacing.md,
     },
     bottomBar: {
-      position: 'absolute',
-      bottom: spacing.xxl,
-      left: spacing.xl,
-      right: spacing.xl,
       flexDirection: 'row',
       alignItems: 'flex-end',
       justifyContent: 'space-between',
+      backgroundColor: '#000000',
+      paddingHorizontal: spacing.xl,
+      paddingTop: spacing.md,
     },
     side: { width: 64, alignItems: 'center', gap: 7 },
     sideLabel: {
       fontSize: 11,
       color: 'rgba(255,255,255,0.8)',
-      textShadowColor: 'rgba(0,0,0,0.7)',
-      textShadowOffset: { width: 0, height: 1 },
-      textShadowRadius: 6,
     },
     galleryBtn: {
       width: 46,
       height: 46,
       borderRadius: 13,
-      borderWidth: 1.5,
-      borderColor: 'rgba(255,255,255,0.55)',
-      backgroundColor: 'rgba(26,22,38,0.6)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.35)',
+      backgroundColor: 'rgba(255,255,255,0.08)',
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -809,6 +848,17 @@ const makeStyles = (colors: ThemeColors) =>
       fontSize: fonts.sizes.lg,
       fontWeight: fonts.weights.bold,
       textAlign: 'center',
+    },
+    permissionCancel: {
+      minHeight: 44,
+      justifyContent: 'center',
+      paddingHorizontal: spacing.lg,
+      marginTop: spacing.sm,
+    },
+    galleryNotice: {
+      backgroundColor: '#000000',
+      paddingHorizontal: spacing.md,
+      paddingTop: spacing.md,
     },
     permissionText: {
       color: colors.muted,

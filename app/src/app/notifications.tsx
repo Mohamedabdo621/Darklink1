@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo } from 'react';
 import { Platform, SectionList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router } from 'expo-router';
 import { appAlert } from '../lib/dialog';
+import { formatTimeAr } from '../lib/format';
 import { useTranslation } from 'react-i18next';
 import { RetryState, Screen, Skeleton } from '../components/ui';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,9 +12,11 @@ import { supabase } from '../lib/supabase';
 import type { AppNotification } from '../lib/types';
 import { registerPushToken, requestNotificationPermission } from '../services/push';
 import {
+  aggregateNotifications,
   fetchNotificationDetails,
   fetchNotifications,
   markNotificationsRead,
+  type AggregatedNotification,
   type NotificationDetail,
 } from '../services/notifications';
 import { Avatar } from '../components/Avatar';
@@ -38,12 +41,14 @@ const ICONS: Record<AppNotification['type'], GlassIconName> = {
  *  وفي قايمة الـ View العادية (ويب) من غير تكرار الـ JSX. */
 function NotificationRow({
   item,
+  count = 1,
   onOpen,
   text,
   icon,
   detail,
 }: {
   item: AppNotification;
+  count?: number;
   onOpen: (n: AppNotification) => void;
   text: string;
   icon: GlassIconName;
@@ -75,6 +80,7 @@ function NotificationRow({
             fontWeight: item.is_read ? '400' : '700',
           }}>
           {text}
+          {count > 1 ? ` · ${count}` : ''}
         </Text>
         {/* المقتطف جملة عادية هادية تحت الاسم بلا صندوق اقتباس؛
             الرسالة الصوتية وصفها في العنوان فقط («رسالة صوتية») بلا مقتطف */}
@@ -86,7 +92,7 @@ function NotificationRow({
           </Text>
         ) : null}
         <Text style={{ color: colors.faint, fontSize: fonts.sizes.xs, marginTop: 2 }}>
-          {new Date(item.created_at).toLocaleString()}
+          {formatTimeAr(item.created_at, 'relative')}
         </Text>
       </TouchableOpacity>
       {!item.is_read ? <View style={styles.dot} /> : null}
@@ -99,7 +105,7 @@ export default function Notifications() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const { profile: me } = useAuth();
-  const [items, setItems] = React.useState<AppNotification[]>([]);
+  const [items, setItems] = React.useState<AggregatedNotification[]>([]);
   const [details, setDetails] = React.useState<Record<string, NotificationDetail>>({});
   const [loaded, setLoaded] = React.useState(false);
   /** فشل تحميل — خطأ صادق مع إعادة محاولة، مش «لا إشعارات»
@@ -117,12 +123,15 @@ export default function Notifications() {
       setLoadError(true);
       return;
     }
-    setItems(list);
-    seenIdsRef.current = list.map((n) => n.id);
+    // نظام الإشعارات: رسائل كل محادثة مدخل واحد بعددها،
+    // ورسائل الشات المفتوح ما تظهرش أصلًا
+    const aggregated = aggregateNotifications(list);
+    setItems(aggregated);
+    seenIdsRef.current = aggregated.flatMap((a) => a.ids);
     setLoadError(false);
     setLoaded(true);
     // الفاعل والمقتطف يوصلوا بعد القائمة — الصف يترسم فوراً ثم يغتني
-    fetchNotificationDetails(list, me.id)
+    fetchNotificationDetails(aggregated.map((a) => a.item), me.id)
       .then(setDetails)
       .catch(() => {});
   }, [me]);
@@ -289,18 +298,19 @@ export default function Notifications() {
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const weekAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
-    const groups: { title: string; data: AppNotification[] }[] = [
+    const groups: { title: string; data: AggregatedNotification[] }[] = [
       { title: t('misc.newGroup'), data: [] },
       { title: t('misc.todayGroup'), data: [] },
       { title: t('misc.thisWeekGroup'), data: [] },
       { title: t('misc.olderGroup'), data: [] },
     ];
-    for (const n of items) {
+    for (const a of items) {
+      const n = a.item;
       const ts = new Date(n.created_at).getTime();
-      if (!n.is_read) groups[0].data.push(n);
-      else if (ts >= startOfToday) groups[1].data.push(n);
-      else if (ts >= weekAgo) groups[2].data.push(n);
-      else groups[3].data.push(n);
+      if (!n.is_read) groups[0].data.push(a);
+      else if (ts >= startOfToday) groups[1].data.push(a);
+      else if (ts >= weekAgo) groups[2].data.push(a);
+      else groups[3].data.push(a);
     }
     return groups.filter((g) => g.data.length > 0);
   }, [items, t]);
@@ -329,14 +339,15 @@ export default function Notifications() {
           {sections.map((sec) => (
             <View key={sec.title}>
               <Text style={styles.sectionTitle}>{sec.title}</Text>
-              {sec.data.map((item) => (
+              {sec.data.map((agg) => (
                 <NotificationRow
-                  key={item.id}
-                  item={item}
+                  key={agg.item.id}
+                  item={agg.item}
+                  count={agg.count}
                   onOpen={open}
-                  text={textFor(item)}
-                  icon={iconFor(item)}
-                  detail={details[item.id]}
+                  text={textFor(agg.item)}
+                  icon={iconFor(agg.item)}
+                  detail={details[agg.item.id]}
                 />
               ))}
             </View>
@@ -356,7 +367,7 @@ export default function Notifications() {
       ) : (
         <SectionList
           sections={sections}
-          keyExtractor={(n) => n.id}
+          keyExtractor={(a) => a.item.id}
           stickySectionHeadersEnabled={false}
           ListEmptyComponent={() =>
             loadError ? (
@@ -374,8 +385,8 @@ export default function Notifications() {
           renderSectionHeader={({ section }) => (
             <Text style={styles.sectionTitle}>{section.title}</Text>
           )}
-          renderItem={({ item }) => (
-            <NotificationRow item={item} onOpen={open} text={textFor(item)} icon={iconFor(item)} detail={details[item.id]} />
+          renderItem={({ item: agg }) => (
+            <NotificationRow item={agg.item} count={agg.count} onOpen={open} text={textFor(agg.item)} icon={iconFor(agg.item)} detail={details[agg.item.id]} />
           )}
         />
       )}

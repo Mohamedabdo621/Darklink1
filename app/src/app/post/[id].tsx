@@ -1,15 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, type GestureResponderEvent } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { NaturalImage } from '../../components/NaturalImage';
+import { LikeCelebration, type LikeCelebrationHandle } from '../../components/LikeCelebration';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
 import { Screen, Skeleton } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
+import { formatTimeAr } from '../../lib/format';
+import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
+import { focusComposerInput } from '../../lib/focusComposer';
 import { supabase } from '../../lib/supabase';
 import { avatarSignedUrl } from '../../services/profile';
 import {
@@ -32,6 +37,13 @@ type CommentRow = PostComment & {
   parent_comment_id?: string | null;
   edited_at?: string | null;
 };
+
+/** حد الخادم لطول التعليق/الرد: add_post_comment بيرفض أكتر من
+ *  500 حرف (char_length(p_body) > 500) — الحقل والعداد على نفس الحد
+ *  عشان النص ما يترفضش بعد الكتابة. */
+const COMMENT_MAX_LENGTH = 500;
+/** العداد يظهر لما الاقتراب من الحد (آخر 50 حرف) بس — هدوء الواجهة. */
+const COMMENT_COUNTER_FROM_END = 50;
 
 /** رد على تعليق: جرّب الـ RPC الأول (بيبعت إشعار لصاحب البوست)، ولو الـ RPC
  *  لسه من غير p_parent_comment_id ارجع للإدخال المباشر (RLS بيسمح بيه).
@@ -80,15 +92,122 @@ export default function PostDetail() {
   // الرد على تعليق / تعديل تعليق خاص بي
   const [replyTo, setReplyTo] = useState<CommentRow | null>(null);
   const [editingComment, setEditingComment] = useState<CommentRow | null>(null);
+  // الرد على رد: بيتلزق في التعليق الأصلي (أعلى مستوى) وبيبدأ بمنشن
+  // @الاسم عشان يبان الرد موجه لمين — طول المنشن محجوز من حد الـ500
+  // عشان النص الكلي ما يعدّيش حد الخادم ويترفض.
+  const replyMentionName = replyTo?.parent_comment_id ? replyTo.shown_name.trim() : '';
+  const replyMention = replyMentionName ? `@${replyMentionName} ` : '';
+  const inputMaxLength = Math.max(1, COMMENT_MAX_LENGTH - replyMention.length);
   // حالة متابعة صاحب المنشور — من بيانات المنشور المحملة (following_author)
   const [following, setFollowing] = useState(false);
   // إعجاب متفائل بقفل وتراجع عند الفشل — القلب كان عرضًا بس بلا دوس
   const [likeBusy, setLikeBusy] = useState(false);
+  // احتفال اللايك بالدوسة المزدوجة من مكان الصباع
+  const celebrationRef = useRef<LikeCelebrationHandle>(null);
+  const lastTapRef = useRef(0);
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const commentsY = useRef(0);
   // صورتي في صندوق التعليق — كانت uri={null} ثابتة فدايمًا حرف أول
   const [myAvatar, setMyAvatar] = useState<string | null>(null);
+  // مسودة التعليق (نفس نمط مسودات الشات في lib/drafts): محفوظة
+  // محليًا ومعزولة بالحساب ولكل بوست خانة لوحده، وبترجع لما ترجع
+  // للبوست، وبتتمسح بعد إرسال التعليق. المسودة للتعليق العادي بس —
+  // نص الرد أو تعديل تعليق موجود ما يدخلش فيها ولا يمسحها: الدخول
+  // لوضع رد/تعديل بيحفظ المسودة على جنب، والخروج منه بيرجعها.
+  const draftSlot = id ? `post-comment:${id}` : '';
+  const bodyRef = useRef('');
+  const draftTextRef = useRef('');
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDraftRef = useRef<{ accountId: string; slot: string; text: string } | null>(null);
+  const draftLoadedForRef = useRef<string | null>(null);
+
+  // استرجاع المسودة عند فتح البوست (أو تبديل الحساب): نص/وضع حساب
+  // سابق ما يفضلش ظاهر، والاسترجاع ما يكتبش فوق كتابة بدأت.
+  useEffect(() => {
+    if (!activeIdentityId || !draftSlot) return;
+    const key = `${activeIdentityId}:${draftSlot}`;
+    if (draftLoadedForRef.current === key) return;
+    const switching = draftLoadedForRef.current !== null;
+    draftLoadedForRef.current = key;
+    if (switching) {
+      bodyRef.current = '';
+      draftTextRef.current = '';
+      setBody('');
+      setReplyTo(null);
+      setEditingComment(null);
+    }
+    void loadDraft(activeIdentityId, draftSlot)
+      .then((d) => {
+        if (draftLoadedForRef.current === key && bodyRef.current === '' && d) {
+          const v = d.slice(0, COMMENT_MAX_LENGTH);
+          bodyRef.current = v;
+          draftTextRef.current = v;
+          setBody(v);
+        }
+      })
+      .catch(() => {});
+  }, [activeIdentityId, draftSlot]);
+
+  // خروج من الشاشة: احفظ أي مسودة مؤجلة فورًا.
+  useEffect(
+    () => () => {
+      if (draftTimerRef.current) {
+        clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+      }
+      const pending = pendingDraftRef.current;
+      pendingDraftRef.current = null;
+      if (pending) void saveDraft(pending.accountId, pending.slot, pending.text);
+    },
+    [],
+  );
+
+  /** حفظ مسودة مؤجل 500ms زي الشات — الحساب والخانة والنص ملتقطين
+   *  وقت الكتابة، فتبديل حساب ما يخلطش المسودات. */
+  const scheduleDraftSave = (text: string) => {
+    if (!activeIdentityId || !draftSlot) return;
+    const pending = { accountId: activeIdentityId, slot: draftSlot, text };
+    pendingDraftRef.current = pending;
+    if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = setTimeout(() => {
+      draftTimerRef.current = null;
+      if (pendingDraftRef.current === pending) pendingDraftRef.current = null;
+      void saveDraft(pending.accountId, pending.slot, pending.text);
+    }, 500);
+  };
+
+  /** حفظ المسودة المؤجلة فورًا (قبل الدخول لوضع رد/تعديل). */
+  const flushDraftSave = () => {
+    if (draftTimerRef.current) {
+      clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    const pending = pendingDraftRef.current;
+    pendingDraftRef.current = null;
+    if (pending) void saveDraft(pending.accountId, pending.slot, pending.text);
+  };
+
+  /** التعليق اتبعت: المسودة تتمسح وما ترجعش بحفظ مؤجل أو عند الخروج. */
+  const clearSentDraft = () => {
+    if (draftTimerRef.current) {
+      clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    pendingDraftRef.current = null;
+    draftTextRef.current = '';
+    if (draftSlot) void clearDraft(activeIdentityId, draftSlot);
+  };
+
+  const onChangeBody = (v: string) => {
+    const text = v.slice(0, inputMaxLength);
+    setBody(text);
+    bodyRef.current = text;
+    // وضع رد/تعديل: النص ده مش مسودة التعليق العادي
+    if (replyTo || editingComment) return;
+    draftTextRef.current = text;
+    scheduleDraftSave(text);
+  };
   useEffect(() => {
     let live = true;
     avatarSignedUrl(profile?.avatar_url ?? null).then((url) => {
@@ -138,6 +257,8 @@ export default function PostDetail() {
 
   const submit = async () => {
     if (!id || !profile || body.trim().length < 1 || busy) return;
+    // إرسال التعليق بنفس نبضة إرسال الشات
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const text = body.trim();
     setBusy(true);
     try {
@@ -151,8 +272,9 @@ export default function PostDetail() {
           .eq('id', editingComment.id)
           .select('id');
         if (!error && data && data.length > 0) {
-          setBody('');
           setEditingComment(null);
+          bodyRef.current = draftTextRef.current;
+          setBody(draftTextRef.current);
           load();
         } else {
           appAlert(t('common.error'), t('misc.commentEditFailed'));
@@ -160,10 +282,35 @@ export default function PostDetail() {
         return;
       }
       if (replyTo) {
-        const res = await addPostCommentReply(id, activeIdentityId, text, replyTo.id);
+        // الرد على رد كان بيتلزق في الرد نفسه فما يظهرش (العرض مستويين
+        // بس) — دلوقتي بيتلزق في التعليق الأصلي أعلى السلسلة، وبمنشن
+        // @الاسم في أوله. الصعود بيعدّي أي عمق قديم، ولو الأب مش في
+        // القائمة (اتحذف) الرد بيتلزق في التعليق نفسه المعروض كأصلي.
+        const byId = new Map(comments.map((c) => [c.id, c]));
+        let topLevel = replyTo;
+        const seen = new Set<string>();
+        while (
+          topLevel.parent_comment_id &&
+          byId.has(topLevel.parent_comment_id) &&
+          !seen.has(topLevel.id)
+        ) {
+          seen.add(topLevel.id);
+          topLevel = byId.get(topLevel.parent_comment_id)!;
+        }
+        const replyBody =
+          replyMention && !text.startsWith(`@${replyMentionName}`)
+            ? `${replyMention}${text}`
+            : text;
+        const res = await addPostCommentReply(
+          id,
+          activeIdentityId,
+          replyBody.slice(0, COMMENT_MAX_LENGTH),
+          topLevel.id,
+        );
         if (res.ok) {
-          setBody('');
           setReplyTo(null);
+          bodyRef.current = draftTextRef.current;
+          setBody(draftTextRef.current);
           load();
         } else {
           appAlert(t('common.error'), t('misc.replySendFailed'));
@@ -172,7 +319,9 @@ export default function PostDetail() {
       }
       const res = await addPostComment(id, text);
       if (res.ok) {
+        bodyRef.current = '';
         setBody('');
+        clearSentDraft();
         load();
       } else {
         // كان الفشل صامتًا: النص يفضل والتنبيه يقول إنه ما اتبعتش
@@ -190,20 +339,31 @@ export default function PostDetail() {
   };
 
   const startReply = (c: CommentRow) => {
+    // مسودة التعليق العادي محفوظة على جنب وبترجع بعد الرد/الإلغاء
+    flushDraftSave();
     setEditingComment(null);
     setReplyTo(c);
+    bodyRef.current = '';
+    setBody('');
+    // الكيبورد يطلع فورًا (نفس تركيز رد الشات القوي)
+    focusComposerInput(inputRef);
   };
 
   const startEdit = (c: CommentRow) => {
+    flushDraftSave();
     setReplyTo(null);
     setEditingComment(c);
-    setBody(c.body);
+    bodyRef.current = c.body.slice(0, COMMENT_MAX_LENGTH);
+    setBody(bodyRef.current);
+    // الكيبورد يطلع فورًا (نفس تركيز رد الشات القوي)
+    focusComposerInput(inputRef);
   };
 
   const cancelComposerMode = () => {
     setReplyTo(null);
     setEditingComment(null);
-    setBody('');
+    bodyRef.current = draftTextRef.current;
+    setBody(draftTextRef.current);
   };
 
   const renderComment = (c: CommentRow, nested: boolean) => (
@@ -219,7 +379,7 @@ export default function PostDetail() {
           <View style={styles.commentHead}>
             <Text style={styles.name}>{c.shown_name}</Text>
             <Text style={styles.time}>
-              {new Date(c.created_at).toLocaleString()}
+              {formatTimeAr(c.created_at, 'relative')}
               {c.edited_at ? t('misc.edited') : ''}
             </Text>
           </View>
@@ -246,6 +406,7 @@ export default function PostDetail() {
   const onToggleLike = async () => {
     if (!post || likeBusy) return;
     const wasLiked = post.liked_by_me;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setLikeBusy(true);
     setPost({ ...post, liked_by_me: !wasLiked, likes_count: post.likes_count + (wasLiked ? -1 : 1) });
     const res = await togglePostLike(post.id);
@@ -258,10 +419,27 @@ export default function PostDetail() {
     }
   };
 
+  /** دوسة مزدوجة على نص/صورة المنشور: لايك بس (عمرها ما تلغي)
+   *  + احتفال شاشة كاملة من مكان الصباع. الدوسة الواحدة بلا أثر. */
+  const onPostTap = (e: GestureResponderEvent) => {
+    const now = Date.now();
+    if (now - lastTapRef.current < 300) {
+      lastTapRef.current = 0;
+      celebrationRef.current?.celebrate(
+        e.nativeEvent.pageX,
+        e.nativeEvent.pageY,
+      );
+      if (post && !post.liked_by_me) void onToggleLike();
+    } else {
+      lastTapRef.current = now;
+    }
+  };
+
   /** دوسة عدد التعليقات: انزل لقسم التعليقات وركّز صندوق الكتابة */
   const goToComments = () => {
     scrollRef.current?.scrollTo({ y: Math.max(0, commentsY.current - spacing.md), animated: true });
-    inputRef.current?.focus();
+    // الكيبورد يطلع فورًا (نفس تركيز رد الشات القوي)
+    focusComposerInput(inputRef);
   };
 
   const followBusyRef = React.useRef(false);
@@ -270,6 +448,7 @@ export default function PostDetail() {
     followBusyRef.current = true;
     const was = following;
     setFollowing(!was);
+    Haptics.selectionAsync().catch(() => {});
     try {
       const res = await toggleFollow(post.author_id);
       if (res.ok && res.following !== undefined) setFollowing(res.following);
@@ -278,6 +457,33 @@ export default function PostDetail() {
       followBusyRef.current = false;
     }
   };
+
+  // تجميع العرض مستويين بس، بس كل تعليق لازم يظهر: أي رد أعمق من
+  // مستوى (بيانات قديمة) بيظهر تحت تعليقه الأصلي أعلى السلسلة، واللي
+  // أبوه مش موجود (اتحذف) بيظهر كتعليق أصلي — مفيش رد بيختفي.
+  const commentById = new Map(comments.map((c) => [c.id, c]));
+  const rootOf = (c: CommentRow): CommentRow => {
+    let cur = c;
+    const seen = new Set<string>();
+    while (
+      cur.parent_comment_id &&
+      commentById.has(cur.parent_comment_id) &&
+      !seen.has(cur.id)
+    ) {
+      seen.add(cur.id);
+      cur = commentById.get(cur.parent_comment_id)!;
+    }
+    return cur;
+  };
+  const topLevelComments = comments.filter((c) => rootOf(c).id === c.id);
+  const repliesByRoot = new Map<string, CommentRow[]>();
+  for (const c of comments) {
+    const root = rootOf(c);
+    if (root.id === c.id) continue;
+    const arr = repliesByRoot.get(root.id) ?? [];
+    arr.push(c);
+    repliesByRoot.set(root.id, arr);
+  }
 
   if (!profile) return <Screen>{null}</Screen>;
 
@@ -320,7 +526,7 @@ export default function PostDetail() {
                   </Text>
                   <Text style={styles.time} numberOfLines={1}>
                     {post.username ? `@${post.username} · ` : ''}
-                    {new Date(post.created_at).toLocaleString()}
+                    {formatTimeAr(post.created_at, 'relative')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -334,13 +540,15 @@ export default function PostDetail() {
                 </TouchableOpacity>
               ) : null}
             </View>
-            {post.body ? <Text style={styles.body}>{post.body}</Text> : null}
-            {imgUrl ? (
-              <NaturalImage uri={imgUrl} style={{ marginTop: spacing.md }} />
-            ) : null}
+            <TouchableOpacity activeOpacity={1} onPress={onPostTap}>
+              {post.body ? <Text style={styles.body}>{post.body}</Text> : null}
+              {imgUrl ? (
+                <NaturalImage uri={imgUrl} style={{ marginTop: spacing.md }} />
+              ) : null}
+            </TouchableOpacity>
             {/* وقت النشر (لا توجد بيانات مشاهدات في المنشور المحمل) */}
             <Text style={styles.metaLine}>
-              {new Date(post.created_at).toLocaleString()}
+              {formatTimeAr(post.created_at, 'relative')}
             </Text>
             <View style={styles.interactRow}>
               <TouchableOpacity
@@ -351,7 +559,7 @@ export default function PostDetail() {
                 <Ionicons
                   name={post.liked_by_me ? 'heart' : 'heart-outline'}
                   size={22}
-                  color={post.liked_by_me ? colors.danger : colors.text}
+                  color={post.liked_by_me ? colors.pink : colors.text}
                 />
               </TouchableOpacity>
               <TouchableOpacity
@@ -388,16 +596,12 @@ export default function PostDetail() {
             {comments.length === 0 ? (
               <Text style={[styles.body, { color: colors.muted }]}>{t('timeline.noComments')}</Text>
             ) : null}
-            {comments
-              .filter((c) => !c.parent_comment_id)
-              .map((c) => (
-                <View key={c.id}>
-                  {renderComment(c, false)}
-                  {comments
-                    .filter((r) => r.parent_comment_id === c.id)
-                    .map((r) => renderComment(r, true))}
-                </View>
-              ))}
+            {topLevelComments.map((c) => (
+              <View key={c.id}>
+                {renderComment(c, false)}
+                {(repliesByRoot.get(c.id) ?? []).map((r) => renderComment(r, true))}
+              </View>
+            ))}
           </>
         ) : null}
         <View style={{ height: spacing.xl }} />
@@ -432,10 +636,11 @@ export default function PostDetail() {
               ref={inputRef}
               style={styles.input}
               value={body}
-              onChangeText={(v) => setBody(v.slice(0, 500))}
+              onChangeText={onChangeBody}
               placeholder={t('timeline.addComment')}
               placeholderTextColor={colors.faint}
               multiline
+              maxLength={inputMaxLength}
             />
             <TouchableOpacity
               onPress={submit}
@@ -445,9 +650,19 @@ export default function PostDetail() {
               <Ionicons name="send" size={22} color={colors.primaryBright} style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }} />
             </TouchableOpacity>
           </View>
+          {body.length > inputMaxLength - COMMENT_COUNTER_FROM_END ? (
+            <Text
+              style={[
+                styles.counter,
+                body.length >= inputMaxLength && styles.counterMax,
+              ]}>
+              {body.length}/{inputMaxLength}
+            </Text>
+          ) : null}
         </View>
       ) : null}
       </KeyboardAvoidingView>
+      <LikeCelebration ref={celebrationRef} />
     </Screen>
   );
 }
@@ -535,4 +750,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     outlineStyle: 'none' as 'solid',
     ...({ caretColor: colors.text } as unknown as object),
   },
+  /** عداد الحروف قرب الحد بس — أرقام لاتينية، ناحية زر الإرسال */
+  counter: {
+    color: colors.faint,
+    fontSize: fonts.sizes.xs,
+    textAlign: isAppRTL() ? 'left' : 'right',
+    writingDirection: 'ltr',
+    marginTop: 2,
+  },
+  counterMax: { color: colors.danger },
 });

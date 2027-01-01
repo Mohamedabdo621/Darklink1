@@ -14,7 +14,7 @@ import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { WebPageScroll } from '../components/WebPageScroll';
 import { HoldToConfirm } from '../components/HoldToConfirm';
-import { GlowCard, NeonButton, Screen, ToggleRow } from '../components/ui';
+import { GlowCard, NeonButton, Screen, Skeleton, ToggleRow } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
 import { Ionicons } from '@expo/vector-icons';
@@ -50,9 +50,10 @@ import {
   unblockUser,
 } from '../services/social';
 import { avatarSignedUrl } from '../services/profile';
+import { exportMyData } from '../services/dataExport';
 import type { Language, NotificationType } from '../lib/types';
 import type { ThemeColors, ThemeFamily, ThemeMode } from '../theme';
-import { fonts, spacing, themePalettes } from '../theme';
+import { fonts, radius, spacing, themePalettes } from '../theme';
 
 /** تفضيلات الإشعارات لكل نوع — محفوظة محليًا (AsyncStorage) ومتزامنة
  *  مع profiles.notif_disabled على الخادم (الخادم هو المرجع: push-send
@@ -110,9 +111,11 @@ export default function Settings() {
   }, [profile?.avatar_url]);
   // null = لسه ما اتحمّلتش/فشلت — مش «لا يوجد محظورون» كذبًا
   const [blockedList, setBlockedList] = React.useState<
-    { id: string; name: string }[] | null
+    { id: string; name: string; username: string | null; avatar: string | null }[] | null
   >(null);
   const [blockedLoadFailed, setBlockedLoadFailed] = React.useState(false);
+  const [unblockingId, setUnblockingId] = React.useState<string | null>(null);
+  const blockedLoadedRef = React.useRef(false);
   const [lockOn, setLockOn] = React.useState(false);
   const [saverOn, setSaverOn] = React.useState(false);
   const [notifPrefs, setNotifPrefs] = React.useState<Record<NotificationType, boolean>>(
@@ -138,6 +141,9 @@ export default function Settings() {
   const [cacheBytes, setCacheBytes] = React.useState<number | null>(null);
   const [localBytes, setLocalBytes] = React.useState<number | null>(null);
   const [clearingCache, setClearingCache] = React.useState(false);
+  // «نزّل بياناتي»: تجهيز الملف بياخد وقت حسب حجم الحساب — الصف
+  // بيقفل أثناءه عشان ضغطة تانية ما تجهزش نسخة تانية فوقه.
+  const [exportingData, setExportingData] = React.useState(false);
   const [cacheMsg, setCacheMsg] = React.useState('');
   const refreshStorage = async () => {
     try {
@@ -268,7 +274,7 @@ export default function Settings() {
         } catch {
           // الواجهة رجعت على الأقل
         }
-        appAlert(t('common.error'));
+        appAlert(t('common.error'), t('misc.settingsSaveFailed'));
       }
     });
   };
@@ -280,7 +286,7 @@ export default function Settings() {
     setVibrateOn(v);
     if (!(await setNotificationVibrationEnabled(v))) {
       setVibrateOn(prev);
-      appAlert(t('common.error'));
+      appAlert(t('common.error'), t('misc.settingsSaveFailed'));
     }
   };
 
@@ -291,7 +297,7 @@ export default function Settings() {
     setSoundFile(file);
     if (!(await setNotificationSound(file, profile?.id))) {
       setSoundFile(prev);
-      appAlert(t('common.error'));
+      appAlert(t('common.error'), t('misc.settingsSaveFailed'));
     }
   };
 
@@ -404,32 +410,87 @@ export default function Settings() {
     await setDataSaver(v);
   };
 
+  const profileId = profile?.id;
+  const loadBlocked = React.useCallback(async () => {
+    if (!profileId) return;
+    try {
+      const ids = await fetchBlockedUsers(profileId);
+      // الملفات بالتوازي — فشل ملف واحد ما يوقعش القائمة كلها
+      const profiles = await Promise.all(
+        ids.map((bid) => fetchPublicProfile(bid).catch(() => null)),
+      );
+      // القائمة تظهر فورًا — الصور تيجي بعدها بالتوازي
+      setBlockedList(
+        ids.map((bid, i) => ({
+          id: bid,
+          name: profiles[i]?.shown_name ?? bid.slice(0, 8),
+          username: profiles[i]?.username ?? null,
+          avatar: null,
+        })),
+      );
+      blockedLoadedRef.current = true;
+      setBlockedLoadFailed(false);
+      const entries = await Promise.all(
+        ids.map(
+          async (bid, i) =>
+            [
+              bid,
+              await avatarSignedUrl(profiles[i]?.avatar_url ?? null).catch(
+                () => null,
+              ),
+            ] as const,
+        ),
+      );
+      const avatarMap = Object.fromEntries(entries);
+      setBlockedList((prev) =>
+        prev
+          ? prev.map((b) => ({ ...b, avatar: avatarMap[b.id] ?? b.avatar }))
+          : prev,
+      );
+    } catch {
+      // فشل الشبكة: ما نعرضش «لا يوجد محظورون» — حالة فشل صريحة
+      // مع إعادة محاولة. لو قائمة معروضة أصلًا تفضل كما هي.
+      if (!blockedLoadedRef.current) setBlockedLoadFailed(true);
+    }
+  }, [profileId]);
+
   React.useEffect(() => {
-    (async () => {
-      if (!profile) return;
-      try {
-        const ids = await fetchBlockedUsers(profile.id);
-        const list: { id: string; name: string }[] = [];
-        for (const bid of ids) {
-          const p = await fetchPublicProfile(bid);
-          list.push({ id: bid, name: p?.shown_name ?? bid.slice(0, 8) });
-        }
-        setBlockedList(list);
-        setBlockedLoadFailed(false);
-      } catch {
-        // فشل الشبكة: ما نعرضش «لا يوجد محظورون» — حالة فشل صريحة
-        setBlockedLoadFailed(true);
-      }
-    })();
-  }, [profile]);
+    // تحميل قائمة المحظورين عند فتح الإعدادات
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadBlocked();
+  }, [loadBlocked]);
+
+  const retryBlocked = () => {
+    setBlockedLoadFailed(false);
+    setBlockedList(null);
+    void loadBlocked();
+  };
 
   const unblock = async (otherId: string) => {
-    if (!profile) return;
-    if (await unblockUser(profile.id, otherId)) {
-      setBlockedList((prev) => (prev ?? []).filter((b) => b.id !== otherId));
-    } else {
-      appAlert(t('common.error'));
+    if (!profileId || unblockingId) return;
+    setUnblockingId(otherId);
+    try {
+      if (await unblockUser(profileId, otherId)) {
+        setBlockedList((prev) => (prev ?? []).filter((b) => b.id !== otherId));
+      } else {
+        appAlert(t('common.error'), t('misc.unblockFailed'));
+      }
+    } finally {
+      setUnblockingId(null);
     }
+  };
+
+  /** تأكيد هادي قبل إلغاء الحظر — ضغطة بالغلط ما تفتحش الباب */
+  const confirmUnblock = (b: { id: string; name: string }) => {
+    appAlert(
+      t('settings.unblock'),
+      t('settings.unblockConfirm', { name: b.name }),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('settings.unblock'), onPress: () => void unblock(b.id) },
+      ],
+      'ban-outline',
+    );
   };
 
   const changeLanguage = async (lang: Language) => {
@@ -444,7 +505,7 @@ export default function Settings() {
         .select('id');
       if (error || !data?.length) throw error ?? new Error('no row updated');
     } catch {
-      appAlert(t('common.error'));
+      appAlert(t('common.error'), t('misc.languageChangeFailed'));
       return;
     }
     // الانعكاس لحظي بعد نجاح الخادم، وإعادة تحميل فورية لو
@@ -467,6 +528,39 @@ export default function Settings() {
     ]);
   };
 
+  const onDownloadMyData = () => {
+    if (!profile || exportingData) return;
+    appAlert(
+      t('settings.downloadMyData'),
+      t('settings.downloadMyDataConfirm'),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('settings.downloadMyData'),
+          onPress: async () => {
+            setExportingData(true);
+            try {
+              const result = await exportMyData(
+                profile.id,
+                t('settings.downloadMyData'),
+              );
+              if (result === 'unavailable') {
+                appAlert(
+                  t('settings.downloadMyData'),
+                  t('settings.downloadMyDataUnavailable'),
+                );
+              }
+            } catch {
+              appAlert(t('common.error'), t('settings.downloadMyDataFailed'));
+            } finally {
+              setExportingData(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const deleteAccount = () => {
     appAlert(t('settings.deleteAccount'), t('settings.deleteConfirm'), [
       { text: t('common.cancel'), style: 'cancel' },
@@ -482,7 +576,7 @@ export default function Settings() {
               onPress: async () => {
                 const { error } = await supabase.functions.invoke('delete-account');
                 if (error) {
-                  appAlert(t('common.error'), t('common.error'));
+                  appAlert(t('common.error'), t('misc.deleteAccountFailed'));
                   return;
                 }
                 await signOut();
@@ -600,14 +694,24 @@ export default function Settings() {
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={() => router.push('/legal')}>
+          <TouchableOpacity
+            style={[styles.row, { minHeight: 44 }]}
+            disabled={exportingData}
+            accessibilityRole="button"
+            accessibilityLabel={t('settings.downloadMyData')}
+            accessibilityState={{ disabled: exportingData, busy: exportingData }}
+            onPress={onDownloadMyData}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
-              <GlassIconChip name="document-text-outline" size={14} />
+              <GlassIconChip name="download-outline" size={14} />
               <View style={{ flex: 1 }}>
                 <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                  {t('settings.legal')}
+                  {exportingData
+                    ? t('settings.preparingData')
+                    : t('settings.downloadMyData')}
                 </Text>
-                <Text style={styles.rowDesc}>{t('misc.legalRowDesc')}</Text>
+                <Text style={styles.rowDesc}>
+                  {t('settings.downloadMyDataDesc')}
+                </Text>
               </View>
             </View>
             <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
@@ -638,7 +742,7 @@ export default function Settings() {
           {THEME_OPTIONS.map((th, i) => (
             <TouchableOpacity
               key={th.key}
-              onPress={() => void setFamily(th.key).then((ok) => { if (!ok) appAlert(t('common.error')); })}
+              onPress={() => void setFamily(th.key).then((ok) => { if (!ok) appAlert(t('common.error'), t('misc.settingsSaveFailed')); })}
               style={[styles.themeRow, i > 0 && styles.themeRowDivider]}
               accessibilityRole="radio"
               accessibilityState={{ selected: family === th.key }}
@@ -671,7 +775,7 @@ export default function Settings() {
           ).map(([m, label]) => (
             <TouchableOpacity
               key={m}
-              onPress={() => void setMode(m).then((ok) => { if (!ok) appAlert(t('common.error')); })}
+              onPress={() => void setMode(m).then((ok) => { if (!ok) appAlert(t('common.error'), t('misc.settingsSaveFailed')); })}
               style={[styles.modeOption, mode === m && styles.modeOptionOn]}
               accessibilityRole="radio"
               accessibilityState={{ selected: mode === m }}
@@ -697,7 +801,7 @@ export default function Settings() {
           {FONT_OPTIONS.map((f) => (
             <TouchableOpacity
               key={f.key}
-              onPress={() => void setFontSize(f.key).then((ok) => { if (!ok) appAlert(t('common.error')); })}
+              onPress={() => void setFontSize(f.key).then((ok) => { if (!ok) appAlert(t('common.error'), t('misc.settingsSaveFailed')); })}
               style={styles.row}>
               <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
                 {t(f.label)}
@@ -856,21 +960,61 @@ export default function Settings() {
         </View>
         <GlowCard>
           {blockedList === null ? (
-            <Text style={{ color: colors.muted, paddingVertical: spacing.sm }}>
-              {blockedLoadFailed ? t('common.error') : '…'}
-            </Text>
+            blockedLoadFailed ? (
+              <View style={styles.blockedStateWrap}>
+                <Ionicons name="cloud-offline-outline" size={32} color={colors.faint} />
+                <Text style={styles.blockedStateText}>
+                  {t('settings.blockedLoadFailed')}
+                </Text>
+                <TouchableOpacity
+                  style={styles.retryBtn}
+                  onPress={retryBlocked}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('common.retry')}>
+                  <Text style={styles.retryText}>{t('common.retry')}</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View>
+                {[0, 1].map((i) => (
+                  <View key={i} style={styles.blockedRow}>
+                    <Skeleton circle height={44} width={44} />
+                    <Skeleton height={16} width="45%" />
+                  </View>
+                ))}
+              </View>
+            )
           ) : blockedList.length === 0 ? (
-            <Text style={{ color: colors.muted, paddingVertical: spacing.sm }}>
-              {t('settings.noBlocked')}
-            </Text>
+            <View style={styles.blockedStateWrap}>
+              <Ionicons name="shield-checkmark-outline" size={32} color={colors.faint} />
+              <Text style={styles.blockedStateText}>
+                {t('settings.noBlocked')}
+              </Text>
+            </View>
           ) : (
             blockedList.map((b) => (
-              <View key={b.id} style={styles.row}>
-                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
-                  {b.name}
-                </Text>
-                <TouchableOpacity onPress={() => unblock(b.id)}>
-                  <Text style={{ color: colors.accent, fontWeight: '700' }}>
+              <View key={b.id} style={styles.blockedRow}>
+                <Avatar uri={b.avatar} name={b.name} size={44} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.blockedName} numberOfLines={1}>
+                    {b.name}
+                  </Text>
+                  {b.username ? (
+                    <Text style={styles.rowDesc} numberOfLines={1}>
+                      @{b.username}
+                    </Text>
+                  ) : null}
+                </View>
+                <TouchableOpacity
+                  style={[
+                    styles.unblockBtn,
+                    unblockingId === b.id && { opacity: 0.5 },
+                  ]}
+                  onPress={() => confirmUnblock(b)}
+                  disabled={unblockingId !== null}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${t('settings.unblock')} ${b.name}`}>
+                  <Text style={styles.unblockText}>
                     {t('settings.unblock')}
                   </Text>
                 </TouchableOpacity>
@@ -996,4 +1140,46 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fonts.weights.bold,
   },
   rowDesc: { color: colors.muted, fontSize: fonts.sizes.sm, marginTop: 2 },
+  /** صف محظور: صورة + اسم مقصوص بسطر + زر إلغاء حظر ≥44 */
+  blockedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: 60,
+    paddingVertical: spacing.sm,
+  },
+  blockedName: {
+    color: colors.text,
+    fontSize: fonts.sizes.md,
+    fontWeight: fonts.weights.bold,
+  },
+  unblockBtn: {
+    minHeight: 44,
+    minWidth: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+  },
+  unblockText: { color: colors.accent, fontWeight: '700', fontSize: fonts.sizes.md },
+  /** حالة فراغ/خطأ المحظورين — أيقونة هادية ونص قصير */
+  blockedStateWrap: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.lg,
+  },
+  blockedStateText: {
+    color: colors.muted,
+    textAlign: 'center',
+    fontSize: fonts.sizes.md,
+  },
+  retryBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.full,
+    backgroundColor: colors.surface,
+    marginTop: spacing.sm,
+  },
+  retryText: { color: colors.primaryBright, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
 });

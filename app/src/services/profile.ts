@@ -175,7 +175,7 @@ export async function updatePrivacySetting(
 export async function uploadAvatar(userId: string, localUri: string): Promise<string | null> {
   const path = `${userId}/avatar.jpg`;
   // الصورة الرمزية: أطول ضلع 512 @ 75% — والضغط بيرجع الأصلي لو فشل.
-  const uri = await compressImage(localUri, { maxSide: 512, quality: 0.75 });
+  const uri = await compressImage(localUri, { maxSide: 768, quality: 0.9 });
   // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
   // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
   const bytes = await readLocalFileBytes(uri);

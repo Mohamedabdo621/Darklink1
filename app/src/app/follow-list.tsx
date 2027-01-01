@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useMemo } from 'react';
+import React, { useCallback, useState, useMemo, useRef } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,7 +12,7 @@ import { avatarSignedUrl } from '../services/profile';
 import { fetchFollowers, fetchFollowing } from '../services/timeline';
 import { fetchPublicProfile } from '../services/social';
 import type { FollowUser } from '../lib/types';
-import { fonts, spacing } from '../theme';
+import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -29,38 +29,59 @@ export default function FollowList() {
   const isFollowers = type !== 'following';
   const [rows, setRows] = useState<FollowUser[]>([]);
   const [avatars, setAvatars] = useState<Record<string, string | null>>({});
-  const [loaded, setLoaded] = useState(false);
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [locked, setLocked] = useState(false);
   const [query, setQuery] = useState('');
+  // مفتاح القائمة المعروضة حاليًا (مستخدم + نوع): فشل تحديث لنفس
+  // القائمة يسيب المعروض كما هو، وفشل أول تحميل (أو تبديل تاب)
+  // يظهر خطأ صادق بدل سكيليتون للأبد — نفس نمط profile-visitors.
+  const readyKeyRef = useRef<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
     if (!userId) return;
+    const key = `${userId}:${isFollowers ? 'followers' : 'following'}`;
+    const seq = ++loadSeqRef.current;
+    if (readyKeyRef.current !== key) setState('loading');
+    let res: FollowUser[];
+    let isLocked = false;
     try {
-    // حساب خاص لغير المتابِع: الخادم يرجع [] — نميّز الحجب عن الفراغ.
-    // فشل الشبكة بيرمي (مش null) فالقائمة/الحجب المعروضين يفضلوا.
-    const owner = (await fetchPublicProfile(userId)) as
-      | { is_private?: boolean; can_view?: boolean }
-      | null;
-    const isLocked = !!owner?.is_private && owner?.can_view === false;
-    setLocked(isLocked);
-    if (isLocked) {
-      setRows([]);
-      setLoaded(true);
+      // حساب خاص لغير المتابِع: الخادم يرجع [] — نميّز الحجب عن الفراغ.
+      // فشل الشبكة بيرمي (مش null) فالقائمة/الحجب المعروضين يفضلوا.
+      const owner = (await fetchPublicProfile(userId)) as
+        | { is_private?: boolean; can_view?: boolean }
+        | null;
+      isLocked = !!owner?.is_private && owner?.can_view === false;
+      res = isLocked
+        ? []
+        : isFollowers
+          ? await fetchFollowers(userId)
+          : await fetchFollowing(userId);
+    } catch {
+      if (seq !== loadSeqRef.current) return;
+      // فشل: خطأ صادق سريع مع إعادة محاولة — مش سكيليتون للأبد.
+      // لو نفس القائمة معروضة أصلًا تفضل كما هي (استرداد صامت).
+      if (readyKeyRef.current !== key) setState('error');
       return;
     }
-    const res = isFollowers
-      ? await fetchFollowers(userId)
-      : await fetchFollowing(userId);
+    if (seq !== loadSeqRef.current) return;
+    // القائمة تظهر فورًا — الصور ما تعطلش ظهورها أبدًا.
+    setLocked(isLocked);
     setRows(res);
-    const map: Record<string, string | null> = {};
-    for (const r of res) {
-      map[r.user_id] = await avatarSignedUrl(r.avatar_url);
-    }
-    setAvatars(map);
-    setLoaded(true);
-    } catch {
-      // فشل الشبكة: الصفوف المعروضة تفضل بدل فراغ صالح
-    }
+    readyKeyRef.current = key;
+    setState('ready');
+    // الصور بالتوازي وبعد عرض القائمة، وفشل صورة واحدة ما يوقعش الباقي.
+    const entries = await Promise.all(
+      res.map(
+        async (r) =>
+          [
+            r.user_id,
+            await avatarSignedUrl(r.avatar_url).catch(() => null),
+          ] as const,
+      ),
+    );
+    if (seq !== loadSeqRef.current) return;
+    setAvatars(Object.fromEntries(entries));
   }, [userId, isFollowers]);
 
   useFocusEffect(
@@ -81,30 +102,37 @@ export default function FollowList() {
   return (
     <Screen>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.backBtn}
+          accessibilityLabel={t('common.back')}>
           <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         {/* تابات نصية: المتابعون / يتابع */}
         <View style={styles.tabs}>
           <TouchableOpacity
             onPress={() => router.setParams({ type: 'followers' })}
-            hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}>
+            style={styles.tabBtn}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: isFollowers }}>
             <Text style={[styles.tabText, isFollowers && styles.tabTextActive]}>
               {t('misc.followers')}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => router.setParams({ type: 'following' })}
-            hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}>
+            style={styles.tabBtn}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: !isFollowers }}>
             <Text style={[styles.tabText, !isFollowers && styles.tabTextActive]}>
               {t('misc.following')}
             </Text>
           </TouchableOpacity>
         </View>
-        <View style={{ width: 24 }} />
+        <View style={{ width: 44 }} />
       </View>
       {/* بحث بلا إطار */}
-      {!locked ? (
+      {!locked && state !== 'error' ? (
       <View style={styles.searchRow}>
         <Ionicons name="search-outline" size={18} color={colors.faint} />
         <TextInput
@@ -118,7 +146,7 @@ export default function FollowList() {
       ) : null}
 
       <ScrollView showsVerticalScrollIndicator={false}>
-        {!loaded ? (
+        {state === 'loading' ? (
           <View>
             {[0, 1, 2].map((i) => (
               <View key={i} style={styles.row}>
@@ -127,13 +155,29 @@ export default function FollowList() {
               </View>
             ))}
           </View>
+        ) : state === 'error' ? (
+          <View style={styles.emptyWrap}>
+            <Ionicons name="cloud-offline-outline" size={36} color={colors.faint} />
+            <Text style={styles.empty}>{t('misc.followListLoadFailed')}</Text>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={() => void load()}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.retry')}>
+              <Text style={styles.retryText}>{t('common.retry')}</Text>
+            </TouchableOpacity>
+          </View>
         ) : locked ? (
           <EmptyState icon="lock-closed-outline" text={ar ? 'حساب خاص' : 'Private account'} />
         ) : visible.length === 0 ? (
-          <EmptyState
-            icon="people-outline"
-            text={isFollowers ? t('misc.noFollowersYet') : t('misc.notFollowingAnyone')}
-          />
+          rows.length > 0 ? (
+            <EmptyState icon="search-outline" text={t('misc.noMatchingResults')} />
+          ) : (
+            <EmptyState
+              icon="people-outline"
+              text={isFollowers ? t('misc.noFollowersYet') : t('misc.notFollowingAnyone')}
+            />
+          )
         ) : (
           visible.map((r) => (
             <IntentionalPressable
@@ -151,7 +195,7 @@ export default function FollowList() {
                   {r.shown_name}
                 </Text>
                 {r.username ? (
-                  <Text style={styles.sub}>@{r.username}</Text>
+                  <Text style={styles.sub} numberOfLines={1}>@{r.username}</Text>
                 ) : null}
               </View>
               <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
@@ -170,8 +214,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'space-between',
     marginVertical: spacing.md,
   },
+  backBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
-  tabs: { flexDirection: 'row', gap: spacing.xl },
+  tabs: { flexDirection: 'row', gap: spacing.lg },
+  tabBtn: {
+    minHeight: 44,
+    minWidth: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+  },
   tabText: { color: colors.muted, fontSize: fonts.sizes.md, fontWeight: '600' },
   tabTextActive: { color: colors.text, fontWeight: fonts.weights.bold },
   searchRow: {
@@ -179,28 +231,40 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     marginBottom: spacing.sm,
+    minHeight: 44,
   },
   searchInput: {
     flex: 1,
     color: colors.text,
     fontSize: fonts.sizes.md,
+    minHeight: 44,
     paddingVertical: spacing.sm,
     backgroundColor: 'transparent',
     outlineWidth: 0,
     outlineStyle: 'none' as 'solid',
     ...({ caretColor: colors.text } as unknown as object),
   },
-  emptyWrap: { alignItems: 'center', marginTop: spacing.xxl, gap: spacing.sm },
+  emptyWrap: { alignItems: 'center', marginTop: spacing.xxl, gap: spacing.sm, paddingHorizontal: spacing.lg },
   empty: {
     color: colors.muted,
     textAlign: 'center',
     fontSize: fonts.sizes.md,
   },
+  retryBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.full,
+    backgroundColor: colors.surface,
+    marginTop: spacing.sm,
+  },
+  retryText: { color: colors.primaryBright, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    paddingVertical: spacing.md,
+    minHeight: 64,
+    paddingVertical: spacing.sm,
   },
   name: { color: colors.text, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
   sub: { color: colors.faint, fontSize: fonts.sizes.sm, marginTop: 2 },

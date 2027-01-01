@@ -33,6 +33,7 @@ import { SmoothSheet } from '../components/SmoothSheet';
 import { formatTimeAr } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
+import { focusComposerInput } from '../lib/focusComposer';
 import type { Story } from '../lib/types';
 import {
   addStoryComment,
@@ -86,7 +87,6 @@ export default function StoryViewer() {
   const [mediaFailedId, setMediaFailedId] = useState<string | null>(null);
   // أبعاد الصورة الفعلية — مربوطة بمعرّف القصة عشان أبعاد قصة قديمة
   // متتسربش للجديدة (من غير setState متزامن جوه الـ effect).
-  const [imgSize, setImgSize] = useState<{ id: string; width: number; height: number } | null>(null);
   const [name, setName] = useState('');
   const [avatar, setAvatar] = useState<string | null>(null);
   // تفاعلات الستوري: قلب + تعليقات + إحصائيات المالك
@@ -96,6 +96,31 @@ export default function StoryViewer() {
   const [commentText, setCommentText] = useState('');
   const [commentFocused, setCommentFocused] = useState(false);
   const commentSendingRef = useRef(false);
+  const commentInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
+  // رد خاص (DM): حارس فوري ضد الإرسال المزدوج + تأكيد هادي
+  // بيظهر ويختفي لوحده بدل تنبيه بيقطع المشاهدة.
+  const [dmSending, setDmSending] = useState(false);
+  const dmSendingRef = useRef(false);
+  const [dmNotice, setDmNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const dmNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showDmNotice = useCallback((kind: 'success' | 'error', text: string) => {
+    if (dmNoticeTimerRef.current) clearTimeout(dmNoticeTimerRef.current);
+    setDmNotice({ kind, text });
+    dmNoticeTimerRef.current = setTimeout(() => setDmNotice(null), 2600);
+  }, []);
+  useEffect(
+    () => () => {
+      if (dmNoticeTimerRef.current) clearTimeout(dmNoticeTimerRef.current);
+    },
+    [],
+  );
+  // قلب القصة: مرآة فورية للحالة + طابور كتابات متسلسل — الضغطات
+  // السريعة بتتنفذ بالترتيب على السيرفر وآخر رد هو المعتمد،
+  // فالعدد عمره ما يتلخبط من سباق طلبات متوازية.
+  const likeRef = useRef({ storyId: '', liked: false, count: 0 });
+  const likeChainRef = useRef<Promise<void>>(Promise.resolve());
+  const likePendingRef = useRef(0);
+  const currentStoryIdRef = useRef<string | null>(null);
   const [stats, setStats] = useState<StoryStats | null>(null);
   const [sheet, setSheet] = useState<'none' | 'views' | 'comments'>('none');
   const viewedRef = useRef(new Set<string>());
@@ -108,7 +133,7 @@ export default function StoryViewer() {
   // سحب لتحت للخروج من الاستوري (زي واتساب): الشاشة بتنزل مع الصباع
   // وبتبهت؛ الإفلات بعد ربع الشاشة (أو بسرعة كافية لتحت) بيقفلها،
   // وقبل كده بترجع مكانها بنابض.
-  const { width: winW, height: winH } = useWindowDimensions();
+  const { height: winH } = useWindowDimensions();
   const dragY = useSharedValue(0);
   const dismissDragRef = useRef(false);
   const dismissStartYRef = useRef(0);
@@ -200,6 +225,10 @@ export default function StoryViewer() {
   const current = stories[idx];
 
   useEffect(() => {
+    currentStoryIdRef.current = current?.id ?? null;
+  }, [current]);
+
+  useEffect(() => {
     let live = true;
     if (current?.type === 'image') {
       storySignedUrl(current.media_path).then((u) => {
@@ -208,19 +237,6 @@ export default function StoryViewer() {
         // الرابط اتحسم ومفيش رابط: فشل صريح بدل «…» لحد آخر الشريط
         if (!u) setMediaFailedId(current.id);
         else setMediaFailedId((prev) => (prev === current.id ? null : prev));
-        // أبعاد الصورة الفعلية — لو معرفناهاش، الافتراضي الآمن هو
-        // العرض الكامل جوه الشاشة (من غير أي جزء يعدي برّه).
-        if (u && current.type === 'image') {
-          Image.getSize(
-            u,
-            (w, h) => {
-              if (live) setImgSize({ id: current.id, width: w, height: h });
-            },
-            () => {
-              if (live) setImgSize(null);
-            },
-          );
-        }
       }).catch(() => {
         if (live) setMediaFailedId(current.id);
       });
@@ -264,7 +280,10 @@ export default function StoryViewer() {
     } else {
       void getStoryLikeState(current.id)
         .then((s) => {
-          if (live && s) {
+          // لو المستخدم ضغط القلب قبل ما التحميل يخلص، الحالة
+          // المتفائلة/رد السيرفر أحدث — التحميل القديم ما يرجّعهاش.
+          if (live && s && !(likeRef.current.storyId === current.id && likePendingRef.current > 0)) {
+            likeRef.current = { storyId: current.id, liked: s.liked, count: s.likes };
             setLiked(s.liked);
             setLikesCount(s.likes);
           }
@@ -275,6 +294,11 @@ export default function StoryViewer() {
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setCommentText('');
+    // قلب/عدد قصة سابقة ما يتسربوش لقصة جديدة لحد ما حالتها تحمل
+    if (likeRef.current.storyId !== current.id) {
+      setLiked(false);
+      setLikesCount(0);
+    }
     // تعليقات/ورقة قصة سابقة ما تتسربش لقصة جديدة
     setComments([]);
     setSheet('none');
@@ -286,7 +310,7 @@ export default function StoryViewer() {
   // شريط التقدم بيمتلئ 0→100% خلال مدة القصة، والانتقال للقصة اللي بعدها
   // بيحصل لما الأنيميشن يخلص — فالإيقاف المؤقت (تعليق/ورقة/ضغطة مطولة)
   // بيوقف الشريط والمؤقت مع بعض، والإفلات بيكمل من نفس النقطة
-  const paused = commentFocused || sheet !== 'none' || holding;
+  const paused = commentFocused || sheet !== 'none' || holding || dmSending;
   /** ضغطة سريعة (<250ms) على الثلث الأيمن/الأيسر = تنقّل، والضغطة
    *  المطولة = إيقاف مؤقت طول ما الإصبع على الشاشة */
   const HOLD_TAP_MS = 250;
@@ -407,14 +431,6 @@ export default function StoryViewer() {
   /** تعليق القصة — عمود stories.caption (مش في نوع Story لسه) */
   const caption = (current as Story & { caption?: string | null }).caption ?? null;
 
-  /** هل الصورة مقصوصة على مقاس الشاشة بالظبط؟ الجديدة كده فبتملا
-   *  الشاشة من الحافة للحافة من غير أي جزء يعدي برّه؛ والقديمة
-   *  (نسبة مختلفة) بتتعرض كاملة جوه الشاشة (contain) من غير قص. */
-  const screenAspect = winW / winH;
-  const imgAspect =
-    imgSize && imgSize.id === current.id ? imgSize.width / imgSize.height : null;
-  const exactFit = imgAspect !== null && Math.abs(imgAspect - screenAspect) <= 0.01;
-
   /** فتح قائمة اللي عجبتهم القصة */
   const openLikers = () => {
     if (!current) return;
@@ -434,25 +450,78 @@ export default function StoryViewer() {
     ]);
   };
 
-  /** قلب / إلغاء قلب — تحديث متفائل وتراجع لو فشل */
-  const onToggleLike = async () => {
+  /** قلب / إلغاء قلب — تحديث متفائل فوري، والكتابات بتتسلسل
+   *  في طابور واحد: ضغطات سريعة ما تبعتش طلبات متوازية تتسابق
+   *  على العدد، وآخر رد من السيرفر هو الحالة المعتمدة. */
+  const onToggleLike = () => {
     if (!current) return;
-    const prevLiked = liked;
-    const prevCount = likesCount;
-    setLiked(!prevLiked);
-    setLikesCount(prevCount + (prevLiked ? -1 : 1));
-    const res = await toggleStoryLike(current.id);
-    if (!res) {
-      setLiked(prevLiked);
-      setLikesCount(prevCount);
-    } else {
-      setLiked(res.liked);
-      setLikesCount(res.likes);
-    }
+    const storyId = current.id;
+    const base =
+      likeRef.current.storyId === storyId
+        ? likeRef.current
+        : { storyId, liked, count: likesCount };
+    const next = {
+      storyId,
+      liked: !base.liked,
+      count: Math.max(0, base.count + (base.liked ? -1 : 1)),
+    };
+    likeRef.current = next;
+    setLiked(next.liked);
+    setLikesCount(next.count);
+    likePendingRef.current += 1;
+    likeChainRef.current = likeChainRef.current.then(async () => {
+      let res: { liked: boolean; likes: number } | null = null;
+      try {
+        res = await toggleStoryLike(storyId);
+      } catch {
+        res = null;
+      }
+      likePendingRef.current -= 1;
+      // لسه فيه ضغطات في الطابور: حالتها المتفائلة أحدث، وآخر
+      // طلب في الطابور هو اللي هيعتمد رد السيرفر.
+      if (likePendingRef.current > 0) return;
+      const apply = (likedValue: boolean, count: number) => {
+        if (likeRef.current.storyId === storyId) {
+          likeRef.current = { storyId, liked: likedValue, count };
+        }
+        // ما نكتبش على عرض قصة تانية لو المستخدم اتنقل خلاص
+        if (currentStoryIdRef.current === storyId) {
+          setLiked(likedValue);
+          setLikesCount(count);
+        }
+      };
+      if (res) {
+        apply(res.liked, res.likes);
+        return;
+      }
+      // آخر كتابة فشلت: ارجع لحقيقة السيرفر، ولو الجلب فشل
+      // كمان اعكس آخر خطوة متفائلة بس.
+      try {
+        const truth = await getStoryLikeState(storyId);
+        // ضغطة جديدة دخلت الطابور أثناء الجلب: حالتها أحدث،
+        // وآخر طلب هيعتمد رد السيرفر — ما نكتبش فوقها.
+        if (likePendingRef.current > 0) return;
+        if (truth) {
+          apply(truth.liked, truth.likes);
+          return;
+        }
+      } catch {
+        if (likePendingRef.current > 0) return;
+        // نكمل للعكس المحلي تحت
+      }
+      const cur = likeRef.current;
+      if (cur.storyId === storyId) {
+        apply(!cur.liked, Math.max(0, cur.count + (cur.liked ? -1 : 1)));
+      }
+    });
   };
 
   const onSendComment = async () => {
-    if (!current || !commentText.trim() || commentSendingRef.current) return;
+    if (!current || commentSendingRef.current) return;
+    if (!commentText.trim()) {
+      focusComposerInput(commentInputRef);
+      return;
+    }
     const body = commentText.trim();
     const storyId = current.id;
     commentSendingRef.current = true;
@@ -485,21 +554,49 @@ export default function StoryViewer() {
   };
 
   /** رد خاص على القصة: نفس النص بيتبعت رسالة خاصة لصاحب القصة
-   *  (زي رد الستوري في إنستجرام) — التعليق العام بيفضل زي ما هو. */
+   *  (زي رد الستوري في إنستجرام) — التعليق العام بيفضل زي ما هو.
+   *  حارس busy فوري يمنع الإرسال المزدوج، والتأكيد هادي بيظهر
+   *  فوق الشريط ويختفي لوحده بدل تنبيه بيقطع المشاهدة. */
   const onReplyDM = async () => {
-    if (!current || !me || !commentText.trim()) return;
-    const body = commentText.trim();
-    const convId = await getOrCreateConversation(current.user_id);
-    if (!convId) {
-      appAlert(t('common.error'), t('common.error'));
+    if (!current || !me || dmSendingRef.current) return;
+    // ضغطة «رد» من غير نص: الكيبورد يطلع فورًا للكتابة (كانت
+    // ضغطة صامتة بلا أي أثر) — اقفل أي ورقة الأول وبعدين ركّز
+    // بنفس تركيز رد الشات القوي.
+    if (!commentText.trim()) {
+      setSheet('none');
+      focusComposerInput(commentInputRef);
       return;
     }
-    const sent = await sendTextMessage(convId, activeIdentityId, t('misc.storyReplyPrefix', { body }), null, current.id);
+    const body = commentText.trim();
+    const storyId = current.id;
+    const authorId = current.user_id;
+    dmSendingRef.current = true;
+    setDmSending(true);
+    let sent = false;
+    try {
+      const convId = await getOrCreateConversation(authorId);
+      if (convId) {
+        sent = !!(await sendTextMessage(
+          convId,
+          activeIdentityId,
+          t('misc.storyReplyPrefix', { body }),
+          null,
+          storyId,
+        ));
+      }
+    } catch {
+      sent = false;
+    } finally {
+      dmSendingRef.current = false;
+      setDmSending(false);
+    }
     if (sent) {
-      setCommentText('');
-      appAlert(t('common.success'), t('misc.storyReplySent'));
+      // امسح بس لو النص ما اتغيرش أثناء الإرسال (كتابة جديدة تفضل)
+      setCommentText((prev) => (prev.trim() === body ? '' : prev));
+      showDmNotice('success', t('misc.storyReplySent'));
     } else {
-      appAlert(t('common.error'), t('common.error'));
+      // النص يفضل في الصندوق زي ما هو لإعادة المحاولة
+      showDmNotice('error', t('misc.storyReplyFailed'));
     }
   };
 
@@ -552,7 +649,7 @@ export default function StoryViewer() {
           <Text style={styles.name}>{name}</Text>
         </IntentionalPressable>
         <Text style={styles.time}>
-          {formatTimeAr(current.created_at)}
+          {formatTimeAr(current.created_at, 'relative')}
         </Text>
         <View style={{ flex: 1 }} />
         {mine ? (
@@ -566,12 +663,23 @@ export default function StoryViewer() {
         <StoryVideo />
       ) : current.type === 'image' ? (
         mediaUrl && mediaFailedId !== current.id ? (
-          <Image
-            source={{ uri: mediaUrl }}
-            style={styles.image}
-            resizeMode={exactFit ? 'cover' : 'contain'}
-            onError={() => setMediaFailedId(current.id)}
-          />
+          <View style={styles.imageWrap}>
+            {/* خلفية مموهة من نفس الصورة تملا الشاشة، والصورة نفسها
+                كاملة فوقها من غير أي قص — مفيش فراغ ومفيش جزء ضايع */}
+            <Image
+              source={{ uri: mediaUrl }}
+              style={StyleSheet.absoluteFill}
+              resizeMode="cover"
+              blurRadius={40}
+            />
+            <View style={styles.imageBackdropDim} />
+            <Image
+              source={{ uri: mediaUrl }}
+              style={styles.image}
+              resizeMode="contain"
+              onError={() => setMediaFailedId(current.id)}
+            />
+          </View>
         ) : mediaFailedId === current.id ? (
           <View style={styles.mediaFailed}>
             <Ionicons name="image-outline" size={44} color="rgba(255,255,255,0.55)" />
@@ -642,6 +750,20 @@ export default function StoryViewer() {
           style={StyleSheet.absoluteFill}
           pointerEvents="none"
         />
+        {/* تأكيد هادي لرد القصة — بيظهر فوق الشريط ويختفي لوحده،
+            واللمس بيعدي من تحته فالمشاهدة ما تتقطعش */}
+        {dmNotice ? (
+          <View style={styles.dmNoticeWrap} pointerEvents="none">
+            <View style={styles.dmNotice}>
+              <Ionicons
+                name={dmNotice.kind === 'success' ? 'checkmark-circle' : 'cloud-offline-outline'}
+                size={16}
+                color={colors.white}
+              />
+              <Text style={styles.dmNoticeText}>{dmNotice.text}</Text>
+            </View>
+          </View>
+        ) : null}
         <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 10 }]}>
           {mine ? (
             <>
@@ -656,7 +778,7 @@ export default function StoryViewer() {
                 </Text>
               </TouchableOpacity>
               <View style={styles.barBtn}>
-                <Ionicons name="heart" size={22} color={colors.danger} />
+                <Ionicons name="heart" size={22} color={colors.pink} />
                 <TouchableOpacity onPress={openLikers} hitSlop={6}>
                   <Text style={styles.barBtnText}>{stats?.likes ?? 0}</Text>
                 </TouchableOpacity>
@@ -666,6 +788,7 @@ export default function StoryViewer() {
             <>
               <View style={styles.commentBox}>
                 <TextInput
+                  ref={commentInputRef}
                   value={commentText}
                   onChangeText={setCommentText}
                   placeholder={t('stories.addComment')}
@@ -680,22 +803,23 @@ export default function StoryViewer() {
                 </TouchableOpacity>
               </View>
               <View style={styles.barBtn}>
-                <TouchableOpacity onPress={() => void onToggleLike()} hitSlop={6}>
+                <TouchableOpacity onPress={onToggleLike} hitSlop={6} style={styles.likeBtn}>
                   <Ionicons
                     name={liked ? 'heart' : 'heart-outline'}
                     size={24}
-                    color={liked ? colors.danger : colors.white}
+                    color={liked ? colors.pink : colors.white}
                   />
                 </TouchableOpacity>
-                <TouchableOpacity onPress={openLikers} hitSlop={6}>
+                <TouchableOpacity onPress={openLikers} hitSlop={6} style={styles.likeBtn}>
                   <Text style={styles.barBtnText}>{likesCount}</Text>
                 </TouchableOpacity>
               </View>
               {/* لا زر تعليقات للمشاهد: تعليقات الستوري لصاحبها بس */}
               {/* رد خاص لصاحب القصة (رسالة خاصة مش تعليق عام) */}
               <TouchableOpacity
-                style={styles.barBtn}
+                style={[styles.barBtn, { opacity: dmSending ? 0.45 : 1 }]}
                 onPress={() => void onReplyDM()}
+                disabled={dmSending}
                 hitSlop={6}>
                 <Ionicons name="chatbubble-ellipses-outline" size={22} color={colors.white} />
                 <Text style={styles.barBtnText}>{t('misc.reply')}</Text>
@@ -737,7 +861,7 @@ export default function StoryViewer() {
                         <Text style={styles.personName}>
                           {v.shown_name}
                         </Text>
-                        <Text style={styles.personTime}>{formatTimeAr(v.viewed_at)}</Text>
+                        <Text style={styles.personTime}>{formatTimeAr(v.viewed_at, 'relative')}</Text>
                       </View>
                     </IntentionalPressable>
                   ))
@@ -764,7 +888,7 @@ export default function StoryViewer() {
                         {c.shown_name}
                       </Text>
                       <Text style={styles.personBody}>{c.body}</Text>
-                      <Text style={styles.personTime}>{formatTimeAr(c.created_at)}</Text>
+                      <Text style={styles.personTime}>{formatTimeAr(c.created_at, 'relative')}</Text>
                     </View>
                   </IntentionalPressable>
                 ))
@@ -835,6 +959,11 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   name: { color: colors.white, fontSize: fonts.sizes.md, fontWeight: fonts.weights.bold },
   time: { color: 'rgba(255,255,255,0.7)', fontSize: fonts.sizes.xs },
+  imageWrap: { flex: 1, width: '100%', backgroundColor: '#000' },
+  imageBackdropDim: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
   image: { flex: 1, width: '100%' },
   loading: { flex: 1, color: colors.white, textAlign: 'center', textAlignVertical: 'center' },
   /** حالة خطأ/انتهاء بملء الشاشة — أيقونة + نص + رجوع/إعادة محاولة */
@@ -911,7 +1040,27 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingTop: spacing.sm,
   },
-  barBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4 },
+  barBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    padding: 4,
+    minHeight: 44,
+    minWidth: 44,
+  },
+  likeBtn: { minHeight: 44, minWidth: 32, alignItems: 'center', justifyContent: 'center' },
+  dmNoticeWrap: { alignItems: 'center', paddingHorizontal: spacing.md, marginBottom: spacing.xs },
+  dmNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  dmNoticeText: { color: colors.white, fontSize: fonts.sizes.sm, fontWeight: fonts.weights.bold },
   barBtnText: {
     color: colors.white,
     fontSize: fonts.sizes.sm,

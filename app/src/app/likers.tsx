@@ -51,7 +51,10 @@ export default function Likers() {
       .from(table)
       .select('user_id')
       .eq(key, id)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      // سقف توسّع: أحدث ٢٠٠ معجَب — من غيره بوست مشهور بيجرّ
+      // آلاف الصفوف وطلب بروفايل لكل واحد بالتسلسل.
+      .limit(200);
     // خطأ الاستعلام (شبكة/خادم) مش خصوصية: الحجب بـ RLS بيرجع
     // فراغًا بلا خطأ. الخطأ = حالة خطأ صادقة، والصفوف المعروضة تفضل.
     if (error) {
@@ -76,17 +79,39 @@ export default function Likers() {
     } else {
       setLocked(false);
     }
-    const out: LikerRow[] = [];
-    for (const r of (data ?? []) as { user_id: string }[]) {
-      const p = await fetchPublicProfile(r.user_id);
-      if (p) {
-        out.push({
-          user_id: r.user_id,
-          profile: p,
-          avatar: await avatarSignedUrl(p.avatar_url),
-        });
+    const likerIds = ((data ?? []) as { user_id: string }[]).map(
+      (r) => r.user_id,
+    );
+    // بروفايلات دفعة واحدة من discover_profiles، واللي مش قابل
+    // للاكتشاف بييجي بـ RPC بالتوازي — بدل طلب لكل معجَب بالتسلسل
+    const profileById = new Map<string, PublicProfile>();
+    if (likerIds.length) {
+      const { data: batch } = await supabase
+        .from('discover_profiles')
+        .select('*')
+        .in('id', likerIds);
+      for (const r of (batch ?? []) as PublicProfile[]) {
+        profileById.set(r.id, r);
       }
+      const missing = likerIds.filter((uid) => !profileById.has(uid));
+      const fetched = await Promise.all(
+        missing.map((uid) => fetchPublicProfile(uid).catch(() => null)),
+      );
+      for (const p of fetched) if (p) profileById.set(p.id, p);
     }
+    const out = (
+      await Promise.all(
+        likerIds.map(async (uid): Promise<LikerRow | null> => {
+          const p = profileById.get(uid);
+          if (!p) return null;
+          return {
+            user_id: uid,
+            profile: p,
+            avatar: await avatarSignedUrl(p.avatar_url),
+          };
+        }),
+      )
+    ).filter((r): r is LikerRow => r !== null);
     setRows(out);
     setLoadError(false);
     setLoaded(true);
@@ -131,7 +156,7 @@ export default function Likers() {
         />
       ) : rows.length === 0 && locked ? (
         <View style={styles.emptyWrap}>
-          <Ionicons name="lock-closed" size={36} color={colors.faint} />
+          <Ionicons name="lock-closed-outline" size={36} color={colors.faint} />
           <Text style={styles.empty}>{ar ? 'حساب خاص' : 'Private account'}</Text>
         </View>
       ) : rows.length === 0 ? (
@@ -155,7 +180,7 @@ export default function Likers() {
                     {r.profile.shown_name}
                   </Text>
                   {(r.profile as { is_private?: boolean }).is_private ? (
-                    <Ionicons name="lock-closed" size={13} color={colors.faint} />
+                    <Ionicons name="lock-closed-outline" size={13} color={colors.faint} />
                   ) : null}
                 </View>
                 {r.profile.username ? (

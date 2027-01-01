@@ -76,7 +76,7 @@ export default function FollowRequests() {
     });
     setBusyId(null);
     if (error) {
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.followRequestFailed'));
       void load();
       return;
     }

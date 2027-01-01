@@ -45,9 +45,7 @@ export default function SetPassword() {
     const res = await setNewPassword(password);
     setBusy(false);
     if (!res.ok) {
-      appAlert(t('common.error'), res.raw ? `${t(res.errorKey)}
-
-${res.raw}` : t(res.errorKey));
+      appAlert(t('common.error'), t(res.errorKey));
       return;
     }
     setDone(true);

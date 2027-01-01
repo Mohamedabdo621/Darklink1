@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from './supabase';
-import { fetchConversations, fetchUnreadCount } from '../services/chat';
+import { fetchConversations, fetchUnreadCountsBatch } from '../services/chat';
 import { ROW_FETCH_TIMEOUT_MS, withTimeout } from './withTimeout';
 
 /** مجموع الرسايل غير المقروءة في كل المحادثات — نفس العدد اللي بيظهر
@@ -32,18 +32,16 @@ export function useUnreadChatsTotal(): number {
             arr.push(c);
             byPeer.set(otherId, arr);
           }
-          const counts = await Promise.all(
-            [...byPeer.values()].map(async (threads) => {
-              const mine = threads.reduce((a, b) =>
-                (a.last_message_at ?? '') >= (b.last_message_at ?? '') ? a : b,
-              );
-              if (!mine) return 0;
-              // فشل عدّ محادثة بيرمي للـ catch الخارجي فيفضل
-              // المجموع القديم كله بدل مجموع ناقص بصفر صالح
-              return await fetchUnreadCount(mine.id, me.id);
-            }),
+          const latest = [...byPeer.values()].map((threads) =>
+            threads.reduce((a, b) =>
+              (a.last_message_at ?? '') >= (b.last_message_at ?? '') ? a : b,
+            ),
           );
-          return counts.reduce((a, b) => a + b, 0);
+          // استعلام واحد لكل المحادثات بدل استعلامين لكل محادثة —
+          // ده بيشتغل مع كل رسالة ريلتايم، فالـ N+1 كان بيضخّم الحمل.
+          // الفشل بيرمي للـ catch الخارجي فيفضل المجموع القديم كله.
+          const counts = await fetchUnreadCountsBatch(latest, me.id, me.id);
+          return [...counts.values()].reduce((a, b) => a + b, 0);
         })(),
         ROW_FETCH_TIMEOUT_MS,
         'unread-total',

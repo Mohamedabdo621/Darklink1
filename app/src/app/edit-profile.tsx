@@ -1,16 +1,17 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
+import { BackHandler, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../lib/direction';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { appAlert } from '../lib/dialog';
 import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
 import * as ImagePicker from 'expo-image-picker';
-import { router } from 'expo-router';
+import { router, useNavigation } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { NeonInput, Screen, Skeleton, ToggleRow } from '../components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
+import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
 import { BirthdatePicker } from '../components/BirthdatePicker';
 import {
   MIN_AGE,
@@ -116,6 +117,9 @@ function EditProfileForm({ profile }: { profile: Profile }) {
   const [avatar, setAvatar] = useState<string | null>(null);
   const [interests, setInterests] = useState<string[]>(profile.interests ?? []);
   const [busy, setBusy] = useState(false);
+  const [photoPermDenied, setPhotoPermDenied] = useState(false);
+  /** تأكيد حفظ هادي جوّه الشاشة بدل تنبيه مقاطع */
+  const [savedQuiet, setSavedQuiet] = useState(false);
   const [usernameErr, setUsernameErr] = useState('');
   const [nameErr, setNameErr] = useState('');
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -167,6 +171,50 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       : changesLeft === null
         ? 'unknown'
         : 'one';
+  // لقطة القيم المحفوظة أصلًا — «فيه تعديلات لسه ما اتحفظتش؟»
+  // بتتحسب منها. الخصوصية والأصدقاء المقربون والصورة بيتحفظوا
+  // فورًا على الخادم، فمش جزء من التحذير.
+  const [initial, setInitial] = useState(() => ({
+    displayName: profile.display_name ?? '',
+    username: profile.username ?? '',
+    bio: profile.bio ?? '',
+    interests: [...(profile.interests ?? [])],
+    birthIso: birthdateIso(
+      parseBirthdateIso(profile.birthdate) ?? defaultBirthdate(),
+    ),
+  }));
+  const dirty =
+    displayName.trim() !== initial.displayName.trim() ||
+    username.trim().toLowerCase() !== initial.username.trim().toLowerCase() ||
+    bio.trim() !== initial.bio.trim() ||
+    interests.length !== initial.interests.length ||
+    interests.some((k, i) => k !== initial.interests[i]) ||
+    birthdateIso(birth) !== initial.birthIso;
+  const dirtyRef = useRef(dirty);
+  const busyRef = useRef(busy);
+  useEffect(() => {
+    dirtyRef.current = dirty;
+    busyRef.current = busy;
+  }, [dirty, busy]);
+  /** خروج مسموح صراحة (حفظ ناجح أو «خروج من غير حفظ») — حارس
+   *  beforeRemove ما يوقفهوش تاني */
+  const allowLeaveRef = useRef(false);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    },
+    [],
+  );
+  // حدث beforeRemove مش في أنواع expo-router العامة — واجهة
+  // صريحة صغيرة للي بنستخدمه بس (منع الخروج + إعادة تنفيذ الإجراء)
+  const navigation = useNavigation() as unknown as {
+    addListener: (
+      event: 'beforeRemove',
+      cb: (e: { preventDefault: () => void; data: { action: unknown } }) => void,
+    ) => () => void;
+    dispatch: (action: unknown) => void;
+  };
   const [friends, setFriends] = useState<FollowUser[]>([]);
   const [friendAvatars, setFriendAvatars] = useState<Record<string, string | null>>({});
   useEffect(() => {
@@ -210,12 +258,17 @@ function EditProfileForm({ profile }: { profile: Profile }) {
 
   const pickPhoto = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
+    if (!perm.granted) {
+      // شرح هادي جوّه الشاشة + زر إعدادات الهاتف، مش رجوع صامت
+      setPhotoPermDenied(true);
+      return;
+    }
+    setPhotoPermDenied(false);
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.8,
+      quality: 1,
     });
     if (res.canceled || !res.assets[0]) return;
     setBusy(true);
@@ -225,15 +278,15 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       setAvatar(res.assets[0].uri);
       await refreshProfile();
     } else {
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.photoUploadFailed'));
     }
   };
 
-  const save = async () => {
+  const save = async (): Promise<boolean> => {
     const uname = username.trim().toLowerCase();
     if (uname && !USERNAME_RE.test(uname)) {
       setUsernameErr(t('editProfile.usernameInvalid'));
-      return;
+      return false;
     }
     setUsernameErr('');
     // المنتقي مقيّد ببوابة ١٦+ وبيطلع تاريخ حقيقي دايمًا — والتحقق
@@ -241,7 +294,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     const iso = birthdateIso(birth);
     if (ageOfBirthdate(birth) < MIN_AGE) {
       setBirthErr(t('completeProfile.underage'));
-      return;
+      return false;
     }
     setBirthErr('');
     const birthChanged = iso !== savedBirthIso;
@@ -265,8 +318,8 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       } catch {
         setBusy(false);
         // فشل الشبكة مش «الاسم متاخد» — الاقتراحات القديمة تفضل
-        appAlert(t('common.error'), t('common.error'));
-        return;
+        appAlert(t('common.error'), t('misc.nameCheckFailed'));
+        return false;
       }
       setBusy(false);
       if (!check.ok) {
@@ -277,7 +330,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
           setNameErr(t('misc.nameTaken'));
           setSuggestions(check.suggestions ?? []);
         }
-        return;
+        return false;
       }
       setSuggestions([]);
     }
@@ -313,14 +366,96 @@ function EditProfileForm({ profile }: { profile: Profile }) {
         } else {
           setUsernameErr(t('editProfile.usernameTaken'));
         }
-      } else appAlert(t('common.error'), t('common.error'));
-      return;
+      } else appAlert(t('common.error'), t('misc.profileSaveFailed'));
+      return false;
     }
     if (savedBirthIso && birthChanged && !birthLocked) setChangesLeft(0);
+    // اللقطة بتتحدث لقيم الحفظ، فالرجوع بعدها بلا تحذير
+    setInitial({
+      displayName,
+      username,
+      bio,
+      interests: [...interests],
+      birthIso: birthdateIso(birth),
+    });
     await refreshProfile();
-    appAlert(t('common.success'), t('editProfile.saved'));
-    router.back();
+    // تأكيد هادي جوّه الشاشة (علامة صح جنب «حفظ») بدل تنبيه
+    // مقاطع، وبعد لحظة بنرجع لوحدنا — لو عدّلت تاني في اللحظة
+    // دي بنفضل مكاننا والتعديل الجديد ما يضيعش.
+    setSavedQuiet(true);
+    if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = setTimeout(() => {
+      savedTimerRef.current = null;
+      if (dirtyRef.current) {
+        setSavedQuiet(false);
+        return;
+      }
+      allowLeaveRef.current = true;
+      router.back();
+    }, 900);
+    return true;
   };
+
+  // أحدث نسخة من الحفظ — مستمعو الرجوع بيتثبتوا مرة واحدة،
+  // فالحفظ من حوار التحذير لازم يقرأ القيم الحالية مش الأولى
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  });
+
+  /** تحذير التعديلات غير المحفوظة عند الرجوع — حفظ / خروج من
+   *  غير حفظ / إلغاء. أثناء الحفظ الجاري الرجوع بيستنى. */
+  const confirmLeave = (onLeave: () => void) => {
+    if (busyRef.current) return;
+    if (!dirtyRef.current) {
+      onLeave();
+      return;
+    }
+    appAlert(t('editProfile.unsavedTitle'), t('editProfile.unsavedBody'), [
+      { text: t('common.save'), onPress: () => void saveRef.current() },
+      {
+        text: t('editProfile.leaveWithoutSaving'),
+        style: 'destructive',
+        onPress: onLeave,
+      },
+      { text: t('common.cancel'), style: 'cancel' },
+    ]);
+  };
+
+  const onBackPress = () =>
+    confirmLeave(() => {
+      allowLeaveRef.current = true;
+      router.back();
+    });
+
+  // زر رجوع الهاتف وإيماءة الرجوع بيعدّوا على نفس التحذير
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (allowLeaveRef.current || !dirtyRef.current) return false;
+      onBackPress();
+      return true;
+    });
+    return () => sub.remove();
+    // onBackPress بيعتمد على refs بس — تثبيته مرة واحدة مقصود
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('beforeRemove', (e) => {
+      if (allowLeaveRef.current || !dirtyRef.current) return;
+      e.preventDefault();
+      // أثناء الحفظ الجاري بنفضل مكاننا لحد ما يخلص
+      if (busyRef.current) return;
+      confirmLeave(() => {
+        allowLeaveRef.current = true;
+        navigation.dispatch(e.data.action);
+      });
+    });
+    return unsubscribe;
+    // confirmLeave بيعتمد على refs وحالة الحفظ — إعادة الربط مع
+    // كل رندر كانت هتكدّس مستمعين
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigation]);
 
   /** تحديث أعمدة خصوصية — فشل = رجوع للقيمة اللي قبلها */
   const updatePrivacy = async (
@@ -333,7 +468,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
       .eq('id', profile.id);
     if (error) {
       revert();
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.privacySaveFailed'));
       return;
     }
     await refreshProfile();
@@ -348,7 +483,7 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     const { error } = await supabase.rpc('set_close_friends', { p_ids: next });
     if (error) {
       setCloseFriends(prev);
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.closeFriendsFailed'));
       return;
     }
     await refreshProfile();
@@ -358,14 +493,29 @@ function EditProfileForm({ profile }: { profile: Profile }) {
     <Screen>
       {/* رجوع + عنوان + حفظ في الطرف */}
       <View style={styles.topBar}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
+        <TouchableOpacity
+          onPress={onBackPress}
+          hitSlop={8}
+          style={styles.topBtn}
+          accessibilityLabel={t('common.back')}>
           <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.topTitle}>{t('editProfile.title')}</Text>
-        <TouchableOpacity onPress={save} disabled={busy} hitSlop={8}>
-          <Text style={[styles.saveText, busy && { opacity: 0.5 }]}>
-            {t('common.save')}
-          </Text>
+        <TouchableOpacity
+          onPress={() => void save()}
+          disabled={busy || (savedQuiet && !dirty)}
+          hitSlop={8}
+          style={styles.topBtn}>
+          {savedQuiet && !dirty ? (
+            <View style={styles.savedRow}>
+              <Ionicons name="checkmark-circle" size={19} color={colors.primaryBright} />
+              <Text style={styles.saveText}>{t('editProfile.saved')}</Text>
+            </View>
+          ) : (
+            <Text style={[styles.saveText, busy && { opacity: 0.5 }]}>
+              {t('common.save')}
+            </Text>
+          )}
         </TouchableOpacity>
       </View>
       <KeyboardAwareScrollView bottomOffset={24} showsVerticalScrollIndicator={false}>
@@ -379,6 +529,9 @@ function EditProfileForm({ profile }: { profile: Profile }) {
             <Text style={styles.changePhoto}>{t('editProfile.changePhoto')}</Text>
           </TouchableOpacity>
         </View>
+        {photoPermDenied ? (
+          <PhotoPermissionNotice onDismiss={() => setPhotoPermDenied(false)} />
+        ) : null}
 
         <NeonInput
           label={t('editProfile.displayName')}
@@ -422,9 +575,21 @@ function EditProfileForm({ profile }: { profile: Profile }) {
             );
           }}
           autoCapitalize="none"
+          maxLength={24}
           error={usernameErr}
           placeholder="shadow_fox"
         />
+        <Text
+          style={{
+            color: username.length >= 24 ? colors.danger : colors.faint,
+            fontSize: fonts.sizes.xs,
+            textAlign: isAppRTL() ? 'left' : 'right',
+            marginTop: -spacing.sm,
+            marginBottom: spacing.xs,
+            fontVariant: ['tabular-nums'],
+          }}>
+          {username.length}/24
+        </Text>
         <Text style={styles.hint}>{t('editProfile.usernameHint')}</Text>
         <NeonInput
           label={t('editProfile.bio')}
@@ -676,6 +841,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   topTitle: { color: colors.text, fontSize: fonts.sizes.lg, fontWeight: fonts.weights.bold },
   saveText: { color: colors.primaryBright, fontWeight: '700', fontSize: fonts.sizes.md },
+  topBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  savedRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   title: {
     color: colors.text,
     fontSize: fonts.sizes.xl,

@@ -30,8 +30,9 @@ import {
   fetchChatListData,
   fetchConversations,
   fetchLastMessage,
-  fetchUnreadCount,
+  fetchUnreadCountsBatch,
   getOrCreateConversation,
+  markAllIncomingDelivered,
   hideConversation,
   toggleConversationFlag,
 } from '../../services/chat';
@@ -254,19 +255,31 @@ export default function Chats() {
     try {
       // الربط بمفتاح الصف مش بالترتيب — الترقيع اللحظي ممكن يعيد
       // ترتيب الصفوف أثناء الجلب
-      const counts = new Map<string, number>(
-        await Promise.all(
-          current.map(async (r): Promise<[string, number]> => [
-            chatRowKey(r),
-            r.conversationId
-              ? await withTimeout(
-                  fetchUnreadCount(r.conversationId, activeIdentityId),
-                  ROW_FETCH_TIMEOUT_MS,
-                  'unread',
-                ).catch(() => r.unread)
-              : r.unread,
-          ]),
+      // استعلامان بس (المحادثات + عدّ مجمّع) بدل استعلامين لكل صف
+      const convs = await withTimeout(
+        fetchConversations(me.id),
+        ROW_FETCH_TIMEOUT_MS,
+        'unread-convs',
+      );
+      const wanted = new Set(
+        current.map((r) => r.conversationId).filter(Boolean) as string[],
+      );
+      const batch = await withTimeout(
+        fetchUnreadCountsBatch(
+          convs.filter((c) => wanted.has(c.id)),
+          me.id,
+          activeIdentityId,
         ),
+        ROW_FETCH_TIMEOUT_MS,
+        'unread',
+      );
+      const counts = new Map<string, number>(
+        current.map((r): [string, number] => [
+          chatRowKey(r),
+          r.conversationId && batch.has(r.conversationId)
+            ? (batch.get(r.conversationId) as number)
+            : r.unread,
+        ]),
       );
       setRows((prev) => {
         if (!prev) return prev;
@@ -295,6 +308,9 @@ export default function Chats() {
     // وبلا صفوف بترجع الهياكل لحد ما المحاولة تخلص
     setLoadError(false);
     try {
+    // الوارد وصل جهازي — علّمه مُسلَّمًا في كل المحادثات (صامت،
+    // بلا انتظار) عشان المرسل يشوف علامتين من غير ما أفتح الشات
+    void markAllIncomingDelivered(me.id);
     const convs = await withTimeout(
       fetchConversations(me.id),
       ROW_FETCH_TIMEOUT_MS,
@@ -350,7 +366,7 @@ export default function Chats() {
           avatar,
           preview: previewFor(last),
           previewIcon: previewIconFor(last),
-          time: last ? formatTimeAr(last.created_at) : '',
+          time: last ? formatTimeAr(last.created_at, 'chatList') : '',
           sortTime: mine?.last_message_at ?? '',
           lastMessageId: last?.id ?? null,
           unread,
@@ -457,7 +473,7 @@ export default function Chats() {
             ...r,
             preview: previewFor(msg),
             previewIcon: previewIconFor(msg),
-            time: formatTimeAr(msg.created_at),
+            time: formatTimeAr(msg.created_at, 'chatList'),
             sortTime: msg.created_at,
             lastMessageId: msg.id,
             mine,
@@ -726,7 +742,7 @@ export default function Chats() {
     });
     if (error) {
       setRows(prevRows);
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.messageRequestFailed'));
     } else if (cacheKey) {
       // نجاح مؤكد — يتسجل حتى لو النتيجة فراغ (رفض آخر طلب)
       void writeTabCache(cacheKey, next, { allowEmpty: true });
@@ -802,7 +818,10 @@ export default function Chats() {
           returnKeyType="search"
         />
         {query ? (
-          <TouchableOpacity onPress={() => setQuery('')} hitSlop={13}>
+          <TouchableOpacity
+            onPress={() => setQuery('')}
+            style={styles.searchClear}
+            accessibilityRole="button">
             <Ionicons name="close-circle" size={18} color={colors.muted} />
           </TouchableOpacity>
         ) : null}
@@ -1032,6 +1051,17 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     paddingVertical: spacing.sm,
     marginBottom: spacing.xs,
+  },
+  // زر مسح البحث: هدف لمس 44×44 صريح (الأيقونة 18 بس) — hitSlop
+  // لوحده كان ممكن يتقص عند حدود الشريط أو يتداخل مع حقل البحث.
+  // الهوامش السالبة بتعوّض الحجم عشان الشريط ما يكبرش بصريًا.
+  searchClear: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: -8,
+    marginEnd: -13,
   },
   searchInput: {
     flex: 1,

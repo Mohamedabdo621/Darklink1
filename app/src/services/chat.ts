@@ -46,7 +46,10 @@ export async function fetchConversations(myId: string): Promise<Conversation[]> 
   const { data, error } = await supabase
     .from('conversations')
     .select('*')
-    .order('last_message_at', { ascending: false });
+    .order('last_message_at', { ascending: false })
+    // سقف توسّع: أحدث ٢٠٠ محادثة بس — من غيره القائمة بتكبر
+    // بلا نهاية مع عدد المستخدمين وبتتنده مع كل رسالة (شارة).
+    .limit(200);
   if (error) throw error;
   const all = (data ?? []) as Conversation[];
   // المحادثات المخفية عني لا تظهر في القائمة (تعود مع أي رسالة جديدة)
@@ -134,13 +137,25 @@ export async function fetchReactions(
 ): Promise<Record<string, { emoji: string; count: number; mine: boolean }[]>> {
   const out: Record<string, { emoji: string; count: number; mine: boolean }[]> = {};
   if (!messageIds.length) return out;
-  const { data, error } = await supabase
-    .from('message_reactions')
-    .select('message_id, user_id, emoji')
-    .in('message_id', messageIds);
-  if (error) throw error;
+  // دفعات ٢٠٠ معرّف: قائمة الرسائل المحملة بتكبر مع التمرير،
+  // وطلب in() واحد ضخم بيضغط على الخادم والرابط.
+  const chunks: string[][] = [];
+  for (let i = 0; i < messageIds.length; i += 200) {
+    chunks.push(messageIds.slice(i, i + 200));
+  }
+  const parts = await Promise.all(
+    chunks.map(async (chunk) => {
+      const { data, error } = await supabase
+        .from('message_reactions')
+        .select('message_id, user_id, emoji')
+        .in('message_id', chunk)
+        .limit(1000);
+      if (error) throw error;
+      return (data ?? []) as ReactionRow[];
+    }),
+  );
   const byMsg = new Map<string, Map<string, string>>();
-  for (const r of (data ?? []) as ReactionRow[]) {
+  for (const r of parts.flat()) {
     const byUser = byMsg.get(r.message_id) ?? new Map<string, string>();
     byUser.set(r.user_id, r.emoji);
     byMsg.set(r.message_id, byUser);
@@ -266,6 +281,47 @@ export async function fetchUnreadCount(
   return count ?? 0;
 }
 
+/** غير المقروء لكل المحادثات باستعلام واحد بدل استعلامين لكل
+ *  محادثة (N+1 كان بيضرب مع كل رسالة ريلتايم في الشارة والقائمة).
+ *  نفس منطق fetchUnreadCount: بعد آخر قراءة ليّ، أو read_at فاضي
+ *  لو مفيش وقت قراءة. الفشل بيرمي والمستدعي يحافظ على القديم. */
+export async function fetchUnreadCountsBatch(
+  convs: Conversation[],
+  myId: string,
+  excludeSenderId: string,
+): Promise<Map<string, number>> {
+  const map = new Map<string, number>(convs.map((c) => [c.id, 0]));
+  if (!convs.length) return map;
+  const readAtByConv = new Map(convs.map((c) => [c.id, myReadAt(c, myId)]));
+  const readAts = [...readAtByConv.values()].filter((v): v is string => !!v);
+  const earliest = readAts.length ? readAts.sort()[0] : null;
+  const convIds = convs.map((c) => c.id);
+  for (let i = 0; i < convIds.length; i += 100) {
+    let q = supabase
+      .from('messages')
+      .select('conversation_id, created_at, read_at')
+      .in('conversation_id', convIds.slice(i, i + 100))
+      .neq('sender_id', excludeSenderId);
+    q = earliest
+      ? q.or(`read_at.is.null,created_at.gt.${earliest}`)
+      : q.is('read_at', null);
+    const { data, error } = await q
+      .order('created_at', { ascending: false })
+      .limit(5000);
+    if (error) throw error;
+    for (const r of (data ?? []) as {
+      conversation_id: string;
+      created_at: string;
+      read_at: string | null;
+    }[]) {
+      const readAt = readAtByConv.get(r.conversation_id);
+      const isUnread = readAt ? r.created_at > readAt : r.read_at === null;
+      if (isUnread) map.set(r.conversation_id, (map.get(r.conversation_id) ?? 0) + 1);
+    }
+  }
+  return map;
+}
+
 /** بيانات صفوف قائمة الشاتات دفعة واحدة بدل ٣ طلبات لكل صف بالتسلسل:
  *  بروفايلات الأطراف من discover_profiles بـ in() (واللي مش قابل
  *  للاكتشاف بييجي بـ RPC بالتوازي)، آخر رسالة لكل محادثة من استعلام
@@ -354,7 +410,11 @@ export async function fetchChatListData(
     q = earliest
       ? q.or(`read_at.is.null,created_at.gt.${earliest}`)
       : q.is('read_at', null);
-    const { data, error } = await q;
+    // سقف توسّع: أحدث ٥٠٠٠ غير مقروءة كفاية للشارة/الصفوف،
+    // ومن غيره حساب متراكم قديم بيجرّ كل رسائله كل فتح.
+    const { data, error } = await q
+      .order('created_at', { ascending: false })
+      .limit(5000);
     if (error) throw error;
     for (const r of (data ?? []) as { conversation_id: string; created_at: string; read_at: string | null }[]) {
       const readAt = readAtByConv.get(r.conversation_id);
@@ -526,6 +586,43 @@ export async function fetchMessagesBefore(
 
 export async function markConversationRead(conversationId: string): Promise<void> {
   await supabase.rpc('mark_conversation_read', { p_conversation: conversationId });
+}
+
+/** تعليم رسايل الطرف التاني في المحادثة إنها وصلت جهازي (مرة واحدة
+ *  خادميًا). الوصول بيحصل حتى لو إيصالات القراءة مقفولة — زي واتساب:
+ *  قفل الإيصالات بيخفي القراءة بس، مش الوصول. فشل صامت دايمًا. */
+export async function markMessagesDelivered(conversationId: string): Promise<void> {
+  try {
+    await supabase.rpc('mark_messages_delivered', {
+      p_conversation_id: conversationId,
+    });
+  } catch {
+    // صامت: المحاولة الجاية عند فتح الشات/القائمة هتعلّمها
+  }
+}
+
+/** تعليم كل الوارد غير المُسلَّم في كل المحادثات دفعة واحدة — عند
+ *  تحميل قائمة المحادثات، عشان المرسل يشوف علامتين حتى لو ما فتحتش
+ *  الشات نفسه. استعلام واحد لمعرفة المحادثات المعنية، وبعدها RPC
+ *  لكل محادثة بالتوازي. فشل صامت. */
+export async function markAllIncomingDelivered(myId: string): Promise<void> {
+  try {
+    const { data, error } = await supabase
+      .from('messages')
+      .select('conversation_id')
+      .is('delivered_at', null)
+      .neq('sender_id', myId)
+      .limit(500);
+    if (error || !data?.length) return;
+    const convIds = [
+      ...new Set(
+        (data as { conversation_id: string }[]).map((r) => r.conversation_id),
+      ),
+    ];
+    await Promise.all(convIds.map((id) => markMessagesDelivered(id)));
+  } catch {
+    // صامت
+  }
 }
 
 async function insertMessage(
@@ -812,10 +909,10 @@ export async function uploadChatFile(
   // خطأ محاولة سابقة ما يتفسّرش على إنه سبب فشل الرفع ده
   clearChatSendError();
   try {
-    // الصور بس بتتضغط (أطول ضلع 1080 @ 80%) — الفيديو والصوت بيترفعوا زي ما هم.
+    // الصور بس بتتضغط (أطول ضلع 1920 @ 90%) — الفيديو والصوت بيترفعوا زي ما هم.
     const uploadUri =
       contentType.startsWith('image/')
-        ? await compressImage(localUri, { maxSide: 1080, quality: 0.8 })
+        ? await compressImage(localUri, { maxSide: 1920, quality: 0.9 })
         : localUri;
     // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
     // صور البوستات) فالرفع كان ممكن يحفظ نص بدل الملف.
@@ -1009,7 +1106,7 @@ export async function sendChatMediaFile(
   try {
     const uploadUri =
       opts.contentType.startsWith('image/')
-        ? await compressImage(opts.localUri, { maxSide: 1080, quality: 0.8 })
+        ? await compressImage(opts.localUri, { maxSide: 1920, quality: 0.9 })
         : opts.localUri;
     const plain = await readLocalFileBytes(uploadUri);
     const { ciphertext, key, nonce } = encryptMediaBytes(plain);
@@ -1275,10 +1372,18 @@ export async function fetchHiddenMessageIds(
 /** تعديل رسالة نصية عادية خاصة بي. الرسائل المشفرة (سيجنال)
  *  ما بتتعدلش: كتابة النص المعدّل عادي على السيرفر كانت هتسرّبه
  *  وتكسر التشفير، فالرفض هنا وفي الواجهة معًا. */
+export const EDIT_WINDOW_MS = 15 * 60 * 1000;
+
 export async function editMessage(
   messageId: string,
   body: string,
+  createdAt?: string,
 ): Promise<boolean> {
+  // بعد 15 دقيقة الرفض صامت — الزر بيختفي من الواجهة أصلًا،
+  // والسيرفر بيفرض نفس الحد بـ trigger (edit_window_expired).
+  if (createdAt && Date.now() - new Date(createdAt).getTime() > EDIT_WINDOW_MS)
+    return false;
+  const cutoff = new Date(Date.now() - EDIT_WINDOW_MS).toISOString();
   const { data, error } = await supabase
     .from('messages')
     .update({
@@ -1286,6 +1391,7 @@ export async function editMessage(
       edited_at: new Date().toISOString(),
     })
     .eq('id', messageId)
+    .gte('created_at', cutoff)
     .or('enc_version.is.null,enc_version.neq.3')
     .select('id');
   // رفض صامت (صفر صفوف) مش نجاح — زي سياسات التفاعل قبل إصلاحها

@@ -21,6 +21,7 @@ import { BlurTargetView, BlurView } from 'expo-blur';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
+import * as Clipboard from 'expo-clipboard';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -37,7 +38,7 @@ import { SmoothSheet } from '../../components/SmoothSheet';
 import { OnceIcon } from '../../components/OnceIcon';
 import { VideoPlaceholder } from '../../components/VideoPlaceholder';
 import { Avatar } from '../../components/Avatar';
-import { formatTimeAr } from '../../lib/format';
+import { formatTimeAr, lastSeenLabelText } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
 import type { Message, PublicProfile, ReplyPreview, Story } from '../../lib/types';
@@ -61,9 +62,11 @@ import { readChatCache, writeChatCache } from '../../lib/chatMessageCache';
 import { loadDataSaver } from '../../lib/dataSaver';
 import { onSignalDecrypted } from '../../lib/signal';
 import { useComposerBottomMargin } from '../../lib/composerKeyboardMargin';
+import { focusComposerInput } from '../../lib/focusComposer';
 import {
   chatSendErrorMessage,
   editMessage,
+  EDIT_WINDOW_MS,
   fetchHiddenMessageIds,
   fetchMessages,
   fetchMessagesBefore,
@@ -73,6 +76,7 @@ import {
   getLastChatSendError,
   hideMessageForMe,
   markConversationRead,
+  markMessagesDelivered,
   deleteViewOnceStorage,
   markViewOnceViewed,
   mediaSignedUrl,
@@ -85,6 +89,8 @@ import {
   resolveEncryptedMediaUri,
 } from '../../services/chat';
 import { dismissNotificationsForConversation } from '../../services/push';
+import { setActiveConversation } from '../../lib/activeChat';
+import { clearConversationMessageNotifications } from '../../services/notifications';
 import { avatarSignedUrl } from '../../services/profile';
 import { storySignedUrl } from '../../services/stories';
 import {
@@ -147,6 +153,7 @@ function withMyReaction(
       REACTION_EMOJIS.indexOf(b.emoji as (typeof REACTION_EMOJIS)[number]),
   );
 }
+
 /** كلامنا (نص رسائلنا) أبيض واضح صريح — بلا شفافية ولا لون ثيم */
 const MINE_TEXT = '#ffffff';
 /** قياس الفقاعة الحقيقي على الشاشة لحظة الضغطة المطولة — منه بتترسم
@@ -654,6 +661,32 @@ export default function ChatScreen({
   const [editing, setEditing] = useState<Message | null>(null);
   const [editText, setEditText] = useState('');
   const editSavingRef = useRef(false);
+  /** نبضة عند انتهاء نافذة التعديل (15 دقيقة) عشان زر «تعديل»
+   *  يختفي لحظيًا والقائمة مفتوحة أو الشات مفتوح، من غير إعادة فتح */
+  const [, setEditWindowTick] = useState(0);
+  const canEditMessage = (m: Message) =>
+    isMyIdentityId(m.sender_id) &&
+    m.type === 'text' &&
+    m.enc_version !== 3 &&
+    !m.is_deleted &&
+    Date.now() - new Date(m.created_at).getTime() <= EDIT_WINDOW_MS;
+  useEffect(() => {
+    const target =
+      editing ??
+      (actionMsg && canEditMessage(actionMsg) ? actionMsg : null);
+    if (!target) return;
+    const remain =
+      new Date(target.created_at).getTime() + EDIT_WINDOW_MS - Date.now();
+    if (remain <= 0) return;
+    const timer = setTimeout(() => {
+      setEditWindowTick((x) => x + 1);
+      // انتهت النافذة وأنا بعدّل: الخروج صامت، بلا تنبيه
+      setEditing((cur) => (cur?.id === target.id ? null : cur));
+      setEditText((cur) => (editing?.id === target.id ? '' : cur));
+    }, remain + 50);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, actionMsg]);
   const [dataSaver, setDataSaver] = useState(false);
   const [loadedIds, setLoadedIds] = useState<Record<string, boolean>>({});
   /** الرسالة المتظللة بعد النطّ ليها من اقتباس (وميض ذهبي ~1.6 ثانية) */
@@ -1275,13 +1308,20 @@ export default function ChatScreen({
       } else {
         setOther(null);
       }
-      // فشل فحص الحظر مش «غير محظور»: الحالة تفضل مجهولة (null)
-      // وبانر صريح يبان، والخادم هو الحكم عند الإرسال.
-      try {
-        setBlockedByMe(await isBlockedByMe(me.id, oid));
-      } catch {
-        setBlockedByMe(null);
-      }
+      // فحص الحظر صامت تمامًا: بيشتغل في الخلفية من غير ما يعطّل
+      // فتح الشات، والمستخدم ما يشوفش أي رسالة أثناء التحقق أو عند
+      // فشل عابر — إعادة محاولة صامتة، و«محظور» بتظهر بس لو مؤكدة.
+      void (async () => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            setBlockedByMe(await isBlockedByMe(me.id, oid));
+            return;
+          } catch {
+            if (attempt < 2)
+              await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+          }
+        }
+      })();
       setMuted(((conv.muted_for ?? []) as string[]).some((x) => identityIds.includes(x)));
       const priv = conv as {
         request_state?: 'pending' | 'accepted' | 'declined' | null;
@@ -1298,6 +1338,9 @@ export default function ChatScreen({
       );
     }
     const msgs = await fetchMessages(conversationId, activeIdentityId);
+    // الرسايل وصلت جهازي — علّمها مُسلَّمة حتى لو إيصالات القراءة
+    // مقفولة (الوصول غير القراءة، زي واتساب). صامت وبلا انتظار.
+    void markMessagesDelivered(conversationId);
     // نجاح الجلب = القائمة مؤكدة من الخادم، فراغها بعد كده حقيقي
     serverConfirmedConvRef.current = conversationId;
     // استبعد الرسايل اللي المستخدم خفاها لنفسه ("الحذف لدي")
@@ -1497,10 +1540,15 @@ export default function ChatScreen({
   useFocusEffect(
     useCallback(() => {
       void ensureRecPrepared().catch(() => {});
+      // نظام الإشعارات: وانت جوه الشات رسائله ما تعملش إشعار
+      // ولا شارة، وفتحه يمسح إشعارات رسائله القديمة من القائمة
+      setActiveConversation(conversationId);
+      if (me) void clearConversationMessageNotifications(me.id, conversationId);
       // كل رجوع للشات يعيد تحميل المحادثة وحالتها والرسائل —
       // حالة قديمة/فشل سابق ما يفضلش معلّق على الشاشة
       void load();
-    }, [ensureRecPrepared, load]),
+      return () => setActiveConversation(null);
+    }, [ensureRecPrepared, load, conversationId, me]),
   );
 
   // v1.6.0 — لما عنصر معلّق يتبعت بنجاح، شيله من العرض
@@ -1586,6 +1634,8 @@ export default function ChatScreen({
     online?: boolean;
     last_seen_label?: string | null;
   } | null;
+  // وصف آخر ظهور مترجم بلغة التطبيق — الخام (within_week) ما يظهرش أبدًا
+  const otherLastSeenLabel = lastSeenLabelText(otherPresence?.last_seen_label);
   useEffect(() => {
     const calc = () =>
       setOtherOnline(
@@ -1666,6 +1716,14 @@ export default function ChatScreen({
             if (payload.eventType === 'INSERT') {
               loadStoryInfo([r]);
               if (!isMyIdentityId(r.sender_id)) {
+                void markMessagesDelivered(conversationId);
+                // الإشعار اللي اتولد للرسالة دي وانت جوه الشات
+                // يتعلم مقروء فورًا فما يظهرش في القائمة ولا الشارة
+                if (me) {
+                  setTimeout(() => {
+                    void clearConversationMessageNotifications(me.id, conversationId);
+                  }, 1500);
+                }
                 if (receiptsRef.current) markConversationRead(conversationId);
                 // ردّ فعلًا: الطرف التاني بطل يكتب
                 setTyping(false);
@@ -1917,8 +1975,11 @@ export default function ChatScreen({
   const startReply = useCallback((m: Message) => {
     if (m.is_deleted) return;
     setReplyTo(m);
+    setAttachOpen(false);
     Haptics.selectionAsync().catch(() => {});
-    setTimeout(() => inputRef.current?.focus(), 60);
+    // الكيبورد يطلع فورًا مع الرد (سحب أو قائمة — القائمة بتتقفل
+    // الأول عبر closeAction): تركيز قوي مشترك مع باقي أسطح الرد
+    focusComposerInput(inputRef);
   }, []);
 
   /** تثبيت/إلغاء تثبيت رسالة — RPC هو المسار الوحيد لأن تريجر
@@ -1932,7 +1993,7 @@ export default function ChatScreen({
         p_pinned: next,
       });
       if (error) {
-        appAlert(t('common.error'), t('common.error'));
+        appAlert(t('common.error'), t('misc.pinMessageFailed'));
         return;
       }
       // تحديث متفائل — الريلتايم (UPDATE) هيأكّده للطرفين
@@ -2189,12 +2250,13 @@ export default function ChatScreen({
   const dayLabel = useCallback(
     (iso: string) => {
       if (dayKey(iso) === dayKey(new Date().toISOString())) return t('chat.today');
-      return new Date(iso).toLocaleDateString(
-        i18n.language === 'ar' ? 'ar-EG' : 'en-GB',
-        { day: 'numeric', month: 'long', year: 'numeric' },
-      );
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      if (dayKey(iso) === dayKey(yesterday.toISOString())) return t('chat.yesterday');
+      // تاريخ بأرقام لاتينية وبلا ثوانٍ — مش ar-EG (أرقام عربية مشرقية)
+      return formatTimeAr(iso, 'date');
     },
-    [dayKey, i18n.language, t],
+    [dayKey, t],
   );
 
   const handleMediaPress = useCallback(
@@ -2394,7 +2456,26 @@ export default function ChatScreen({
     ({ item, index }: { item: Message | OutboxItem; index: number }) => {
       // رسالة معلّقة (أوفلاين) — فقاعة شفافة بعلامة ساعة
       if ('localId' in item) {
-        return <PendingBubble item={item} onRetry={retryPending} />;
+        // معلّقة أول رسالة في يومها (مثلًا بعد نص الليل أوفلاين):
+        // فاصل اليوم فوقها زي أي رسالة — بعدها في JSX عشان inverted
+        const nextItem = listData[index + 1];
+        const nextIso = !nextItem
+          ? null
+          : 'localId' in nextItem
+            ? new Date(nextItem.createdAt).toISOString()
+            : nextItem.created_at;
+        const itemIso = new Date(item.createdAt).toISOString();
+        const showPendingDay = !nextIso || dayKey(nextIso) !== dayKey(itemIso);
+        return (
+          <>
+            <PendingBubble item={item} onRetry={retryPending} />
+            {showPendingDay ? (
+              <View style={styles.datePill}>
+                <Text style={styles.datePillText}>{dayLabel(itemIso)}</Text>
+              </View>
+            ) : null}
+          </>
+        );
       }
       const mine = isMyIdentityId(item.sender_id);
       // فاصل التاريخ فوق أول رسالة في اليوم (الأقدم في المجموعة)
@@ -2450,10 +2531,12 @@ export default function ChatScreen({
           <Text style={styles.datePillText}>{dayLabel(item.created_at)}</Text>
         </View>
       ) : null;
+      // القائمة inverted: ترتيب الإخوات جوه الخلية بيبان معكوس
+      // بصريًا، فالفاصل بيترسم بعد الفقاعة عشان يظهر فوقها
+      // (قبل أول رسالة في اليوم) — إصلاح لقطة Alex 2027-01-01
       if (item.is_deleted) {
         return (
           <>
-            {pill}
             <View
               style={{
                 alignSelf: mine ? 'flex-end' : 'flex-start',
@@ -2462,12 +2545,12 @@ export default function ChatScreen({
               }}>
               {bubble}
             </View>
+            {pill}
           </>
         );
       }
       return (
         <>
-          {pill}
           <Swipeable
             ref={(r) => {
               if (r) swipeRefs.current.set(item.id, r);
@@ -2495,6 +2578,7 @@ export default function ChatScreen({
             }}>
             {bubble}
           </Swipeable>
+          {pill}
         </>
       );
     },
@@ -2616,14 +2700,12 @@ export default function ChatScreen({
     // الرسائل المشفرة ما بتتعدلش — التعديل كان هيكتب النص عادي
     if (m.type !== 'text' || m.is_deleted || m.enc_version === 3)
       return;
-    const ageMs = Date.now() - new Date(m.created_at).getTime();
-    if (ageMs > 15 * 60 * 1000) {
-      appAlert(t('common.error'), t('chat.editExpired'));
+    // بعد 15 دقيقة الزر مختفي أصلًا — الرفض هنا صامت احتياطيًا
+    if (Date.now() - new Date(m.created_at).getTime() > EDIT_WINDOW_MS)
       return;
-    }
     setEditing(m);
     setEditText(m.body ?? '');
-    setTimeout(() => inputRef.current?.focus(), 60);
+    focusComposerInput(inputRef);
   };
 
   const saveEdit = async () => {
@@ -2633,7 +2715,7 @@ export default function ChatScreen({
     editSavingRef.current = true;
     let ok = false;
     try {
-      ok = await editMessage(target.id, body);
+      ok = await editMessage(target.id, body, target.created_at);
     } catch {
       ok = false;
     } finally {
@@ -2642,7 +2724,7 @@ export default function ChatScreen({
     if (!ok) {
       // وضع التعديل والنص يفضلوا زي ما هم — كانوا بيتمسحوا قبل
       // الحفظ فالنص المعدّل يضيع لو فشل.
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.editMessageFailed'));
       return;
     }
     setEditing(null);
@@ -2727,7 +2809,7 @@ export default function ChatScreen({
     if (!perm.granted) return;
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      quality: 0.85,
+      quality: 1,
     });
     if (res.canceled || !res.assets[0]) return;
     const asset = res.assets[0];
@@ -2823,7 +2905,7 @@ export default function ChatScreen({
     });
     if (error) {
       setRequestStatus(prev);
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.messageRequestFailed'));
     }
   };
 
@@ -2839,18 +2921,26 @@ export default function ChatScreen({
     });
     if (error) {
       setMediaDlBlocked(!next);
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.mediaDownloadBlockFailed'));
     }
   };
 
   const onBlockToggle = async () => {
-    if (!otherId || blockedByMe === null) {
-      if (blockedByMe === null) appAlert(t('common.error'));
-      return;
+    if (!otherId) return;
+    // الحالة لسه مش مؤكدة: إعادة فحص صامتة بدل أي تنبيه، ولو فضلت
+    // مجهولة نكمل مسار الحظر العادي والخادم هو الحكم.
+    let known = blockedByMe;
+    if (known === null) {
+      try {
+        known = await isBlockedByMe(me.id, otherId);
+        setBlockedByMe(known);
+      } catch {
+        known = null;
+      }
     }
     setMenuOpen(false);
     // فك الحظر فوري بلا تأكيد — التأكيد قبل الحظر بس (ضغطة مقصودة).
-    if (blockedByMe) {
+    if (known) {
       if (await unblockUser(me.id, otherId)) {
         setBlockedByMe(false);
       }
@@ -2864,6 +2954,12 @@ export default function ChatScreen({
         onPress: async () => {
           if (await blockUser(me.id, otherId)) {
             setBlockedByMe(true);
+          } else {
+            try {
+              setBlockedByMe(await isBlockedByMe(me.id, otherId));
+            } catch {
+              // صامت — الحالة هتتأكد في الفتحة الجاية
+            }
           }
         },
       },
@@ -2942,8 +3038,8 @@ export default function ChatScreen({
               <Text style={styles.statusTyping}>{t('chat.typing')}</Text>
             ) : otherOnline ? (
               <Text style={styles.statusOnline}>{t('chat.online')}</Text>
-            ) : otherPresence?.last_seen_label ? (
-              <Text style={styles.statusSeen}>{otherPresence.last_seen_label}</Text>
+            ) : otherLastSeenLabel ? (
+              <Text style={styles.statusSeen}>{otherLastSeenLabel}</Text>
             ) : other?.last_seen_at ? (
               <Text style={styles.statusSeen}>
                 {`${t('chat.lastSeen')} ${formatTimeAr(other.last_seen_at)}`}
@@ -3135,14 +3231,6 @@ export default function ChatScreen({
         </View>
       ) : null}
 
-      {blockedByMe === null && otherId ? (
-        <View style={styles.blockedBar}>
-          <Text style={{ color: colors.muted }}>
-            {L('chat.blockUnknown', 'مش قادرين نتأكد من حالة الحظر دلوقتي', "Couldn't verify block status right now")}
-          </Text>
-        </View>
-      ) : null}
-
       {/* منطقة الإدخال */}
       {blockedByMe ? (
         <View style={styles.blockedBar}>
@@ -3274,58 +3362,73 @@ export default function ChatScreen({
               الضغط على الكاميرا بيفتح قائمة المرفقات فوق الكبسولة
               (معرض/كاميرا/فيديو)، والضغط بره أو عليها تاني بيقفلها. */}
           {pendingPhoto && phase === 'idle' && !editing ? (
-            <View style={styles.photoPreview}>
-              <Image
-                source={{ uri: pendingPhoto.uri }}
-                style={styles.photoPreviewImg}
-                resizeMode="cover"
-              />
-              <TouchableOpacity
-                onPress={() => {
-                  setPendingPhoto(null);
-                  setPhotoViewOnce(false);
-                }}
-                style={styles.photoPreviewClose}
-                hitSlop={8}
-                accessibilityLabel={t('chat.viewOnceClose')}>
-                <Ionicons name="close" size={20} color="#ffffff" />
-              </TouchableOpacity>
-              {/* شريط إرسال بنفس لغة الشيتات: سطح صلب هادي،
-                  مرة واحدة حبّة موسومة، وإرسال بنفسجي صلب */}
-              <View style={styles.photoPreviewBar}>
-                <View style={{ flex: 1 }} />
-                <TouchableOpacity
-                  onPress={() => setPhotoViewOnce((v) => !v)}
-                  hitSlop={6}
-                  style={[
-                    styles.photoPreviewOnce,
-                    photoViewOnce && styles.photoPreviewOnceOn,
-                  ]}
-                  accessibilityLabel={t('chat.viewOnce')}
-                  accessibilityState={{ selected: photoViewOnce }}>
-                  <OnceIcon size={26} active={photoViewOnce} />
-                  <Text
+            <Modal
+              visible
+              transparent={false}
+              animationType="fade"
+              onRequestClose={() => {
+                setPendingPhoto(null);
+                setPhotoViewOnce(false);
+              }}>
+              <View
+                style={[
+                  styles.photoPreview,
+                  {
+                    paddingTop: insets.top + spacing.md,
+                    paddingBottom: insets.bottom + spacing.md,
+                  },
+                ]}>
+                <View style={styles.photoPreviewTop}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setPendingPhoto(null);
+                      setPhotoViewOnce(false);
+                    }}
+                    style={styles.photoPreviewClose}
+                    hitSlop={8}
+                    accessibilityLabel={t('chat.viewOnceClose')}>
+                    <Ionicons name="close" size={22} color={colors.text} />
+                  </TouchableOpacity>
+                </View>
+                <Image
+                  source={{ uri: pendingPhoto.uri }}
+                  style={styles.photoPreviewImg}
+                  resizeMode="contain"
+                />
+                <View style={styles.photoPreviewBar}>
+                  <TouchableOpacity
+                    onPress={() => setPhotoViewOnce((v) => !v)}
+                    hitSlop={6}
                     style={[
-                      styles.photoPreviewOnceText,
-                      photoViewOnce && styles.photoPreviewOnceTextOn,
-                    ]}>
-                    {t('chat.viewOnce')}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => void sendPendingPhoto()}
-                  style={styles.photoPreviewSend}
-                  accessibilityLabel={t('misc.a11ySend')}>
-                  <Ionicons
-                    name="paper-plane"
-                    size={17}
-                    color="#ffffff"
-                    style={{ transform: [{ scaleX: isRTL ? -1 : 1 }] }}
-                  />
-                  <Text style={styles.photoPreviewSendText}>{t('common.send')}</Text>
-                </TouchableOpacity>
+                      styles.photoPreviewOnce,
+                      photoViewOnce && styles.photoPreviewOnceOn,
+                    ]}
+                    accessibilityLabel={t('chat.viewOnce')}
+                    accessibilityState={{ selected: photoViewOnce }}>
+                    <OnceIcon size={26} active={photoViewOnce} />
+                    <Text
+                      style={[
+                        styles.photoPreviewOnceText,
+                        photoViewOnce && styles.photoPreviewOnceTextOn,
+                      ]}>
+                      {t('chat.viewOnce')}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => void sendPendingPhoto()}
+                    style={styles.photoPreviewSend}
+                    accessibilityLabel={t('misc.a11ySend')}>
+                    <Ionicons
+                      name="paper-plane"
+                      size={17}
+                      color="#ffffff"
+                      style={{ transform: [{ scaleX: isRTL ? -1 : 1 }] }}
+                    />
+                    <Text style={styles.photoPreviewSendText}>{t('common.send')}</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
-            </View>
+            </Modal>
           ) : null}
           <Reanimated.View style={[styles.composer, composerMarginStyle]}>
             {phase === 'recording' ? (
@@ -3414,7 +3517,7 @@ export default function ChatScreen({
                 {phase === 'recording' ? (
                   <Reanimated.View pointerEvents="none" style={[styles.recLockColumn, lockColumnStyle]}>
                     <Ionicons
-                      name={recZone === 'lock' ? 'lock-closed' : 'lock-open-outline'}
+                      name={recZone === 'lock' ? 'lock-closed-outline' : 'lock-open-outline'}
                       size={24}
                       color={colors.primaryBright}
                     />
@@ -3495,11 +3598,13 @@ export default function ChatScreen({
             const rowCount =
               // رد + تثبيت (مرة واحدة: رد بس — لا تثبيت ولا حفظ ولا نسخ ولا إعادة توجيه)
               (actionMsg.is_deleted ? 0 : actionMsg.view_once ? 1 : 2) +
-              (isMyIdentityId(actionMsg.sender_id) &&
+              (!actionMsg.is_deleted &&
+              !actionMsg.view_once &&
               actionMsg.type === 'text' &&
-              !actionMsg.is_deleted
+              !!actionMsg.body
                 ? 1
-                : 0) + // تعديل
+                : 0) + // نسخ (رسائل مكتوبة بس)
+              (canEditMessage(actionMsg) ? 1 : 0) + // تعديل (15 دقيقة بس)
               (actionMsg.is_deleted ? 0 : 1) + // حذف
               (!isMyIdentityId(actionMsg.sender_id) ? 1 : 0) + // إبلاغ
               1; // إلغاء
@@ -3672,6 +3777,21 @@ export default function ChatScreen({
                       <Text style={styles.actionRowText}>{t('chat.reply')}</Text>
                     </TouchableOpacity>
                   ) : null}
+                  {!actionMsg.is_deleted &&
+                  !actionMsg.view_once &&
+                  actionMsg.type === 'text' &&
+                  !!actionMsg.body ? (
+                    <TouchableOpacity
+                      style={styles.actionRow}
+                      onPress={() => {
+                        void Clipboard.setStringAsync(actionMsg.body as string);
+                        void Haptics.selectionAsync().catch(() => {});
+                        closeAction();
+                      }}>
+                      <Ionicons name="copy-outline" size={19} color={colors.primaryBright} />
+                      <Text style={styles.actionRowText}>{t('common.copy')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
                   {!actionMsg.is_deleted && !actionMsg.view_once ? (
                     <TouchableOpacity
                       style={styles.actionRow}
@@ -3685,10 +3805,7 @@ export default function ChatScreen({
                       </Text>
                     </TouchableOpacity>
                   ) : null}
-                  {isMyIdentityId(actionMsg.sender_id) &&
-                  actionMsg.type === 'text' &&
-                  actionMsg.enc_version !== 3 &&
-                  !actionMsg.is_deleted ? (
+                  {canEditMessage(actionMsg) ? (
                     <TouchableOpacity
                       style={styles.actionRow}
                       onPress={() => {
@@ -3816,11 +3933,7 @@ export default function ChatScreen({
                 color={blockedByMe ? colors.primaryBright : colors.danger}
               />
               <Text style={[styles.sheetRowText, { color: colors.danger }]}>
-                {blockedByMe === null
-                  ? L('chat.blockUnknown', 'حالة الحظر غير مؤكدة', 'Block status unverified')
-                  : blockedByMe
-                    ? t('chat.menuUnblock')
-                    : t('chat.menuBlock')}
+                {blockedByMe ? t('chat.menuUnblock') : t('chat.menuBlock')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.sheetRow} onPress={onReportUser}>
@@ -4307,7 +4420,7 @@ function ViewOnceVoicePlayer({
             alignItems: 'center',
             justifyContent: 'center',
           }}>
-          <Ionicons name="mic" size={11} color={colors.primaryBright} />
+          <Ionicons name="mic-outline" size={12} color={colors.primaryBright} />
         </View>
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -4636,7 +4749,7 @@ const MessageBubble = React.memo(function MessageBubble({
           onLongPress={handleLongPress}>
           {story.type === 'image' ? (
             storyThumbUrl ? (
-              <Image source={{ uri: storyThumbUrl }} style={styles.storyThumb} resizeMode="cover" />
+              <Image source={{ uri: storyThumbUrl }} style={styles.storyThumb} resizeMode="contain" />
             ) : (
               <View style={[styles.storyThumb, styles.storyThumbPlaceholder]}>
                 <Ionicons name="image-outline" size={18} color={colors.muted} />
@@ -4683,13 +4796,18 @@ const MessageBubble = React.memo(function MessageBubble({
   /** الوقت + التعديل — وعلامتا القراءة أيقونة خط رفيع صغيرة جنبه
       جوه الفقاعة (وفوق الوسائط في حبّة الوقت) زي المعاينة */
   const metaText = `${time}${m.edited_at ? ` • ${t('chat.edited')}` : ''}`;
+  // حالات الصح (طلب Alex): اتبعتت = علامة واحدة هادية، وصلت
+  // جهاز المستلم فعلًا (delivered_at خادمي) = علامتين بدون لون،
+  // اتقرت = علامتين سماوي مضيء
+  const delivered = !!m.delivered_at || !!m.read_at;
+  const read = !!m.read_at && receiptsOn;
   const ticksEl =
     mine && !m.is_deleted ? (
       <Ionicons
-        name={m.read_at ? 'checkmark-done' : 'checkmark'}
-        size={15}
-        color={m.read_at && receiptsOn ? colors.primaryPale : '#9CA3AF'}
-        style={{ opacity: m.read_at && receiptsOn ? 1 : 0.85 }}
+        name={delivered ? 'checkmark-done' : 'checkmark'}
+        size={16}
+        color={read ? '#7DD3FC' : 'rgba(255,255,255,0.65)'}
+        style={{ opacity: read ? 1 : 0.85 }}
       />
     ) : null;
   /** شريط تعليق مدمج تحت الصورة داخل نفس الفقاعة: التعليق يمين،
@@ -4808,7 +4926,7 @@ const MessageBubble = React.memo(function MessageBubble({
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}>
-                  <Ionicons name="mic" size={11} color={colors.primaryBright} />
+                  <Ionicons name="mic-outline" size={12} color={colors.primaryBright} />
                 </View>
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -5068,7 +5186,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const isMedia = item.type === 'image' || item.type === 'video';
-  // حل تلقائي صامت: الفقاعة دايمًا «جاري الإرسال» بساعة انتظار،
+  // حل تلقائي صامت: الفقاعة بساعة انتظار هادية بلا أي كلمة،
   // مفيش حالة فشل ولا طلب تدخل — الإعادة شغالة في الخلفية.
   const failed = false;
   const label =
@@ -5076,7 +5194,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
       ? item.body ?? ''
       : item.type === 'voice'
         ? t('chat.voiceNote')
-        : t('chat.sending');
+        : t('chat.photo');
   // إيموجي بس معلّق: من غير فقاعة زي واتساب
   if (item.type === 'text' && isEmojiOnly(item.body ?? '')) {
     return (
@@ -5099,15 +5217,12 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
             marginTop: 3,
           }}>
           <Ionicons name={failed ? 'alert-circle-outline' : 'time-outline'} size={11} color={failed ? colors.danger : colors.muted} />
-          <Text style={[styles.time, { marginTop: 0, color: failed ? colors.danger : undefined }]}>
-            {failed ? t('chat.sendFailedRetry') : t('chat.sending')}
-          </Text>
         </View>
       </Pressable>
     );
   }
   // صورة معلّقة: الصورة نفسها من الملف المحلي فورًا (مش أيقونة
-  // «جاري الإرسال») وحبّة الحالة فوقها — الرفع شغال في الخلفية
+  // أي كلمة) وساعة هادية فوقها — الرفع شغال في الخلفية
   if (item.type === 'image' && item.localUri) {
     return (
       <Pressable
@@ -5125,9 +5240,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
             size={11}
             color={failed ? colors.danger : colors.white}
           />
-          <Text style={styles.mediaTimeText}>
-            {failed ? t('chat.sendFailedRetry') : t('chat.sending')}
-          </Text>
+
         </View>
       </Pressable>
     );
@@ -5178,9 +5291,6 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry }: { ite
             marginTop: 3,
           }}>
           <Ionicons name={failed ? 'alert-circle-outline' : 'time-outline'} size={11} color={colors.onPrimary} />
-          <Text style={[styles.time, { color: MINE_TEXT, marginTop: 0 }]}>
-            {failed ? t('chat.sendFailedRetry') : t('chat.sending')}
-          </Text>
         </View>
       </LinearGradient>
     </Pressable>
@@ -5478,7 +5588,14 @@ const makeStyles = (colors: ThemeColors) => {
     paddingVertical: 5,
     marginBottom: 5,
   },
-  storyThumb: { width: 40, height: 40, borderRadius: radius.sm },
+  // الصورة كاملة (contain) على خلفية هادية تملأ الفراغ حوالينها
+  // بدل قصّها — نفس سطح بديل التحميل تحتها
+  storyThumb: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surfaceLight,
+  },
   storyThumbPlaceholder: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -5501,12 +5618,8 @@ const makeStyles = (colors: ThemeColors) => {
    *  فمفيش backgroundColor هنا؛ بلا إطار ولا توهج ولا ظل */
   bubbleMine: {
     borderBottomEndRadius: 7,
-    // ظل بنفسجي ناعم خفيف (شكل ٣) — من لون الثيم الأساسي
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 4,
+    // بلا ظل: elevation على LinearGradient بلا backgroundColor بيرسم
+    // مستطيل غامق مزاح جنب الفقاعة على أندرويد (ملحوظة أليكس)
   },
   /** فقاعة «بيكتب دلوقتي»: سطح هادي + ٣ نقط (زي المعاينة) */
   typingRow: {
@@ -5929,40 +6042,30 @@ const makeStyles = (colors: ThemeColors) => {
   },
   /** معاينة صورة قبل الإرسال: الصورة + أيقونة ١ جنب إرسال تحتها */
   photoPreview: {
-    marginHorizontal: spacing.md,
-    marginBottom: spacing.sm,
-    borderRadius: 22,
-    overflow: 'hidden',
-    backgroundColor: colors.surfaceLight,
+    flex: 1,
+    backgroundColor: colors.sheet,
+    paddingHorizontal: spacing.md,
   },
-  photoPreviewImg: { width: '100%', height: 230 },
+  photoPreviewTop: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    paddingBottom: spacing.sm,
+  },
+  photoPreviewImg: { flex: 1, width: '100%' },
   photoPreviewClose: {
-    position: 'absolute',
-    top: 10,
-    end: 10,
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.surfaceLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
   photoPreviewBar: {
-    position: 'absolute',
-    start: spacing.sm,
-    end: spacing.sm,
-    bottom: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing.sm,
-    padding: spacing.sm,
-    backgroundColor: colors.sheet,
-    borderRadius: 20,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.28,
-    shadowRadius: 16,
-    elevation: 8,
+    paddingTop: spacing.md,
   },
   photoPreviewOnce: {
     height: 44,

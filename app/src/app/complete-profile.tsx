@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { appAlert } from '../lib/dialog';
 import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
 import { Avatar } from '../components/Avatar';
+import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
 import { BirthdatePicker } from '../components/BirthdatePicker';
 import {
   MIN_AGE,
@@ -71,6 +72,7 @@ export default function CompleteProfile() {
   const [busy, setBusy] = useState(false);
   // null = لسه مختارش: تحت ١٨ يبدأ خاص، وغيره عام
   const [isPrivateChoice, setIsPrivateChoice] = useState<boolean | null>(null);
+  const [photoPermDenied, setPhotoPermDenied] = useState(false);
 
   // تعبئة الصورة من الملف لو موجودة
   useEffect(() => {
@@ -128,18 +130,24 @@ export default function CompleteProfile() {
   const pickPhoto = async () => {
     if (!profile) return;
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
+    if (!perm.granted) {
+      // شرح هادي جوّه الشاشة + زر إعدادات الهاتف، مش رجوع صامت
+      setPhotoPermDenied(true);
+      return;
+    }
+    setPhotoPermDenied(false);
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.8,
+      quality: 1,
     });
     if (res.canceled || !res.assets[0]) return;
     setBusy(true);
     const path = await uploadAvatar(profile.id, res.assets[0].uri);
     setBusy(false);
     if (path) setAvatar(res.assets[0].uri);
+    else appAlert(t('common.error'), t('misc.photoUploadFailed'));
   };
 
   const toggleInterest = (key: string) => {
@@ -175,7 +183,7 @@ export default function CompleteProfile() {
           });
         } catch {
           // فشل الشبكة مش «الاسم متاخد» — الاقتراحات القديمة تفضل
-          appAlert(t('common.error'), t('common.error'));
+          appAlert(t('common.error'), t('misc.nameCheckFailed'));
           return;
         }
         if (!check.ok) {
@@ -260,7 +268,7 @@ export default function CompleteProfile() {
           });
         return;
       }
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.profileSaveFailed'));
       return;
     }
     if (savedBirthIso && iso !== savedBirthIso) setChangesLeft(0);
@@ -458,6 +466,9 @@ export default function CompleteProfile() {
                 </Text>
               </TouchableOpacity>
             </View>
+            {photoPermDenied ? (
+              <PhotoPermissionNotice onDismiss={() => setPhotoPermDenied(false)} />
+            ) : null}
             <NeonInput
               label={`${t('completeProfile.bio')} (${t('common.optional')})`}
               value={bio}

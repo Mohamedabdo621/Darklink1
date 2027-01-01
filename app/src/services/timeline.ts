@@ -93,11 +93,11 @@ export async function createPost(
   let mediaPath: string | null = null;
   if (mediaUri) {
     try {
-      // الصور بس بتتضغط (أطول ضلع 1080 @ 80%) — الفيديو والصوت بيترفعوا زي ما هم.
+      // الصور بس بتتضغط (أطول ضلع 1920 @ 90%) — الفيديو والصوت بيترفعوا زي ما هم.
       // الـ URI المضغوط JPEG فالامتداد بيبقى jpg والـ contentType بيبقى image/jpeg.
       const uploadUri =
         mediaType === 'image'
-          ? await compressImage(mediaUri, { maxSide: 1080, quality: 0.8 })
+          ? await compressImage(mediaUri, { maxSide: 1920, quality: 0.9 })
           : mediaUri;
       // بايتات حقيقية من الملف — fetch().blob() بيرجع الملف المحلي
       // كنص (text/plain) فالرفع كان بيحفظ نص بدل الصورة.
@@ -198,7 +198,7 @@ export async function pickPostImage(): Promise<string | null> {
   if (!perm.granted) return null;
   const res = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['images'],
-    quality: 0.7,
+    quality: 1,
   });
   if (res.canceled || !res.assets[0]) return null;
   return res.assets[0].uri;

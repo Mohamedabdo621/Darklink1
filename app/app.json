@@ -42,21 +42,21 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "DARKLINK needs camera access so you can take photos to share in chats.",
-          "microphonePermission": "DARKLINK needs microphone access only while you record a voice note."
+          "cameraPermission": "يحتاج DARKLINK إلى الكاميرا عشان تصوّر صور تشاركها في المحادثات والقصص.",
+          "microphonePermission": "يحتاج DARKLINK إلى الميكروفون بس وقت ما تسجّل رسالة صوتية."
         }
       ],
       [
         "expo-image-picker",
         {
-          "cameraPermission": "DARKLINK needs camera access so you can take photos to share.",
-          "photosPermission": "DARKLINK needs access to your photos so you can send them in chats and set a profile picture."
+          "cameraPermission": "يحتاج DARKLINK إلى الكاميرا عشان تصوّر صور تشاركها في المحادثات والقصص.",
+          "photosPermission": "يحتاج DARKLINK إلى صورك عشان تبعتها في المحادثات وتحط صورة بروفايل."
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "DARKLINK needs microphone access only while you record a voice note."
+          "microphonePermission": "يحتاج DARKLINK إلى الميكروفون بس وقت ما تسجّل رسالة صوتية."
         }
       ],
       "expo-status-bar",
@@ -79,6 +79,7 @@
         }
       ],
       "expo-secure-store",
+      "expo-sharing",
       [
         "expo-sqlite",
         {
@@ -104,8 +105,8 @@
       [
         "expo-media-library",
         {
-          "photosPermission": "DARKLINK needs access to your photos so you can post stories.",
-          "savePhotosPermission": "DARKLINK needs permission to save media to your gallery."
+          "photosPermission": "يحتاج DARKLINK إلى صورك عشان تنشر قصص ومنشورات.",
+          "savePhotosPermission": "يحتاج DARKLINK إذن يحفظ الصور في معرضك."
         }
       ]
     ],

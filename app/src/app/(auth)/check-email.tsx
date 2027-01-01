@@ -35,12 +35,12 @@ export default function CheckEmail() {
         mode === 'signup' ? await resendConfirmation(email) : await requestPasswordReset(email);
       if (!res.ok) {
         // فشل صريح: يظهر للمستخدم والعداد ما يتصفّرش كأنه نجح — يقدر يعيد على طول
-        appAlert(t('common.error'), res.raw ? `${t(res.errorKey)}\n\n${res.raw}` : t(res.errorKey));
+        appAlert(t('common.error'), t(res.errorKey));
         return;
       }
       setSeconds(30);
     } catch {
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.resendEmailFailed'));
     } finally {
       setBusy(false);
     }

@@ -95,7 +95,8 @@ export async function fetchBlockedUsers(myId: string): Promise<string[]> {
   const { data, error } = await supabase
     .from('blocks')
     .select('blocked_id')
-    .eq('blocker_id', myId);
+    .eq('blocker_id', myId)
+    .limit(1000);
   if (error) throw error;
   return (data ?? []).map((r) => r.blocked_id as string);
 }

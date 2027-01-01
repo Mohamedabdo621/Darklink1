@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Redirect, router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../components/ui';
+import { formatTimeAr } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -14,17 +15,14 @@ import { fonts, spacing } from '../theme';
 export default function Suspended() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { session, suspended, signOut } = useAuth();
 
   if (!session) return <Redirect href="/(auth)/login" />;
   if (!suspended) return <Redirect href="/(tabs)/home" />;
 
   const expiryText = suspended.expiresAt
-    ? new Date(suspended.expiresAt).toLocaleDateString(
-        i18n.language === 'ar' ? 'ar-EG' : 'en-GB',
-        { day: 'numeric', month: 'long', year: 'numeric' },
-      )
+    ? formatTimeAr(suspended.expiresAt, 'date')
     : t('suspended.permanent');
 
   return (

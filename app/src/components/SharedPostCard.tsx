@@ -160,12 +160,12 @@ export function SharedPostCard({
         </Text>
       </View>
       {mediaType === 'image' || mediaType === 'video' ? (
-        <View style={styles.mediaWrap}>
+        <View style={[styles.mediaWrap, mine && styles.mediaWrapMine]}>
           {mediaUrl && mediaType === 'image' ? (
             <Image
               source={{ uri: mediaUrl }}
               style={styles.media}
-              resizeMode="cover"
+              resizeMode="contain"
             />
           ) : (
             <View style={[styles.media, styles.mediaPlaceholder]}>
@@ -231,7 +231,14 @@ const makeStyles = (colors: ThemeColors) =>
     name: { fontSize: fonts.sizes.sm, fontWeight: '700' },
     username: { fontSize: fonts.sizes.xs, marginTop: 1 },
     kind: { fontSize: fonts.sizes.xs, fontWeight: '600' },
-    mediaWrap: { borderRadius: radius.md, overflow: 'hidden' },
+    // إطار هادي: الصورة كاملة (contain) والخلفية تملأ الفراغ
+    // حوالينها بدل قصّها — على فقاعتي أفتح سنة (mediaWrapMine)
+    mediaWrap: {
+      borderRadius: radius.md,
+      overflow: 'hidden',
+      backgroundColor: colors.surfaceLight,
+    },
+    mediaWrapMine: { backgroundColor: 'rgba(255,255,255,0.10)' },
     media: { width: '100%', height: 176 },
     mediaPlaceholder: {
       alignItems: 'center',

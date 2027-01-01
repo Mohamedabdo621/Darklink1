@@ -10,7 +10,7 @@ import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
 
 /**
- * ورقة «+»: منشور / ريلز / ستوري — بلا صف إلغاء.
+ * ورقة «+»: منشور / ستوري — بلا صف إلغاء.
  * بتقفل باللمس بره أو السحب لتحت، وبتتزحلق لتحت بسلاسة
  * (نفس سطح/مقبض/خلفية شيتات التطبيق في AppDialog).
  */
@@ -50,7 +50,7 @@ export default function CreateSheet({
     {
       key: 'story',
       icon: 'camera-outline',
-      label: t('reels.story'),
+      label: t('storyCreate.story'),
       go: () => router.push('/story-new'),
     },
   ];

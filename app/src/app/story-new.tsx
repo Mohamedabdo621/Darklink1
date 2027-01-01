@@ -10,7 +10,14 @@ import { NeonButton, Screen } from '../components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
+import { clearDraft, loadDraft, saveDraft } from '../lib/drafts';
+import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+} from 'react-native-reanimated';
 import { compressImage } from '../lib/compressImage';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
@@ -20,33 +27,33 @@ import { fonts, spacing } from '../theme';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 
-/** قص مركزي لنسبة أبعاد معينة — بيرمي خطأ لو فشل (مفيش رجوع صامت للأصل). */
-async function cropToAspect(
+/** قص المنطقة الظاهرة بس لما المستخدم كبّر/حرّك الصورة بنفسه.
+ *  لو الصورة كلها ظاهرة بترجع الأصل كامل من غير أي قص. */
+async function cropVisibleRect(
   uri: string,
-  width: number,
-  height: number,
-  target: number,
-): Promise<{ uri: string; width: number; height: number }> {
-  if (!(width > 0 && height > 0)) throw new Error('bad image size');
-  const ratio = width / height;
-  if (Math.abs(ratio - target) <= 0.01) return { uri, width, height };
-  let cropW = width;
-  let cropH = height;
-  let ox = 0;
-  let oy = 0;
-  if (ratio > target) {
-    cropW = Math.round(height * target);
-    ox = Math.round((width - cropW) / 2);
-  } else {
-    cropH = Math.round(width / target);
-    oy = Math.round((height - cropH) / 2);
-  }
+  imgW: number,
+  imgH: number,
+  winW: number,
+  winH: number,
+  scale: number,
+  tx: number,
+  ty: number,
+): Promise<string> {
+  const fit = Math.min(winW / imgW, winH / imgH);
+  const eff = fit * scale;
+  const visW = winW / eff;
+  const visH = winH / eff;
+  if (visW >= imgW - 1 && visH >= imgH - 1) return uri;
+  const cropW = Math.min(imgW, Math.round(visW));
+  const cropH = Math.min(imgH, Math.round(visH));
+  const ox = Math.max(0, Math.min(imgW - cropW, Math.round(imgW / 2 - visW / 2 - tx / eff)));
+  const oy = Math.max(0, Math.min(imgH - cropH, Math.round(imgH / 2 - visH / 2 - ty / eff)));
   const cropped = await ImageManipulator.manipulate(uri)
     .crop({ originX: ox, originY: oy, width: cropW, height: cropH })
     .renderAsync();
-  const saved = await cropped.saveAsync({ format: SaveFormat.JPEG });
+  const saved = await cropped.saveAsync({ format: SaveFormat.JPEG, compress: 0.92 });
   if (!saved.uri) throw new Error('crop failed');
-  return { uri: saved.uri, width: cropW, height: cropH };
+  return saved.uri;
 }
 
 /** إنشاء قصة جديدة (نصية أو صورة) — تختفي بعد ٢٤ ساعة */
@@ -93,13 +100,159 @@ export default function StoryNew() {
   const [audience, setAudience] = useState<'all' | 'close_friends'>('all');
   // قصة صورة: الصورة المختارة + التعليق (caption) قبل النشر
   const [imageUri, setImageUri] = useState<string | null>(null);
+  const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
+  // تحويل الصورة في المحرر: تكبير وتحريك بالإصبعين، الافتراضي كاملة
+  const imgScale = useSharedValue(1);
+  const imgTx = useSharedValue(0);
+  const imgTy = useSharedValue(0);
+  const savedScale = useSharedValue(1);
+  const savedTx = useSharedValue(0);
+  const savedTy = useSharedValue(0);
+  const pinch = Gesture.Pinch()
+    .onUpdate((e) => {
+      imgScale.value = Math.max(1, Math.min(4, savedScale.value * e.scale));
+    })
+    .onEnd(() => {
+      savedScale.value = imgScale.value;
+      if (imgScale.value <= 1.01) {
+        imgScale.set(1);
+        savedScale.set(1);
+        imgTx.set(0);
+        imgTy.set(0);
+        savedTx.set(0);
+        savedTy.set(0);
+      }
+    });
+  const pan = Gesture.Pan()
+    .onUpdate((e) => {
+      if (imgScale.value <= 1.01) return;
+      imgTx.value = savedTx.value + e.translationX;
+      imgTy.value = savedTy.value + e.translationY;
+    })
+    .onEnd(() => {
+      savedTx.value = imgTx.value;
+      savedTy.value = imgTy.value;
+    });
+  const imgGesture = Gesture.Simultaneous(pinch, pan);
+  const imgAnimStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: imgTx.value },
+      { translateY: imgTy.value },
+      { scale: imgScale.value },
+    ],
+  }));
   const [caption, setCaption] = useState('');
+  const [photoPermDenied, setPhotoPermDenied] = useState(false);
+  // مسودتا نص القصة وتعليق صورتها (نفس نمط مسودات الشات في
+  // lib/drafts): محفوظتان محليًا ومعزولتان بالحساب، كل واحدة في
+  // خانة لوحدها، وبيرجعوا لما تفتح الشاشة تاني، وكل واحدة بتتمسح
+  // بعد نشر قصتها. الصورة نفسها مش جزء من المسودة.
+  const accountId = me?.id ?? '';
+  const textRef = useRef('');
+  const captionRef = useRef('');
+  const draftTimersRef = useRef<Record<string, ReturnType<typeof setTimeout> | null>>({});
+  const pendingDraftsRef = useRef<Record<string, { accountId: string; text: string }>>({});
+  const draftLoadedForRef = useRef<string | null>(null);
+  const publishedRef = useRef<Record<string, boolean>>({});
+
+  // استرجاع المسودتين عند فتح الشاشة (أو تبديل الحساب): نص حساب
+  // سابق ما يفضلش ظاهر، والاسترجاع ما يكتبش فوق كتابة بدأت.
+  useEffect(() => {
+    if (!accountId) return;
+    if (draftLoadedForRef.current === accountId) return;
+    const switching = draftLoadedForRef.current !== null;
+    draftLoadedForRef.current = accountId;
+    if (switching) {
+      textRef.current = '';
+      captionRef.current = '';
+      setText('');
+      setCaption('');
+    }
+    void loadDraft(accountId, 'story-text')
+      .then((d) => {
+        if (draftLoadedForRef.current === accountId && textRef.current === '' && d) {
+          const v = d.slice(0, 200);
+          textRef.current = v;
+          setText(v);
+        }
+      })
+      .catch(() => {});
+    void loadDraft(accountId, 'story-caption')
+      .then((d) => {
+        if (draftLoadedForRef.current === accountId && captionRef.current === '' && d) {
+          const v = d.slice(0, 200);
+          captionRef.current = v;
+          setCaption(v);
+        }
+      })
+      .catch(() => {});
+  }, [accountId]);
+
+  // خروج من الشاشة: احفظ أي مسودة مؤجلة فورًا (إلا اللي اتنشرت).
+  useEffect(
+    () => () => {
+      for (const slot of Object.keys(draftTimersRef.current)) {
+        const timer = draftTimersRef.current[slot];
+        if (timer) clearTimeout(timer);
+      }
+      draftTimersRef.current = {};
+      const pending = pendingDraftsRef.current;
+      pendingDraftsRef.current = {};
+      for (const [slot, entry] of Object.entries(pending)) {
+        if (!publishedRef.current[slot]) {
+          void saveDraft(entry.accountId, slot, entry.text);
+        }
+      }
+    },
+    [],
+  );
+
+  /** حفظ مسودة مؤجل 500ms زي الشات — الحساب والخانة والنص ملتقطين
+   *  وقت الكتابة، فتبديل حساب ما يخلطش المسودات. */
+  const scheduleDraftSave = (slot: string, value: string) => {
+    publishedRef.current[slot] = false;
+    if (!accountId) return;
+    const pending = { accountId, text: value };
+    pendingDraftsRef.current[slot] = pending;
+    const timer = draftTimersRef.current[slot];
+    if (timer) clearTimeout(timer);
+    draftTimersRef.current[slot] = setTimeout(() => {
+      draftTimersRef.current[slot] = null;
+      if (pendingDraftsRef.current[slot] === pending) {
+        delete pendingDraftsRef.current[slot];
+      }
+      void saveDraft(pending.accountId, slot, pending.text);
+    }, 500);
+  };
+
+  /** القصة اتنشرت: مسودتها تتمسح وما ترجعش بحفظ مؤجل أو عند الخروج. */
+  const clearPublishedDraft = (slot: string) => {
+    publishedRef.current[slot] = true;
+    const timer = draftTimersRef.current[slot];
+    if (timer) {
+      clearTimeout(timer);
+      draftTimersRef.current[slot] = null;
+    }
+    delete pendingDraftsRef.current[slot];
+    if (accountId) void clearDraft(accountId, slot);
+  };
+
+  const onChangeStoryText = (v: string) => {
+    const value = v.slice(0, 200);
+    setText(value);
+    textRef.current = value;
+    scheduleDraftSave('story-text', value);
+  };
+
+  const onChangeCaption = (v: string) => {
+    const value = v.slice(0, 200);
+    setCaption(value);
+    captionRef.current = value;
+    scheduleDraftSave('story-caption', value);
+  };
 
   if (!me) return <Screen>{null}</Screen>;
 
-  /** نسبة أبعاد الشاشة — الصورة بتتقص عليها قبل الرفع عشان تملا
-   *  شاشة العارض من الحافة للحافة من غير أي جزء يعدي برّه الشاشة. */
-  const screenAspect = winW / winH;
 
   const postText = async () => {
     if (!text.trim()) {
@@ -130,30 +283,35 @@ export default function StoryNew() {
       }
       return;
     }
-    if (!error) router.back();
-    else appAlert(t('common.error'), t('common.error'));
+    if (!error) {
+      clearPublishedDraft('story-text');
+      router.back();
+    } else appAlert(t('common.error'), t('misc.storyPublishFailed'));
   };
 
   const pickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
+    if (!perm.granted) {
+      // شرح هادي جوّه الشاشة + زر إعدادات الهاتف، مش رجوع صامت
+      setPhotoPermDenied(true);
+      return;
+    }
+    setPhotoPermDenied(false);
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      // إطار القص بنفس نسبة الشاشة — اللي بيتقص هنا هو اللي هيتنشر.
-      allowsEditing: true,
-      aspect: [9, 16],
-      quality: 0.85,
+      // بلا قص إجباري: الصورة بتتاخد كاملة، والمحرر عندنا بيظبطها
+      quality: 1,
     });
     if (res.canceled || !res.assets[0]) return;
     const asset = res.assets[0];
-    // قص فوري على مقاس الشاشة — المعاينة بتعرض الصورة النهائية بالظبط
-    // زي ما هتتنشر؛ لو القص فشل بنوقف هنا (مفيش رفع للأصل من غير قص).
-    try {
-      const cropped = await cropToAspect(asset.uri, asset.width, asset.height, screenAspect);
-      setImageUri(cropped.uri);
-    } catch {
-      appAlert(t('common.error'), t('misc.storyCropFailed'));
-    }
+    imgScale.set(1);
+    savedScale.set(1);
+    imgTx.set(0);
+    imgTy.set(0);
+    savedTx.set(0);
+    savedTy.set(0);
+    setImageSize({ width: asset.width, height: asset.height });
+    setImageUri(asset.uri);
   };
 
   const postImage = async () => {
@@ -162,8 +320,21 @@ export default function StoryNew() {
     publishControlRef.current = control;
     setBusy(true);
     try {
-    // ضغط قبل الرفع: أطول ضلع 1080 @ 80% — مع الحفاظ على نسبة الأبعاد.
-    const uri = await compressImage(imageUri, { maxSide: 1080, quality: 0.8 });
+    // لو كبّر/حرّك: نقص المنطقة الظاهرة بس؛ غير كده الأصل كامل.
+    const framed = imageSize
+      ? await cropVisibleRect(
+          imageUri,
+          imageSize.width,
+          imageSize.height,
+          winW,
+          winH,
+          imgScale.value,
+          imgTx.value,
+          imgTy.value,
+        )
+      : imageUri;
+    // ضغط قبل الرفع: أطول ضلع 2048 @ 92% — مع الحفاظ على نسبة الأبعاد.
+    const uri = await compressImage(framed, { maxSide: 2048, quality: 0.92 });
     if (control.cancelled) return;
     const bytes = await readLocalFileBytes(uri);
     const stored = await uploadMediaWithProgress('stories', `${me.id}/${Date.now()}.jpg`, bytes, 'image/jpeg', {
@@ -200,10 +371,12 @@ export default function StoryNew() {
       }
       if (!ok) await deleteMedia('stories', stored);
     }
-    if (ok) router.back();
-    else appAlert(t('common.error'), t('common.error'));
+    if (ok) {
+      clearPublishedDraft('story-caption');
+      router.back();
+    } else appAlert(t('common.error'), t('misc.storyPublishFailed'));
     } catch {
-      if (!control.cancelled) appAlert(t('common.error'), t('common.error'));
+      if (!control.cancelled) appAlert(t('common.error'), t('misc.storyPublishFailed'));
     } finally {
       if (publishControlRef.current === control) publishControlRef.current = null;
       setBusy(false);
@@ -212,7 +385,9 @@ export default function StoryNew() {
 
   const cancelImage = () => {
     setImageUri(null);
-    setCaption('');
+    setImageSize(null);
+    // التعليق مسودة محفوظة — إلغاء الصورة ما يمسحهوش، بيتمسح
+    // بعد النشر بس
   };
 
   /** اختيار جمهور الستوري: الكل / مقربون — شرائح نصية، النشطة بنفسجية */
@@ -254,7 +429,22 @@ export default function StoryNew() {
   if (imageUri) {
     return (
       <View style={styles.editorRoot}>
-        <Image source={{ uri: imageUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        {/* خلفية مموهة تملا الشاشة والصورة كاملة فوقها — بلا قص وبلا فراغ.
+            كبّر وحرّك بإصبعين لو عايز تقرّب جزء معين. */}
+        <Image
+          source={{ uri: imageUri }}
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
+          blurRadius={40}
+        />
+        <View style={styles.editorDim} />
+        <GestureDetector gesture={imgGesture}>
+          <Animated.Image
+            source={{ uri: imageUri }}
+            style={[StyleSheet.absoluteFill, imgAnimStyle]}
+            resizeMode="contain"
+          />
+        </GestureDetector>
         <View style={[styles.editorTop, { paddingTop: insets.top + spacing.sm }]}>
           <TouchableOpacity onPress={cancelImage} hitSlop={10} style={styles.editorClose}>
             <Ionicons name="close" size={20} color={colors.white} />
@@ -265,7 +455,7 @@ export default function StoryNew() {
           {/* تعليق قصة الصورة: من غير أي صندوق أو إطار — بس خط المؤشر | زي واتساب */}
           <TextInput
             value={caption}
-            onChangeText={(v) => setCaption(v.slice(0, 200))}
+            onChangeText={onChangeCaption}
             placeholder={t('misc.storyCaptionPlaceholder')}
             placeholderTextColor="rgba(255,255,255,0.6)"
             style={styles.editorCaption}
@@ -295,7 +485,7 @@ export default function StoryNew() {
       <View style={styles.textStage}>
         <TextInput
           value={text}
-          onChangeText={setText}
+          onChangeText={onChangeStoryText}
           placeholder={t('stories.newText')}
           placeholderTextColor={colors.faint}
           style={styles.input}
@@ -305,6 +495,9 @@ export default function StoryNew() {
       </View>
 
       <View style={{ gap: spacing.sm, paddingBottom: spacing.md }}>
+        {photoPermDenied ? (
+          <PhotoPermissionNotice onDismiss={() => setPhotoPermDenied(false)} />
+        ) : null}
         {audienceRow(false)}
         <NeonButton title={t('stories.post')} onPress={postText} loading={busy} />
         <NeonButton
@@ -358,6 +551,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   /** محرر صورة الستوري — ملء الشاشة */
   editorRoot: { flex: 1, backgroundColor: '#000' },
+  editorDim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.35)' },
   editorTop: {
     position: 'absolute',
     top: 0,

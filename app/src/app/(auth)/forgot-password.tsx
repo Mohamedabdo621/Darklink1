@@ -28,9 +28,7 @@ export default function ForgotPassword() {
     const res = await requestPasswordReset(email);
     setBusy(false);
     if (!res.ok) {
-      appAlert(t('common.error'), res.raw ? `${t(res.errorKey)}
-
-${res.raw}` : t(res.errorKey));
+      appAlert(t('common.error'), t(res.errorKey));
       return;
     }
     router.push({ pathname: '/(auth)/check-email', params: { email, mode: 'recovery' } });

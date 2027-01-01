@@ -472,6 +472,8 @@ function makeRelay(myId: string) {
         .eq('target_user_id', userId)
         .eq('target_device_id', deviceId)
         .order('created_at', { ascending: true })
+        // أقدم ٥٠٠ ظرف معلّق في الدفعة — الباقي بيوصل ريلتايم/فتح جاي
+        .limit(500)
         .then(({ data }) => (data ?? []).forEach(deliver));
       return () => {
         stopped = true;

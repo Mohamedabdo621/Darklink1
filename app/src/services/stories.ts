@@ -13,13 +13,17 @@ export interface StoryGroup {
 }
 
 export async function fetchStories(): Promise<Story[]> {
+  // سقف توسّع: أحدث ٣٠٠ ستوري نشطة (تنازلي ثم قلب للأقدم-أولًا
+  // زي ما المستدعين متعودين) — من غيره كل ستوريهات المنصة
+  // النشطة بتنزل لكل مستخدم مع كل فتح للرئيسية.
   const { data, error } = await supabase
     .from('stories')
     .select('*')
     .gt('expires_at', new Date().toISOString())
-    .order('created_at', { ascending: true });
+    .order('created_at', { ascending: false })
+    .limit(300);
   if (error) throw error;
-  return (data ?? []) as Story[];
+  return ((data ?? []) as Story[]).reverse();
 }
 
 export async function createTextStory(
@@ -138,7 +142,11 @@ export async function fetchMyViewedStoryIds(myId: string): Promise<Set<string>> 
   const { data, error } = await supabase
     .from('story_views')
     .select('story_id')
-    .eq('viewer_id', myId);
+    .eq('viewer_id', myId)
+    // الستوري بتنتهي بعد يوم؛ مشاهدات آخر ٤٨ ساعة كفاية للبرواز.
+    // من غيره كل مشاهدات العمر بتنزل مع كل فتح للرئيسية.
+    .gte('viewed_at', new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString())
+    .limit(1000);
   if (error) throw error;
   if (!data) return new Set();
   return new Set((data as { story_id: string }[]).map((r) => r.story_id));

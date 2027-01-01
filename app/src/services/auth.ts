@@ -7,9 +7,11 @@ import { supabase } from '../lib/supabase';
 // بتعديل قوالب الإيميل مع المرسل الافتراضي، فاخترنا تدفق اللينك (قرار Alex 2026-11-24).
 // اللينك يفتح auth-callback (عنوان ويب على المتصفح، وعنوان التطبيق على الموبايل)
 // ونكمل الجلسة من هناك.
+// الخطأ بيرجع بمفتاح ترجمة بس — نص الخادم الإنجليزي الخام
+// ما يوصلش للواجهة أبدًا (كان بيظهر تحت الرسالة العربية).
 export type AuthResult =
   | { ok: true; needsConfirm: boolean }
-  | { ok: false; errorKey: string; raw?: string };
+  | { ok: false; errorKey: string };
 
 export type AuthLinkIntent = 'signup' | 'recovery';
 export type LinkResult =
@@ -47,15 +49,59 @@ async function getIntent(): Promise<AuthLinkIntent> {
   }
 }
 
-function mapError(message: string): string {
-  const m = message.toLowerCase();
-  if (m.includes('invalid login credentials')) return 'auth.invalidCredentials';
-  if (m.includes('email not confirmed')) return 'auth.emailNotConfirmed';
-  if (m.includes('already registered') || m.includes('already been registered'))
+/**
+ * تحويل خطأ الخادم لمفتاح ترجمة ودود بلغة التطبيق — أي خطأ
+ * مش معروف بيقع على رسالة عامة، ونص الخادم نفسه ما بيظهرش.
+ */
+function mapError(error: { message?: string; code?: string } | string): string {
+  const message = typeof error === 'string' ? error : (error.message ?? '');
+  const code = typeof error === 'string' ? '' : (error.code ?? '');
+  const m = `${code} ${message}`.toLowerCase();
+  if (m.includes('invalid login credentials') || m.includes('invalid_credentials'))
+    return 'auth.invalidCredentials';
+  if (m.includes('email not confirmed') || m.includes('email_not_confirmed'))
+    return 'auth.emailNotConfirmed';
+  if (
+    m.includes('already registered') ||
+    m.includes('already been registered') ||
+    m.includes('user_already_exists') ||
+    m.includes('email_exists')
+  )
     return 'auth.emailInUse';
-  if (m.includes('token') || m.includes('otp') || m.includes('code') || m.includes('expired'))
+  if (m.includes('weak_password') || m.includes('password should be') || m.includes('password is too weak'))
+    return 'auth.weakPassword';
+  if (m.includes('same_password') || m.includes('should be different from the old'))
+    return 'auth.samePassword';
+  if (m.includes('signup_disabled') || m.includes('signups not allowed'))
+    return 'auth.signupsDisabled';
+  if (
+    m.includes('rate limit') ||
+    m.includes('rate_limit') ||
+    m.includes('too many') ||
+    m.includes('over_email_send') ||
+    m.includes('over_request')
+  )
+    return 'auth.tooManyAttempts';
+  if (
+    m.includes('network') ||
+    m.includes('fetch') ||
+    m.includes('failed to fetch') ||
+    m.includes('timeout') ||
+    m.includes('timed out')
+  )
+    return 'auth.networkError';
+  if (m.includes('invalid email') || m.includes('email_address_invalid'))
+    return 'auth.invalidEmail';
+  if (
+    m.includes('token') ||
+    m.includes('otp') ||
+    m.includes('expired') ||
+    m.includes('session') ||
+    m.includes('invalid link') ||
+    m.includes('code verifier')
+  )
     return 'auth.invalidLink';
-  return 'common.error';
+  return 'auth.genericError';
 }
 
 /** إنشاء حساب ببريد + كلمة مرور — يبعت لينك تفعيل للبريد لو التأكيد مفعّل */
@@ -66,7 +112,7 @@ export async function signUp(email: string, password: string): Promise<AuthResul
     password,
     options: { emailRedirectTo: authCallbackUrl() },
   });
-  if (error) return { ok: false, errorKey: mapError(error.message), raw: error.message };
+  if (error) return { ok: false, errorKey: mapError(error) };
   // جلسة فورية = تأكيد البريد غير مفعّل في المشروع؛ غير كده نستنى اللينك
   return { ok: true, needsConfirm: !data.session };
 }
@@ -76,7 +122,7 @@ export async function signIn(email: string, password: string): Promise<AuthResul
     email: email.trim(),
     password,
   });
-  if (error) return { ok: false, errorKey: mapError(error.message), raw: error.message };
+  if (error) return { ok: false, errorKey: mapError(error) };
   return { ok: true, needsConfirm: false };
 }
 
@@ -88,7 +134,7 @@ export async function resendConfirmation(email: string): Promise<AuthResult> {
     email: email.trim(),
     options: { emailRedirectTo: authCallbackUrl() },
   });
-  if (error) return { ok: false, errorKey: mapError(error.message), raw: error.message };
+  if (error) return { ok: false, errorKey: mapError(error) };
   return { ok: true, needsConfirm: true };
 }
 
@@ -98,13 +144,13 @@ export async function requestPasswordReset(email: string): Promise<AuthResult> {
   const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
     redirectTo: authCallbackUrl(),
   });
-  if (error) return { ok: false, errorKey: mapError(error.message), raw: error.message };
+  if (error) return { ok: false, errorKey: mapError(error) };
   return { ok: true, needsConfirm: true };
 }
 
 export async function setNewPassword(password: string): Promise<AuthResult> {
   const { error } = await supabase.auth.updateUser({ password });
-  if (error) return { ok: false, errorKey: mapError(error.message), raw: error.message };
+  if (error) return { ok: false, errorKey: mapError(error) };
   return { ok: true, needsConfirm: false };
 }
 
@@ -174,7 +220,7 @@ export async function handleAuthLink(url: string): Promise<LinkResult> {
     if (data.session) return { ok: true, intent };
     return {
       ok: false,
-      errorKey: mapError(e instanceof Error ? e.message : ''),
+      errorKey: mapError(e instanceof Error ? e : ''),
     };
   }
   return { ok: true, intent };

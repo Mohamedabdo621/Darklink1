@@ -16,6 +16,7 @@ import { GlowCard, NeonButton, RetryState, Screen } from '../components/ui';
 import { GlassIconChip, type GlassIconName } from '../components/GlassIconButton';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert, appPrompt } from '../lib/dialog';
+import { formatTimeAr } from '../lib/format';
 import {
   deleteAdminAiKb,
   fetchAdminActions,
@@ -459,7 +460,7 @@ export default function Admin() {
               <View key={r.id} style={styles.card}>
                 <Text style={{ color: colors.text }}>{r.reason}</Text>
                 <Text style={styles.meta}>
-                  {new Date(r.created_at).toLocaleString()}
+                  {formatTimeAr(r.created_at, 'datetime')}
                 </Text>
                 <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
                   <TouchableOpacity
@@ -553,7 +554,7 @@ export default function Admin() {
                 </Text>
                 <Text style={styles.meta}>
                   {t('admin.ticketUser')}: {tk.user_id.slice(0, 8)}… •{' '}
-                  {new Date(tk.created_at).toLocaleString()}
+                  {formatTimeAr(tk.created_at, 'datetime')}
                 </Text>
                 <Text style={{ color: colors.text }}>{tk.body}</Text>
                 {tk.admin_reply ? (
@@ -623,7 +624,7 @@ export default function Admin() {
                   {a.target_user_id
                     ? `${t('admin.ticketUser')}: ${a.target_user_id.slice(0, 8)}… • `
                     : ''}
-                  {new Date(a.created_at).toLocaleString()}
+                  {formatTimeAr(a.created_at, 'datetime')}
                 </Text>
                 {a.reason ? (
                   <Text style={{ color: colors.text }}>{a.reason}</Text>
@@ -648,7 +649,7 @@ export default function Admin() {
                 <Text style={styles.meta}>
                   {t('admin.reportsCount', { count: r.reports_count })}
                   {r.post_hidden ? ` • ${t('admin.postHidden')}` : ''} •{' '}
-                  {r.reporter_name} • {new Date(r.created_at).toLocaleString()}
+                  {r.reporter_name} • {formatTimeAr(r.created_at, 'datetime')}
                 </Text>
                 {r.reason ? (
                   <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>
@@ -742,7 +743,7 @@ export default function Admin() {
                   const val = v ? 'true' : 'false';
                   const ok = await setAdminConfig('ai_enabled', val);
                   if (ok) setConfig((c) => ({ ...c, ai_enabled: val }));
-                  else appAlert(t('common.error'), t('common.error'));
+                  else appAlert(t('common.error'), t('misc.adminSaveFailed'));
                 }}
               />
             </View>
@@ -768,7 +769,7 @@ export default function Admin() {
                     title={t('common.save')}
                     onPress={async () => {
                       const ok = await setAdminConfig(f.key, config[f.key] ?? '');
-                      appAlert(ok ? t('common.success') : t('common.error'), ok ? t('admin.saved') : t('common.error'));
+                      appAlert(ok ? t('common.success') : t('common.error'), ok ? t('admin.saved') : t('misc.adminSaveFailed'));
                     }}
                   />
                 </View>
@@ -788,7 +789,7 @@ export default function Admin() {
                   title={t('common.save')}
                   onPress={async () => {
                     const ok = await setAdminConfig('ai_system_prompt', config.ai_system_prompt ?? '');
-                    appAlert(ok ? t('common.success') : t('common.error'), ok ? t('admin.saved') : t('common.error'));
+                    appAlert(ok ? t('common.success') : t('common.error'), ok ? t('admin.saved') : t('misc.adminSaveFailed'));
                   }}
                 />
               </View>
@@ -862,7 +863,7 @@ export default function Admin() {
                     lang: aiKbForm.lang,
                     is_active: aiKbForm.is_active,
                   });
-                  appAlert(ok ? t('common.success') : t('common.error'), ok ? t('admin.saved') : t('common.error'));
+                  appAlert(ok ? t('common.success') : t('common.error'), ok ? t('admin.saved') : t('misc.adminSaveFailed'));
                   if (ok) {
                     setAiKbForm({ id: '', topic: '', question: '', answer: '', keywords: '', lang: 'ar', is_active: true });
                     void refreshAiKb();
@@ -943,7 +944,7 @@ export default function Admin() {
                   {e.message}
                 </Text>
                 <Text style={styles.meta}>
-                  {e.route ?? '—'} • {new Date(e.created_at).toLocaleString()}
+                  {e.route ?? '—'} • {formatTimeAr(e.created_at, 'datetime')}
                 </Text>
                 {e.user_id ? (
                   <Text style={styles.meta}>user: {e.user_id.slice(0, 8)}…</Text>

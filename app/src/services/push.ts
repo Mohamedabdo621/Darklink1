@@ -148,14 +148,32 @@ export async function setNotificationVibrationEnabled(
 // التنقل من الإشعارات لا يعمل قبل اكتمال تحميل التطبيق — نؤجله حتى الجاهزية
 let navReady = false;
 let pendingNav: { conversation_id?: string | null } | null = null;
+// منع معالجة نفس الضغطة مرتين (المستمع + آخر استجابة عند الفتح البارد)
+const handledResponses = new Set<string>();
 
 export function setNavReady() {
   navReady = true;
   if (pendingNav) {
     const p = pendingNav;
     pendingNav = null;
-    goToNotification(p);
+    // مهلة قصيرة لتركيب شجرة التنقل/بوابة الدخول قبل الدفع للشات
+    setTimeout(() => goToNotification(p), 350);
   }
+}
+
+async function handleNotificationTap(
+  response: Notifications.NotificationResponse,
+) {
+  const key = `${response.notification.request.identifier}:${response.actionIdentifier}`;
+  if (handledResponses.has(key)) return;
+  handledResponses.add(key);
+  const replied = await handleNotificationReply(response);
+  if (replied) return;
+  const data = response.notification.request.content.data as {
+    conversation_id?: string | null;
+  };
+  if (navReady) goToNotification(data);
+  else pendingNav = data;
 }
 
 function goToNotification(data: { conversation_id?: string | null }) {
@@ -349,16 +367,15 @@ export function setupNotificationHandler() {
       })();
     });
     Notifications.addNotificationResponseReceivedListener((response) => {
-      void (async () => {
-        const replied = await handleNotificationReply(response);
-        if (replied) return;
-        const data = response.notification.request.content.data as {
-          conversation_id?: string | null;
-        };
-        if (navReady) goToNotification(data);
-        else pendingNav = data;
-      })();
+      void handleNotificationTap(response);
     });
+    // الفتح البارد: ضغطة الإشعار اللي فتحت التطبيق من الصفر قد
+    // لا توصل للمستمع — آخر استجابة محفوظة هي الطريق المضمون.
+    void Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (response) void handleNotificationTap(response);
+      })
+      .catch(() => {});
   } catch {
     // الإشعارات اختيارية — لا نعطّل التطبيق لو فشلت
   }

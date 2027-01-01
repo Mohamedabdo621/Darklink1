@@ -17,6 +17,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
 import { appAlert } from '../lib/dialog';
+import { formatTimeAr } from '../lib/format';
 import { deferFocusWork } from '../lib/deferFocusWork';
 import {
   listSignalDevices,
@@ -34,7 +35,7 @@ import {
 export default function MessageProtection() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { profile } = useAuth();
   const myId = profile?.id;
 
@@ -110,11 +111,7 @@ export default function MessageProtection() {
     ]);
   };
 
-  const savedDate = updatedAt
-    ? new Date(updatedAt).toLocaleDateString(
-        i18n.language?.startsWith('ar') ? 'ar-EG' : 'en-GB',
-      )
-    : null;
+  const savedDate = updatedAt ? formatTimeAr(updatedAt, 'date') : null;
 
   return (
     <Screen title={t('messageProtection.title')}>

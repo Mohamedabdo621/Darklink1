@@ -8,16 +8,17 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  type GestureResponderEvent,
   type TextStyle,
 } from 'react-native';
 import { Image } from 'expo-image';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import {
   NaturalImage,
   frameRatioFor,
 } from './NaturalImage';
-import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { NeonButton } from './ui';
 import { Avatar } from './Avatar';
@@ -26,7 +27,9 @@ import { VideoPlaceholder } from './VideoPlaceholder';
 import { SharePostSheet } from './SharePostSheet';
 import { ProfilePeek } from './ProfilePeek';
 import { RollingCount } from './RollingCount';
+import { LikeCelebration, type LikeCelebrationHandle } from './LikeCelebration';
 import { appAlert, appPrompt } from '../lib/dialog';
+import { formatTimeAr } from '../lib/format';
 import { loadDataSaver } from '../lib/dataSaver';
 import { supabase } from '../lib/supabase';
 import type { Post } from '../lib/types';
@@ -53,22 +56,6 @@ import {
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
-const BURST_HEARTS = [
-  { left: '18%', delay: 0, size: 18 },
-  { left: '32%', delay: 90, size: 24 },
-  { left: '46%', delay: 40, size: 16 },
-  { left: '58%', delay: 130, size: 22 },
-  { left: '72%', delay: 70, size: 18 },
-];
-
-function timeAgo(t: TFunction<'translation', undefined>, iso: string): string {
-  const s = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
-  if (s < 60) return t('timeline.justNow');
-  if (s < 3600) return t('timeline.minutesAgo', { count: Math.floor(s / 60) });
-  if (s < 86400) return t('timeline.hoursAgo', { count: Math.floor(s / 3600) });
-  return t('timeline.daysAgo', { count: Math.floor(s / 86400) });
-}
-
 /** نص البوست مع منشن @ وهاشتاج # قابلين للضغط */
 function RichBody({ text, style }: { text: string; style: TextStyle }) {
   const { colors } = useTheme();
@@ -80,7 +67,7 @@ function RichBody({ text, style }: { text: string; style: TextStyle }) {
       u = await findByUsername(name);
     } catch {
       // فشل الشبكة مش «المستخدم مش موجود»
-      appAlert(t('common.error'), t('common.error'));
+      appAlert(t('common.error'), t('misc.mentionOpenFailed'));
       return;
     }
     if (u) {
@@ -189,6 +176,10 @@ function PostCard({
   // حفظ / متابعة / استطلاع / تعديل — حالة محلية بتتزامن مع onChanged
   const [saved, setSaved] = useState(post.saved_by_me);
   const [following, setFollowing] = useState(post.following_author);
+  // حالة انشغال زر المتابعة للعرض والتعطيل — القفل الفعلي في
+  // toggleBusyRef (بيمنع الدوسة التانية قبل أي إعادة رسم)، وده
+  // بيخلي الزر معطّلًا ظاهرًا لقارئ الشاشة والمستخدم طول الطلب.
+  const [followBusy, setFollowBusy] = useState(false);
   const [votes, setVotes] = useState<number[] | null>(post.poll_votes);
   const [myVote, setMyVote] = useState<number | null>(post.my_vote);
   // أقفال التبديلات: دوسات سريعة ما تكتبش فوق بعضها على الخادم.
@@ -261,10 +252,9 @@ function PostCard({
   const [likePop] = useState(() => new Animated.Value(1));
   // نبضة سهمي إعادة النشر — ناعمة بلا لفة كاملة وبلا ألوان
   const [repostPop] = useState(() => new Animated.Value(1));
-  // القلب الكبير في النص
-  const [bigHeart] = useState(() => new Animated.Value(0));
-  // القلوب الصغيرة الطايرة
-  const [floaters] = useState(() => BURST_HEARTS.map(() => new Animated.Value(0)));
+  // احتفال اللايك بالدوسة المزدوجة — طبقة شاشة كاملة من
+  // مكان الصباع (LikeCelebration)، بلا قلوب طايرة مقصوصة.
+  const celebrationRef = useRef<LikeCelebrationHandle>(null);
 
   useEffect(() => {
     Animated.timing(enter, { toValue: 1, duration: 350, useNativeDriver: true }).start();
@@ -381,27 +371,20 @@ function PostCard({
     return [];
   }, [visibleMedia, mediaUrl, post.media_type]);
 
-  const burst = useCallback(() => {
-    bigHeart.setValue(0);
-    floaters.forEach((v) => v.setValue(0));
-    Animated.sequence([
-      Animated.timing(bigHeart, { toValue: 1, duration: 180, useNativeDriver: true }),
-      Animated.timing(bigHeart, { toValue: 0, duration: 350, useNativeDriver: true }),
-    ]).start();
-    const runs = floaters.map((v, i) =>
-      Animated.sequence([
-        Animated.delay(BURST_HEARTS[i].delay),
-        Animated.timing(v, { toValue: 1, duration: 650, useNativeDriver: true }),
-      ]),
+  const burst = useCallback((e: GestureResponderEvent) => {
+    celebrationRef.current?.celebrate(
+      e.nativeEvent.pageX,
+      e.nativeEvent.pageY,
     );
-    Animated.parallel(runs).start();
-  }, [bigHeart, floaters]);
+  }, []);
 
   const doLike = useCallback(async () => {
     if (toggleBusyRef.current.like) return;
     toggleBusyRef.current.like = true;
     const wasLiked = liked;
     setLiked(!wasLiked);
+    // نفس إحساس تفاعل الشات: نبضة خفيفة مع كل تبديل لايك
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setLikes((n) => n + (wasLiked ? -1 : 1));
     Animated.sequence([
       Animated.spring(likePop, { toValue: 1.18, useNativeDriver: true, speed: 40 }),
@@ -423,20 +406,21 @@ function PostCard({
     }
   }, [liked, likePop, post, likes, onChanged]);
 
-  const onTap = useCallback(() => {
-    const now = Date.now();
-    if (now - lastTap.current < 300) {
-      lastTap.current = 0;
-      if (!liked) {
-        burst();
-        doLike();
+  const onTap = useCallback(
+    (e: GestureResponderEvent) => {
+      const now = Date.now();
+      if (now - lastTap.current < 300) {
+        lastTap.current = 0;
+        // الدوسة المزدوجة لايك بس — عمرها ما تلغي، والاحتفال
+        // بيطلع من مكان الصباع حتى لو اللايك موجود أصلًا.
+        burst(e);
+        if (!liked) doLike();
       } else {
-        burst();
+        lastTap.current = now;
       }
-    } else {
-      lastTap.current = now;
-    }
-  }, [liked, burst, doLike]);
+    },
+    [liked, burst, doLike],
+  );
 
   // فتح عارض الصور: ضغطة واحدة بتفتح العارض بعد مهلة الدبل-تاب،
   // وضغطتين بيلغوا الفتح وبيعملوا لايك زي الأول.
@@ -454,7 +438,7 @@ function PostCard({
     [viewerItems],
   );
   const handlePhotoPress = useCallback(
-    (index: number) => {
+    (index: number, e: GestureResponderEvent) => {
       const now = Date.now();
       if (now - lastTap.current < 300) {
         lastTap.current = 0;
@@ -462,12 +446,8 @@ function PostCard({
           clearTimeout(viewerTimer.current);
           viewerTimer.current = null;
         }
-        if (!liked) {
-          burst();
-          doLike();
-        } else {
-          burst();
-        }
+        burst(e);
+        if (!liked) doLike();
       } else {
         lastTap.current = now;
         if (viewerTimer.current) clearTimeout(viewerTimer.current);
@@ -514,6 +494,8 @@ function PostCard({
     toggleBusyRef.current.save = true;
     const was = saved;
     setSaved(!was);
+    // تبديل هادي زي تبديلات الشات (كتم/حظر): selection
+    Haptics.selectionAsync().catch(() => {});
     try {
       const res = await toggleSavePost(post.id);
       if (res.ok && res.saved !== undefined) {
@@ -528,10 +510,14 @@ function PostCard({
   }, [post, onChanged, saved]);
 
   const doFollow = useCallback(async () => {
+    // حارس الدوسة المزدوجة: القفل بيتقفل فورًا (ref) قبل أي await،
+    // فدوسة تانية سريعة ما تبعتش طلب متابعة/إلغاء تاني للخادم.
     if (toggleBusyRef.current.follow) return;
     toggleBusyRef.current.follow = true;
+    setFollowBusy(true);
     const was = following;
     setFollowing(!was);
+    Haptics.selectionAsync().catch(() => {});
     try {
       const res = await toggleFollow(post.author_id);
       if (res.ok && res.following !== undefined) {
@@ -542,6 +528,7 @@ function PostCard({
       }
     } finally {
       toggleBusyRef.current.follow = false;
+      setFollowBusy(false);
     }
   }, [post, onChanged, following]);
 
@@ -649,15 +636,6 @@ function PostCard({
     });
   }, [post, currentUserId, isAdmin, onDeleted, onChanged, t]);
 
-  const bigScale = bigHeart.interpolate({
-    inputRange: [0, 0.5, 1],
-    outputRange: [0.3, 1.25, 1],
-  });
-  const bigOpacity = bigHeart.interpolate({
-    inputRange: [0, 0.6, 1],
-    outputRange: [0, 1, 0],
-  });
-
   const totalVotes = (votes ?? []).reduce((a, b) => a + b, 0);
 
   // قص النص الطويل في التايم لاين + "عرض المزيد"
@@ -711,7 +689,7 @@ function PostCard({
               ) : null}
             </View>
             <Text style={styles.time}>
-              {timeAgo(t, post.created_at)}
+              {formatTimeAr(post.created_at, 'relative')}
               {post.edited ? ` • ${t('timeline.edited')}` : ''}
               {post.is_pinned ? t('misc.pinnedPost') : ''}
             </Text>
@@ -719,8 +697,14 @@ function PostCard({
           {post.author_id !== currentUserId ? (
             <TouchableOpacity
               onPress={() => void doFollow()}
+              disabled={followBusy}
+              accessibilityState={{ disabled: followBusy, busy: followBusy }}
               hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
-              style={[styles.followChip, following && styles.followChipOn]}>
+              style={[
+                styles.followChip,
+                following && styles.followChipOn,
+                followBusy && styles.followChipBusy,
+              ]}>
               <Text style={[styles.followText, following && styles.followTextOn]}>
                 {following ? t('timeline.following') : t('timeline.follow')}
               </Text>
@@ -794,7 +778,7 @@ function PostCard({
                     ) : (
                       <TouchableOpacity
                         activeOpacity={1}
-                        onPress={() => handlePhotoPress(index)}
+                        onPress={(e) => handlePhotoPress(index, e)}
                         style={{ width: carouselWidth || undefined }}>
                         <NaturalImage
                           uri={item.url}
@@ -828,7 +812,7 @@ function PostCard({
               ) : (
                 <TouchableOpacity
                   activeOpacity={1}
-                  onPress={() => handlePhotoPress(0)}
+                  onPress={(e) => handlePhotoPress(0, e)}
                   style={styles.mediaBleed}>
                   <NaturalImage
                     uri={visibleMedia[0].url}
@@ -841,7 +825,7 @@ function PostCard({
                 {mediaUrl && post.media_type === 'image' ? (
                   <TouchableOpacity
                     activeOpacity={1}
-                    onPress={() => handlePhotoPress(0)}
+                    onPress={(e) => handlePhotoPress(0, e)}
                     style={styles.mediaBleed}>
                     <NaturalImage
                     uri={mediaUrl}
@@ -887,7 +871,7 @@ function PostCard({
                         cacheKey: post.repost_media_path ?? undefined,
                       }}
                       style={styles.repostImg}
-                      contentFit="cover"
+                      contentFit="contain"
                       cachePolicy="memory-disk"
                       allowDownscaling
                       recyclingKey={post.repost_media_path ?? repostImgUrl}
@@ -896,31 +880,6 @@ function PostCard({
                 </View>
               </TouchableOpacity>
             ) : null}
-            <View pointerEvents="none" style={styles.burstLayer}>
-              <Animated.View
-                style={{
-                  opacity: bigOpacity,
-                  transform: [{ scale: bigScale }],
-                }}>
-                <Ionicons name="heart" size={56} color={colors.pink} />
-              </Animated.View>
-              {floaters.map((v, i) => (
-                <Animated.View
-                  key={i}
-                  style={{
-                    position: 'absolute',
-                    left: BURST_HEARTS[i].left,
-                    bottom: 10,
-                    opacity: v.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 1, 0] }),
-                    transform: [
-                      { translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -110] }) },
-                      { scale: v.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.6, 1.1, 0.9] }) },
-                    ],
-                  }}>
-                  <Ionicons name="heart" size={BURST_HEARTS[i].size} color={colors.accent} />
-                </Animated.View>
-              ))}
-            </View>
           </TouchableOpacity>
         )}
 
@@ -1029,6 +988,7 @@ function PostCard({
           userId={peek ? post.author_id : null}
           onClose={() => setPeek(false)}
         />
+        <LikeCelebration ref={celebrationRef} />
       </View>
     </Animated.View>
   );
@@ -1037,7 +997,12 @@ function PostCard({
 export default memo(PostCard);
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
-  post: { marginBottom: spacing.xl, paddingTop: spacing.xs },
+  post: {
+    // مسافة 30 بين المنشورات من غير خط فاصل (اختيار أليكس): 15 + 11 + 4
+    marginBottom: 11,
+    paddingTop: spacing.xs,
+    paddingBottom: 15,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1169,6 +1134,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 5,
   },
   followChipOn: { backgroundColor: colors.surface },
+  followChipBusy: { opacity: 0.55 },
   followText: { color: colors.primaryBright, fontSize: fonts.sizes.sm, fontWeight: '700' },
   followTextOn: { color: colors.muted },
   // تعديل بلا صندوق/إطار — المؤشر بس (قاعدة الحقول الثابتة)
@@ -1199,15 +1165,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: 6,
   },
   tapToLoadText: { color: colors.muted, fontSize: fonts.sizes.sm },
-  burstLayer: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    start: 0,
-    end: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   /** صف أفعال إنستجرام: المجموعة في جهة البداية والحفظ في الطرف
    *  التاني (marginStart auto) — الاتجاه بيقلب مع اللغة لوحده */
   actions: {

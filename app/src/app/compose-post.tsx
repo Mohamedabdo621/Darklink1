@@ -4,6 +4,7 @@ import { isAppRTL } from '../lib/direction';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import {
   AudioModule,
@@ -15,12 +16,14 @@ import { useTranslation } from 'react-i18next';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
+import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
 import { useAuth } from '../contexts/AuthContext';
+import { clearDraft, loadDraft, saveDraft } from '../lib/drafts';
 import { createPost, deletePost, fetchPost, postMediaUrl } from '../services/timeline';
 import { avatarSignedUrl } from '../services/profile';
 import type { Post } from '../lib/types';
@@ -38,7 +41,7 @@ function fmt(sec: number) {
 }
 
 /** رفع صور متعددة لباكت post-media — نفس نمط createPost (ضغط أطول ضلع
- *  1080 @ 80% + مسار uid/timestamp). بيرجع المسارات، أو null لو فشل أي
+ *  1920 @ 90% + مسار uid/timestamp). بيرجع المسارات، أو null لو فشل أي
  *  رفع (وبيمسح اللي اترفع عشان ميبقاش يتيم). */
 interface PublishControl {
   cancelled: boolean;
@@ -56,7 +59,7 @@ async function uploadPostImages(
   try {
     for (let i = 0; i < uris.length; i++) {
       if (control.cancelled) throw new Error('cancelled');
-      const uploadUri = await compressImage(uris[i], { maxSide: 1080, quality: 0.8 });
+      const uploadUri = await compressImage(uris[i], { maxSide: 1920, quality: 0.9 });
       // بايتات حقيقية من الملف — fetch().blob() بيرجع الملف المحلي
       // كنص (text/plain) فالرفع كان بيحفظ نص بدل صورة JPEG.
       const bytes = await readLocalFileBytes(uploadUri);
@@ -188,6 +191,85 @@ export default function ComposePost() {
     };
   }, [repostId]);
   const [body, setBody] = useState('');
+  // مسودة نص البوست (نفس نمط مسودات الشات في lib/drafts): محفوظة
+  // محليًا ومعزولة بالحساب، وبترجع لما تفتح الشاشة تاني، وبتتمسح
+  // بعد النشر الناجح. إعادة النشر بتعليق ليها خانة لوحدها لكل بوست
+  // أصلي، فتعليق إعادة نشر ما يظهرش في بوست عادي والعكس. النص بس —
+  // الصور/الفويس/الاستطلاع مش جزء من المسودة.
+  const draftSlot = repostId ? `compose-post:repost:${repostId}` : 'compose-post';
+  const bodyRef = useRef('');
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDraftRef = useRef<{ accountId: string; slot: string; text: string } | null>(null);
+  const draftLoadedForRef = useRef<string | null>(null);
+  const publishedRef = useRef(false);
+
+  // استرجاع المسودة عند فتح الشاشة (أو تبديل الحساب/الهدف): نص
+  // حساب سابق ما يفضلش ظاهر، والاسترجاع ما يكتبش فوق كتابة بدأت.
+  useEffect(() => {
+    if (!activeIdentityId) return;
+    const key = `${activeIdentityId}:${draftSlot}`;
+    if (draftLoadedForRef.current === key) return;
+    const switching = draftLoadedForRef.current !== null;
+    draftLoadedForRef.current = key;
+    if (switching) {
+      bodyRef.current = '';
+      setBody('');
+    }
+    void loadDraft(activeIdentityId, draftSlot)
+      .then((d) => {
+        if (draftLoadedForRef.current === key && bodyRef.current === '' && d) {
+          const v = d.slice(0, POST_BODY_LIMIT);
+          bodyRef.current = v;
+          setBody(v);
+        }
+      })
+      .catch(() => {});
+  }, [activeIdentityId, draftSlot]);
+
+  // خروج من الشاشة: احفظ أي مسودة مؤجلة فورًا (إلا لو اتنشرت خلاص).
+  useEffect(
+    () => () => {
+      if (draftTimerRef.current) {
+        clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+      }
+      const pending = pendingDraftRef.current;
+      pendingDraftRef.current = null;
+      if (pending && !publishedRef.current) {
+        void saveDraft(pending.accountId, pending.slot, pending.text);
+      }
+    },
+    [],
+  );
+
+  const onChangeBody = (v: string) => {
+    const text = v.slice(0, POST_BODY_LIMIT);
+    setBody(text);
+    bodyRef.current = text;
+    publishedRef.current = false;
+    if (!activeIdentityId) return;
+    // حفظ مؤجل 500ms زي الشات — مش مع كل حرف. الحساب والخانة
+    // والنص ملتقطين وقت الكتابة، فتبديل حساب ما يخلطش المسودات.
+    const pending = { accountId: activeIdentityId, slot: draftSlot, text };
+    pendingDraftRef.current = pending;
+    if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = setTimeout(() => {
+      draftTimerRef.current = null;
+      if (pendingDraftRef.current === pending) pendingDraftRef.current = null;
+      void saveDraft(pending.accountId, pending.slot, pending.text);
+    }, 500);
+  };
+
+  /** النشر نجح: المسودة تتمسح وما ترجعش بحفظ مؤجل أو عند الخروج. */
+  const clearPublishedDraft = () => {
+    publishedRef.current = true;
+    if (draftTimerRef.current) {
+      clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    pendingDraftRef.current = null;
+    void clearDraft(activeIdentityId, draftSlot);
+  };
   // صور البوست: لحد 10 صور (صورة واحدة بتفضل على المسار القديم بالظبط،
   // وأكتر من صورة بيترفعوا لـ post-media + صفوف post_media).
   const [imageUris, setImageUris] = useState<string[]>([]);
@@ -224,6 +306,7 @@ export default function ComposePost() {
   const [recSeconds, setRecSeconds] = useState(0);
   // صورتي في بطاقة المعاينة الحية (رابط موقّع زي باقي الشاشات)
   const [myAvatar, setMyAvatar] = useState<string | null>(null);
+  const [photoPermDenied, setPhotoPermDenied] = useState(false);
   useEffect(() => {
     let live = true;
     avatarSignedUrl(profile?.avatar_url ?? null)
@@ -255,12 +338,17 @@ export default function ComposePost() {
       return;
     }
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
+    if (!perm.granted) {
+      // شرح هادي جوّه الشاشة + زر إعدادات الهاتف، مش رجوع صامت
+      setPhotoPermDenied(true);
+      return;
+    }
+    setPhotoPermDenied(false);
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsMultipleSelection: true,
       selectionLimit: MAX_POST_PHOTOS - imageUris.length,
-      quality: 0.7,
+      quality: 1,
     });
     if (res.canceled) return;
     const uris = res.assets.map((a) => a.uri).filter((u) => u.length > 0);
@@ -310,7 +398,7 @@ export default function ComposePost() {
   const onVoiceError = useCallback(() => {
     setRecording(false);
     setRecorderMounted(false);
-    appAlert(t('common.error'), t('common.error'));
+    appAlert(t('common.error'), t('misc.voiceRecordFailed'));
   }, [t]);
 
   /** نشر بوست متعدد الصور: رفع الكل الأول، وبعدين إنشاء البوست من غير
@@ -378,6 +466,8 @@ export default function ComposePost() {
       return;
     }
     if (busy) return;
+    // نشر المنشور بنفس نبضة إرسال الشات
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const poll = pollOn ? { question: pollQuestion.trim(), options } : null;
     const control: PublishControl = {
       cancelled: false,
@@ -418,6 +508,7 @@ export default function ComposePost() {
     // يطرد الشاشة الحالية اللي المستخدم واقف عليها دلوقتي.
     if (control.cancelled || res.reason === 'cancelled') return;
     if (res.ok) {
+      clearPublishedDraft();
       appAlert(
         '',
         t('timeline.posted'),
@@ -433,6 +524,8 @@ export default function ComposePost() {
     } else if (res.reason === 'not_authenticated') {
       appAlert(t('common.error'), t('misc.sessionExpired'));
     } else if (res.reason === 'media_rows_failed') {
+      // البوست نفسه اتنشر (من غير الصور) — المسودة ما ترجعش
+      clearPublishedDraft();
       appAlert(t('common.error'), t('misc.postPublishedPhotosFailed'), [
         { text: t('common.ok'), onPress: () => router.back() },
       ]);
@@ -519,7 +612,7 @@ export default function ComposePost() {
           <TextInput
             style={styles.input}
             value={body}
-            onChangeText={(v) => setBody(v.slice(0, POST_BODY_LIMIT))}
+            onChangeText={onChangeBody}
             placeholder={t('timeline.placeholder')}
             placeholderTextColor={colors.faint}
             cursorColor={colors.accent}
@@ -601,7 +694,7 @@ export default function ComposePost() {
                   <Text style={styles.quoteBody} numberOfLines={4}>{original.repost_body}</Text>
                 ) : null}
                 {originalImg ? (
-                  <Image source={{ uri: originalImg }} style={styles.quoteImg} />
+                  <Image source={{ uri: originalImg }} style={styles.quoteImg} resizeMode="contain" />
                 ) : null}
                 {original.media_type === 'video' ? (
                   <Text style={styles.quoteMeta}>{t('timeline.video')}</Text>
@@ -661,6 +754,9 @@ export default function ComposePost() {
             <Text style={styles.toolLabel}>{t('timeline.addPoll')}</Text>
           </TouchableOpacity>
         </View>
+        {photoPermDenied ? (
+          <PhotoPermissionNotice onDismiss={() => setPhotoPermDenied(false)} />
+        ) : null}
         {imageUris.length === 1 ? (
           <View style={styles.attachWrap}>
             <Image
@@ -681,7 +777,7 @@ export default function ComposePost() {
           <View style={styles.thumbsRow}>
             {imageUris.map((uri, i) => (
               <View key={`${uri}-${i}`} style={styles.thumbWrap}>
-                <Image source={{ uri }} style={styles.thumb} resizeMode="cover" />
+                <Image source={{ uri }} style={styles.thumb} resizeMode="contain" />
                 <TouchableOpacity
                   style={styles.thumbX}
                   hitSlop={10}
@@ -820,7 +916,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     marginBottom: spacing.lg,
   },
-  thumbWrap: { width: '31.5%', aspectRatio: 1, position: 'relative' },
+  // إطار هادي خلف الصورة الكاملة (contain): الخلفية تملأ الفراغ
+  // حوالين الصورة بدل قصّها، بنفس سطح المعاينة المفردة
+  thumbWrap: {
+    width: '31.5%',
+    aspectRatio: 1,
+    position: 'relative',
+    borderRadius: 18,
+    overflow: 'hidden',
+    backgroundColor: colors.surfaceLight,
+  },
   thumb: {
     width: '100%',
     height: '100%',
@@ -842,6 +947,13 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     position: 'absolute',
     bottom: 6,
     start: 8,
+    // كبسولة داكنة خفيفة عشان العدد يفضل مقروء فوق خلفية
+    // الـ contain الفاتحة زي ما كان فوق الصورة نفسها
+    backgroundColor: 'rgba(10, 8, 18, 0.45)',
+    borderRadius: 8,
+    overflow: 'hidden',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
     color: colors.white,
     fontSize: fonts.sizes.xs,
     fontWeight: '700',

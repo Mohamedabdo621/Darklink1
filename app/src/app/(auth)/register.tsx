@@ -35,16 +35,14 @@ export default function Register() {
       return;
     }
     if (!isSupabaseConfigured) {
-      appAlert('DARKLINK', 'Supabase is not configured yet (stage: backend deploy).');
+      appAlert(t('common.error'), t('auth.serviceUnavailable'));
       return;
     }
     setBusy(true);
     const res = await signUp(email, password);
     setBusy(false);
     if (!res.ok) {
-      appAlert(t('common.error'), res.raw ? `${t(res.errorKey)}
-
-${res.raw}` : t(res.errorKey));
+      appAlert(t('common.error'), t(res.errorKey));
       return;
     }
     if (res.needsConfirm) {

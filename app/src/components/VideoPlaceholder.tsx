@@ -26,7 +26,7 @@ export function VideoPlaceholder({
 }) {
   const { colors } = useTheme();
   const { t } = useTranslation();
-  const label = t('reels.videoPaused', {
+  const label = t('storyCreate.videoPaused', {
     defaultValue: 'فيديو قديم',
   });
   return (
