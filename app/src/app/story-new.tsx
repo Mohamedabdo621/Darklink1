@@ -16,7 +16,6 @@ import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
 import { fonts, spacing } from '../theme';
-import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -308,22 +307,6 @@ export default function StoryNew() {
       <View style={{ gap: spacing.sm, paddingBottom: spacing.md }}>
         {audienceRow(false)}
         <NeonButton title={t('stories.post')} onPress={postText} loading={busy} />
-        {VIDEO_ENABLED ? (
-        <NeonButton
-          title={t('reels.videoStory')}
-          icon="videocam-outline"
-          onPress={() =>
-            router.push({
-              pathname: '/create-media',
-              // الجمهور المختار هنا (الكل/مقربون) بيتنقل معانا لشاشة
-              // الفيديو — من غيره كانت بترجع «الكل» دايمًا
-              params: { destination: 'story', audience },
-            })
-          }
-          loading={busy}
-          variant="ghost"
-        />
-        ) : null}
         <NeonButton
           title={t('stories.imageStory')}
           icon="image-outline"

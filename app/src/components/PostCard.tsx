@@ -13,25 +13,21 @@ import {
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useVideoPlayer, VideoView } from 'expo-video';
-import { useEventListener } from 'expo';
 import {
   NaturalImage,
   frameRatioFor,
-  mediaRatioCache,
 } from './NaturalImage';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { NeonButton } from './ui';
 import { Avatar } from './Avatar';
 import VoiceBubble from './VoiceBubble';
-import { ReelVideo } from './ReelVideo';
 import { VideoPlaceholder } from './VideoPlaceholder';
-import { VIDEO_ENABLED } from '../lib/featureFlags';
 import { SharePostSheet } from './SharePostSheet';
+import { ProfilePeek } from './ProfilePeek';
+import { RollingCount } from './RollingCount';
 import { appAlert, appPrompt } from '../lib/dialog';
 import { loadDataSaver } from '../lib/dataSaver';
-import { useVideoPreviewsHeld } from '../lib/videoPreviewHold';
 import { supabase } from '../lib/supabase';
 import type { Post } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
@@ -54,7 +50,6 @@ import {
   lockTabSwipe,
   unlockTabSwipe,
 } from '../lib/tabSwipeLock';
-import { registerFeedVideoPause, useTabPageIndex } from '../lib/tabPager';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -136,106 +131,17 @@ const BODY_TRUNCATE_CHARS = 300;
  * frameRatio مفروضة من الكاروسيل (نسبة أول عنصر)؛ من غيرها نسبة
  * الفيديو نفسه، وقبل القياس الإطار الافتراضي 4:5.
  */
-function NaturalVideo(props: {
-  url: string;
-  frameRatio?: number;
-  onNaturalRatio?: (ratio: number) => void;
-}) {
-  // الفيديو متوقف مؤقتًا: عنصر نائب بنفس إطار الكاروسيل،
-  // والمشغّل لا يُركّب أصلًا فلا تحميل ولا تشغيل.
-  if (!VIDEO_ENABLED) {
-    return (
-      <VideoPlaceholder
-        style={{
-          width: '100%',
-          aspectRatio: props.frameRatio ?? frameRatioFor(undefined),
-        }}
-      />
-    );
-  }
-  return <NaturalVideoPlayer {...props} />;
-}
-
-function NaturalVideoPlayer({
-  url,
-  frameRatio,
-  onNaturalRatio,
-}: {
-  url: string;
-  frameRatio?: number;
-  onNaturalRatio?: (ratio: number) => void;
-}) {
-  const { colors } = useTheme();
-  // أثناء تجهيز فيديو للنشر المصدر null فالمفكك يتحرر للمحرك
-  const held = useVideoPreviewsHeld();
-  const player = useVideoPlayer(held ? null : url);
-  // بند 7: مغادرة التبويب/الخلفية توقف فيديو الكاروسيل فورًا
-  // وتصفّر سرعته — الاستئناف من أدواته الناتيف زي ما هو (مفيش
-  // تشغيل تلقائي هنا أصلًا، فمفيش استئناف تلقائي يزاحمها).
-  const pageIndex = useTabPageIndex();
-  useEffect(
-    () =>
-      registerFeedVideoPause(pageIndex, () => {
-        try {
-          player.playbackRate = 1;
-          player.pause();
-        } catch {
-          // المشغل اتفك — تجاهل
-        }
-      }),
-    [pageIndex, player],
-  );
-  const [measured, setMeasured] = useState<
-    { url: string; ratio: number } | undefined
-  >(undefined);
-  const naturalRatio =
-    measured?.url === url ? measured.ratio : mediaRatioCache.get(url);
-  useEventListener(player, 'videoTrackChange', ({ videoTrack }) => {
-    const size = videoTrack?.size;
-    if (size && size.width > 0 && size.height > 0) {
-      const r = size.width / size.height;
-      mediaRatioCache.set(url, r);
-      setMeasured({ url, ratio: r });
-      onNaturalRatio?.(r);
-    }
-  });
-  // نسبة متخزنة من ظهور سابق: بلّغ الكاروسيل بيها من غير انتظار حدث
-  useEffect(() => {
-    const cached = mediaRatioCache.get(url);
-    if (cached) onNaturalRatio?.(cached);
-    // onNaturalRatio من الكاروسيل ثابتة بالتصميم (setState) — مش تبعية
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url]);
-  if (held) {
-    return (
-      <View
-        style={{
-          width: '100%',
-          aspectRatio: frameRatio ?? frameRatioFor(naturalRatio),
-          borderRadius: 0,
-          backgroundColor: colors.surfaceLight,
-        }}
-      />
-    );
-  }
+function NaturalVideo(props: { frameRatio?: number }) {
   return (
-    <VideoView
-      player={player}
+    <VideoPlaceholder
       style={{
         width: '100%',
-        aspectRatio: frameRatio ?? frameRatioFor(naturalRatio),
-        borderRadius: 0,
-        backgroundColor: colors.surfaceLight,
+        aspectRatio: props.frameRatio ?? frameRatioFor(undefined),
       }}
-      nativeControls
-      contentFit="contain"
     />
   );
 }
 
-// memo: ريندر القائمة/الشاشة (إخفاء Nova، شارة، دفعة جديدة)
-// ما يعيدش ريندر بطاقات ما اتغيّرتش — المعالجات ثابتة من
-// الرئيسية، والبوست نفسه ثابت المرجع لحد ما يتغيّر فعلًا.
 function PostCard({
   post,
   currentUserId,
@@ -264,6 +170,7 @@ function PostCard({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
   const [liked, setLiked] = useState(post.liked_by_me);
+  const [peek, setPeek] = useState(false);
   const [likes, setLikes] = useState(post.likes_count);
   // إعادة نشر فورية زي إنستجرام (قرار Alex 2026-12-16): دوس السهمين
   // يعيد النشر على طول بلا شاشة تعليق، ودوس تاني يلغي.
@@ -372,7 +279,7 @@ function PostCard({
     // وضع توفير البيانات: متنزلش صورة البوست إلا لما المستخدم يدوس عليها
     if (
       post.media_path &&
-      (VIDEO_ENABLED || post.media_type !== 'video') &&
+      post.media_type !== 'video' &&
       (!dataSaver || imgLoaded)
     ) {
       postMediaUrl(post.media_path).then((u) => {
@@ -425,9 +332,7 @@ function PostCard({
     if (mediaList.length > 0 && (!dataSaver || imgLoaded)) {
       Promise.all(
         mediaList.map((m) =>
-          !VIDEO_ENABLED && m.type === 'video'
-            ? Promise.resolve(null)
-            : postMediaUrl(m.path),
+          m.type === 'video' ? Promise.resolve(null) : postMediaUrl(m.path),
         ),
       ).then((urls) => {
         if (alive) setMediaUrls(urls);
@@ -448,8 +353,7 @@ function PostCard({
           // بعنصر نائب، من غير رابط موقّع ولا تحميل.
           url:
             mediaUrls[i] ??
-            (!VIDEO_ENABLED &&
-            m.type === 'video' &&
+            (m.type === 'video' &&
             (dataSaver || mediaUrls.length === mediaList.length)
               ? `video-paused-${i}`
               : null),
@@ -500,7 +404,7 @@ function PostCard({
     setLiked(!wasLiked);
     setLikes((n) => n + (wasLiked ? -1 : 1));
     Animated.sequence([
-      Animated.spring(likePop, { toValue: 1.35, useNativeDriver: true, speed: 40 }),
+      Animated.spring(likePop, { toValue: 1.18, useNativeDriver: true, speed: 40 }),
       Animated.spring(likePop, { toValue: 1, useNativeDriver: true, speed: 20 }),
     ]).start();
     try {
@@ -575,14 +479,6 @@ function PostCard({
     },
     [liked, burst, doLike, openViewer],
   );
-
-  // ضغطتين على فيديو التغذية = قلب فقط (بند 2): نفس سلوك
-  // الضغطتين على الصورة من غير فتح عارض أبدًا — والضغطة
-  // الواحدة على الفيديو لا تعمل شيئًا (إيماءات ReelVideo).
-  const handleVideoDoubleTap = useCallback(() => {
-    burst();
-    if (!liked) doLike();
-  }, [liked, burst, doLike]);
 
   /** إعادة نشر فورية: متفائلة محليًا، والخادم بيأكد العدّاد.
    *  السهمين أبيض وخطهم أتخن عند التفعيل — بلا ألوان (قرار Alex). */
@@ -790,7 +686,9 @@ function PostCard({
           <TouchableOpacity
             onPress={() =>
               router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
-            }>
+            }
+            onLongPress={() => setPeek(true)}
+            delayLongPress={380}>
             <Avatar uri={avatarUrl} name={post.shown_name} size={44} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
@@ -799,7 +697,9 @@ function PostCard({
                 style={{ flexShrink: 1, minWidth: 0 }}
                 onPress={() =>
                   router.push({ pathname: '/user/[id]', params: { id: post.author_id } })
-                }>
+                }
+                onLongPress={() => setPeek(true)}
+                delayLongPress={380}>
                 <Text style={styles.name} numberOfLines={1}>
                   {post.shown_name}
                 </Text>
@@ -888,11 +788,7 @@ function PostCard({
                       // الناتيف هي صاحبة اللمس.
                       <View style={{ width: carouselWidth || undefined }}>
                         <NaturalVideo
-                          url={item.url}
                           frameRatio={frameRatioFor(carouselFirstRatio)}
-                          onNaturalRatio={
-                            index === 0 ? setCarouselFirstRatio : undefined
-                          }
                         />
                       </View>
                     ) : (
@@ -927,10 +823,7 @@ function PostCard({
                 // فقط، طويلة 2x، وواحدة لا شيء — بلا غلاف ضغطة
                 // يفتح عارض.
                 <View style={styles.mediaBleed}>
-                  <ReelVideo
-                    url={visibleMedia[0].url}
-                    onDoubleTap={handleVideoDoubleTap}
-                  />
+                  <VideoPlaceholder style={{ width: '100%', aspectRatio: 4 / 5 }} />
                 </View>
               ) : (
                 <TouchableOpacity
@@ -956,13 +849,9 @@ function PostCard({
                   />
                   </TouchableOpacity>
                 ) : null}
-                {post.media_type === 'video' &&
-                (VIDEO_ENABLED ? !!mediaUrl : true) ? (
+                {post.media_type === 'video' ? (
                   <View style={styles.mediaBleed}>
-                    <ReelVideo
-                      url={mediaUrl ?? ''}
-                      onDoubleTap={handleVideoDoubleTap}
-                    />
+                    <VideoPlaceholder style={{ width: '100%', aspectRatio: 4 / 5 }} />
                   </View>
                 ) : null}
               </>
@@ -1013,7 +902,7 @@ function PostCard({
                   opacity: bigOpacity,
                   transform: [{ scale: bigScale }],
                 }}>
-                <Ionicons name="heart" size={84} color={colors.pink} />
+                <Ionicons name="heart" size={56} color={colors.pink} />
               </Animated.View>
               {floaters.map((v, i) => (
                 <Animated.View
@@ -1067,8 +956,7 @@ function PostCard({
         {(post.media_path || mediaList.length > 0) &&
         dataSaver &&
         !imgLoaded &&
-        (VIDEO_ENABLED ||
-          mediaList.some((m) => m.type !== 'video') ||
+        (mediaList.some((m) => m.type !== 'video') ||
           (mediaList.length === 0 && post.media_type !== 'video')) ? (
           <TouchableOpacity
             style={styles.tapToLoad}
@@ -1098,7 +986,7 @@ function PostCard({
               </Animated.View>
             </TouchableOpacity>
             <TouchableOpacity onPress={openLikers} hitSlop={8} style={styles.actionHit}>
-              <Text style={styles.actionCount}>{likes}</Text>
+              <RollingCount value={likes} style={styles.actionCount} />
             </TouchableOpacity>
           </View>
           <TouchableOpacity onPress={() => onOpenComments(post)} hitSlop={8} style={styles.actionBtn}>
@@ -1137,6 +1025,10 @@ function PostCard({
             onClose={() => setShareOpen(false)}
           />
         ) : null}
+        <ProfilePeek
+          userId={peek ? post.author_id : null}
+          onClose={() => setPeek(false)}
+        />
       </View>
     </Animated.View>
   );

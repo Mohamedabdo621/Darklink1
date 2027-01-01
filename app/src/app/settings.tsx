@@ -13,6 +13,7 @@ import { appAlert, appPrompt } from '../lib/dialog';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { WebPageScroll } from '../components/WebPageScroll';
+import { HoldToConfirm } from '../components/HoldToConfirm';
 import { GlowCard, NeonButton, Screen, ToggleRow } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
@@ -549,6 +550,38 @@ export default function Settings() {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.row}
+            onPress={() => router.push('/edit-profile')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
+              <GlassIconChip name="lock-closed-outline" size={14} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                  {t('privacy.title')}
+                </Text>
+                <Text style={styles.rowDesc}>
+                  {t('privacy.discoverabilityDesc')}
+                </Text>
+              </View>
+            </View>
+            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => router.push('/message-protection')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
+              <GlassIconChip name="shield-checkmark-outline" size={14} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontSize: fonts.sizes.md }}>
+                  {t('messageProtection.title')}
+                </Text>
+                <Text style={styles.rowDesc}>
+                  {t('messageProtection.changePhone')}
+                </Text>
+              </View>
+            </View>
+            <Ionicons name={isAppRTL() ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.faint} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.row}
             onPress={() => router.push('/trust-center')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="shield-checkmark-outline" size={14} />
@@ -856,14 +889,17 @@ export default function Settings() {
               </Text>
             </View>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={deleteAccount}>
+          <HoldToConfirm
+            style={styles.row}
+            accessibilityLabel={t('settings.deleteAccount')}
+            onConfirm={deleteAccount}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <GlassIconChip name="trash-outline" size={14} danger />
               <Text style={{ color: colors.danger, fontSize: fonts.sizes.md }}>
                 {t('settings.deleteAccount')}
               </Text>
             </View>
-          </TouchableOpacity>
+          </HoldToConfirm>
         </View>
         <View style={{ height: spacing.xxl }} />
       </WebPageScroll>

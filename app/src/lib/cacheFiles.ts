@@ -13,6 +13,8 @@ import { File, Paths } from 'expo-file-system';
  *  (lib/voiceUri، شاشة الشات) ولمسح الخروج (lib/accountCleanup). */
 export const VOICE_CACHE_PREFIX = 'voice-';
 export const VIEW_ONCE_CACHE_PREFIX = 'viewonce-';
+/** وسائط سيجنال المفكوكة محليًا (signal-media-*) */
+export const SIGNAL_MEDIA_CACHE_PREFIX = 'signal-media-';
 
 interface CacheFileEntry {
   file: File;

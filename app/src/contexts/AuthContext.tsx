@@ -9,7 +9,10 @@ import React, {
 } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { initSignal } from '../lib/signal';
+import { startRecoveryAutoRefresh } from '../lib/signalRecovery';
 import type { Profile } from '../lib/types';
 import { fetchMyProfileResult } from '../services/profile';
 import { registerPushToken, unregisterPushToken } from '../services/push';
@@ -206,6 +209,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return true;
   }, [applyProfile]);
 
+  // تهيئة تشفير سيجنال أول ما الحساب يبقى معروف: مفاتيح الجهاز
+  // تتنشر والظروف اللي وصلت أوفلاين تتفك في الخلفية بصمت.
+  useEffect(() => {
+    if (!profile?.id) return;
+    void initSignal(profile.id);
+    const off = startRecoveryAutoRefresh(profile.id);
+    return off;
+  }, [profile?.id]);
+
   // نبض الحضور: تحديث آخر ظهور دوريًا أثناء استخدام التطبيق.
   useEffect(() => {
     if (!profile?.id) return;
@@ -218,8 +230,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .then(() => {});
     };
     beat();
-    const iv = setInterval(beat, 45000);
-    return () => clearInterval(iv);
+    // كل ٣ دقائق بدل ٤٥ ثانية: كتابة أقل بكتير على السيرفر مع
+    // عدد كبير، وآخر ظهور بيبان فورًا عند رجوع التطبيق للمقدمة
+    const iv = setInterval(beat, 180000);
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') beat();
+    });
+    return () => {
+      clearInterval(iv);
+      sub.remove();
+    };
   }, [profile?.id]);
 
   const signOut = useCallback(async () => {

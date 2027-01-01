@@ -25,7 +25,6 @@ import {
   sendSharedPostMessage,
 } from '../services/chat';
 import { appAlert } from '../lib/dialog';
-import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 /**
  * ورقة «ابعتها لحد» زي إنستجرام (قرار Alex 2026-12-16): سهم الإرسال
@@ -160,7 +159,7 @@ export function SharePostSheet({
     }
   };
 
-  const isVideo = VIDEO_ENABLED && post.media_type === 'video';
+  const isVideo = false;
 
   return (
     <SmoothSheet

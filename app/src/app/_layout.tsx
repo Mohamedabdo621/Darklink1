@@ -1,3 +1,4 @@
+import 'react-native-get-random-values';
 import React, { useEffect, useState } from 'react';
 import { ErrorUtils, Platform, View } from 'react-native';
 import { Stack } from 'expo-router';
@@ -10,6 +11,7 @@ import { AppBackground } from '../components/AppBackground';
 import AppDialog from '../components/AppDialog';
 import { AppLockGate } from '../components/AppLockGate';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { OfflineBanner } from '../components/OfflineBanner';
 import { WebShell } from '../components/WebShell';
 import UpdateScreen from '../components/UpdateScreen';
 import i18n, { initI18n } from '../i18n';
@@ -108,6 +110,7 @@ function ThemedRoot() {
       {update?.status === 'optional' && !updateDismissed ? (
         <UpdateScreen info={update} onDismiss={() => setUpdateDismissed(true)} />
       ) : null}
+      <OfflineBanner />
       <AppDialog />
       <AppLockGate />
     </View>

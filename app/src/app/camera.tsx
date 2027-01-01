@@ -34,11 +34,9 @@ import { NeonButton } from '../components/ui';
 import { OnceIcon } from '../components/OnceIcon';
 import { appAlert } from '../lib/dialog';
 import {
-  deleteChatFile,
   getLastChatSendError,
   rateLimitMessage,
-  sendMediaMessage,
-  uploadChatFile,
+  sendChatMediaFile,
 } from '../services/chat';
 import { fonts, spacing, withAlpha } from '../theme';
 
@@ -277,33 +275,20 @@ export default function CameraScreen() {
       const ext = (extMatch?.[1] ?? 'jpg').toLowerCase();
       const contentType =
         ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
-      const path = await uploadChatFile(
-        'chat-media',
+      const msg = await sendChatMediaFile({
         conversationId,
         senderId,
-        photoUri,
-        ext === 'jpeg' ? 'jpg' : ext,
+        kind: 'image',
+        localUri: photoUri,
+        ext: ext === 'jpeg' ? 'jpg' : ext,
         contentType,
-      );
-      if (!path) {
-        appAlert(t('common.error'), t('misc.photoUploadFailed'));
-        return;
-      }
-      const msg = await sendMediaMessage(
-        conversationId,
-        senderId,
-        'image',
-        path,
         replyToId,
-        null,
         viewOnce,
         caption,
-      );
+      });
       if (!msg) {
-        // الرفع نجح بس الرسالة متحفظتش — امسح الملف من التخزين عشان
-        // ميبقاش يتيم، وسيب الصورة المحلية والشاشة مفتوحة عشان
+        // الرسالة متحفظتش — سيب الصورة المحلية والشاشة مفتوحة عشان
         // المستخدم يحاول تاني. حد السرعة ليه رسالة عربية واضحة.
-        await deleteChatFile('chat-media', path);
         appAlert(
           t('common.error'),
           rateLimitMessage(getLastChatSendError()) ??

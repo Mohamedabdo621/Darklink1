@@ -17,8 +17,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useVideoPlayer, VideoView } from 'expo-video';
-import { useEventListener } from 'expo';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   interpolate,
@@ -53,7 +51,6 @@ import { avatarSignedUrl } from '../services/profile';
 import { fetchPublicProfile } from '../services/social';
 import { getOrCreateConversation, sendTextMessage } from '../services/chat';
 import { fonts, radius, spacing } from '../theme';
-import { VIDEO_ENABLED } from '../lib/featureFlags';
 import { VideoPlaceholder } from '../components/VideoPlaceholder';
 
 import { useTheme } from '../contexts/ThemeContext';
@@ -62,40 +59,9 @@ import type { ThemeColors } from '../theme';
 /** مدة القصة الواحدة — شريط التقدم بيمتلئ خلالها */
 const STORY_MS = 5000;
 
-/** ستوري فيديو ملء الشاشة — يشتغل بصوت ويقف مع إيقاف الستوري،
- *  ومدته الحقيقية بتتبلغ لشريط التقدم. */
-function StoryVideo(props: { url: string; paused: boolean; onDuration: (sec: number) => void }) {
-  // الفيديو متوقف مؤقتًا: عنصر نائب بملء الشاشة، بلا مشغّل.
-  if (!VIDEO_ENABLED) {
-    return <VideoPlaceholder style={StyleSheet.absoluteFill} />;
-  }
-  return <StoryVideoPlayer {...props} />;
-}
-
-function StoryVideoPlayer({ url, paused, onDuration }: { url: string; paused: boolean; onDuration: (sec: number) => void }) {
-  const player = useVideoPlayer(url, (p) => {
-    p.loop = false;
-    p.play();
-  });
-  useEffect(() => {
-    try {
-      if (paused) player.pause();
-      else player.play();
-    } catch {
-      // المشغل اتفك
-    }
-  }, [player, paused]);
-  useEventListener(player, 'timeUpdate', () => {
-    if (player.duration > 0) onDuration(player.duration);
-  });
-  return (
-    <VideoView
-      player={player}
-      style={StyleSheet.absoluteFill}
-      contentFit="cover"
-      nativeControls={false}
-    />
-  );
+/** ستوري فيديو قديمة: عنصر نائب هادئ بملء الشاشة، بلا مشغّل. */
+function StoryVideo() {
+  return <VideoPlaceholder style={StyleSheet.absoluteFill} />;
 }
 
 /** عارض قصص مستخدم واحد: تقدم تلقائي + تنقل باللمس */
@@ -138,7 +104,6 @@ export default function StoryViewer() {
   const barValueRef = useRef(0);
   // ضغطة مطولة على الستوري = إيقاف مؤقت (زي واتساب)
   const [holding, setHolding] = useState(false);
-  const [videoDur, setVideoDur] = useState<{ id: string; sec: number } | null>(null);
 
   // سحب لتحت للخروج من الاستوري (زي واتساب): الشاشة بتنزل مع الصباع
   // وبتبهت؛ الإفلات بعد ربع الشاشة (أو بسرعة كافية لتحت) بيقفلها،
@@ -236,10 +201,7 @@ export default function StoryViewer() {
 
   useEffect(() => {
     let live = true;
-    if (
-      current?.type === 'image' ||
-      (VIDEO_ENABLED && current?.type === 'video')
-    ) {
+    if (current?.type === 'image') {
       storySignedUrl(current.media_path).then((u) => {
         if (!live) return;
         setMediaUrl(u);
@@ -370,10 +332,7 @@ export default function StoryViewer() {
       });
       return;
     }
-    const storyMs =
-      VIDEO_ENABLED && current.type === 'video'
-        ? Math.max(1000, (current.duration_sec ?? (videoDur?.id === current.id ? videoDur.sec : 60)) * 1000)
-        : STORY_MS;
+    const storyMs = STORY_MS;
     const remaining = Math.max(200, (1 - barValueRef.current) * storyMs);
     const anim = Animated.timing(barAnim, {
       toValue: 1,
@@ -386,7 +345,7 @@ export default function StoryViewer() {
       else router.back();
     });
     return () => anim.stop();
-  }, [idx, paused, stories.length, current, barAnim, videoDur, storyMissing]);
+  }, [idx, paused, stories.length, current, barAnim, storyMissing]);
 
   // مفيش قصة معروضة: تحميل حقيقي قبل أول جلب، وبعده يا خطأ شبكة
   // يا قصة منتهية/مش موجودة — في الحالتين رجوع وإعادة محاولة بدل
@@ -604,20 +563,7 @@ export default function StoryViewer() {
       </View>
 
       {current.type === 'video' ? (
-        mediaUrl || !VIDEO_ENABLED ? (
-          <StoryVideo
-            url={mediaUrl ?? ''}
-            paused={paused}
-            onDuration={(sec) => setVideoDur({ id: current.id, sec })}
-          />
-        ) : mediaFailedId === current.id ? (
-          <View style={styles.mediaFailed}>
-            <Ionicons name="image-outline" size={44} color="rgba(255,255,255,0.55)" />
-            <Text style={styles.mediaFailedText}>{t('common.mediaLoadFailed')}</Text>
-          </View>
-        ) : (
-          <Text style={styles.loading}>…</Text>
-        )
+        <StoryVideo />
       ) : current.type === 'image' ? (
         mediaUrl && mediaFailedId !== current.id ? (
           <Image

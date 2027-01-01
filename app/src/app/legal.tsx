@@ -11,7 +11,7 @@ const PRIVACY_AR = `سياسة الخصوصية — DARKLINK
 ١. هويتك: لا نعرض اسمك الحقيقي أو بريدك لأي مستخدم آخر، في التطبيق أو عبر واجهات البرمجة. يظهر للآخرين الاسم الذي اخترته فقط.
 ٢. بياناتك: نخزن بريدك وملفك ورسائلك لتشغيل الخدمة فقط، ولا نبيع بياناتك.
 ٣. الوسائط: الصور والرسائل الصوتية مخزنة في مساحات خاصة لا يصل إليها إلا أطراف المحادثة.
-٤. المراسلة: رسائل المحادثات فورية ومش مشفرة طرف لطرف حاليًا، وبتتخزن على خوادم Supabase عشان توصل وتظهر عند الطرفين.
+٤. المراسلة: رسائلك الخاصة مشفرة طرف لطرف ببروتوكول سيجنال، والسيرفر بيشوف مين كلّم مين وإمتى بس، مش محتوى الرسايل.
 ٥. الحذف: يمكنك حذف حسابك من الإعدادات، ويُحذف ملفك وبياناتك المرتبطة نهائيًا.
 
 شروط الاستخدام
@@ -23,7 +23,7 @@ const PRIVACY_EN = `Privacy Policy — DARKLINK
 1. Your identity: We never expose your real name or email to any other user, in the app or via the API. Others only see the name you chose.
 2. Your data: We store your email, profile and messages only to operate the service. We do not sell your data.
 3. Media: Photos and voice notes live in private storage accessible only to conversation participants.
-4. Messaging: Chat messages are instant and are not end-to-end encrypted right now; they are stored on Supabase servers so they can reach and appear for both people.
+4. Messaging: Your private chats are end-to-end encrypted with the Signal Protocol; the server sees who talked to whom and when, not the content.
 5. Deletion: You can delete your account from Settings; your profile and linked data are permanently removed.
 
 Terms of Use

@@ -74,6 +74,20 @@ export default function Home() {
   const { profile, activeIdentityId, isMyIdentityId } = useAuth();
   const [avatar, setAvatar] = useState<string | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
+  // تأرجح هادي للجرس لما يوصل إشعار جديد
+  const [bellSwing] = useState(() => new Animated.Value(0));
+  const prevUnreadRef = useRef(0);
+  useEffect(() => {
+    if (unreadNotifs > prevUnreadRef.current && prevUnreadRef.current !== 0) {
+      bellSwing.setValue(0);
+      Animated.sequence([
+        Animated.timing(bellSwing, { toValue: 1, duration: 110, useNativeDriver: true }),
+        Animated.timing(bellSwing, { toValue: -1, duration: 140, useNativeDriver: true }),
+        Animated.timing(bellSwing, { toValue: 0, duration: 130, useNativeDriver: true }),
+      ]).start();
+    }
+    prevUnreadRef.current = unreadNotifs;
+  }, [unreadNotifs, bellSwing]);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   /** أول تحميل اكتمل؟ — قبلها مفيش أي رقم/حالة بتتعرض: هياكل بس. بعد أول تحميل البيانات القديمة بتفضل
@@ -870,7 +884,19 @@ export default function Home() {
               onPress={() => router.push('/notifications')}
               style={styles.bell}
               hitSlop={2}>
-              <Ionicons name="notifications-outline" size={24} color={colors.text} />
+              <Animated.View
+                style={{
+                  transform: [
+                    {
+                      rotate: bellSwing.interpolate({
+                        inputRange: [-1, 1],
+                        outputRange: ['-12deg', '12deg'],
+                      }),
+                    },
+                  ],
+                }}>
+                <Ionicons name="notifications-outline" size={24} color={colors.text} />
+              </Animated.View>
               {/* الشارة بتظهر بس بعد ما عدد غير المقروء يتحمل فعلًا:
                   قبلها 0 مش معناها "مفيش إشعارات" — معناها "لسه متحملش".
                   والعدد بيتصفّر بجد لما تفتح صفحة الإشعارات (هي اللي بتعلّم

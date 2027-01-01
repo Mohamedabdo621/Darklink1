@@ -3,7 +3,6 @@ import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, resolveMediaUrl, uploadMedia } from '../lib/mediaStorage';
 import type { PublicProfile, Story, StoryAudience } from '../lib/types';
-import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 // ---------------- الستوري ----------------
 
@@ -65,39 +64,6 @@ export async function createImageStory(
       shown_name: null,
       author_avatar_url: null,
     });
-  if (error) {
-    await deleteMedia('stories', stored);
-    return false;
-  }
-  return true;
-}
-
-/** ستوري فيديو (١٠–٦٠ ثانية، مقصوص ومضغوط على الجهاز قبل الرفع).
- *  يحتاج هجرة story_video (نوع video + duration_sec) — قبلها الإدراج
- *  هيفشل من قيد النوع، فبنمسح الملف المرفوع بدل ما يبقى يتيم. */
-export async function createVideoStory(
-  myId: string,
-  localUri: string,
-  caption?: string | null,
-  durationSec?: number,
-  audience: StoryAudience = 'all',
-): Promise<boolean> {
-  // الفيديو متوقف مؤقتًا (featureFlags): لا ستوري فيديو من أي مسار
-  if (!VIDEO_ENABLED) return false;
-  const path = `${myId}/${Date.now()}.mp4`;
-  const bytes = await readLocalFileBytes(localUri);
-  const stored = await uploadMedia('stories', path, bytes, 'video/mp4');
-  if (!stored) return false;
-  const { error } = await supabase.from('stories').insert({
-    user_id: myId,
-    type: 'video',
-    audience,
-    media_path: stored,
-    caption: caption?.trim() ? caption.trim() : null,
-    duration_sec: durationSec ?? null,
-    shown_name: null,
-    author_avatar_url: null,
-  });
   if (error) {
     await deleteMedia('stories', stored);
     return false;

@@ -422,7 +422,6 @@ export default function ProfileTab() {
               profile.public_code
                 ? async () => {
                     await Clipboard.setStringAsync(profile.public_code as string);
-                    appAlert('', t('profile.accountIdCopied'), undefined, 'checkmark-circle-outline');
                   }
                 : undefined
             }
@@ -505,6 +504,7 @@ function InfoRow({
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [copied, setCopied] = useState(false);
   return (
     <View style={styles.infoRow}>
       <Text style={{ color: colors.muted, fontSize: fonts.sizes.sm }}>{label}</Text>
@@ -522,8 +522,20 @@ function InfoRow({
           {value}
         </Text>
         {onCopy ? (
-          <TouchableOpacity onPress={onCopy} hitSlop={8}>
-            <Ionicons name="copy-outline" size={16} color={colors.muted} />
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+            onPress={() => {
+              onCopy();
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1600);
+            }}
+            hitSlop={8}>
+            <Ionicons
+              name={copied ? 'checkmark' : 'copy-outline'}
+              size={17}
+              color={copied ? colors.primary : colors.muted}
+            />
           </TouchableOpacity>
         ) : null}
       </View>

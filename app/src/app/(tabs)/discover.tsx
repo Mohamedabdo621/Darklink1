@@ -18,13 +18,13 @@ import { Avatar } from '../../components/Avatar';
 import { TabSwipe } from '../../components/TabSwipe';
 import { IntentionalPressable } from '../../components/IntentionalPressable';
 import { Skeleton } from '../../components/Skeleton';
+import { ProfilePeek } from '../../components/ProfilePeek';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { INTEREST_KEYS } from '../../lib/interests';
 import type { FollowUser, PublicProfile } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
 import { avatarSignedUrl } from '../../services/profile';
-import { fetchDiscover, fetchPublicProfile, isPublicCode } from '../../services/social';
-import { fetchFollowers, fetchFollowing } from '../../services/timeline';
+import { fetchDiscover, fetchMutuals, fetchPublicProfile, isPublicCode } from '../../services/social';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
@@ -59,8 +59,6 @@ export default function Discover() {
   const [mutualById, setMutualById] = useState<Record<string, MutualInfo>>({});
   /** أشخاص اتطلب مشتركوهم خلاص — مفيش إعادة جلب لنفس الشخص في الجلسة */
   const mutualRequestedRef = useRef<Set<string>>(new Set());
-  /** قائمة اللي بتابعهم: بتتجاب مرة واحدة لكل حساب وتتخزن كوعد مشترك */
-  const myFollowingRef = useRef<{ id: string; promise: Promise<FollowUser[]> } | null>(null);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -155,12 +153,6 @@ export default function Discover() {
     }
   }, [CACHE_KEY, session, profile]);
 
-  const pickInterest = (k: string | null) => {
-    setInterest(k);
-    interestRef.current = k;
-    load(0, search, true);
-  };
-
   useEffect(() => {
     // تحميل أول صفحة عند فتح الشاشة — وبيعيد نفسه لما الجلسة/
     // البروفايل يوصلوا (load بتتغير هويتها)، فمفيش فراغ قبل الدخول
@@ -211,46 +203,52 @@ export default function Discover() {
     [session, profile],
   );
 
+  /** مسار بحث موحّد: الكود الدقيق (A-1…) أو UUID يروح lookupExact
+   *  دايمًا، وأي نص تاني بحث بالاسم. الكتابة والتحديث واختيار
+   *  الاهتمام وإعادة المحاولة كلهم بيعدّوا من هنا، فمفيش مسار
+   *  يبحث بالكود كنص في الاسم ويفرّغ النتيجة. */
+  const runSearch = useCallback(
+    (term: string, force = false) => {
+      const t = term.trim();
+      if (UUID_RE.test(t) || isPublicCode(t)) return lookupExact(t);
+      return load(0, t, true, force);
+    },
+    [load, lookupExact],
+  );
+
+  const pickInterest = (k: string | null) => {
+    setInterest(k);
+    interestRef.current = k;
+    runSearch(search);
+  };
+
   /** إعادة المحاولة من حالة الخطأ: نفس الطلب اللي فشل بالضبط،
    *  وبتتجاوز خنق الكاش. لو العرض اتغير بعد الفشل (اهتمام تاني)
    *  بنعيد تحميل العرض الحالي بدل طلب مبقاش معروض. */
   const retryLoad = useCallback(() => {
     const f = failedRef.current;
     if (!f || f.interest !== interestRef.current) {
-      void load(0, search, true, true);
+      void runSearch(search, true);
     } else if (f.exact) {
       void lookupExact(f.exact);
     } else {
       void load(f.p, f.s, f.replace, true);
     }
-  }, [load, lookupExact, search]);
+  }, [load, lookupExact, runSearch, search]);
 
   const onSearch = (v: string) => {
     setSearch(v);
     if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(async () => {
+    searchTimer.current = setTimeout(() => {
       // قبل الدخول مفيش بحث ولا تسجيل فراغ
       if (!session || !profile) return;
-      const term = v.trim();
-      if (UUID_RE.test(term) || isPublicCode(term)) {
-        await lookupExact(term);
-        return;
-      }
-      load(0, term, true);
+      void runSearch(v);
     }, 400);
   };
 
-  /**
-   * تجربة مؤقتة عميل-فقط للمشتركين (N+1): fetchFollowing(أنا) مرة
-   * واحدة، وبعدها fetchFollowers لكل شخص ظاهر جديد بالتوازي، والتقاطع
-   * بيتحسب محليًا. ده غالي: صفحة ٢٠ شخص = ٢١ طلب RPC، وكل صفحة/بحث
-   * جديد بيضيف طلب لكل شخص جديد. الحل الصح لاحقًا RPC مجمّعة واحدة
-   * على الخادم ترجع المشتركين لكل القائمة مرة واحدة — لحد ما تتعمل،
-   * دي تجربة للتحقق من الشكل بس. النتائج بتتدمج في setState واحدة
-   * للكل عشان الصفوف متقفزش واحدة واحدة، وبتتخزن بالمعرف فالرجوع
-   * لنفس الأشخاص مبيعيدش الجلب ولا القفزة. فشل أي جلب بيعدي بصمت
-   * والقائمة بتفضل شغالة من غير سطر مشتركين.
-   */
+  /** الأصدقاء المشتركون: طلب واحد مجمّع على الخادم لكل الأشخاص
+   *  الجداد في الصفحة، بدل طلب لكل شخص. النتيجة بتتدمج مرة واحدة
+   *  فالصفوف ما تقفزش، وفشل الجلب بيعدي بصمت والقائمة شغالة. */
   useEffect(() => {
     if (!myId || items.length === 0) return;
     const missing = items.filter(
@@ -259,50 +257,9 @@ export default function Discover() {
     if (missing.length === 0) return;
     missing.forEach((it) => mutualRequestedRef.current.add(it.id));
     (async () => {
-      try {
-        if (!myFollowingRef.current || myFollowingRef.current.id !== myId) {
-          myFollowingRef.current = {
-            id: myId,
-            promise: fetchFollowing(myId).catch(() => [] as FollowUser[]),
-          };
-        }
-        const mine = await myFollowingRef.current.promise;
-        const mineIds = new Set(mine.map((u) => u.user_id));
-        const results = await Promise.all(
-          missing.map(async (it) => {
-            try {
-              // حساب خاص مش بتابع صاحبه: قائمته محجوبة خادميًا، بلا طلب
-              if (
-                (it as { is_private?: boolean }).is_private &&
-                !mineIds.has(it.id)
-              ) {
-                return [it.id, { mutuals: [], total: 0, iFollow: false }] as const;
-              }
-              const followers = await fetchFollowers(it.id);
-              const mutuals = followers.filter(
-                (f) => f.user_id !== myId && f.user_id !== it.id && mineIds.has(f.user_id),
-              );
-              const info: MutualInfo = {
-                mutuals: mutuals.slice(0, 3),
-                total: mutuals.length,
-                iFollow: mineIds.has(it.id),
-              };
-              return [it.id, info] as const;
-            } catch {
-              return null;
-            }
-          }),
-        );
-        const entries = results.filter(
-          (r): r is readonly [string, MutualInfo] => r !== null,
-        );
-        // الدمج بيحصل حتى لو القائمة اتغيرت في النص: النتيجة مربوطة
-        // بالمعرف، فهتظهر جاهزة من غير قفزة لو الشخص رجع للعرض.
-        if (entries.length > 0) {
-          setMutualById((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
-        }
-      } catch {
-        // فشل الجلب لا يكسر القائمة — الصفوف بتفضل بسطرين
+      const map = await fetchMutuals(missing.map((it) => it.id));
+      if (Object.keys(map).length > 0) {
+        setMutualById((prev) => ({ ...prev, ...map }));
       }
     })();
   }, [items, myId]);
@@ -311,7 +268,7 @@ export default function Discover() {
     setRefreshing(true);
     try {
       // مهلة قصوى: السهم ميفضلش معلق لو طلب شبكة وقف
-      await withTimeout(load(0, search, true, true), REFRESH_TIMEOUT_MS, 'refresh');
+      await withTimeout(runSearch(search, true), REFRESH_TIMEOUT_MS, 'refresh');
     } catch {
       // المهلة خلصت أو التحميل فشل — السهم يتطفى في finally
     } finally {
@@ -546,6 +503,8 @@ function DiscoverCard({ item, mutual }: { item: PublicProfile; mutual?: MutualIn
     };
   }, [item.avatar_url]);
 
+  const [peek, setPeek] = useState(false);
+  const peekAtRef = useRef(0);
   const handle = item.username ?? item.anonymous_alias ?? null;
   const showMutual = !!mutual && mutual.total > 0;
   const formatCount = (n: number) =>
@@ -555,11 +514,19 @@ function DiscoverCard({ item, mutual }: { item: PublicProfile; mutual?: MutualIn
   return (
     // ضغطة مقصودة: لمسة طبيعية ثابتة بس تدخل البروفايل — اللمسة
     // الخفيفة العابرة أو الحركة أثناء اللمس لا تنفّذ شيئًا
+    <>
     <IntentionalPressable
       style={({ pressed }) => [styles.row, { opacity: pressed ? 0.2 : 1 }]}
-      onPress={() =>
-        router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } })
-      }>
+      onLongPress={() => {
+        peekAtRef.current = Date.now();
+        setPeek(true);
+      }}
+      delayLongPress={380}
+      onPress={() => {
+        // رفع الإصبع بعد المعاينة ما يفتحش البروفايل بالغلط
+        if (Date.now() - peekAtRef.current < 600) return;
+        router.push({ pathname: '/user/[id]', params: { id: item.public_code ?? item.id } });
+      }}>
       <Avatar uri={avatar} name={item.shown_name} size={56} />
       <View style={{ flex: 1, minWidth: 0, paddingTop: 3 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
@@ -614,6 +581,11 @@ function DiscoverCard({ item, mutual }: { item: PublicProfile; mutual?: MutualIn
         ) : null}
       </View>
     </IntentionalPressable>
+    <ProfilePeek
+      userId={peek ? (item.public_code ?? item.id) : null}
+      onClose={() => setPeek(false)}
+    />
+    </>
   );
 }
 

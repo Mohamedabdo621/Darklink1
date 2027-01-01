@@ -3,7 +3,6 @@ import { ActivityIndicator, Dimensions, Platform, StyleSheet, Text, TouchableOpa
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Image } from 'expo-image';
-import { useVideoPlayer, VideoView } from 'expo-video';
 import Animated, {
   runOnJS,
   useAnimatedStyle,
@@ -18,7 +17,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { downloadMedia, fileNameFromPath } from '../lib/mediaDownload';
 import * as ScreenCapture from 'expo-screen-capture';
 import { appAlert } from '../lib/dialog';
-import { VIDEO_ENABLED } from '../lib/featureFlags';
 import { VideoPlaceholder } from '../components/VideoPlaceholder';
 
 type ViewerItem = { url: string; type: string };
@@ -54,24 +52,9 @@ function parseItems(params: { url?: string; type?: string; photos?: string }): V
   return [];
 }
 
-/** فيديو داخل العارض — بيتشغل لما يبقى الصورة النشطة بس */
-function ViewerVideo(props: { url: string; active: boolean }) {
-  // الفيديو متوقف مؤقتًا: عنصر نائب بملء العارض، بلا مشغّل.
-  if (!VIDEO_ENABLED) {
-    return <VideoPlaceholder style={styles.media} />;
-  }
-  return <ViewerVideoPlayer {...props} />;
-}
-
-function ViewerVideoPlayer({ url, active }: { url: string; active: boolean }) {
-  const player = useVideoPlayer(url, (p) => {
-    p.loop = true; // شاشة كاملة: يعيد نفسه زي الريلز
-  });
-  React.useEffect(() => {
-    if (active) player.play();
-    else player.pause();
-  }, [active, player]);
-  return <VideoView player={player} style={styles.media} contentFit="contain" nativeControls />;
+/** فيديو قديم داخل العارض: عنصر نائب هادئ، بلا مشغّل. */
+function ViewerVideo(_props: { url: string; active: boolean }) {
+  return <VideoPlaceholder style={styles.media} />;
 }
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
@@ -233,7 +216,7 @@ export default function MediaViewer() {
   // أثناء تعطيل الفيديو لا زر تحميل لعنصر فيديو قديم
   const [itemFailed, setItemFailed] = useState(false);
   const showDownload =
-    canDownload && !!item && !itemFailed && (VIDEO_ENABLED || item.type !== 'video');
+    canDownload && !!item && !itemFailed && item.type !== 'video';
 
   const goNext = () => setActiveIndex((cur) => Math.min(items.length - 1, cur + 1));
   const goPrev = () => setActiveIndex((cur) => Math.max(0, cur - 1));

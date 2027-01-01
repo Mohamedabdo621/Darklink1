@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import { File, Paths } from 'expo-file-system';
-import { mediaSignedUrl } from '../services/chat';
+import { mediaSignedUrl, resolveEncryptedMediaUri } from '../services/chat';
 import {
   VOICE_CACHE_PREFIX,
   isCacheFileExpired,
@@ -36,8 +36,18 @@ function cacheFileFor(bucket: string, mediaPath: string): File {
 export async function resolveVoiceUri(
   bucket: 'voice-notes' | 'post-media',
   mediaPath: string | null,
+  encrypted?: { accountId: string; clientId: string } | null,
 ): Promise<string | null> {
   if (!mediaPath) return null;
+  // فويس مشفر: الفك محليًا بمفتاح الظرف، عمر المقفول ما يشتغل
+  if (encrypted) {
+    return resolveEncryptedMediaUri(encrypted.accountId, {
+      client_id: encrypted.clientId,
+      media_path: mediaPath,
+      type: 'voice',
+      enc_version: 3,
+    });
+  }
   try {
     if (Platform.OS !== 'web') {
       const cached = cacheFileFor(bucket, mediaPath);

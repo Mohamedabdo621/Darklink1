@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  PanResponder,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -12,11 +13,13 @@ import {
   cancelPendingVoice,
   registerVoiceSource,
   registerVoiceUri,
+  seekVoice,
   setVoiceRate,
   toggleVoice,
   useVoicePlayback,
 } from '../lib/voicePlayback';
 import { resolveVoiceUri } from '../lib/voiceUri';
+import { isAppRTL } from '../lib/direction';
 import { fonts, radius } from '../theme';
 import { Avatar } from './Avatar';
 
@@ -42,12 +45,15 @@ export function VoiceWaveform({
   durationSec,
   progress,
   mine,
+  onScrub,
 }: {
   waveform?: number[] | null;
   durationSec: number | null;
   /** تقدم التشغيل 0..1 — اللي اتسمع بلون accent */
   progress: number;
   mine: boolean;
+  /** سحب/دوس على الموجة للتنقل لنقطة (نسبة 0..1) */
+  onScrub?: (ratio: number) => void;
 }) {
   const { colors, resolved } = useTheme();
   const [width, setWidth] = useState(0);
@@ -74,8 +80,27 @@ export function VoiceWaveform({
       (_, i) => Math.abs(Math.sin(seed + i * 1.7)) * 20 + 6,
     );
   }, [waveform, durationSec, width]);
+  const scrub = (x: number) => {
+    if (!onScrub || width <= 0) return;
+    const r = x / width;
+    onScrub(Math.min(1, Math.max(0, isAppRTL() ? 1 - r : r)));
+  };
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => !!onScrub,
+        onMoveShouldSetPanResponder: () => !!onScrub,
+        onPanResponderGrant: (e) => scrub(e.nativeEvent.locationX),
+        onPanResponderMove: (e) => scrub(e.nativeEvent.locationX),
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- scrub بيقرأ أحدث width/onScrub من الإغلاق
+    [width, onScrub],
+  );
   return (
-    <View style={waveStyles.bars} onLayout={onLayout}>
+    <View
+      style={[waveStyles.bars, { minHeight: 44 }]}
+      onLayout={onLayout}
+      {...(onScrub ? pan.panHandlers : {})}>
       {width > 0
         ? bars.map((h, i) => (
             <View
@@ -123,13 +148,12 @@ const waveStyles = StyleSheet.create({
 export default function VoiceBubble({
   messageId,
   mediaPath,
+  encryptedClientId,
   durationSec,
   waveform,
   mine,
   bucket = 'voice-notes',
   nextVoiceId,
-  decryptedUri,
-  encrypted = false,
   avatarUri,
   avatarName,
   subLabel,
@@ -137,6 +161,8 @@ export default function VoiceBubble({
 }: {
   messageId: string;
   mediaPath: string | null;
+  /** فويس مشفر سيجنال: client_id بتاعه عشان الفك المحلي */
+  encryptedClientId?: string | null;
   durationSec: number | null;
   /** موجة حقيقية من وقت التسجيل (عينات 0..1) — لو غايبة (رسايل
    *  قديمة) بنرجع للموجة الاصطناعية من المدة */
@@ -146,12 +172,6 @@ export default function VoiceBubble({
   /** الفويس اللي بعده مباشرة في سلسلة متصلة — null لو أي رسالة
    *  بينهما أو مفيش بعده (مفيش تشغيل تلقائي). بوستات المجتمع null. */
   nextVoiceId?: string | null;
-  /** رابط ملف مفكوك (E2EE) — لو موجود بيتشغل هو، والرابط الموقّع
-   *  مبيتندهش أصلًا (البايتات المشفرة مبتتشغلش أبدًا). */
-  decryptedUri?: string | null;
-  /** true لو الرسالة مشفرة — من غير decryptedUri بتفضل في حالة
-   *  تحميل بدل ما تشغّل بايتات مشفرة */
-  encrypted?: boolean;
   /** صورة صاحب الفويس + شارة ميك على طرفها (النموذج المعتمد) */
   avatarUri?: string | null;
   avatarName?: string | null;
@@ -176,15 +196,20 @@ export default function VoiceBubble({
    *  التشغيل التلقائي في السلسلة والانتظار يلاقوا الفويس ده حتى
    *  لو فقاعته مش معروضة على الشاشة دلوقتي */
   useEffect(() => {
-    if (!encrypted) registerVoiceSource(messageId, bucket, mediaPath);
-  }, [messageId, bucket, mediaPath, encrypted]);
+    registerVoiceSource(
+      messageId,
+      bucket,
+      mediaPath,
+      encryptedClientId && activeIdentityId
+        ? { accountId: activeIdentityId, clientId: encryptedClientId }
+        : null,
+    );
+  }, [messageId, bucket, mediaPath, encryptedClientId, activeIdentityId]);
   useEffect(() => {
     if (uri) registerVoiceUri(messageId, uri);
   }, [uri, messageId]);
 
-  // مصدر الصوت من الكاش/الرابط الموقّع (lib/voiceUri). E2EE: الرسالة
-  // المشفرة بتشغّل decryptedUri بس — من غيره بتفضل في حالة تحميل
-  // (ممنوع تشغيل البايتات المشفرة أو الكاش القديم). تغيّر الحساب
+  // مصدر الصوت من الكاش/الرابط الموقّع (lib/voiceUri). تغيّر الحساب
   // والفقاعة مركّبة يعيد الحل: ملف الحساب السابق اتمسح في تنظيف
   // الخروج/التبديل، فما يفضلش uri بتاعه معروض/قابل للتشغيل.
   useEffect(() => {
@@ -196,15 +221,13 @@ export default function VoiceBubble({
         setPreparing(false);
         return;
       }
-      if (encrypted) {
-        if (decryptedUri && live) {
-          setUri(decryptedUri);
-          setPreparing(false);
-        }
-        // لسه المفكوك مجاش — خلّيها في حالة تحميل (مش فشل صامت).
-        return;
-      }
-      const resolved = await resolveVoiceUri(bucket, mediaPath);
+      const resolved = await resolveVoiceUri(
+        bucket,
+        mediaPath,
+        encryptedClientId && activeIdentityId
+          ? { accountId: activeIdentityId, clientId: encryptedClientId }
+          : null,
+      );
       if (!live) return;
       setUri(resolved);
       setPreparing(false);
@@ -212,13 +235,12 @@ export default function VoiceBubble({
     return () => {
       live = false;
     };
-  }, [mediaPath, bucket, decryptedUri, encrypted, activeIdentityId]);
+  }, [mediaPath, bucket, activeIdentityId, encryptedClientId]);
 
   const duration = playback.duration || durationSec || 0;
   const progress = duration > 0 ? Math.min(1, playback.currentTime / duration) : 0;
 
   const toggle = () => {
-    if (encrypted && !uri) return; // مشفر قديم بلا مكتبة — مفيش تشغيل
     if (!uri && !mediaPath) return; // مفيش ملف أصلًا — مفيش انتظار
     // المشغّل المشترك: دوسة على اللي شغالة بتوقفها، ودوسة على تانية
     // بتوقف الحالية وتشغّل الجديدة، ودوسة على اللي لسه بيتحمل
@@ -254,6 +276,13 @@ export default function VoiceBubble({
           durationSec={durationSec}
           progress={progress}
           mine={mine}
+          onScrub={(ratio) =>
+            seekVoice(messageId, ratio, uri, {
+              rate: SPEEDS[speedIdx],
+              nextId: nextVoiceId ?? null,
+              durationSec,
+            })
+          }
         />
         <View style={styles.subRow}>
           <Text style={[styles.time, mine && { color: '#ffffff' }]}>

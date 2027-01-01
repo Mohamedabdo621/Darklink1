@@ -30,7 +30,6 @@ import {
   fetchChatListData,
   fetchConversations,
   fetchLastMessage,
-  isRawEnvelopeBody,
   fetchUnreadCount,
   getOrCreateConversation,
   hideConversation,
@@ -208,10 +207,6 @@ export default function Chats() {
     (m: Awaited<ReturnType<typeof fetchLastMessage>>): string => {
       if (!m) return '';
       if (m.is_deleted) return t('chats.deleted');
-      // الرسالة المشفرة معاينتها نص عام — الظرف مبيظهرش في القايمة.
-      if (((m.enc_version ?? 0) >= 1 || isRawEnvelopeBody(m.body)) && m.type === 'text') {
-        return t('chats.encryptedMessage');
-      }
       switch (m.type) {
         case 'voice':
           return t('chats.voiceNote');
@@ -234,8 +229,6 @@ export default function Chats() {
       m: Awaited<ReturnType<typeof fetchLastMessage>>,
     ): ChatRow['previewIcon'] => {
       if (!m || m.is_deleted) return null;
-      if (((m.enc_version ?? 0) >= 1 || isRawEnvelopeBody(m.body)) && m.type === 'text')
-        return 'lock-closed-outline';
       switch (m.type) {
         case 'voice':
           return 'mic-outline';

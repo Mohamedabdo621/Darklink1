@@ -3,7 +3,16 @@ import { withTimeout } from '../lib/withTimeout';
 import { logError } from './errorLog';
 import i18n from '../i18n';
 import { supabase } from '../lib/supabase';
-import { VIDEO_ENABLED } from '../lib/featureFlags';
+import {
+  decryptMediaBytes,
+  encryptMediaBytes,
+  getDecryptedTexts,
+  peerHasSignal,
+  sendEncryptedContent,
+  sendEncryptedText,
+} from '../lib/signal';
+import { Platform } from 'react-native';
+import { File, Paths } from 'expo-file-system';
 import { compressImage } from '../lib/compressImage';
 import { readLocalFileBytes } from '../lib/localFile';
 import {
@@ -21,75 +30,6 @@ import type {
   SharedPostPreview,
   Story,
 } from '../lib/types';
-
-// ---------------- مراسلة فورية نص عادي ----------------
-// قرار Alex 2026-12-18: مكتبة التشفير متشالة مؤقتًا، والرسائل
-// بتتبعت وتظهر فورًا كنص عادي على Supabase (enc_version=0).
-// الرسائل القديمة المشفرة مبتتعرضش كظرف خام؛ بتظهر كرسالة
-// مش قادرة تتقرا لحد ما التشفير يرجع بقرار منفصل.
-
-/** حارس الظرف الخام القديم: جسم JSON شكله ظرف تشفير مبيتعرضش كنص. */
-export function isRawEnvelopeBody(body: string | null | undefined): boolean {
-  if (!body || !body.trim().startsWith('{')) return false;
-  try {
-    const parsed = JSON.parse(body) as Record<string, unknown>;
-    return (
-      (parsed.v === 1 || parsed.v === 2) &&
-      typeof parsed.ct === 'string' &&
-      (typeof parsed.n === 'string' || Array.isArray(parsed.keys))
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function isE2EEError(_err: string | null): boolean {
-  return false;
-}
-
-/** تجهيز رسالة للعرض: النص العادي زي ما هو؛ القديمة المشفرة
- *  بتتعلم decryptFailed وعمر ظرفها ما يظهر. */
-export async function decryptMessageRow(
-  m: Message,
-  _myIdentityId?: string | null,
-): Promise<Message> {
-  const encrypted = (m.enc_version ?? 0) >= 1 || isRawEnvelopeBody(m.body);
-  if (!encrypted || m.is_deleted) return m;
-  return {
-    ...m,
-    body: m.type === 'text' ? null : m.body,
-    wasEncrypted: true,
-    decryptFailed: true,
-  };
-}
-
-export async function decryptMessageRows(
-  msgs: Message[],
-  myIdentityId?: string | null,
-): Promise<Message[]> {
-  return Promise.all(msgs.map((m) => decryptMessageRow(m, myIdentityId)));
-}
-
-/** رابط عرض/تشغيل الوسائط العادية. القديمة المشفرة بلا مكتبة
- *  تشفير حاليًا فبيرجع null بدل عرض بايتات مشفرة. */
-export async function decryptedMediaUri(
-  m: Message,
-  _myIdentityId?: string | null,
-): Promise<string | null> {
-  if ((m.enc_version ?? 0) >= 1) return null;
-  return mediaSignedUrl(
-    m.type === 'voice' ? 'voice-notes' : 'chat-media',
-    m.media_path,
-  );
-}
-
-/** حالة المحادثة للعرض: مراسلة عادية فورية، بلا تشفير طرف-لطرف. */
-export async function getChatE2EEState(
-  _conversationId: string,
-  _myIdentityId: string,
-): Promise<{ mode: 'encrypted' | 'team' | 'no-key'; peerHasKey: boolean; keyChanged?: boolean }> {
-  return { mode: 'no-key', peerHasKey: false };
-}
 
 export async function getOrCreateConversation(
   otherId: string,
@@ -290,6 +230,7 @@ export async function fetchLastMessage(
     .limit(10);
   if (error) throw error;
   const rows = (data ?? []) as Message[];
+  await fillDecryptedBodies(rows, myIdentityId);
   // حذفتها للجميع وأنا المرسل: ما تظهرش عندي خالص — المعاينة
   // بتعدّيها للي قبلها. الطرف التاني بيشوف «رسالة محذوفة».
   return (
@@ -379,7 +320,9 @@ export async function fetchChatListData(
       .order('created_at', { ascending: false })
       .limit(Math.min(1000, Math.max(100, convIds.length * 10)));
     if (error) throw error;
-    for (const m of (data ?? []) as Message[]) {
+    const lastRows = (data ?? []) as Message[];
+    await fillDecryptedBodies(lastRows, myIdentityId);
+    for (const m of lastRows) {
       if (map.has(m.conversation_id)) continue;
       if (m.is_deleted && m.sender_id === myIdentityId) continue;
       map.set(m.conversation_id, m);
@@ -437,6 +380,31 @@ export async function fetchChatListData(
   return out;
 }
 
+/** ملء body للرسائل المشفرة (enc_version=3) من المخزن المحلي
+ *  المفكوك على الجهاز. اللي لسه ما اتفكش يفضل body=null — حالة
+ *  انتظار صامتة، عمر الظرف ما يظهر وعمر ما يطلع تنبيه. */
+export async function fillDecryptedBodies(
+  msgs: Message[],
+  myIdentityId?: string | null,
+): Promise<Message[]> {
+  if (!myIdentityId) return msgs;
+  const enc = msgs.filter((m) => m.enc_version === 3 && m.client_id);
+  if (!enc.length) return msgs;
+  const texts = await getDecryptedTexts(
+    myIdentityId,
+    enc.map((m) => m.client_id as string),
+  );
+  for (const m of enc) {
+    const hit = texts.get(m.client_id as string);
+    if (hit) {
+      if (hit.body) m.body = hit.body;
+      if (hit.durationSec != null) m.voice_duration = hit.durationSec;
+      if (hit.waveform) m.waveform = hit.waveform;
+    }
+  }
+  return msgs;
+}
+
 /** جلب معاينات الرسائل الأصلية لرسائل الرد (اقتباس) دفعة واحدة */
 export async function fetchReplyPreviews(
   ids: string[],
@@ -448,20 +416,13 @@ export async function fetchReplyPreviews(
   const { data, error } = await supabase
     .from('messages')
     .select(
-      'id, conversation_id, sender_id, type, body, is_deleted, enc_version, view_once, shared_post_id',
+      'id, conversation_id, sender_id, type, body, is_deleted, view_once, shared_post_id, client_id, enc_version',
     )
     .in('id', unique);
   if (error) throw error;
-  const rows = (data ?? []) as (ReplyPreview & {
-    conversation_id?: string;
-    enc_version?: number;
-  })[];
-  // الاقتباس من رسالة مشفرة: فكّ النص الأول (وإلا الاقتباس هيعرض الظرف).
-  const decrypted = await decryptMessageRows(
-    rows.map((r) => ({ ...r, media_path: null }) as unknown as Message),
-    myIdentityId,
-  );
-  for (const row of decrypted) map.set(row.id, row as unknown as ReplyPreview);
+  const rows = (data ?? []) as (ReplyPreview & { conversation_id?: string })[];
+  await fillDecryptedBodies(rows as unknown as Message[], myIdentityId);
+  for (const row of rows) map.set(row.id, row as unknown as ReplyPreview);
   return map;
 }
 
@@ -515,12 +476,10 @@ export async function fetchMessages(
     );
     throw error;
   }
-  const decrypted = await decryptMessageRows((data ?? []) as Message[], myIdentityId);
-  // حذفتها للجميع وأنا المرسل: تختفي من عندي خالص (المستلم
-  // بيشوف «رسالة محذوفة» مكانه).
-  const msgs = decrypted.filter(
+  const msgs = ((data ?? []) as Message[]).filter(
     (m) => !(m.is_deleted && myIdentityId && m.sender_id === myIdentityId),
   );
+  await fillDecryptedBodies(msgs, myIdentityId);
   const previews = await fetchReplyPreviews(
     msgs.map((m) => m.reply_to_id).filter(Boolean) as string[],
     myIdentityId,
@@ -551,10 +510,10 @@ export async function fetchMessagesBefore(
     );
     throw error;
   }
-  const decrypted = await decryptMessageRows((data ?? []) as Message[], myIdentityId);
-  const msgs = decrypted.filter(
+  const msgs = ((data ?? []) as Message[]).filter(
     (m) => !(m.is_deleted && myIdentityId && m.sender_id === myIdentityId),
   );
+  await fillDecryptedBodies(msgs, myIdentityId);
   const previews = await fetchReplyPreviews(
     msgs.map((m) => m.reply_to_id).filter(Boolean) as string[],
     myIdentityId,
@@ -572,7 +531,7 @@ export async function markConversationRead(conversationId: string): Promise<void
 async function insertMessage(
   conversationId: string,
   senderId: string,
-  fields: Partial<Message>,
+  fields: Partial<Message> & { enc_version?: number },
 ): Promise<Message | null> {
   let data: Message | null = null;
   try {
@@ -589,6 +548,20 @@ async function insertMessage(
       'insertMessage',
     );
     if (res.error) {
+      // تكرار صامت: المحاولة السابقة وصلت والرد ضاع — نرجّع نفس
+      // الرسالة الموجودة بدل نسخة تانية أو خطأ للمستخدم
+      if (res.error.code === '23505' && fields.client_id) {
+        const { data: existing } = await supabase
+          .from('messages')
+          .select('*')
+          .eq('sender_id', senderId)
+          .eq('client_id', fields.client_id)
+          .maybeSingle();
+        if (existing) {
+          lastSendError = null;
+          return existing as Message;
+        }
+      }
       lastSendError = res.error.message;
       // تسجيل السبب الحقيقي (غير حد السرعة المتوقع) بدل ابتلاعه صامتًا
       if (!isRateLimitError(res.error.message)) {
@@ -606,12 +579,7 @@ async function insertMessage(
     return null;
   }
   lastSendError = null;
-  if (!data) return null;
-  // فك مركزي هنا — نقطة الرجوع الوحيدة لكل إرسال (نص/وسائط/
-  // فويس): اللي بيرجع للشاشة نص مقروء (الظرف ملفوف لأجهزتي
-  // أنا كمان) أو حالة فشل واضحة، عمره ما يرجع ظرف خام يظهر
-  // في الفقاعة لحد ما الريلتايم يلحقه.
-  return decryptMessageRow(data, senderId);
+  return data;
 }
 
 /** حد سرعة الرسايل على السيرفر (trigger على messages): أكتر من 20 رسالة
@@ -658,7 +626,6 @@ export function isConfirmedBlockError(err: string | null): boolean {
 export function chatSendErrorMessage(err: string | null): string {
   const rl = rateLimitMessage(err);
   if (rl) return rl;
-  if (isE2EEError(err)) return i18n.t('chat.e2eeSendFailed');
   if (isConfirmedBlockError(err)) return i18n.t('chat.blockedNotice');
   if (!err) return i18n.t('chat.sendFailedGeneric');
   if (/network|fetch|timeout|timed out|connection/i.test(err)) {
@@ -680,10 +647,77 @@ export async function sendTextMessage(
   replyToId?: string | null,
   /** الستوري اللي الرد ده عليها (رد ستوري من story-viewer) */
   storyId?: string | null,
+  clientId?: string | null,
 ) {
+  const text = body.trim();
+  const stableClientId =
+    clientId ??
+    `local-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  // الطرف التاني في المحادثة. فشل معرفة الطرف أو فحص هويته
+  // مش معناه «مفيش تشفير»: إعادة محاولة صامتة، وممنوع النص
+  // العادي. الجسر للنص العادي بس لما يتأكد إن مفيش هوية.
+  let peerId: string | null = null;
+  if (!storyId) {
+    const { data: conv, error: convError } = await supabase
+      .from('conversations')
+      .select('user_a,user_b')
+      .eq('id', conversationId)
+      .maybeSingle();
+    if (convError) {
+      lastSendError = `network:${convError.message}`;
+      return null;
+    }
+    if (conv) peerId = conv.user_a === senderId ? conv.user_b : conv.user_a;
+  }
+  if (peerId && peerId !== senderId && !storyId) {
+    let peerReady = false;
+    try {
+      peerReady = await peerHasSignal(peerId);
+    } catch (e) {
+      lastSendError = `network:${e instanceof Error ? e.message : 'peer_check_failed'}`;
+      return null;
+    }
+    if (peerReady) {
+      // تشفير طرف لطرف ببروتوكول سيجنال: الظرف بيروح للطرف، وصف
+      // الرسالة على السيرفر body=null وenc_version=3 — السيرفر
+      // عمره ما يشوف النص. فشل التشفير/الإرسال = فشل شبكي صامت
+      // يعيد الطابور المحاولة، ومفيش رجوع لنص عادي أبدًا هنا.
+      try {
+        const ok = await sendEncryptedText(
+          senderId,
+          peerId,
+          conversationId,
+          stableClientId,
+          text,
+          replyToId ?? null,
+        );
+        if (!ok) throw new Error('signal_unavailable');
+      } catch (e) {
+        lastSendError = `network:${e instanceof Error ? e.message : 'signal_failed'}`;
+        return null;
+      }
+      const row = await insertMessage(conversationId, senderId, {
+        type: 'text',
+        client_id: stableClientId,
+        body: null,
+        enc_version: 3,
+        reply_to_id: replyToId ?? null,
+        story_id: null,
+      });
+      if (row) row.body = text;
+      return row;
+    }
+  }
+  // ⚠️ جسر هجرة مؤقت — نص عادي: الطرف التاني لسه ما عندوش هوية
+  // سيجنال (نسخة قديمة من التطبيق لسه في إيد الناس)، أو رد ستوري.
+  // قطع الشات عن كل المستخدمين الحاليين قبل ما يحدّثوا أسوأ من
+  // الجسر، لكن ده مش الحالة النهائية: أول ما الطرف يحدّث ويظهر
+  // له هوية سيجنال، رسايله بتتشفر تلقائيًا من غير أي تدخل.
+  // الجسر ده يتشال نهائيًا قبل إعلان التشفير الكامل.
   return insertMessage(conversationId, senderId, {
     type: 'text',
-    body: body.trim(),
+    client_id: stableClientId,
+    body: text,
     enc_version: 0,
     reply_to_id: replyToId ?? null,
     story_id: storyId ?? null,
@@ -699,9 +733,11 @@ export async function sendSharedPostMessage(
   senderId: string,
   postId: string,
   caption?: string | null,
+  clientId?: string | null,
 ) {
   return insertMessage(conversationId, senderId, {
     type: 'post',
+    client_id: clientId ?? null,
     body: caption?.trim() ? caption.trim().slice(0, 500) : null,
     enc_version: 0,
     shared_post_id: postId,
@@ -823,12 +859,14 @@ export async function sendMediaMessage(
   viewOnce?: boolean,
   /** تعليق اختياري كنص عادي */
   caption?: string | null,
+  clientId?: string | null,
 ) {
   // الفيديو متوقف مؤقتًا (featureFlags): لا إرسال فيديو من أي مسار
-  if (!VIDEO_ENABLED && type === 'video') return null;
+  if (type === 'video') return null;
   const trimmedCaption = caption?.trim() ? caption.trim().slice(0, 500) : null;
   return insertMessage(conversationId, senderId, {
     type,
+    client_id: clientId ?? null,
     body: trimmedCaption,
     enc_version: 0,
     media_path: mediaPath,
@@ -850,9 +888,11 @@ export async function sendVoiceMessage(
   waveform?: number[] | null,
   /** مرة واحدة: المستلم بيسمعها مرة وبعدها بتتمسح خادميًا ومن التخزين */
   viewOnce?: boolean,
+  clientId?: string | null,
 ) {
   return insertMessage(conversationId, senderId, {
     type: 'voice',
+    client_id: clientId ?? null,
     body: null,
     enc_version: 0,
     media_path: mediaPath,
@@ -869,6 +909,240 @@ export async function sendVoiceMessage(
  *  أو {status:'expired'} بلا وسائط — حالة نهائية. العميل بيعرض/
  *  بيشغّل من المسار المرجع، وبيحذف التخزين عند الإغلاق
  *  (deleteViewOnceStorage) مش لحظة الفتح. */
+/** الطرف التاني في المحادثة (أو null لو مش معروف) */
+/** بيرمي خطأ لو الاستعلام فشل — الفشل مش «مفيش طرف»، وممنوع
+ *  يتحول لوسائط عادية. null بس لما مفيش طرف فعلًا. */
+async function conversationPeer(
+  conversationId: string,
+  senderId: string,
+): Promise<string | null> {
+  const { data: conv, error } = await supabase
+    .from('conversations')
+    .select('user_a,user_b')
+    .eq('id', conversationId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!conv) return null;
+  const peer = conv.user_a === senderId ? conv.user_b : conv.user_a;
+  return peer && peer !== senderId ? peer : null;
+}
+
+export interface SendChatMediaOpts {
+  conversationId: string;
+  senderId: string;
+  kind: 'image' | 'voice';
+  localUri: string;
+  ext: string;
+  contentType: string;
+  replyToId?: string | null;
+  viewOnce?: boolean;
+  caption?: string | null;
+  durationSec?: number;
+  waveform?: number[] | null;
+  clientId?: string | null;
+}
+
+/** إرسال صورة/فويس: لو الطرف عنده هوية سيجنال، البايتات بتتشفر
+ *  على الجهاز بمفتاح عشوائي لكل ملف (AES-GCM) واللي بيترفع
+ *  بايتات مقفولة بس، والمفتاح والبيانات (مدة/موجة/تعليق) جوه
+ *  ظرف سيجنال، وصف الرسالة body=null وenc_version=3. فشل أي خطوة
+ *  = فشل شبكي صامت يعيد الطابور المحاولة بنفس clientId، والملف
+ *  الزيادة بيتمسح من التخزين، ومفيش رجوع لوسائط عادية أبدًا هنا.
+ *  ⚠️ جسر هجرة مؤقت: الطرف بلا هوية سيجنال (نسخة قديمة) بيكمل
+ *  بالمسار العادي الحالي لحد ما يحدّث، والجسر يتشال قبل إعلان
+ *  التشفير الكامل. */
+export async function sendChatMediaFile(
+  opts: SendChatMediaOpts,
+): Promise<Message | null> {
+  const bucket = opts.kind === 'voice' ? 'voice-notes' : 'chat-media';
+  const stableClientId =
+    opts.clientId ??
+    `local-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  let peerId: string | null = null;
+  let peerReady = false;
+  try {
+    peerId = await conversationPeer(opts.conversationId, opts.senderId);
+    if (peerId) peerReady = await peerHasSignal(peerId);
+  } catch (e) {
+    // فحص الطرف/الهوية فشل: إعادة محاولة صامتة، وممنوع الوسائط
+    // العادية. الجسر بس لما يتأكد إن مفيش هوية سيجنال.
+    lastSendError = `network:${e instanceof Error ? e.message : 'peer_check_failed'}`;
+    return null;
+  }
+  if (!peerId || !peerReady) {
+    const path = await uploadChatFile(
+      bucket,
+      opts.conversationId,
+      opts.senderId,
+      opts.localUri,
+      opts.ext,
+      opts.contentType,
+    );
+    if (!path) return null;
+    const msg =
+      opts.kind === 'voice'
+        ? await sendVoiceMessage(
+            opts.conversationId,
+            opts.senderId,
+            path,
+            opts.durationSec ?? 0,
+            opts.replyToId ?? null,
+            opts.waveform ?? null,
+            !!opts.viewOnce,
+            stableClientId,
+          )
+        : await sendMediaMessage(
+            opts.conversationId,
+            opts.senderId,
+            'image',
+            path,
+            opts.replyToId ?? null,
+            null,
+            !!opts.viewOnce,
+            opts.caption ?? null,
+            stableClientId,
+          );
+    if (!msg || msg.media_path !== path) await deleteChatFile(bucket, path);
+    return msg;
+  }
+  let uploadedPath: string | null = null;
+  try {
+    const uploadUri =
+      opts.contentType.startsWith('image/')
+        ? await compressImage(opts.localUri, { maxSide: 1080, quality: 0.8 })
+        : opts.localUri;
+    const plain = await readLocalFileBytes(uploadUri);
+    const { ciphertext, key, nonce } = encryptMediaBytes(plain);
+    const path = `${opts.conversationId}/${opts.senderId}/${Date.now()}.bin`;
+    clearChatSendError();
+    uploadedPath = await uploadMedia(
+      bucket,
+      path,
+      ciphertext,
+      'application/octet-stream',
+    );
+    if (!uploadedPath) throw new Error('upload_failed');
+    const caption = opts.caption?.trim()
+      ? opts.caption.trim().slice(0, 500)
+      : null;
+    const ok = await sendEncryptedContent(
+      opts.senderId,
+      peerId,
+      {
+        kind: opts.kind,
+        conversationId: opts.conversationId,
+        clientId: stableClientId,
+        mediaPath: uploadedPath,
+        bucket,
+        key,
+        nonce,
+        ext: opts.ext,
+        contentType: opts.contentType,
+        durationSec: opts.durationSec,
+        waveform: opts.waveform ?? null,
+        viewOnce: !!opts.viewOnce,
+        caption,
+        replyToId: opts.replyToId ?? null,
+      },
+      {
+        clientId: stableClientId,
+        conversationId: opts.conversationId,
+        body: caption ?? '',
+        replyToId: opts.replyToId ?? null,
+        kind: opts.kind,
+        mediaPath: uploadedPath,
+        bucket,
+        mediaKey: key,
+        mediaNonce: nonce,
+        ext: opts.ext,
+        contentType: opts.contentType,
+        durationSec: opts.durationSec,
+        waveform: opts.waveform ?? null,
+        viewOnce: !!opts.viewOnce,
+        caption,
+      },
+    );
+    if (!ok) throw new Error('signal_unavailable');
+    const row = await insertMessage(opts.conversationId, opts.senderId, {
+      type: opts.kind,
+      client_id: stableClientId,
+      body: null,
+      enc_version: 3,
+      media_path: uploadedPath,
+      thumbnail_path: null,
+      view_once: !!opts.viewOnce,
+      reply_to_id: opts.replyToId ?? null,
+    });
+    if (!row) throw new Error('insert_failed');
+    if (row.media_path !== uploadedPath) {
+      // نسخة سابقة وصلت والرد ضاع — امسح الرفع الزيادة بصمت
+      await deleteChatFile(bucket, uploadedPath);
+    }
+    if (caption) row.body = caption;
+    if (opts.durationSec != null) row.voice_duration = opts.durationSec;
+    if (opts.waveform) row.waveform = opts.waveform;
+    return row;
+  } catch (e) {
+    if (uploadedPath) await deleteChatFile(bucket, uploadedPath).catch(() => {});
+    if (!isRateLimitError(lastSendError)) {
+      lastSendError = `network:${e instanceof Error ? e.message : 'media_send_failed'}`;
+    }
+    return null;
+  }
+}
+
+/** ملف محلي مفكوك لوسائط مشفرة (enc_version=3): ينزّل البايتات
+ *  المقفولة ويفكها بمفتاح الظرف المحلي ويحفظها كاش على الجهاز.
+ *  لسه ما وصلش الظرف أو فشل الفك = null وحالة انتظار صامتة،
+ *  عمر البايتات المقفولة ما تتعرض. */
+const decryptedMediaCache = new Map<string, string>();
+registerSignedUrlClearer(() => decryptedMediaCache.clear());
+export async function resolveEncryptedMediaUri(
+  accountId: string | null | undefined,
+  m: Pick<Message, 'client_id' | 'media_path' | 'type' | 'enc_version'>,
+): Promise<string | null> {
+  if (!accountId || m.enc_version !== 3 || !m.client_id || !m.media_path)
+    return null;
+  const cacheKey = `${accountId}:${m.client_id}`;
+  const hit = decryptedMediaCache.get(cacheKey);
+  if (hit) return hit;
+  try {
+    const texts = await getDecryptedTexts(accountId, [m.client_id]);
+    const content = texts.get(m.client_id);
+    if (!content?.mediaKey || !content.mediaNonce) return null;
+    const bucket =
+      content.bucket ?? (m.type === 'voice' ? 'voice-notes' : 'chat-media');
+    const signed = await mediaSignedUrl(bucket, m.media_path);
+    if (!signed) return null;
+    const res = await fetch(signed);
+    if (!res.ok) return null;
+    const cipher = new Uint8Array(await res.arrayBuffer());
+    const plain = decryptMediaBytes(cipher, content.mediaKey, content.mediaNonce);
+    const ext = content.ext ?? (m.type === 'voice' ? 'm4a' : 'jpg');
+    let uri: string;
+    if (Platform.OS === 'web') {
+      uri = URL.createObjectURL(
+        new Blob([plain as unknown as BlobPart], {
+          type: content.contentType ?? 'application/octet-stream',
+        }),
+      );
+    } else {
+      const safe = m.client_id.replace(/[^A-Za-z0-9._-]+/g, '-');
+      const dest = new File(Paths.cache, `signal-media-${safe}.${ext}`);
+      if (!dest.exists || dest.size === 0) {
+        const writer = dest.writableStream().getWriter();
+        await writer.write(plain);
+        await writer.close();
+      }
+      uri = dest.uri;
+    }
+    decryptedMediaCache.set(cacheKey, uri);
+    return uri;
+  } catch {
+    return null;
+  }
+}
+
 export interface ViewOnceOpenResult {
   status: 'opened' | 'already_viewed' | 'expired' | 'error';
   type: MessageType | null;
@@ -998,7 +1272,9 @@ export async function fetchHiddenMessageIds(
   return new Set((data as { message_id: string }[]).map((r) => r.message_id));
 }
 
-/** تعديل رسالة نصية خاصة بي كنص عادي فوري على Supabase. */
+/** تعديل رسالة نصية عادية خاصة بي. الرسائل المشفرة (سيجنال)
+ *  ما بتتعدلش: كتابة النص المعدّل عادي على السيرفر كانت هتسرّبه
+ *  وتكسر التشفير، فالرفض هنا وفي الواجهة معًا. */
 export async function editMessage(
   messageId: string,
   body: string,
@@ -1008,9 +1284,9 @@ export async function editMessage(
     .update({
       body: body.trim(),
       edited_at: new Date().toISOString(),
-      enc_version: 0,
     })
     .eq('id', messageId)
+    .or('enc_version.is.null,enc_version.neq.3')
     .select('id');
   // رفض صامت (صفر صفوف) مش نجاح — زي سياسات التفاعل قبل إصلاحها
   return !error && !!data && data.length > 0;
@@ -1019,7 +1295,7 @@ export async function editMessage(
 /** وسائط المحادثة (صور/فيديو) لشاشة "الوسائط المشاركة" */
 export async function fetchConversationMedia(
   conversationId: string,
-  myIdentityId?: string | null,
+  _myIdentityId?: string | null,
 ): Promise<Message[]> {
   const { data, error } = await supabase
     .from('messages')
@@ -1032,7 +1308,7 @@ export async function fetchConversationMedia(
     .order('created_at', { ascending: false })
     .limit(100);
   if (error) throw error;
-  return decryptMessageRows((data ?? []) as Message[], myIdentityId);
+  return (data ?? []) as Message[];
 }
 
 const mediaCache = new Map<string, { url: string; at: number }>();

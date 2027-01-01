@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import type { PublicProfile } from '../lib/types';
+import type { FollowUser, PublicProfile } from '../lib/types';
 
 const PAGE = 20;
 
@@ -60,7 +60,8 @@ export async function setCloseFriends(ids: string[]): Promise<boolean> {
     p_ids: [...new Set(ids)],
   });
   if (error) return false;
-  return (data as { ok?: boolean } | null)?.ok ?? true;
+  // غياب تأكيد صريح من الخادم = فشل، مش نجاح وهمي
+  return (data as { ok?: boolean } | null)?.ok === true;
 }
 
 export async function blockUser(myId: string, otherId: string): Promise<boolean> {
@@ -105,7 +106,7 @@ export async function reportUser(
   reason: string,
   messageId?: string,
   /** النص المفكوك للرسالة المُبلَّغ عنها — بيتبعت بس بموافقة صريحة
-   *  من المستخدم في واجهة الإبلاغ (E2EE: من غيره الإدارة مش هتقدر
+   *  من المستخدم في واجهة الإبلاغ (من غيره الإدارة مش هتقدر
    *  تراجع رسالة مشفرة). */
   content?: string | null,
 ): Promise<boolean> {
@@ -117,4 +118,28 @@ export async function reportUser(
     content: content ?? null,
   });
   return !error;
+}
+
+/** أصدقاء مشتركون لقائمة أشخاص في طلب واحد على الخادم بدل طلب
+ *  لكل شخص. فشل الجلب بيرجع خريطة فاضية والقائمة بتفضل شغالة. */
+export async function fetchMutuals(
+  ids: string[],
+): Promise<Record<string, { mutuals: FollowUser[]; total: number; iFollow: boolean }>> {
+  if (!ids.length) return {};
+  const { data, error } = await supabase.rpc('get_mutuals', { p_ids: ids.slice(0, 50) });
+  if (error || !Array.isArray(data)) return {};
+  const out: Record<string, { mutuals: FollowUser[]; total: number; iFollow: boolean }> = {};
+  for (const row of data as {
+    user_id: string;
+    i_follow: boolean;
+    total: number;
+    mutuals: FollowUser[];
+  }[]) {
+    out[row.user_id] = {
+      mutuals: row.mutuals ?? [],
+      total: row.total ?? 0,
+      iFollow: !!row.i_follow,
+    };
+  }
+  return out;
 }

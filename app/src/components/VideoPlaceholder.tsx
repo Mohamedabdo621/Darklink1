@@ -12,10 +12,9 @@ import { useTheme } from '../contexts/ThemeContext';
 import { fonts, spacing } from '../theme';
 
 /**
- * عنصر نائب هادئ لفيديو قديم أثناء تعطيل الفيديو مؤقتًا
- * (lib/featureFlags): سطح هادئ + أيقونة مرسومة + سطر قصير،
- * بلا مشغّل وبلا زر تشغيل وبلا تحميل للفيديو نفسه.
- * البيانات والملف الأصليان باقيان كما هما على الخادم.
+ * عنصر نائب هادئ لفيديو قديم: الفيديو مش جزء من DARKLINK،
+ * فالمحتوى القديم بيظهر بسطح هادئ وأيقونة وسطر قصير، بلا
+ * مشغّل وبلا زر تشغيل وبلا تحميل للفيديو نفسه.
  */
 export function VideoPlaceholder({
   style,
@@ -28,7 +27,7 @@ export function VideoPlaceholder({
   const { colors } = useTheme();
   const { t } = useTranslation();
   const label = t('reels.videoPaused', {
-    defaultValue: 'الفيديو متوقف مؤقتًا',
+    defaultValue: 'فيديو قديم',
   });
   return (
     <View

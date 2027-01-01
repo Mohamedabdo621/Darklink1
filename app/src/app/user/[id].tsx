@@ -7,6 +7,7 @@ import { appAlert, appPrompt } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Chip, RetryState, Screen, Skeleton } from '../../components/ui';
+import { RollingCount } from '../../components/RollingCount';
 import { Avatar } from '../../components/Avatar';
 import { CircularAvatarViewer } from '../../components/CircularAvatarViewer';
 import { formatTimeAr } from '../../lib/format';
@@ -402,14 +403,14 @@ export default function UserProfile() {
               style={styles.followStat}
               disabled={locked}
               onPress={() => router.push({ pathname: '/follow-list', params: { userId: user.id, type: 'followers' } })}>
-              <Text style={styles.followNum}>{user.followers_count !== undefined ? user.followers_count : '—'}</Text>
+              {user.followers_count !== undefined ? (<RollingCount value={user.followers_count} style={styles.followNum} />) : (<Text style={styles.followNum}>—</Text>)}
               <Text style={styles.followLabel}>{t('misc.followers')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.followStat}
               disabled={locked}
               onPress={() => router.push({ pathname: '/follow-list', params: { userId: user.id, type: 'following' } })}>
-              <Text style={styles.followNum}>{user.following_count !== undefined ? user.following_count : '—'}</Text>
+              {user.following_count !== undefined ? (<RollingCount value={user.following_count} style={styles.followNum} />) : (<Text style={styles.followNum}>—</Text>)}
               <Text style={styles.followLabel}>{t('misc.following')}</Text>
             </TouchableOpacity>
             </View>

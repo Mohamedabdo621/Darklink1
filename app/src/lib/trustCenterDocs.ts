@@ -25,8 +25,8 @@ DARKLINK تطبيق تواصل اجتماعي للتعارف والدردشة و
 ## 4. بنشارك بياناتك مع مين؟
 مع الخدمات اللي بتشغّل التطبيق وبس:
 - **Supabase:** قاعدة البيانات والتخزين وتسجيل الدخول.
-- **Backblaze B2:** تخزين الصور والفيديو والرسايل الصوتية.
-- **Google Gemini وGroq:** عشان Nova AI يرد عليك.
+- **Backblaze B2:** تخزين الصور والرسايل الصوتية.
+- **خدمة ذكاء اصطناعي:** عشان Nova AI يرد عليك، من غير ما محادثاتك تتشارك مع مستخدمين تانيين.
 - **Brevo:** عشان نبعت إيميلات الدعم.
 - **Expo:** عشان توصلك الإشعارات.
 - مش بنشارك بياناتك مع معلنين، ومش بنبيعها.
@@ -45,9 +45,12 @@ DARKLINK تطبيق تواصل اجتماعي للتعارف والدردشة و
 - عشان تمارس أي حق من دول: ابعتلنا على Darklinksupport@gmail.com أو من شاشة الدعم في التطبيق، وهنرد عليك خلال 6 أيام عمل.
 
 ## 7. أمان بياناتك
-- رسايلك فورية ومش مشفرة طرف لطرف حاليًا: النص والصور والفيديو والرسايل الصوتية بتتخزن على خوادم Supabase والتخزين المرتبط بالتطبيق عشان توصل وتظهر عند الطرفين.
-- الرسايل القديمة اللي كانت مشفرة ممكن متتقراش في النسخة دي لحد ما التشفير يرجع.
-- بياناتك محمية بالتشفير أثناء النقل، وضوابط وصول، وقواعد أمان في قاعدة البيانات.
+- رسايلك الخاصة مشفرة طرف لطرف ببروتوكول سيجنال: النص والصور والرسايل الصوتية بتتشفر على موبايلك قبل ما تطلع، ومحدش يقدر يقراها غيرك انت والطرف التاني، ولا حتى إحنا. السيرفر بيشوف مين كلّم مين وإمتى بس، مش محتوى الرسايل.
+- المش مشفر: محادثاتك مع Nova AI (لازم المساعد يقراها عشان يرد)، ومحادثاتك مع فريق DARKLINK (عشان الفريق يقدر يرد عليك)، ومنشوراتك وقصصك وتعليقاتك (عامة بالتصميم).
+- مفاتيح التشفير عايشة على موبايلك بس، وعمرها ما بتتبعت لينا.
+- لو غيّرت موبايلك، تقدر ترجع رسايلك القديمة بكود الاسترداد بتاعك من إعدادات حماية الرسايل. من غير الكود، الرسايل القديمة مش هتتقرا، لأن مفاتيحها على موبايلك بس.
+- لما تبلّغ عن رسالة مشفرة، نصها المفكوك بيتبعت مع البلاغ بموافقتك، عشان الإدارة تقدر تراجعها.
+- بياناتك التانية محمية بالتشفير أثناء النقل، وضوابط وصول، وقواعد أمان في قاعدة البيانات.
 - مفيش نظام آمن 100%. لو حصلت مشكلة وبياناتك بقت في خطر، هنبلغك.
 
 ## 8. السن
@@ -60,14 +63,14 @@ DARKLINK تطبيق تواصل اجتماعي للتعارف والدردشة و
 
 ## 10. لو غيّرنا القواعد دي
 - ممكن نحدّث القواعد دي من وقت للتاني. هننشر النسخة الجديدة هنا، وهنبلغك في التطبيق لو التغيير كبير.
-- **النسخة: 1.2 — التاريخ: 6 ديسمبر 2026.**`,
+- **النسخة: 2.0 — التاريخ: 1 يناير 2027.**`,
     en: `## 1. Who we are
 DARKLINK is a social app for meeting people, chatting, and sharing. We are a small team in Egypt.
 If you have any question about your data: **Darklinksupport@gmail.com**.
 
 ## 2. What data do we collect?
 - **Your account:** your email, username, display name or alias, date of birth, gender (optional), bio and interests (optional), your photo (optional).
-- **What you post and send:** your messages (text, voice, media), posts, comments, stories, reactions, reposts, saves, follows, and your chats with the Nova AI assistant.
+- **What you post and send:** your messages (text, voice, media), posts, comments, stories, reactions, reposts, saves, follows, and your chats with Nova AI.
 - **For safety:** sign-in records, error reports, reports you send or that are sent against you, and moderation action records.
 - **Notifications:** a token for your device so we can send you message notifications. You can stop them from your device settings.
 
@@ -81,8 +84,8 @@ If you have any question about your data: **Darklinksupport@gmail.com**.
 ## 4. Who do we share your data with?
 Only with the services that run the app:
 - **Supabase:** the database, storage, and sign-in.
-- **Backblaze B2:** storage for photos, videos, and voice notes.
-- **Google Gemini and Groq:** so the Nova AI assistant can reply to you.
+- **Backblaze B2:** storage for photos and voice notes.
+- **An AI service:** so Nova AI can reply to you, without your chats being shared with other users.
 - **Brevo:** so we can send support emails.
 - **Expo:** so notifications reach your device.
 - We do not share your data with advertisers, and we do not sell it.
@@ -101,9 +104,12 @@ Only with the services that run the app:
 - To use any of these rights: email Darklinksupport@gmail.com or use the support screen in the app, and we will reply within 6 working days.
 
 ## 7. Keeping your data safe
-- Your messages are instant and are not end-to-end encrypted right now: text, photos, videos, and voice notes are stored on Supabase and related app storage so they can reach and appear for both people.
-- Older messages that were encrypted may not be readable in this version until encryption returns.
-- Your data is protected with encryption while it travels, access controls, and safety rules in the database.
+- Your private chats are end-to-end encrypted with the Signal Protocol: text, photos, and voice notes are encrypted on your phone before they leave it, and nobody can read them except you and the other person, not even us. The server sees who talked to whom and when, not the content.
+- What is not encrypted: your chats with Nova AI (the assistant has to read them to reply), your chats with the DARKLINK team (so the team can reply to you), and your posts, stories, and comments (public by design).
+- Encryption keys live on your phone only, and are never sent to us.
+- If you change phones, you can restore your old messages with your recovery code from the message-protection settings. Without the code, old messages cannot be read, because their keys live only on your phone.
+- When you report an encrypted message, its decrypted text is sent with the report with your consent, so our team can review it.
+- Your other data is protected with encryption while it travels, access controls, and safety rules in the database.
 - No system is 100% safe. If something goes wrong and your data is at risk, we will tell you.
 
 ## 8. Age
@@ -116,7 +122,7 @@ Only with the services that run the app:
 
 ## 10. If we change these rules
 - We may update these rules from time to time. We will post the new version here, and tell you in the app if the change is big.
-- **Version: 1.2 — Date: 6 December 2026.**`,
+- **Version: 2.0 — Date: 1 January 2027.**`,
   },
   terms: {
     ar: `## 1. موافقتك
@@ -152,7 +158,7 @@ Only with the services that run the app:
 
 ## 7. التغييرات
 - ممكن نحدّث القواعد دي، وهننشر النسخة الجديدة هنا بتاريخها.
-- **النسخة: 1.2 — التاريخ: 6 ديسمبر 2026.**`,
+- **النسخة: 2.0 — التاريخ: 1 يناير 2027.**`,
     en: `## 1. Your agreement
 - By using DARKLINK or creating an account, you agree to these rules and to the Privacy Policy. If you do not agree, do not use the app.
 
@@ -186,7 +192,7 @@ Only with the services that run the app:
 
 ## 7. Changes
 - We may update these rules, and we will post the new version here with its date.
-- **Version: 1.2 — Date: 6 December 2026.**`,
+- **Version: 2.0 — Date: 1 January 2027.**`,
   },
   community: {
     ar: `## 1. هدفنا
@@ -216,7 +222,7 @@ Only with the services that run the app:
 
 ## 6. التغييرات
 - ممكن نحدّث الإرشادات دي، وهننشر النسخة الجديدة بتاريخها.
-- **النسخة: 1.2 — التاريخ: 6 ديسمبر 2026.**`,
+- **النسخة: 2.0 — التاريخ: 1 يناير 2027.**`,
     en: `## 1. Our goal
 - DARKLINK is a community for meeting people, chatting, and sharing with respect. These rules keep the place safe for everyone, and they apply to everything you post or send — in public or in private.
 
@@ -244,14 +250,14 @@ Do not post or send: sexual content without consent or that exploits children; h
 
 ## 6. Changes
 - We may update these guidelines, and we will post the new version with its date.
-- **Version: 1.2 — Date: 6 December 2026.**`,
+- **Version: 2.0 — Date: 1 January 2027.**`,
   },
   ai: {
     ar: `## 1. إيه هو Nova AI؟
 - مساعد ذكاء اصطناعي جوه التطبيق بيجاوب على أسئلتك وبيساعدك تفهم مزايا التطبيق وتستخدمها، بالعربي أو بالإنجليزي.
 
 ## 2. رسايلك مع المساعد بيحصل فيها إيه؟
-- رسايلك بتتبعت لخدمة ذكاء اصطناعي برّه التطبيق (Google Gemini وGroq) عشان تولّد الرد، ومحدش من المستخدمين التانيين بيشوفها.
+- رسايلك بتتبعت لخدمة ذكاء اصطناعي برّه التطبيق عشان Nova AI يولّد الرد، ومحدش من المستخدمين التانيين بيشوفها.
 - محادثاتك مع المساعد بتتحفظ في حسابك عشان ترجعلها من سجل المحادثات.
 - مش بنبيع محادثاتك ولا بنشاركها في إعلانات.
 - المحادثات المُبلَّغ عنها أو المخالفة لقواعد المجتمع ممكن نراجعها عشان الأمان بس.
@@ -271,12 +277,12 @@ Do not post or send: sexual content without consent or that exploits children; h
 
 ## 6. حذف محادثاتك مع المساعد
 - محادثاتك مع المساعد بتتمسح نهائيًا لما تحذف حسابك.
-- **النسخة: 1.2 — التاريخ: 6 ديسمبر 2026.**`,
+- **النسخة: 2.0 — التاريخ: 1 يناير 2027.**`,
     en: `## 1. What is Nova AI?
 - An AI assistant inside the app that answers your questions and helps you understand and use the app's features, in Arabic or English.
 
 ## 2. What happens to your messages with the assistant?
-- Your messages are sent to an AI service outside the app (Google Gemini and Groq) to make the reply, and no other user sees them.
+- Your messages are sent to an AI service outside the app so Nova AI can make the reply, and no other user sees them.
 - Your chats with the assistant are saved in your account so you can go back to them from the chat history.
 - We do not sell your chats and we do not share them for ads.
 - Chats that are reported or break the community rules may be reviewed for safety only.
@@ -296,7 +302,7 @@ Do not post or send: sexual content without consent or that exploits children; h
 
 ## 6. Deleting your chats with the assistant
 - Your chats with the assistant are deleted for good when you delete your account.
-- **Version: 1.2 — Date: 6 December 2026.**`,
+- **Version: 2.0 — Date: 1 January 2027.**`,
   },
   deletion: {
     ar: `## 1. إزاي تحذف حسابك؟
@@ -304,7 +310,7 @@ Do not post or send: sexual content without consent or that exploits children; h
 - لو حسابك موقوف ومش قادر تدخل، ابعتلنا على Darklinksupport@gmail.com عشان تطلب الحذف.
 
 ## 2. إيه اللي بيتمسح؟
-لما تأكد الحذف، بيتمسح نهائيًا من حسابك: ملفك (الاسم والصورة والنبذة)، رسايلك (نص وصوت وصور)، منشوراتك وتعليقاتك، قصصك، تفاعلاتك ومتابعاتك، محادثاتك مع مساعد الذكاء الاصطناعي، وتذاكر الدعم بتاعتك، 
+لما تأكد الحذف، بيتمسح نهائيًا من حسابك: ملفك (الاسم والصورة والنبذة)، رسايلك (نص وصوت وصور)، منشوراتك وتعليقاتك، قصصك، تفاعلاتك ومتابعاتك، محادثاتك مع مساعد الذكاء الاصطناعي، وتذاكر الدعم بتاعتك، ومفاتيح التشفير العامة بتاعتك.
 
 ## 3. إيه اللي ممكن يفضل؟
 - ممكن نحتفظ بسجلات إدارية من غير اسمك (زي سجل إجراءات الإدارة)، للمدة اللي نحتاجها عشان الأمان، من غير أي بيانات تعرّف بيك.
@@ -312,17 +318,17 @@ Do not post or send: sexual content without consent or that exploits children; h
 
 ## 4. الحذف نهائي
 - الحذف نهائي ومش ممكن التراجع عنه أو استرجاع الحساب. لو عايز ترجع بعد كده، هتحتاج تعمل حساب جديد.
-- مفيش خيار إيقاف مؤقت حاليًا — الحذف النهائي هو الخيار الوحيد.
+- الحذف النهائي هو خيار إغلاق الحساب الوحيد.
 
 ## 5. قبل ما تحذف
 - لو عايز نسخة من بياناتك، اطلبها من الدعم (Darklinksupport@gmail.com) قبل الحذف، وهنرد خلال 6 أيام عمل.
-- **النسخة: 1.2 — التاريخ: 6 ديسمبر 2026.**`,
+- **النسخة: 2.0 — التاريخ: 1 يناير 2027.**`,
     en: `## 1. How do you delete your account?
 - From **Settings → Delete Account**, then confirm the deletion. You must be signed in.
 - If your account is suspended and you cannot sign in, email Darklinksupport@gmail.com to ask for deletion.
 
 ## 2. What is deleted?
-When you confirm the deletion, the following are deleted for good from your account: your profile (name, photo, and bio); your messages (text, voice, and media); your posts and comments; your stories; your reactions and follows; your chats with the AI assistant; and your support tickets.
+When you confirm the deletion, the following are deleted for good from your account: your profile (name, photo, and bio); your messages (text, voice, and media); your posts and comments; your stories; your reactions and follows; your chats with the AI assistant; your support tickets; and your public encryption keys.
 
 ## 3. What may stay?
 - We may keep admin records without your name (like the admin action log), for as long as we need them for safety, without any data that identifies you.
@@ -330,10 +336,10 @@ When you confirm the deletion, the following are deleted for good from your acco
 
 ## 4. Deletion is final
 - Deletion is final and cannot be undone, and the account cannot be brought back. If you want to come back later, you will need to make a new account.
-- There is no pause option right now — final deletion is the only option.
+- Final deletion is the only way to close an account.
 
 ## 5. Before you delete
 - If you want a copy of your data, ask support (Darklinksupport@gmail.com) before deleting, and we will reply within 6 working days.
-- **Version: 1.2 — Date: 6 December 2026.**`,
+- **Version: 2.0 — Date: 1 January 2027.**`,
   },
 };

@@ -19,11 +19,10 @@ import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
 import { Skeleton } from '../components/ui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { decryptedMediaUri, fetchConversationMedia } from '../services/chat';
+import { fetchConversationMedia, mediaSignedUrl, resolveEncryptedMediaUri } from '../services/chat';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import type { Message } from '../lib/types';
-import { VIDEO_ENABLED } from '../lib/featureFlags';
 import { VideoPlaceholder } from '../components/VideoPlaceholder';
 
 /** منع تحميل الوسائط — نفس قاعدة شاشة الشات بالظبط: العلم العام
@@ -79,9 +78,11 @@ export default function ChatMedia() {
       const map: Record<string, string> = {};
       await Promise.all(
         msgs.map(async (m) => {
-          if (m.media_path && (VIDEO_ENABLED || m.type !== 'video')) {
-            // المشفرة بتتفك لملف محلي، والعادية رابط موقّع زي قبل كده.
-            const u = await decryptedMediaUri(m, activeIdentityId);
+          if (m.media_path && m.type !== 'video') {
+            const u =
+              m.enc_version === 3
+                ? await resolveEncryptedMediaUri(activeIdentityId, m)
+                : await mediaSignedUrl('chat-media', m.media_path);
             if (u) map[m.id] = u;
           }
         }),
@@ -144,7 +145,7 @@ export default function ChatMedia() {
   const open = useCallback(
     (m: Message) => {
       // الفيديو متوقف مؤقتًا: بلاطة الفيديو عنصر نائب لا يفتح عارضًا
-      if (!VIDEO_ENABLED && m.type === 'video') return;
+      if (m.type === 'video') return;
       const url = urls[m.id];
       // بلاطة بلا رابط أو صورتها فشلت: الدوس إعادة محاولة تحميل
       // بدل بلاطة فاضية ما بتعملش حاجه
@@ -226,7 +227,7 @@ export default function ChatMedia() {
           contentContainerStyle={styles.grid}
           renderItem={({ item }) => (
             <TouchableOpacity style={styles.tile} onPress={() => open(item)}>
-              {!VIDEO_ENABLED && item.type === 'video' ? (
+              {item.type === 'video' ? (
                 <VideoPlaceholder compact style={styles.thumb} />
               ) : urls[item.id] && !failedTiles.has(item.id) ? (
                 <Image
@@ -245,11 +246,6 @@ export default function ChatMedia() {
                   <Ionicons name="image-outline" size={26} color={colors.faint} />
                 </View>
               )}
-              {item.type === 'video' && VIDEO_ENABLED ? (
-                <View style={styles.playBadge}>
-                  <Ionicons name="play" size={22} color={colors.white} />
-                </View>
-              ) : null}
             </TouchableOpacity>
           )}
         />

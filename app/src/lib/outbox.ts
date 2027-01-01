@@ -5,21 +5,14 @@
 // الملف المحلي لما النت يرجع، فالرسالة مش بتضيع.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
-import { appAlert } from './dialog';
-import i18n from '../i18n';
-import { VIDEO_ENABLED } from './featureFlags';
 import { supabase } from './supabase';
 import type { Message } from './types';
 import {
   clearChatSendError,
-  deleteChatFile,
   getLastChatSendError,
   isRateLimitError,
-  rateLimitMessage,
-  sendMediaMessage,
+  sendChatMediaFile,
   sendTextMessage,
-  sendVoiceMessage,
-  uploadChatFile,
 } from '../services/chat';
 
 const OUTBOX_KEY = 'darklink:outbox:v1';
@@ -178,10 +171,10 @@ function hookForegroundFlush(): void {
 }
 
 /** جدولة تفريغ تلقائي بتراجع زمني — أي فشل عابر ما يبقاش تعليقًا دائمًا */
-export function scheduleOutboxRetry(attempts = 0): void {
+export function scheduleOutboxRetry(attempts = 0, delayMs?: number): void {
   hookForegroundFlush();
   if (retryTimer) clearTimeout(retryTimer);
-  const delay = RETRY_DELAYS_MS[Math.min(attempts, RETRY_DELAYS_MS.length - 1)];
+  const delay = delayMs ?? RETRY_DELAYS_MS[Math.min(attempts, RETRY_DELAYS_MS.length - 1)];
   retryTimer = setTimeout(() => {
     retryTimer = null;
     void flushOutbox();
@@ -267,64 +260,17 @@ export async function retryOutboxItem(localId: string): Promise<void> {
     ),
     result: null,
   }));
-  rateLimitNotified = false;
   await flushOutbox();
 }
 
-function describeItem(item: OutboxItem): string {
-  switch (item.type) {
-    case 'text':
-      return item.body ? `«${item.body.slice(0, 40)}»` : i18n.t('misc.textMessage');
-    case 'image':
-      return i18n.t('misc.photo');
-    case 'video':
-      return i18n.t('misc.video');
-    case 'voice':
-      return i18n.t('misc.voiceMessage');
-  }
-}
-
-/** عنصر استنفد 3 محاولات: بيفضل في القائمة (مش حذف صامت) والمستخدم
- *  بيتنبّه مع عرض إعادة المحاولة أو الحذف. */
+/** عنصر تعثّر كذا مرة: بيتحل تلقائيًا في الخلفية بإعادة محاولة
+ *  متباعدة — بلا تنبيه وبلا ما المستخدم يحس أو يتدخل. */
 function notifyFailed(item: OutboxItem): void {
   failedListeners.forEach((fn) => fn(item));
-  const reason = item.lastError
-    ? `\n${i18n.t('chat.sendFailedRetry')}: ${item.lastError}`
-    : '';
-  appAlert(i18n.t('misc.sendFailedTitle'), i18n.t('misc.sendFailedBody', { desc: describeItem(item) }) + reason, [
-    {
-      text: i18n.t('misc.retrySend'),
-      onPress: () => void retryOutboxItem(item.localId),
-    },
-    {
-      text: i18n.t('misc.deleteMessage'),
-      style: 'destructive',
-      onPress: () => void removeOutbox(item.localId),
-    },
-    { text: i18n.t('misc.later'), style: 'cancel' },
-  ]);
 }
-
-/** اتنبّهنا عن حد السرعة في الحلقة دي ولا لسه — بيتفك لما إرسال ينجح
- *  أو المستخدم يعيد المحاولة يدويًا، عشان التنبيه يطلع مرة لكل واقعة. */
-let rateLimitNotified = false;
 
 function notifyRateLimited(item: OutboxItem): void {
   rateLimitedListeners.forEach((fn) => fn(item));
-  if (rateLimitNotified) return;
-  rateLimitNotified = true;
-  appAlert(
-    i18n.t('misc.sendingTooFast'),
-    rateLimitMessage(getLastChatSendError()) ??
-      i18n.t('misc.sendingTooFastBody'),
-    [
-      {
-        text: i18n.t('common.retry'),
-        onPress: () => void retryOutboxItem(item.localId),
-      },
-      { text: i18n.t('misc.later'), style: 'cancel' },
-    ],
-  );
 }
 
 // ---------- إرسال عنصر واحد ----------
@@ -340,52 +286,37 @@ async function sendOutboxItem(item: OutboxItem): Promise<Message | null> {
         item.senderId,
         item.body ?? '',
         item.replyToId,
+        null,
+        item.localId,
       );
     case 'image':
     case 'video': {
-      if (!item.localUri || !item.bucket) return null;
-      const path = await uploadChatFile(
-        item.bucket,
-        item.conversationId,
-        item.senderId,
-        item.localUri,
-        item.ext ?? 'jpg',
-        item.contentType ?? 'image/jpeg',
-      );
-      if (!path) return null;
-      const msg = await sendMediaMessage(
-        item.conversationId,
-        item.senderId,
-        item.type,
-        path,
-        item.replyToId,
-      );
-      // الرفع نجح بس الإدخال فشل — امسح الملف من التخزين (يتيم)،
-      // والملف المحلي بيفضل في القائمة عشان إعادة المحاولة ترفعه تاني.
-      if (!msg) await deleteChatFile(item.bucket, path);
-      return msg;
+      if (!item.localUri || item.type === 'video') return null;
+      return sendChatMediaFile({
+        conversationId: item.conversationId,
+        senderId: item.senderId,
+        kind: 'image',
+        localUri: item.localUri,
+        ext: item.ext ?? 'jpg',
+        contentType: item.contentType ?? 'image/jpeg',
+        replyToId: item.replyToId,
+        clientId: item.localId,
+      });
     }
     case 'voice': {
       if (!item.localUri) return null;
-      const path = await uploadChatFile(
-        'voice-notes',
-        item.conversationId,
-        item.senderId,
-        item.localUri,
-        'm4a',
-        'audio/mp4',
-      );
-      if (!path) return null;
-      const msg = await sendVoiceMessage(
-        item.conversationId,
-        item.senderId,
-        path,
-        item.durationSec ?? 0,
-        item.replyToId,
-        item.waveform ?? null,
-      );
-      if (!msg) await deleteChatFile('voice-notes', path);
-      return msg;
+      return sendChatMediaFile({
+        conversationId: item.conversationId,
+        senderId: item.senderId,
+        kind: 'voice',
+        localUri: item.localUri,
+        ext: 'm4a',
+        contentType: 'audio/mp4',
+        replyToId: item.replyToId,
+        durationSec: item.durationSec ?? 0,
+        waveform: item.waveform ?? null,
+        clientId: item.localId,
+      });
     }
   }
 }
@@ -463,13 +394,15 @@ export async function flushOutbox(): Promise<void> {
         break;
       }
       attempted.add(item.localId);
-      // الفيديو متوقف مؤقتًا: فيديو معلّق من قبل التعطيل يفضل مركون
-      // في الطابور كما هو (بلا حذف وبلا استهلاك محاولات) لحد ما
-      // الفيديو يرجع، وباقي الرسايل بتكمل عادي.
       if (!sessionUserId || item.senderId !== sessionUserId) continue;
-      if (!VIDEO_ENABLED && item.type === 'video') continue;
-      // مركون بعد استنفاد المحاولات — اتنبّه عنه قبل كده، مستني المستخدم
-      if (item.attempts >= MAX_ATTEMPTS) continue;
+      // الفيديو اتشال نهائيًا من نسخة النشر: أي عنصر فيديو معلّق
+      // من نسخة قديمة يتمسح بصمت بدل ما يفضل مركون للأبد.
+      if (item.type === 'video') {
+        await removeOutbox(item.localId);
+        continue;
+      }
+      // تعثّر قبل كده كذا مرة: بيتحاول تاني تلقائيًا في الخلفية،
+      // بلا تنبيه وبلا انتظار تدخل المستخدم
       let msg: Message | null = null;
       try {
         msg = (await findAlreadySent(item)) ?? (await sendOutboxItem(item));
@@ -482,9 +415,19 @@ export async function flushOutbox(): Promise<void> {
         // والرسالة بتفضل في مكانها لحد ما المستخدم يعيد المحاولة.
         if (isRateLimitError(err)) {
           if (generationAtStart === outboxGeneration) notifyRateLimited(item);
-          // إعادة تلقائية بعد دقيقة (حد الدقيقة بيعدّي) بدل ما
-          // الرسالة تستنى فتح الشات/رجوع المقدمة — التنبيه مرة واحدة
-          scheduleOutboxRetry(2);
+          // حل تلقائي صامت: حد الدقيقة يستنى دقيقة، وحد اليوم
+          // يستنى ساعة ويرجع يحاول لوحده — بلا تنبيه وبلا ضرب
+          // السيرفر كل دقيقة.
+          scheduleOutboxRetry(2, err?.includes('rate_limit_day') ? 60 * 60_000 : 65_000);
+          stopped = true;
+          break;
+        }
+        // فشل شبكة/أوفلاين: مش بيستهلك محاولة ومش بيتحول «فشل» —
+        // الرسالة بتستنى النت وبتتبعت لوحدها أول ما يرجع.
+        const networkish =
+          !err || /network|fetch|timeout|timed out|connection/i.test(err);
+        if (networkish) {
+          scheduleOutboxRetry(item.attempts);
           stopped = true;
           break;
         }
@@ -501,20 +444,13 @@ export async function flushOutbox(): Promise<void> {
           result: null,
         }));
         if (next >= MAX_ATTEMPTS) {
-          // بلا تنبيه لو الطابور اتمسح (خروج) أثناء المحاولة
+          // بلا تنبيه لو الطابور اتمسح (خروج) أثناء المحاولة —
+          // إعادة تلقائية متباعدة (٥ دقائق) لحد ما يتحل لوحده
           if (generationAtStart === outboxGeneration) notifyFailed(failedItem);
+          scheduleOutboxRetry(next, 5 * 60_000);
           continue;
         }
-        // فشل شبكي (أو رفع بلا خطأ خادم): وقّف حفاظًا على الترتيب
-        // وجدول إعادة تلقائية بتراجع ١٥ ثم ٦٠ ثانية.
-        const networkish =
-          !err || /network|fetch|timeout|timed out|connection/i.test(err);
-        if (networkish) {
-          scheduleOutboxRetry(next);
-          stopped = true;
-          break;
-        }
-        // خطأ خادم/تشفير غير شبكي: ما يحبسش الطابور كله — كمّل للي بعده
+        // خطأ خادم غير شبكي: ما يحبسش الطابور كله — كمّل للي بعده
         // والعنصر ده هيتعاد تلقائيًا برضه.
         scheduleOutboxRetry(next);
         continue;
@@ -532,8 +468,7 @@ export async function flushOutbox(): Promise<void> {
         const oldest = sentMessageIds.values().next().value;
         if (oldest) sentMessageIds.delete(oldest);
       }
-      rateLimitNotified = false;
-      listeners.forEach((fn) => fn(msg as Message, item.localId));
+          listeners.forEach((fn) => fn(msg as Message, item.localId));
     }
     if (stopped) break;
     }

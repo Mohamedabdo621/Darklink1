@@ -57,7 +57,6 @@ export async function markNotificationsRead(ids: string[]): Promise<void> {
 /** تفاصيل عرض الإشعار: الفاعل (اسم/صورة) ومقتطف النص إن توفر فعلاً.
  *  حمولة الإشعار نفسها فقيرة (معرفات فقط، بلا اسم ولا نص)، فالتفاصيل
  *  تُجلب من العميل: الملف العام للفاعل، والرسالة/التعليق/المنشور
- *  المرتبط. الرسائل المشفرة (E2EE) لا يقرأها الخادم أصلاً، لكن العميل
  *  يفكها محلياً بمفتاحه كما في الشات — فالمقتطف يظهر على جهاز صاحب
  *  الرسالة فقط، ولا يمر نص صريح بالخادم أو الإشعار. */
 export interface NotificationActor {
@@ -126,7 +125,6 @@ export async function fetchNotificationDetails(
   if (!items.length) return out;
   const { fetchPublicProfile } = await import('./social');
   const { avatarSignedUrl } = await import('./profile');
-  const { decryptMessageRow } = await import('./chat');
 
   // الفاعلون: ملف عام واحد لكل معرف فريد
   const actorIds = [
@@ -243,12 +241,7 @@ export async function fetchNotificationDetails(
             else if (msg.type === 'video') detail.mediaKind = 'video';
             else if (msg.type === 'post') detail.mediaKind = 'post';
             else if (msg.type === 'text' && !msg.is_deleted) {
-              // فك محلي على الجهاز — النص الصريح لا يغادر الجهاز
-              const dec = await decryptMessageRow(
-                msg as Parameters<typeof decryptMessageRow>[0],
-                myId,
-              );
-              if (!dec.decryptFailed) detail.excerpt = clipExcerpt(dec.body);
+              detail.excerpt = clipExcerpt(msg.body);
             }
           }
         } else if (kind === 'post_comment' || kind === 'post_comment_reply') {
@@ -283,7 +276,5 @@ interface MessageRow {
   type: string;
   body: string | null;
   is_deleted?: boolean;
-  enc_version?: number | null;
   created_at: string;
-  decryptFailed?: boolean;
 }

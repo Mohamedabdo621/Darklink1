@@ -91,7 +91,6 @@ function sanitizeForCache(messages: Message[]): Message[] {
         media_path: null,
         thumbnail_path: null,
         waveform: null,
-        mediaKey: null,
       };
     }
     if (msg.reply_preview?.view_once && msg.reply_preview.body) {

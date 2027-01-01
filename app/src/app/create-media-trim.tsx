@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Image,
   StyleSheet,
@@ -13,28 +13,15 @@ import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
 import { appAlert } from '../lib/dialog';
 import { compressImage } from '../lib/compressImage';
-import {
-  clampTrim,
-  maxClipSec,
-  processVideo,
-  recordLastVideoError,
-  type ProcessStage,
-  type VideoDestination,
-} from '../lib/videoProcess';
-import { createPost } from '../services/timeline';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/localFile';
 import { deleteMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
-import { PreviewVideo, TrimBar } from '../components/VideoTrim';
-import { VIDEO_ENABLED } from '../lib/featureFlags';
-import { VideoPlaceholder } from '../components/VideoPlaceholder';
 
 /**
  * نشر — الصفحة التانية: قص + تعليق + نشر.
@@ -58,74 +45,35 @@ export default function CreateMediaTrim() {
     destination?: string;
     audience?: string;
   }>();
-  const { profile: me, activeIdentityId } = useAuth();
-  const dest: VideoDestination = params.destination === 'story' ? 'story' : 'reel';
+  const { profile: me } = useAuth();
   const audience: 'all' | 'close_friends' =
     params.audience === 'close_friends' ? 'close_friends' : 'all';
   const localUri = params.uri ?? null;
-  const isVideo = params.mediaType === 'video';
-  const duration = Number(params.duration) || 0;
-  const width = Number(params.width) || 0;
-  const height = Number(params.height) || 0;
-  const photoAsPost = dest === 'reel' && !isVideo;
 
-  const [trimRange, setTrimRange] = useState(() =>
-    isVideo
-      ? clampTrim(0, Math.min(duration, maxClipSec(dest)), duration, dest)
-      : { start: 0, end: 0 },
-  );
   const [caption, setCaption] = useState('');
-  const [busy, setBusy] = useState<ProcessStage | 'upload' | null>(null);
+  const [busy, setBusy] = useState<'upload' | null>(null);
   const [uploadPct, setUploadPct] = useState(0);
-  const [thumbs, setThumbs] = useState<string[]>([]);
-
-  // شريط إطارات القص — ١٠ لقطات موزعة على مدة المصدر
-  useEffect(() => {
-    if (!VIDEO_ENABLED || !isVideo || !localUri || duration <= 0) return;
-    let live = true;
-    const times = Array.from({ length: 10 }, (_, i) =>
-      Math.max(0, Math.floor(((duration * 1000) / 10) * i)),
-    );
-    Promise.all(
-      times.map((time) =>
-        VideoThumbnails.getThumbnailAsync(localUri, { time, quality: 0.4 })
-          .then((r) => r.uri)
-          .catch(() => ''),
-      ),
-    ).then((r) => {
-      if (live) setThumbs(r);
-    });
-    return () => {
-      live = false;
-    };
-  }, [isVideo, localUri, duration]);
 
   const onUploadProgress = (ratio: number) =>
     setUploadPct(Math.min(100, Math.max(0, Math.round(ratio * 100))));
 
   /** إنشاء ستوري صورة/فيديو مع الجمهور المختار عند الإنشاء نفسه */
-  const createStory = async (
-    uri: string,
-    kind: 'image' | 'video',
-    durationSec?: number,
-  ): Promise<boolean> => {
+  const createStory = async (uri: string): Promise<boolean> => {
     if (!me) return false;
-    if (!VIDEO_ENABLED && kind === 'video') return false;
     const bytes = await readLocalFileBytes(uri);
     const stored = await uploadMediaWithProgress(
       'stories',
-      `${me.id}/${Date.now()}.${kind === 'image' ? 'jpg' : 'mp4'}`,
+      `${me.id}/${Date.now()}.jpg`,
       bytes,
-      kind === 'image' ? 'image/jpeg' : 'video/mp4',
+      'image/jpeg',
       { onProgress: onUploadProgress },
     );
     if (!stored) return false;
     const { error } = await supabase.from('stories').insert({
       user_id: me.id,
-      type: kind,
+      type: 'image',
       media_path: stored,
       caption: caption.trim() ? caption.trim() : null,
-      ...(kind === 'video' ? { duration_sec: durationSec ?? null } : {}),
       audience,
       shown_name: null,
       author_avatar_url: null,
@@ -139,70 +87,16 @@ export default function CreateMediaTrim() {
 
   const publish = async () => {
     if (!localUri || !me || busy) return;
-    // الفيديو متوقف مؤقتًا: لا نشر فيديو/ريلز/ستوري فيديو من هنا
-    if (!VIDEO_ENABLED && isVideo) return;
-    // مرحلة التجهيز (قص/ضغط) منفصلة عن مرحلة الرفع في رسالة الخطأ
-    let phase: 'prepare' | 'upload' = isVideo ? 'prepare' : 'upload';
     try {
-      if (!isVideo) {
-        setBusy('upload');
-        setUploadPct(0);
-        if (dest === 'story') {
-          const uri = await compressImage(localUri, { maxSide: 1080, quality: 0.8 });
-          const ok = await createStory(uri, 'image');
-          if (!ok) throw new Error('story_failed');
-        } else {
-          const res = await createPost(
-            caption.trim(),
-            localUri,
-            'image',
-            null,
-            null,
-            null,
-            activeIdentityId,
-            onUploadProgress,
-          );
-          if (!res.ok) throw new Error('post_failed');
-        }
-        router.dismiss(2);
-        return;
-      }
-      const processed = await processVideo(
-        localUri,
-        trimRange.start,
-        trimRange.end,
-        width,
-        height,
-        (s) => setBusy(s === 'done' ? 'upload' : s),
-        duration,
-      );
-      phase = 'upload';
       setBusy('upload');
       setUploadPct(0);
-      if (dest === 'story') {
-        const ok = await createStory(processed.uri, 'video', processed.durationSec);
-        if (!ok) throw new Error('story_failed');
-      } else {
-        const res = await createPost(
-          caption.trim(),
-          processed.uri,
-          'video',
-          processed.durationSec,
-          null,
-          null,
-          activeIdentityId,
-          onUploadProgress,
-        );
-        if (!res.ok) throw new Error('post_failed');
-      }
+      const uri = await compressImage(localUri, { maxSide: 1080, quality: 0.8 });
+      const ok = await createStory(uri);
+      if (!ok) throw new Error('story_failed');
       router.dismiss(2);
-    } catch (e) {
+    } catch {
       setBusy(null);
-      recordLastVideoError(e, phase === 'upload' ? 'upload' : 'compress');
-      appAlert(
-        t('common.error'),
-        t(phase === 'upload' ? 'reels.uploadFailed' : 'reels.failed'),
-      );
+      appAlert(t('common.error'), t('reels.uploadFailed'));
     }
   };
 
@@ -223,29 +117,9 @@ export default function CreateMediaTrim() {
       <View style={{ flex: 1 }}>
         <View style={[styles.preview, { height: previewH, flexShrink: 1, minHeight: 160 }]}>
           {localUri ? (
-            isVideo && !VIDEO_ENABLED ? (
-              <VideoPlaceholder style={StyleSheet.absoluteFill} />
-            ) : isVideo ? (
-              <PreviewVideo
-                uri={localUri}
-                start={trimRange.start}
-                end={trimRange.end}
-                posterUri={thumbs.find(Boolean) ?? null}
-                style={StyleSheet.absoluteFill}
-              />
-            ) : (
-              <Image source={{ uri: localUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
-            )
+            <Image source={{ uri: localUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
           ) : null}
         </View>
-        {isVideo && VIDEO_ENABLED ? (
-          <TrimBar
-            duration={duration}
-            range={trimRange}
-            thumbs={thumbs}
-            onChange={(r) => setTrimRange(clampTrim(r.start, r.end, duration, dest))}
-          />
-        ) : null}
         <TextInput
           value={caption}
           onChangeText={(v) => setCaption(v.slice(0, 500))}
@@ -256,31 +130,18 @@ export default function CreateMediaTrim() {
           maxLength={500}
         />
         <View style={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.md }}>
-          {photoAsPost ? <Text style={styles.hint}>{t('reels.photoAsPost')}</Text> : null}
           <TouchableOpacity
             style={[
               styles.publish,
-              (!!busy || (!VIDEO_ENABLED && isVideo)) && styles.publishOff,
+              !!busy && styles.publishOff,
             ]}
-            disabled={!!busy || !localUri || (!VIDEO_ENABLED && isVideo)}
+            disabled={!!busy || !localUri}
             onPress={() => void publish()}>
             {busy === 'upload' ? (
               // نسبة التحميل بس — الرقم لوحده زي فقاعة فيديو الشات
               <Text style={styles.publishPct}>{`${uploadPct}%`}</Text>
-            ) : busy ? (
-              <Text style={styles.publishText}>
-                {t(busy === 'trim' || busy === 'copy' ? 'reels.trimming' : 'reels.compressing')}
-              </Text>
             ) : (
-              <Text style={styles.publishText}>
-                {t(
-                  photoAsPost
-                    ? 'reels.publishPost'
-                    : dest === 'reel'
-                      ? 'reels.publishReel'
-                      : 'reels.publishStory',
-                )}
-              </Text>
+              <Text style={styles.publishText}>{t('reels.publishStory')}</Text>
             )}
           </TouchableOpacity>
         </View>

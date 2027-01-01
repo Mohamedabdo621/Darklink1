@@ -39,7 +39,7 @@ const uriRegistry = new Map<string, string>();
  *  بعده في السلسلة يقدر يتحمّل حتى لو فقاعته مش معروضة دلوقتي. */
 const sourceRegistry = new Map<
   string,
-  { bucket: 'voice-notes' | 'post-media'; mediaPath: string }
+  { bucket: 'voice-notes' | 'post-media'; mediaPath: string; encrypted: { accountId: string; clientId: string } | null }
 >();
 /** خريطة السلسلة: id الفويس → id اللي بعده مباشرة لو فويس متصل،
  *  أو null لو أي رسالة تانية بينهما (السلسلة مقطوعة). بتتحدّث مع
@@ -171,7 +171,7 @@ function waitForVoice(id: string) {
   }, 30_000);
   const source = sourceRegistry.get(id);
   if (source) {
-    resolveVoiceUri(source.bucket, source.mediaPath).then((uri) => {
+    resolveVoiceUri(source.bucket, source.mediaPath, source.encrypted).then((uri) => {
       if (snapshot.pendingId !== id) return; // اتلغى الانتظار خلاص
       if (uri) {
         uriRegistry.set(id, uri);
@@ -215,8 +215,10 @@ export function registerVoiceSource(
   messageId: string,
   bucket: 'voice-notes' | 'post-media',
   mediaPath: string | null,
+  encrypted?: { accountId: string; clientId: string } | null,
 ) {
-  if (mediaPath) sourceRegistry.set(messageId, { bucket, mediaPath });
+  if (mediaPath)
+    sourceRegistry.set(messageId, { bucket, mediaPath, encrypted: encrypted ?? null });
 }
 
 /** تحديث خريطة السلاسل المتصلة لشات (id → اللي بعده مباشرة أو null) */
@@ -273,6 +275,36 @@ export function toggleVoice(
     return;
   }
   startPlayback(messageId, uri);
+}
+
+/** سحب الموجة لنقطة معينة: لو الفويس شغال/موقوف بيتنقل فورًا،
+ *  ولو مش نشط بيبدأ تشغيله من النقطة دي. صامت تمامًا عند أي فشل. */
+export function seekVoice(
+  messageId: string,
+  ratio: number,
+  uri: string | null,
+  opts?: { rate?: number; nextId?: string | null; durationSec?: number | null },
+) {
+  const r = Math.min(1, Math.max(0, ratio));
+  if (opts?.rate !== undefined) rateRegistry.set(messageId, opts.rate);
+  if (opts && 'nextId' in opts) chainNext.set(messageId, opts.nextId ?? null);
+  const p = getPlayer();
+  if (snapshot.currentId === messageId && snapshot.duration > 0) {
+    p.seekTo(r * snapshot.duration).catch(() => {});
+    if (!snapshot.playing) p.play();
+    return;
+  }
+  if (!uri) return;
+  uriRegistry.set(messageId, uri);
+  startPlayback(messageId, uri);
+  const dur = opts?.durationSec ?? 0;
+  if (dur > 0) {
+    setTimeout(() => {
+      if (snapshot.currentId === messageId) {
+        p.seekTo(r * (snapshot.duration || dur)).catch(() => {});
+      }
+    }, 350);
+  }
 }
 
 /** حالة التشغيل لرسالة واحدة — للعرض بس: التقدم بيظهر لما الفقاعة

@@ -6,6 +6,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Screen, Skeleton } from '../components/ui';
 import { Avatar } from '../components/Avatar';
+import { EmptyState } from '../components/EmptyState';
 import { IntentionalPressable } from '../components/IntentionalPressable';
 import { avatarSignedUrl } from '../services/profile';
 import { fetchFollowers, fetchFollowing } from '../services/timeline';
@@ -127,17 +128,12 @@ export default function FollowList() {
             ))}
           </View>
         ) : locked ? (
-          <View style={styles.emptyWrap}>
-            <Ionicons name="lock-closed" size={36} color={colors.faint} />
-            <Text style={styles.empty}>{ar ? 'حساب خاص' : 'Private account'}</Text>
-          </View>
+          <EmptyState icon="lock-closed-outline" text={ar ? 'حساب خاص' : 'Private account'} />
         ) : visible.length === 0 ? (
-          <View style={styles.emptyWrap}>
-            <Ionicons name="people-outline" size={36} color={colors.faint} />
-            <Text style={styles.empty}>
-              {isFollowers ? t('misc.noFollowersYet') : t('misc.notFollowingAnyone')}
-            </Text>
-          </View>
+          <EmptyState
+            icon="people-outline"
+            text={isFollowers ? t('misc.noFollowersYet') : t('misc.notFollowingAnyone')}
+          />
         ) : (
           visible.map((r) => (
             <IntentionalPressable

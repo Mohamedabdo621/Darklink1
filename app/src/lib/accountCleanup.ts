@@ -1,10 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { clearSignedUrlCaches } from './signedUrlCache';
 import {
+  SIGNAL_MEDIA_CACHE_PREFIX,
   VIEW_ONCE_CACHE_PREFIX,
   VOICE_CACHE_PREFIX,
   deleteCacheFilesWithPrefixes,
 } from './cacheFiles';
+import { clearSignalLocalData } from './signal';
+import { clearRecoveryAutoRefresh } from './signalRecovery';
 import { clearAccountCaches } from './tabCache';
 import { clearAllDraftsForAccount } from './drafts';
 import { clearOutboxForAccount } from './outbox';
@@ -39,6 +42,11 @@ export async function clearAccountLocalData(
     clearAccountCaches(accountId),
     clearAllDraftsForAccount(accountId),
     clearOutboxForAccount(accountId),
+    // عميل سيجنال يقف، والمخزن المفكوك المشفر ومفتاحه يتمسحوا،
+    // ومفتاح تحديث النسخة الاحتياطية يتمسح — حساب ما يسيبش
+    // رسائله ولا مفاتيحه للي يدخل بعده.
+    clearSignalLocalData(accountId),
+    clearRecoveryAutoRefresh(accountId),
   ]);
   try {
     await AsyncStorage.removeItem(CACHED_PROFILE_KEY);
@@ -48,7 +56,11 @@ export async function clearAccountLocalData(
   // ملفات محتوى منزّلة (فويس + مرة-واحدة مؤقت): مش مربوطة بمعرّف
   // حساب في اسمها، فبتتمسح كلها — اللي جاي ما يلاقيش بايتات غيره،
   // وملف مرة-واحدة ما يعيشش بعد صاحبه أصلًا.
-  deleteCacheFilesWithPrefixes([VOICE_CACHE_PREFIX, VIEW_ONCE_CACHE_PREFIX]);
+  deleteCacheFilesWithPrefixes([
+    VOICE_CACHE_PREFIX,
+    VIEW_ONCE_CACHE_PREFIX,
+    SIGNAL_MEDIA_CACHE_PREFIX,
+  ]);
   // كاشات الذاكرة المسجّلة (روابط موقّعة + معاينة منشور مشترك):
   // رؤيتها مربوطة بالحساب اللي جابها، فما تخدمش حساب تاني.
   clearSignedUrlCaches();

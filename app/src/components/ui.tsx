@@ -281,18 +281,41 @@ export function ToggleRow({
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  // نبضة حبر هادية حوالين المفتاح عند التبديل — المفتاح نفسه
+  // أصلي زي ما هو بسلوكه وإمكانية الوصول
+  const [ink] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    ink.setValue(0);
+    Animated.timing(ink, { toValue: 1, duration: 320, useNativeDriver: true }).start();
+  }, [value, ink]);
   return (
     <View style={styles.toggleRow}>
       <View style={{ flex: 1 }}>
         <Text style={styles.toggleTitle}>{title}</Text>
         {desc ? <Text style={styles.toggleDesc}>{desc}</Text> : null}
       </View>
-      <Switch
-        value={value}
-        onValueChange={onChange}
-        trackColor={{ false: colors.surfaceLight, true: colors.primary }}
-        thumbColor={colors.white}
-      />
+      <View style={{ alignItems: 'center', justifyContent: 'center' }}>
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            width: 52,
+            height: 32,
+            borderRadius: 16,
+            backgroundColor: colors.primary,
+            opacity: ink.interpolate({ inputRange: [0, 1], outputRange: [0.22, 0] }),
+            transform: [
+              { scale: ink.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1.25] }) },
+            ],
+          }}
+        />
+        <Switch
+          value={value}
+          onValueChange={onChange}
+          trackColor={{ false: colors.surfaceLight, true: colors.primary }}
+          thumbColor={colors.white}
+        />
+      </View>
     </View>
   );
 }

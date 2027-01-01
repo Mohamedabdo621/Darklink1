@@ -411,7 +411,16 @@ function EditProfileForm({ profile }: { profile: Profile }) {
         <NeonInput
           label={t('editProfile.username')}
           value={username}
-          onChangeText={(v) => setUsername(v.toLowerCase())}
+          onChangeText={(v) => {
+            const next = v.toLowerCase();
+            setUsername(next);
+            // تحقق هادي فوري: خطأ صيغة بس، بلا اهتزاز وبلا إزعاج
+            setUsernameErr(
+              next && !USERNAME_RE.test(next.trim())
+                ? t('editProfile.usernameInvalid')
+                : '',
+            );
+          }}
           autoCapitalize="none"
           error={usernameErr}
           placeholder="shadow_fox"
@@ -425,6 +434,19 @@ function EditProfileForm({ profile }: { profile: Profile }) {
           maxLength={160}
           placeholder="..."
         />
+        {bio.length > 120 ? (
+          <Text
+            style={{
+              color: bio.length >= 160 ? colors.danger : colors.muted,
+              fontSize: fonts.sizes.xs,
+              textAlign: 'left',
+              marginTop: -spacing.sm,
+              marginBottom: spacing.md,
+              fontVariant: ['tabular-nums'],
+            }}>
+            {bio.length}/160
+          </Text>
+        ) : null}
 
         <Text style={[styles.title, { marginTop: spacing.xl }]}>
           {t('completeProfile.birthdate')}

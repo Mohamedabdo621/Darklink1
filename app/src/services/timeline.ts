@@ -10,7 +10,6 @@ import {
   uploadMediaWithProgress,
 } from '../lib/mediaStorage';
 import type { FollowRequest, FollowUser, Post, PostComment } from '../lib/types';
-import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 export type TimelineFilter = 'all' | 'friends' | 'saved' | 'mine' | 'tag' | 'foryou';
 
@@ -88,10 +87,6 @@ export async function createPost(
 ): Promise<{ ok: boolean; id?: string; reason?: string }> {
   const signal = opts?.signal;
   if (signal?.aborted) return { ok: false, reason: 'cancelled' };
-  // الفيديو متوقف مؤقتًا (featureFlags): لا نشر فيديو/ريلز من أي مسار
-  if (!VIDEO_ENABLED && mediaType === 'video') {
-    return { ok: false, reason: 'video_disabled' };
-  }
   const { data: session } = await supabase.auth.getSession();
   const uid = session.session?.user.id;
   if (!uid) return { ok: false, reason: 'not_authenticated' };
@@ -110,7 +105,7 @@ export async function createPost(
       const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
       const rawPath = `${folderId ?? uid}/${Date.now()}.${ext}`;
       const contentType =
-        mediaType === 'video' ? 'video/mp4' : mediaType === 'voice' ? 'audio/mp4' : 'image/jpeg';
+        mediaType === 'voice' ? 'audio/mp4' : 'image/jpeg';
       // رفع جديد → B2 (بيرجع المسار ببادئة b2/) — الملفات القديمة
       // بتفضل في Supabase وبتشتغل زي ما هي.
       const stored =

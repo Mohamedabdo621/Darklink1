@@ -8,7 +8,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
-import { VIDEO_ENABLED } from '../lib/featureFlags';
 
 /**
  * ورقة «+»: منشور / ريلز / ستوري — بلا صف إلغاء.
@@ -36,7 +35,7 @@ export default function CreateSheet({
     if (then) setTimeout(then, 420);
   };
 
-  const allRows: {
+  const rows: {
     key: string;
     icon: React.ComponentProps<typeof Ionicons>['name'];
     label: string;
@@ -49,23 +48,12 @@ export default function CreateSheet({
       go: () => router.push('/compose-post'),
     },
     {
-      key: 'reel',
-      icon: 'play-circle-outline',
-      label: t('reels.reel'),
-      go: () =>
-        router.push({ pathname: '/create-media', params: { destination: 'reel' } }),
-    },
-    {
       key: 'story',
       icon: 'camera-outline',
       label: t('reels.story'),
       go: () => router.push('/story-new'),
     },
   ];
-  // الفيديو متوقف مؤقتًا: صف «ريلز» مخفي، والمنشور/الستوري باقيان.
-  const rows = VIDEO_ENABLED
-    ? allRows
-    : allRows.filter((r) => r.key !== 'reel');
 
   return (
     <SmoothSheet visible={visible} onClose={() => close()} sheetStyle={styles.sheet}>

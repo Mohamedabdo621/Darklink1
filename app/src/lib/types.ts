@@ -97,7 +97,7 @@ export interface PublicProfile {
   following_count?: number;
   /** صاحب الملف ده بيتابعني؟ — بيوصل من get_public_profile بعد تطبيق هجرة المتابعين */
   follows_me?: boolean;
-  /** حساب رسمي من فريق DARKLINK — بيوصل من get_public_profile (هجرة E2EE) */
+  /** حساب رسمي من فريق DARKLINK — بيوصل من get_public_profile */
   is_team?: boolean;
   /** حساب خاص؟ — من get_public_profile */
   is_private?: boolean;
@@ -242,6 +242,10 @@ export interface Message {
   waveform?: number[] | null;
   /** الستوري اللي الرد ده عليها (رد ستوري) — null للرسايل العادية */
   story_id?: string | null;
+  /** معرّف ثابت من الموبايل لمنع التكرار عند إعادة المحاولة */
+  client_id?: string | null;
+  /** 3 = نص مشفر ببروتوكول سيجنال، body على السيرفر فاضي دايمًا */
+  enc_version?: number;
   /** المنشور المشترك (type='post' بس) — null لغيره، وبيبقى null
    *  خادميًا لو المنشور اتحذف (on delete set null) فالكارت بيظهر
    *  «المنشور ده مش متاح». body هنا تعليق اختياري من اللي شارك. */
@@ -255,16 +259,6 @@ export interface Message {
   viewed_at?: string | null;
   /** انتهاء رسالة مرة واحدة لو متفتحتش — null لو الخادم محطش انتهاء */
   view_once_expires_at?: string | null;
-  /** نسخة التشفير: 0 = نص عادي، 1 = مشفرة E2EE (المرحلة 1) */
-  enc_version?: number;
-  /** تُملأ من العميل بعد الجلب — الرسالة مشفرة وفكها فشل (مفتاح ضايع
-   *  أو ظرف تالف): بتتعرض كرسالة "مش قادرة تتقرا" مش كنص مشفر */
-  decryptFailed?: boolean;
-  /** تُملأ من العميل بعد الجلب — الرسالة دي مشفرة أصلًا (حتى لو اتفكت) */
-  wasEncrypted?: boolean;
-  /** تُملأ من العميل بعد الجلب — مفتاح الوسائط المفكوك من body
-   *  الرسالة المشفرة (للصور/الفيديو/الفويس المشفرة) */
-  mediaKey?: { k: string; n: string } | null;
   created_at: string;
   /** تُملأ من العميل بعد الجلب — ليست عمودًا في القاعدة */
   reply_preview?: ReplyPreview | null;
