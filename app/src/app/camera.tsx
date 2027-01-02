@@ -98,6 +98,10 @@ export default function CameraScreen() {
   /** رفض إذن المعرض من زرار المعرض — شرح هادي + زر إعدادات،
    *  وإذن الكاميرا نفسه ليه شاشته الكاملة تحت */
   const [galleryPermDenied, setGalleryPermDenied] = useState(false);
+  const [gridOn, setGridOn] = useState(false);
+  const [timerSeconds, setTimerSeconds] = useState<0 | 3 | 5>(0);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const flippingRef = useRef(false);
   const shootingRef = useRef(false);
@@ -273,6 +277,37 @@ export default function CameraScreen() {
       shootingRef.current = false;
     }
   }, [ready, t]);
+
+  const cancelCountdown = useCallback(() => {
+    if (countdownRef.current) clearInterval(countdownRef.current);
+    countdownRef.current = null;
+    setCountdown(null);
+  }, []);
+
+  const shootWithTimer = useCallback(() => {
+    if (countdown !== null) {
+      cancelCountdown();
+      return;
+    }
+    if (!ready || flippingRef.current || shootingRef.current) return;
+    if (timerSeconds === 0) {
+      void takePhoto();
+      return;
+    }
+    let remaining = timerSeconds;
+    setCountdown(remaining);
+    Haptics.selectionAsync().catch(() => {});
+    countdownRef.current = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        cancelCountdown();
+        void takePhoto();
+      } else {
+        setCountdown(remaining);
+        Haptics.selectionAsync().catch(() => {});
+      }
+    }, 1000);
+  }, [cancelCountdown, countdown, ready, takePhoto, timerSeconds]);
 
   /** المعرض من شاشة الكاميرا: اختيار صورة موجودة ومراجعتها وإرسالها
    *  بنفس مسار صورة الكاميرا (من غير ما نمسح ملف المستخدم بعد الإرسال). */
@@ -602,7 +637,40 @@ export default function CameraScreen() {
               ]}
             />
           ) : null}
+          {gridOn ? (
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <View style={[styles.gridLineV, { left: '33.333%' }]} />
+              <View style={[styles.gridLineV, { left: '66.666%' }]} />
+              <View style={[styles.gridLineH, { top: '33.333%' }]} />
+              <View style={[styles.gridLineH, { top: '66.666%' }]} />
+            </View>
+          ) : null}
+          {countdown !== null ? (
+            <View pointerEvents="none" style={styles.countdownWrap}>
+              <Text style={styles.countdownText}>{countdown}</Text>
+            </View>
+          ) : null}
         </View>
+      </View>
+
+      <View style={styles.cameraTools}>
+        <TouchableOpacity
+          onPress={() => setGridOn((v) => !v)}
+          style={[styles.toolPill, gridOn && styles.toolPillOn]}
+          accessibilityLabel={ar ? 'شبكة التصوير' : 'Camera grid'}
+          accessibilityState={{ selected: gridOn }}>
+          <Ionicons name="grid-outline" size={18} color={colors.white} />
+          <Text style={styles.toolText}>{ar ? 'شبكة' : 'Grid'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => setTimerSeconds((v) => (v === 0 ? 3 : v === 3 ? 5 : 0))}
+          style={[styles.toolPill, timerSeconds > 0 && styles.toolPillOn]}
+          accessibilityLabel={ar ? 'مؤقت التصوير' : 'Camera timer'}>
+          <Ionicons name="timer-outline" size={18} color={colors.white} />
+          <Text style={styles.toolText}>
+            {timerSeconds === 0 ? (ar ? 'مؤقت' : 'Timer') : `${timerSeconds}s`}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       <Text style={styles.hint} pointerEvents="none">
@@ -627,7 +695,7 @@ export default function CameraScreen() {
           <Text style={styles.sideLabel}>{t('camera.gallery')}</Text>
         </View>
         <TouchableOpacity
-          onPress={() => void takePhoto()}
+          onPress={shootWithTimer}
           disabled={!ready || flipping}
           style={[styles.shutter, (!ready || flipping) && { opacity: 0.5 }]}
           hitSlop={12}
@@ -744,6 +812,59 @@ const makeStyles = (colors: ThemeColors) =>
       fontWeight: '700',
       color: colors.primaryBright,
     },
+    gridLineV: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      width: StyleSheet.hairlineWidth,
+      backgroundColor: 'rgba(255,255,255,0.45)',
+    },
+    gridLineH: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: 'rgba(255,255,255,0.45)',
+    },
+    countdownWrap: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    countdownText: {
+      color: colors.white,
+      fontSize: 88,
+      fontWeight: '800',
+      textShadowColor: 'rgba(0,0,0,0.55)',
+      textShadowRadius: 12,
+    },
+    cameraTools: {
+      flexDirection: 'row',
+      justifyContent: 'center',
+      gap: spacing.md,
+      paddingTop: spacing.md,
+      backgroundColor: '#000000',
+    },
+    toolPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 38,
+      paddingHorizontal: 14,
+      borderRadius: 19,
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.16)',
+      backgroundColor: 'rgba(255,255,255,0.08)',
+    },
+    toolPillOn: {
+      backgroundColor: colors.primaryCalm,
+      borderColor: colors.primaryCalm,
+    },
+    toolText: { color: colors.white, fontSize: fonts.sizes.sm, fontWeight: '700' },
     hint: {
       textAlign: 'center',
       fontSize: fonts.sizes.sm,
