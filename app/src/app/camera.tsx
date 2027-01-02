@@ -13,13 +13,13 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import {
-  CameraType,
-  CameraView,
-  FlashMode,
-  useCameraPermissions,
-  type CameraMountError,
-} from 'expo-camera';
+import { CameraPreview } from '../components/camera/CameraPreview';
+import { useCameraPermissionState } from '../components/camera/useCameraPermissionState';
+import type {
+  CameraFacing,
+  CameraFlash,
+  CameraPreviewHandle,
+} from '../components/camera/types';
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
@@ -50,7 +50,7 @@ import { fonts, spacing } from '../theme';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 
-const FLASH_CYCLE: FlashMode[] = ['off', 'auto', 'on'];
+const FLASH_CYCLE: CameraFlash[] = ['off', 'auto', 'on'];
 
 /** كاميرا جوّه التطبيق — بتفتح كاميرا الهاتف نفسها (مش معرض الصور)،
  *  والصورة بتتاخد لملف مؤقت في التطبيق بس وبتتمسح بعد الإرسال —
@@ -72,12 +72,13 @@ export default function CameraScreen() {
     senderId?: string;
     replyToId?: string;
   }>();
-  const [permission, requestPermission] = useCameraPermissions();
-  const cameraRef = useRef<CameraView>(null);
-  const [facing, setFacing] = useState<CameraType>('back');
+  const permission = useCameraPermissionState();
+  const requestPermission = permission.requestPermission;
+  const cameraRef = useRef<CameraPreviewHandle>(null);
+  const [facing, setFacing] = useState<CameraFacing>('back');
   const [ready, setReady] = useState(false);
   const [flipping, setFlipping] = useState(false);
-  const [flash, setFlash] = useState<FlashMode>('off');
+  const [flash, setFlash] = useState<CameraFlash>('off');
   const [mountError, setMountError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
@@ -138,10 +139,10 @@ export default function CameraScreen() {
   // لو الجلسة ما فتحتش خالص (لا ready ولا خطأ) منسيبش سواد صامت —
   // بعد مهلة كافية بنعرض نفس تنبيه الخطأ وإعادة المحاولة.
   useEffect(() => {
-    if (!permission?.granted || ready || photoUri || mountError) return;
+    if (!permission.granted || ready || photoUri || mountError) return;
     const id = setTimeout(() => setMountError('timeout'), 6000);
     return () => clearTimeout(id);
-  }, [permission?.granted, ready, photoUri, mountError, retryKey, facing]);
+  }, [permission.granted, ready, photoUri, mountError, retryKey, facing]);
 
   const endFlipCover = useCallback(() => {
     if (flipTimeoutRef.current) {
@@ -163,9 +164,9 @@ export default function CameraScreen() {
   }, [endFlipCover]);
 
   const onMountError = useCallback(
-    (event: CameraMountError) => {
+    (message: string) => {
       setReady(false);
-      setMountError(event?.message ?? 'mount-error');
+      setMountError(message || 'mount-error');
       endFlipCover();
     },
     [endFlipCover],
@@ -227,6 +228,7 @@ export default function CameraScreen() {
         return;
       }
       lastTapRef.current = now;
+      cameraRef.current?.focus(x, y);
       setFocusPoint({ x, y });
       focusAnim.setValue(0);
       Animated.sequence([
@@ -255,11 +257,7 @@ export default function CameraScreen() {
     if (!cameraRef.current || !ready || flippingRef.current || shootingRef.current) return;
     shootingRef.current = true;
     try {
-      const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.95,
-        skipProcessing: false,
-        exif: false,
-      });
+      const photo = await cameraRef.current.takePhoto();
       if (photo?.uri && photo.width > 0 && photo.height > 0) {
         setPhotoSource('camera');
         setViewOnce(false);
@@ -369,9 +367,6 @@ export default function CameraScreen() {
   }, [photoUri, photoSource, originalPhoto, viewOnce, caption, conversationId, senderId, replyToId, busy, t]);
 
   // ---- الإذن ----
-  if (!permission) {
-    return <View style={styles.black} />;
-  }
   if (!permission.granted) {
     return (
       <View style={styles.permission}>
@@ -566,14 +561,13 @@ export default function CameraScreen() {
         <View style={styles.frame}>
           <Animated.View
             style={[styles.cameraWrap, { transform: [{ scaleX: flipScale }] }]}>
-            <CameraView
-              key={retryKey}
+            <CameraPreview
               ref={cameraRef}
-              style={styles.camera}
               facing={facing}
               flash={flash}
-              onCameraReady={onCameraReady}
-              onMountError={onMountError}
+              retryKey={retryKey}
+              onReady={onCameraReady}
+              onError={onMountError}
             />
           </Animated.View>
           {/* غطاء القلب: يخفي تجميد/سواد إعادة ربط الجلسة أثناء التبديل */}

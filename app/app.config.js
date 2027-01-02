@@ -82,19 +82,15 @@ module.exports = {
     icon: './assets/icon.png',
     ios: {
       bundleIdentifier: 'com.alex.darklink',
+      infoPlist: {
+        NSCameraUsageDescription: 'يحتاج DARKLINK إلى الكاميرا عشان تصوّر صور تشاركها في المحادثات والقصص.',
+      },
       supportsTablet: true,
     },
     name: 'DARKLINK',
     orientation: 'portrait',
     plugins: [
       'expo-router',
-      [
-        'expo-camera',
-        {
-          cameraPermission: 'يحتاج DARKLINK إلى الكاميرا عشان تصوّر صور تشاركها في المحادثات والقصص.',
-          microphonePermission: 'يحتاج DARKLINK إلى الميكروفون بس وقت ما تسجّل رسالة صوتية.',
-        },
-      ],
       [
         'expo-image-picker',
         {
