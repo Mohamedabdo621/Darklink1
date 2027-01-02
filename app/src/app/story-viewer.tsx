@@ -16,7 +16,7 @@ import { isAppRTL } from '../lib/direction';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurTargetView, BlurView } from 'expo-blur';
@@ -1120,12 +1120,19 @@ export default function StoryViewer() {
               style={StyleSheet.absoluteFill}
               contentFit="cover"
               blurRadius={40}
+              cachePolicy="memory-disk"
+              allowDownscaling
+              recyclingKey={`${current.id}#backdrop`}
+              priority="low"
             />
             <View style={styles.imageBackdropDim} />
             <ExpoImage
               source={{ uri: mediaUrl }}
               style={styles.image}
               contentFit="contain"
+              cachePolicy="memory-disk"
+              allowDownscaling
+              recyclingKey={current.id}
               onLoad={() => markImageLoaded(current.id)}
               onError={() => setMediaFailedId(current.id)}
             />
@@ -1597,7 +1604,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   actionGroupMine: { flex: 1, gap: spacing.md },
   actionBtn: {
     width: 42,
-    height: 48,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },

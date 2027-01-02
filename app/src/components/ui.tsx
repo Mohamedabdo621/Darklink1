@@ -13,7 +13,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { isAppRTL } from '../lib/direction';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useOncePress } from '../lib/guards/actionGuard';
@@ -151,6 +151,7 @@ export function NeonButton({
   disabled,
   variant = 'primary',
   icon,
+  testID,
 }: {
   title: string;
   onPress: () => void;
@@ -159,6 +160,8 @@ export function NeonButton({
   variant?: 'primary' | 'gold' | 'ghost' | 'danger';
   /** أيقونة vector قبل العنوان (بدل الإيموجي) */
   icon?: React.ComponentProps<typeof Ionicons>['name'];
+  /** معرّف ثابت لاختبارات Maestro */
+  testID?: string;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -196,6 +199,8 @@ export function NeonButton({
     return (
       <Animated.View style={{ transform: [{ scale }], opacity: off ? 0.5 : 1 }}>
         <Pressable
+          testID={testID}
+          accessibilityLabel={title}
           onPress={guardedPress}
           onPressIn={pressIn}
           onPressOut={pressOut}
@@ -214,6 +219,8 @@ export function NeonButton({
   return (
     <Animated.View style={{ transform: [{ scale }], opacity: off ? 0.5 : 1 }}>
       <Pressable
+        testID={testID}
+        accessibilityLabel={title}
         onPress={guardedPress}
         onPressIn={pressIn}
         onPressOut={pressOut}

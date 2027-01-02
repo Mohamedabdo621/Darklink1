@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { useTheme } from '../contexts/ThemeContext';
+import { cachedBlurhash, ensureBlurhash } from '../lib/media/blurhash';
 
 /**
  * صورة منشور في إطار طولي ثابت 4:5 بعرض الشاشة كامل من الحافة
@@ -80,6 +81,15 @@ export function NaturalImage({
     { uri: string; ratio: number } | undefined
   >(undefined);
   const ratioKey = cacheKey ?? uri;
+  // BlurHash من الكاش المحلي (اتولّد بعد أول تحميل) — placeholder
+  // ضبابي ملون بدل فراغ، من غير أي تحميل شبكة إضافي.
+  const [generated, setGenerated] = useState<
+    { key: string; hash: string } | undefined
+  >(undefined);
+  const blurhash =
+    generated && generated.key === cacheKey
+      ? generated.hash
+      : cachedBlurhash(cacheKey);
   const naturalRatio =
     measured?.uri === uri ? measured.ratio : mediaRatioCache.get(ratioKey);
   // فراغ فعلي حوالين الصورة؟ بس ساعتها نرندر الخلفية المموهة.
@@ -145,6 +155,9 @@ export function NaturalImage({
         source={{ uri, cacheKey }}
         style={{ width: '100%', height: '100%', borderRadius: 0 }}
         contentFit="contain"
+        placeholder={blurhash ? { blurhash } : undefined}
+        placeholderContentFit="cover"
+        transition={150}
         cachePolicy="memory-disk"
         // فكّ على مقاس الإطار (مصغّرة عند العرض) بدل الأصل كامل
         // الدقة في الذاكرة — صريح هنا عشان ما يتشالش بالغلط
@@ -158,6 +171,10 @@ export function NaturalImage({
             setMeasured({ uri, ratio: r });
             onNaturalRatio?.(r);
           }
+          // توليد BlurHash من نسخة الكاش المحلية للمرة الجاية
+          void ensureBlurhash(cacheKey).then((h) => {
+            if (h && cacheKey) setGenerated({ key: cacheKey, hash: h });
+          });
         }}
       />
     </View>

@@ -11,6 +11,7 @@ import { clearRecoveryAutoRefresh } from '../signal/signalRecovery';
 import { clearAccountCaches } from '../tabs/tabCache';
 import { clearAllDraftsForAccount } from '../chat/drafts';
 import { clearOutboxForAccount } from '../chat/outbox';
+import { clearOfflineQueueForAccount } from '../system/offlineQueue';
 
 /**
  * مسح المحفوظ المحلي الخاص بالحساب عند تسجيل الخروج/انتهاء الجلسة/
@@ -42,6 +43,8 @@ export async function clearAccountLocalData(
     clearAccountCaches(accountId),
     clearAllDraftsForAccount(accountId),
     clearOutboxForAccount(accountId),
+    // أفعال اجتماعية أوفلاين منتظرة بتاعة الحساب ده تتمسح معاه
+    clearOfflineQueueForAccount(accountId),
     // عميل سيجنال يقف، والمخزن المفكوك المشفر ومفتاحه يتمسحوا،
     // ومفتاح تحديث النسخة الاحتياطية يتمسح — حساب ما يسيبش
     // رسائله ولا مفاتيحه للي يدخل بعده.

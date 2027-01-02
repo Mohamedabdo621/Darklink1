@@ -1,7 +1,7 @@
 // DARKLINK — قائمة الرئيسية الافتراضية (Virtualized) + Seen بالظهور.
 //
-// على الموبايل FlatList (مدمجة في React Native، بلا مكتبة جديدة):
-// اللي بره الشاشة مبيترسمش، وonEndReached بيجيب الصفحة اللي بعدها
+// على الموبايل FlashList (@shopify/flash-list): إعادة تدوير الخلايا
+// بتخلي التمرير أنعم مع كتر البوستات، وonEndReached بيجيب الصفحة اللي بعدها
 // من لقطة الجلسة، وviewability (≥50% ظاهر لمدة ≥ثانية) بيعلّم
 // البوست Seen عند الخادم (كولداون 24 ساعة هناك).
 //
@@ -23,12 +23,11 @@ import React, {
   useState,
 } from 'react';
 import {
-  FlatList,
   Platform,
   View,
-  type ListRenderItemInfo,
   type RefreshControlProps,
 } from 'react-native';
+import { FlashList, type FlashListRef, type ListRenderItemInfo } from '@shopify/flash-list';
 import PostCard from './PostCard';
 import { SkeletonPost } from './Skeleton';
 import { RetryState } from './ui';
@@ -40,8 +39,11 @@ import {
   type PostMediaItem,
 } from '../services/feed';
 import type { Post } from '../lib/types';
+import { Image as ExpoImage } from 'expo-image';
+import { postMediaUrl } from '../services/timeline';
+import { getDataSaverCached } from '../lib/media/dataSaver';
 
-/** ثابت على مستوى الوحدة: FlatList بيمنع تغيير viewabilityConfig
+/** ثابت على مستوى الوحدة: FlashList بيمنع تغيير viewabilityConfig
  *  بعد التركيب، فمينفعش يتعاد إنشاؤه مع كل رسم. */
 const VIEWABILITY_CONFIG = {
   itemVisiblePercentThreshold: 50,
@@ -102,7 +104,7 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
       maintainVisiblePosition = true,
     } = props;
 
-    const listRef = useRef<FlatList<Post>>(null);
+    const listRef = useRef<FlashListRef<Post>>(null);
     useImperativeHandle(
       ref,
       () => ({
@@ -122,20 +124,42 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
 
   // Seen: ≥50% من البوست ظاهر لمدة ثانية كاملة على الأقل — التمرير
   // السريع مبيعلّمش، والمؤقت بيتلغي لو البوست خرج قبل الثانية
-  // (سلوك minimumViewTime في FlatList نفسه). بوستاتي ما بتتعلّمش.
+  // (سلوك minimumViewTime في FlashList نفسه). بوستاتي ما بتتعلّمش.
   const viewabilityConfig = VIEWABILITY_CONFIG;
+  // تجهيز صور البوستات اللي جاية (٣ بس) قبل ما التمرير يوصلها،
+  // فتظهر فورًا من الكاش. وضع توفير البيانات بيوقفه تمامًا،
+  // وكل صورة بتتجهز مرة واحدة بس في الجلسة.
+  const postsRef = useRef<Post[]>(posts);
+  postsRef.current = posts;
+  const prefetchedRef = useRef<Set<string>>(new Set());
+  const prefetchAhead = useCallback((lastViewableId: string) => {
+    if (getDataSaverCached()) return;
+    const list = postsRef.current;
+    const idx = list.findIndex((p) => p.id === lastViewableId);
+    if (idx < 0) return;
+    for (const next of list.slice(idx + 1, idx + 4)) {
+      if (next.media_type !== 'image' || !next.media_path) continue;
+      if (prefetchedRef.current.has(next.id)) continue;
+      prefetchedRef.current.add(next.id);
+      void postMediaUrl(next.media_path)
+        .then((u) => (u ? ExpoImage.prefetch(u) : undefined))
+        .catch(() => {});
+    }
+    if (prefetchedRef.current.size > 300) prefetchedRef.current.clear();
+  }, []);
   const onViewableItemsChanged = useCallback(
     ({
       viewableItems,
     }: {
       viewableItems: { isViewable: boolean; item: Post }[];
     }) => {
-      const ids = viewableItems
-        .filter((v) => v.isViewable && v.item && !v.item.is_mine)
-        .map((v) => v.item.id);
+      const visible = viewableItems.filter((v) => v.isViewable && v.item);
+      const ids = visible.filter((v) => !v.item.is_mine).map((v) => v.item.id);
       if (ids.length) queuePostsSeen(ids);
+      const last = visible[visible.length - 1];
+      if (last) prefetchAhead(last.item.id);
     },
-    [],
+    [prefetchAhead],
   );
   // مغادرة الشاشة: ابعت أي Seen معلّق بدل ما يستنى المؤقت
   useEffect(() => () => void flushPostsSeen(), []);
@@ -196,7 +220,10 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
 
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<Post>) => (
+      // key بالبوست: خلية FlashList المعاد تدويرها ما تورّثش حالة
+      // بطاقة (لايك/وسائط/توسيع) لبوست تاني أبدًا
       <PostCard
+        key={item.id}
         post={item}
         currentUserId={currentUserId}
         isAdmin={isAdmin}
@@ -264,9 +291,13 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
   }
 
   return (
-    <FlatList
+    <FlashList
       ref={listRef}
       data={posts}
+      // وسائط الكاروسيل بتوصل بعد الرسم الأول — extraData بيخلي
+      // الخلايا الظاهرة تتحدث بيها بدل ما تستنى إعادة تدوير
+      extraData={mediaByPost}
+      getItemType={(p) => ((p.repost_media_path ?? p.media_path) ? 'media' : 'text')}
       keyExtractor={keyExtractor}
       renderItem={renderItem}
       ListHeaderComponent={<>{header}</>}
@@ -277,22 +308,14 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
       onEndReachedThreshold={1.2}
       viewabilityConfig={viewabilityConfig}
       onViewableItemsChanged={onViewableItemsChanged}
-      // إزاحة بوست في الأول (المنشور تواً) ما تزحزحش موضعي —
-      // إلا أثناء تحديث دوسة الرئيسية (الطلوع فوق مقصود)
+      // FlashList بيحافظ على الموضع افتراضيًا؛ بنعطّله بس أثناء
+      // تحديث دوسة الرئيسية (الطلوع فوق مقصود)
       maintainVisibleContentPosition={
-        maintainVisiblePosition
-          ? { minIndexForVisible: 0 }
-          : undefined
+        maintainVisiblePosition ? undefined : { disabled: true }
       }
-      // دفعات رسم صغيرة: بوست بصورة 4:5 طويل، فـ4 أوليًا و3 كل
-      // دفعة بيملوا الشاشة وزيادة من غير ما فريم واحد يرسم
-      // ست بطاقات تقيلة. نافذة 5 (شاشتين حوالين المرئي) وبلا
-      // removeClippedSubviews (بيعمل مشاكل مع الفيديو على أندرويد)
-      initialNumToRender={4}
-      maxToRenderPerBatch={4}
-      updateCellsBatchingPeriod={16}
-      windowSize={7}
-      removeClippedSubviews={false}
+      // رسم مسبق محدود (شاشة تقريبًا): سلاسة من غير تحميل صور
+      // بوستات بعيدة تضغط الشبكة/السيرفر على الفاضي
+      drawDistance={600}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
       // فيزياء النظام الناتيف زي ما هي: بلا decelerationRate

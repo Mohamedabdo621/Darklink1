@@ -64,6 +64,7 @@ export function Avatar({
       style={{ width: size, height: size, borderRadius: size / 2 }}
       contentFit="cover"
       cachePolicy="memory-disk"
+      allowDownscaling
       recyclingKey={uri}
       onError={() => setImgError(true)}
     />

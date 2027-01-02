@@ -5,6 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
 import { createClient } from '@supabase/supabase-js';
 import { fetchWithTimeout, supabaseFetchTimeoutMs } from './withTimeout';
+import { validateAppConfig } from './envCore';
 
 const extra = (Constants.expoConfig?.extra ?? {}) as {
   supabaseUrl?: string;
@@ -18,7 +19,8 @@ const extra = (Constants.expoConfig?.extra ?? {}) as {
 const supabaseUrl = extra.supabaseUrl ?? '';
 const supabaseAnonKey = extra.supabaseAnonKey ?? '';
 
-export const isSupabaseConfigured = supabaseUrl.length > 0 && supabaseAnonKey.length > 0;
+export const appConfigValidation = validateAppConfig(extra);
+export const isSupabaseConfigured = appConfigValidation.ok;
 
 // جلسة Supabase في SecureStore (كيشين الجهاز) مجزأة: قيمة
 // الجلسة أكبر من حد SecureStore (~2KB) فبتتقسم قطع صغيرة مع
@@ -26,17 +28,27 @@ export const isSupabaseConfigured = supabaseUrl.length > 0 && supabaseAnonKey.le
 // جلسة قديمة في AsyncStorage بتتهاجر أول قراءة وبتتمسح من هناك.
 const memoryStore = new Map<string, string>();
 const CHUNK_SIZE = 1600;
+// الجلسة على الجهاز ده بس، ومتاحة بعد أول فتح للجهاز عشان الرد
+// من الإشعار في الخلفية يفضل شغال والموبايل مقفول.
+const SECURE_OPTS = {
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+};
 const secureKey = (key: string, suffix: string) =>
   `darklink-auth-${key.replace(/[^A-Za-z0-9._-]/g, '-')}-${suffix}`;
 
 async function secureGet(key: string): Promise<string | null> {
   if (Platform.OS === 'web') return null;
-  const countRaw = await SecureStore.getItemAsync(secureKey(key, 'count'));
+  // قراءة بالإعداد الجديد، ولو الجلسة قديمة بإعداد مختلف نقراها
+  // من غيره عشان محدش يخرج من حسابه بسبب تحديث
+  const read = async (k: string) =>
+    (await SecureStore.getItemAsync(k, SECURE_OPTS)) ??
+    (await SecureStore.getItemAsync(k));
+  const countRaw = await read(secureKey(key, 'count'));
   const count = countRaw ? parseInt(countRaw, 10) : 0;
   if (!Number.isFinite(count) || count <= 0) return null;
   const parts: string[] = [];
   for (let i = 0; i < count; i++) {
-    const part = await SecureStore.getItemAsync(secureKey(key, String(i)));
+    const part = await read(secureKey(key, String(i)));
     if (part === null) return null;
     parts.push(part);
   }
@@ -50,17 +62,18 @@ async function secureSet(key: string, value: string): Promise<boolean> {
     for (let i = 0; i < value.length; i += CHUNK_SIZE) {
       chunks.push(value.slice(i, i + CHUNK_SIZE));
     }
-    const prevRaw = await SecureStore.getItemAsync(secureKey(key, 'count'));
+    const prevRaw = await SecureStore.getItemAsync(secureKey(key, 'count'), SECURE_OPTS);
     const prevCount = prevRaw ? parseInt(prevRaw, 10) : 0;
     for (let i = 0; i < chunks.length; i++) {
-      await SecureStore.setItemAsync(secureKey(key, String(i)), chunks[i]);
+      await SecureStore.setItemAsync(secureKey(key, String(i)), chunks[i], SECURE_OPTS);
     }
     await SecureStore.setItemAsync(
       secureKey(key, 'count'),
       String(chunks.length),
+      SECURE_OPTS,
     );
     for (let i = chunks.length; i < prevCount; i++) {
-      await SecureStore.deleteItemAsync(secureKey(key, String(i))).catch(
+      await SecureStore.deleteItemAsync(secureKey(key, String(i)), SECURE_OPTS).catch(
         () => {},
       );
     }
@@ -73,14 +86,14 @@ async function secureSet(key: string, value: string): Promise<boolean> {
 async function secureRemove(key: string): Promise<void> {
   if (Platform.OS === 'web') return;
   try {
-    const countRaw = await SecureStore.getItemAsync(secureKey(key, 'count'));
+    const countRaw = await SecureStore.getItemAsync(secureKey(key, 'count'), SECURE_OPTS);
     const count = countRaw ? parseInt(countRaw, 10) : 0;
     for (let i = 0; i < count; i++) {
-      await SecureStore.deleteItemAsync(secureKey(key, String(i))).catch(
+      await SecureStore.deleteItemAsync(secureKey(key, String(i)), SECURE_OPTS).catch(
         () => {},
       );
     }
-    await SecureStore.deleteItemAsync(secureKey(key, 'count')).catch(() => {});
+    await SecureStore.deleteItemAsync(secureKey(key, 'count'), SECURE_OPTS).catch(() => {});
   } catch {
     // أفضل جهد
   }

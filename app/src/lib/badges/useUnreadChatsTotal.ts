@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../supabase';
-import { fetchConversations, fetchUnreadCountsBatch } from '../../services/chat';
+import {
+  fetchConversations,
+  fetchUnreadCountsBatch,
+  onConversationRead,
+} from '../../services/chat';
 import { ROW_FETCH_TIMEOUT_MS, withTimeout } from '../withTimeout';
 
 /** مجموع الرسايل غير المقروءة في كل المحادثات — نفس العدد اللي بيظهر
@@ -23,6 +27,10 @@ export function useUnreadChatsTotal(): number {
     try {
       const totalNow = await withTimeout(
         (async () => {
+          // رقم واحد من الخادم بدل جلب كل المحادثات مع كل رسالة؛
+          // أي فشل يرجع للمسار القديم تحت.
+          const rpc = await supabase.rpc('get_unread_total');
+          if (!rpc.error && typeof rpc.data === 'number') return rpc.data;
           const convs = await fetchConversations(me.id);
           // نفس تجميع قائمة المحادثات: صف واحد لكل زوج، بأحدث شات.
           const byPeer = new Map<string, typeof convs>();
@@ -66,19 +74,30 @@ export function useUnreadChatsTotal(): number {
     return () => clearTimeout(t);
   }, [refresh]);
 
+  // قراءة محادثة من أي مكان (فتح شات) — الشارة تنزل فورًا من غير
+  // انتظار حدث ريلتايم على الرسايل (مع إيصالات مقفولة مفيش UPDATE
+  // على messages أصلًا، فكانت الشارة بتفضل معلّقة)
+  useEffect(() => onConversationRead(() => refreshSoon()), [refreshSoon]);
+
   useEffect(() => {
     if (!me) return;
     // اسم فريد لكل اشتراك — نفس سبب الإصلاح في قائمة المحادثات
     // وشاشة الشات: قناة بنفس الاسم ولسه مشتركة بتضرب خطأ عند إعادة الاشتراك
+    // قناة خاصة بي وحدي (user:{id}) بدل اشتراك رسائل واسع يفك WAL
+    // لكل رسالة؛ اشتراك المحادثات تحت يفضل احتياطيًا للقراءة/الأجهزة.
+    void supabase.realtime.setAuth();
     const channel = supabase
-      .channel(`chats-badge-${Math.random().toString(36).slice(2, 8)}`)
+      .channel(`user:${me.id}`, { config: { private: true } })
+      .on('broadcast', { event: 'new_message' }, () => refreshSoon())
+      // علامة قراءتي اتحركت (من جهاز تاني أو إيصالات مقفولة فمفيش
+      // UPDATE على الرسايل) — الشارة تتزامن برضه
       .on(
         'postgres_changes',
         {
-          event: 'INSERT',
+          event: 'UPDATE',
           schema: 'public',
-          table: 'messages',
-          filter: `sender_id=neq.${me.id}`,
+          table: 'conversations',
+          filter: `user_a=eq.${me.id}`,
         },
         () => refreshSoon(),
       )
@@ -87,8 +106,8 @@ export function useUnreadChatsTotal(): number {
         {
           event: 'UPDATE',
           schema: 'public',
-          table: 'messages',
-          filter: `sender_id=neq.${me.id}`,
+          table: 'conversations',
+          filter: `user_b=eq.${me.id}`,
         },
         () => refreshSoon(),
       )

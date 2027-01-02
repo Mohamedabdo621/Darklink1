@@ -1,14 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   PanResponder,
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
   type LayoutChangeEvent,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   cancelPendingVoice,
   registerVoiceSource,
@@ -81,7 +82,7 @@ export function VoiceWaveform({
       // تطبيع على أعلى عينة + جذر تربيعي: أعلى صوت يوصل لآخر
       // الارتفاع، والهادي يفضل باين — تباين واضح بين الأعمدة.
       const peak = Math.max(0.15, ...raw);
-      return raw.map((v) => 7 + Math.sqrt(v / peak) * 25);
+      return raw.map((v) => 6 + Math.sqrt(v / peak) * 20);
     }
     // موجة اصطناعية للرسائل القديمة: ارتفاعات متنوعة فعلًا
     // (هاش ثابت من المدة والمكان) مش موجة منتظمة الشكل.
@@ -89,7 +90,7 @@ export function VoiceWaveform({
     return Array.from({ length: count }, (_, i) => {
       const h = Math.abs(Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453) % 1;
       const wave = 0.55 + 0.45 * Math.sin(i * 0.55 + seed);
-      return 8 + h * wave * 24;
+      return 7 + h * wave * 18;
     });
   }, [waveform, durationSec, width]);
   const scrub = (x: number) => {
@@ -110,7 +111,7 @@ export function VoiceWaveform({
   );
   return (
     <View
-      style={[waveStyles.bars, { minHeight: 34 }]}
+      style={[waveStyles.bars, { minHeight: 28 }]}
       onLayout={onLayout}
       {...(onScrub ? pan.panHandlers : {})}>
       {width > 0
@@ -144,7 +145,7 @@ const waveStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    height: 34,
+    height: 28,
     width: '100%',
     overflow: 'hidden',
   },
@@ -173,6 +174,7 @@ export default function VoiceBubble({
   onLongPress,
   fillWidth,
   localUri,
+  footer,
 }: {
   messageId: string;
   mediaPath: string | null;
@@ -192,9 +194,9 @@ export default function VoiceBubble({
   avatarName?: string | null;
   /** وصف تحت الموجة جنب المدة (رسالة صوتية / مرة واحدة / تم الفتح) */
   subLabel?: string;
-  /** علامة المايك الزرقاء (اتسمع فعلًا): لفويسي المرسل بييجي من
-   *  بره (played_at الخادمي + إيصالات القراءة)، ولفويس الطرف
-   *  التاني بيتحسب محليًا أول ما أشغّله على الجهاز ده */
+  /** علامة المايك الزرقاء (اتسمع فعلًا): played_at الخادمي للطرفين
+   *  (مستقل عن إيصالات القراءة)، ولفويس الطرف التاني العلامة
+   *  المحلية بتزرقه فورًا على الجهاز ده لحد ما الخادم يأكد */
   listened?: boolean;
   /** ضغطة طويلة على أي جزء (تشغيل/سرعة) — قائمة التفاعلات في الشات */
   onLongPress?: () => void;
@@ -203,8 +205,12 @@ export default function VoiceBubble({
   /** ملف محلي جاهز للتشغيل (معاينة فويس المنشور قبل النشر) —
    *  من غير حل رابط موقّع ولا مصدر خادمي. */
   localUri?: string | null;
+  /** وقت الرسالة + علامات القراءة في نفس سطر المدة (الشات) —
+   *  بدل سطر منفصل تحت الفقاعة يطوّلها على الفاضي */
+  footer?: React.ReactNode;
 }) {
   const { colors } = useTheme();
+  const { width: winW } = useWindowDimensions();
   const { activeIdentityId } = useAuth();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [uri, setUri] = useState<string | null>(localUri ?? null);
@@ -218,16 +224,37 @@ export default function VoiceBubble({
   const listenedLocally = useVoiceListened(activeIdentityId, messageId);
   // فويس الطرف التاني: أول ما يشتغل عندي يبقى «اتسمع» والمايك
   // يزرق ويتحفظ على الجهاز، ويتعلّم على السيرفر (played_at) عشان
-  // مايك المرسل يزرق عنده — مرة واحدة خادميًا وباحترام إيصالات
-  // القراءة. فويسي أنا ما بيتلونش بتشغيلي أنا. فويس بوستات
-  // المجتمع (post-media) مش رسالة شات فما بيتبعتش للسيرفر.
+  // مايك المرسل يزرق عنده هو كمان — للعادي والمشفر على السواء،
+  // ومستقل عن إيصالات القراءة. لو المزامنة فشلت وقتها، العلامة
+  // المحلية بتعيد المحاولة أول ما الفقاعة تظهر تاني (فتح الشات)
+  // طول ما played_at لسه ما وصلش. فويسي أنا ما بيتلونش بتشغيلي
+  // أنا. فويس بوستات المجتمع (post-media) مش رسالة شات فما
+  // بيتبعتش للسيرفر.
+  const playedSyncAttemptRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!mine && playback.playing) {
-      markVoiceListened(activeIdentityId, messageId);
-      if (bucket === 'voice-notes') void markVoicePlayed(messageId);
-    }
-  }, [mine, playback.playing, activeIdentityId, messageId, bucket]);
-  const micListened = mine ? !!listened : !!listened || listenedLocally;
+    if (mine || bucket !== 'voice-notes') return;
+    if (playback.playing) markVoiceListened(activeIdentityId, messageId);
+    if (listened || (!playback.playing && !listenedLocally)) return;
+    const attemptKey = `${activeIdentityId ?? ''}:${messageId}`;
+    if (playedSyncAttemptRef.current === attemptKey) return;
+    playedSyncAttemptRef.current = attemptKey;
+    void markVoicePlayed(messageId, activeIdentityId).then((ok) => {
+      // فشل نهائي في الجلسة دي: اسمح بمحاولة جديدة عند إعادة
+      // التشغيل أو تركيب الفقاعة من جديد، من غير حلقة إعادة فورية
+      if (!ok && playedSyncAttemptRef.current === attemptKey) {
+        playedSyncAttemptRef.current = null;
+      }
+    });
+  }, [
+    mine,
+    playback.playing,
+    activeIdentityId,
+    messageId,
+    bucket,
+    listened,
+    listenedLocally,
+  ]);
+  const micListened = !!listened || (!mine && listenedLocally);
 
   /** سجّل المصدر والـ uri المحلول في المشغّل المشترك — عشان
    *  التشغيل التلقائي في السلسلة والانتظار يلاقوا الفويس ده حتى
@@ -306,14 +333,17 @@ export default function VoiceBubble({
   // لا قصير ولا طويل)، ويكبر تدريجيًا مع المدة لحد 268 — والموجة المرنة
   // بتملأ العرض والارتفاع المتاحين كلهم.
   const durForWidth = durationSec ?? duration ?? 0;
-  const rowWidth = Math.round(
-    224 + Math.min(1, Math.max(0, (durForWidth - 2) / 58)) * 44,
+  const rowWidth = Math.min(
+    Math.round(224 + Math.min(1, Math.max(0, (durForWidth - 2) / 58)) * 44),
+    // على الشاشات الضيقة الفقاعة سقفها 80% من العرض — الصف ما
+    // يفيضش براها ولا يزق الأفاتار/زر التشغيل
+    Math.max(180, Math.floor(winW * 0.8) - 24),
   );
   return (
     <View style={[styles.row, { width: fillWidth ? '100%' : rowWidth }]}>
       {avatarName !== undefined ? (
         <View style={styles.avatarWrap}>
-          <Avatar uri={avatarUri} name={avatarName} size={46} />
+          <Avatar uri={avatarUri} name={avatarName} size={40} />
           <View style={[styles.micBadge, { backgroundColor: colors.bg }]}>
             <Ionicons
               name="mic-outline"
@@ -353,6 +383,7 @@ export default function VoiceBubble({
               {SPEEDS[speedIdx]}x
             </Text>
           </TouchableOpacity>
+          {footer ? <View style={styles.footer}>{footer}</View> : null}
         </View>
       </View>
       <TouchableOpacity
@@ -375,19 +406,21 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 9,
     maxWidth: '100%',
-    minHeight: 58,
-    paddingVertical: 2,
+    // ارتفاع مريح مضغوط زي واتساب (~48 للصف كله) — لا فراغ فاضي
+    // تحت الموجة ولا فقاعة طويلة على الفاضي
+    minHeight: 48,
+    paddingVertical: 0,
   },
-  avatarWrap: { width: 46, height: 46, flexShrink: 0 },
+  avatarWrap: { width: 40, height: 40, flexShrink: 0 },
   micBadge: {
     position: 'absolute',
     bottom: -2,
     end: -2,
-    width: 19,
-    height: 19,
-    borderRadius: 10,
+    width: 17,
+    height: 17,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -398,14 +431,15 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: 6,
     marginTop: 1,
   },
-  subLabel: { color: colors.muted, fontSize: 11.5, flexShrink: 1 },
+  subLabel: { color: colors.muted, fontSize: 11, flexShrink: 1 },
+  footer: { marginStart: 'auto', flexShrink: 0 },
   /** زر تشغيل بنفسجي دائري (زي المعاينة) — على فقاعتي بيبقى أفتح سنة.
    *  ثابت الحجم ومبيتقلصش، والموجة في الجسم المرن بينه وبين
    *  الأفاتار فعمرها ما تتداخل معاه. */
   playBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -414,14 +448,14 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   playBtnMine: { backgroundColor: 'rgba(255,255,255,0.22)' },
   time: {
     color: colors.muted,
-    fontSize: 12,
-    minWidth: 30,
+    fontSize: 11.5,
+    minWidth: 28,
     fontVariant: ['tabular-nums'],
   },
   speedBtn: {
     borderRadius: radius.full,
     paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingVertical: 0,
   },
   speedText: { color: colors.primaryBright, fontSize: fonts.sizes.xs, fontWeight: '700' },
 });

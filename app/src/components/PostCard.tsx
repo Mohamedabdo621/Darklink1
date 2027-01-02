@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   Animated,
-  Dimensions,
+  useWindowDimensions,
   FlatList,
   StyleSheet,
   Text,
@@ -13,8 +13,10 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
+import Reanimated, { FadeInDown } from 'react-native-reanimated';
+import { POST_REACTIONS, summarizePostReactions, withMyPostReaction, type PostReactionSummary } from '../lib/posts/postReactions';
 import { runOnce } from '../lib/guards/actionGuard';
 import {
   NaturalImage,
@@ -56,6 +58,9 @@ import {
   toggleRepost,
   toggleSavePost,
   votePoll,
+  fetchPostReactions,
+  setPostReaction,
+  markNotInterested,
 } from '../services/timeline';
 import { fonts, radius, spacing, withAlpha } from '../theme';
 import {
@@ -256,6 +261,8 @@ function PostCard({
     setCommentsCount(post.comments_count);
   }
   const [shareOpen, setShareOpen] = useState(false);
+  const [reactions, setReactions] = useState<PostReactionSummary[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [mediaFailed, setMediaFailed] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -291,9 +298,9 @@ function PostCard({
   const [carouselIndex, setCarouselIndex] = useState(0);
   // عرض الكاروسيل: الميديا كاملة العرض من الحافة للحافة، فقيمة
   // أولية = عرض الشاشة كله؛ onLayout بيصححها لأي سياق تاني.
-  const [carouselWidth, setCarouselWidth] = useState(
-    () => Dimensions.get('window').width,
-  );
+  const { width: windowWidth } = useWindowDimensions();
+  const [measuredCarouselWidth, setCarouselWidth] = useState<number | null>(null);
+  const carouselWidth = measuredCarouselWidth ?? windowWidth;
   // إطار الكاروسيل كله على نسبة أول عنصر بلا سقف — باقي العناصر
   // بتتعرض كاملة contain جوّه نفس الإطار من غير قصّ
   const [carouselFirstRatio, setCarouselFirstRatio] = useState<
@@ -485,7 +492,7 @@ function PostCard({
       Animated.spring(likePop, { toValue: 1, useNativeDriver: true, speed: 20 }),
     ]).start();
     try {
-      const res = await togglePostLike(post.id);
+      const res = await togglePostLike(post.id, { desired: !wasLiked, baseline: wasLiked });
       if (res.ok && res.liked !== undefined) {
         const confirmedLikes = res.likes ?? optimisticLikes;
         setLiked(res.liked);
@@ -580,7 +587,7 @@ function PostCard({
       Animated.timing(repostPop, { toValue: 0.82, duration: 110, useNativeDriver: true }),
       Animated.spring(repostPop, { toValue: 1, useNativeDriver: true, speed: 22, bounciness: 6 }),
     ]).start();
-    const res = await toggleRepost(repostTargetId).finally(() => {
+    const res = await toggleRepost(repostTargetId, { desired: !was, baseline: was }).finally(() => {
       toggleBusyRef.current.repost = false;
       setRepostBusy(false);
     });
@@ -616,7 +623,7 @@ function PostCard({
     // تبديل هادي زي تبديلات الشات (كتم/حظر): selection
     Haptics.selectionAsync().catch(() => {});
     try {
-      const res = await toggleSavePost(post.id);
+      const res = await toggleSavePost(post.id, { desired: !was, baseline: was });
       if (res.ok && res.saved !== undefined) {
         setSaved(res.saved);
         onChanged({ ...post, saved_by_me: res.saved });
@@ -638,7 +645,7 @@ function PostCard({
     setFollowing(!was);
     Haptics.selectionAsync().catch(() => {});
     try {
-      const res = await toggleFollow(post.author_id);
+      const res = await toggleFollow(post.author_id, { desired: !was, baseline: was });
       if (res.ok && res.following !== undefined) {
         setFollowing(res.following);
         onChanged({ ...post, following_author: res.following });
@@ -669,8 +676,12 @@ function PostCard({
       });
       setMyVote(option);
       try {
-        const res = await votePoll(post.id, option);
-        if (res.ok && res.votes) {
+        const res = await votePoll(post.id, option, prevMyVote);
+        if (res.ok && res.queued) {
+          // أوفلاين: الصوت اتخزّن وهيتبعت عند رجوع النت،
+          // والحالة المتفائلة تفضل زي ما هي
+          onChanged({ ...post, my_vote: option });
+        } else if (res.ok && res.votes) {
           setVotes(res.votes);
           setMyVote(res.my_vote ?? option);
           onChanged({ ...post, poll_votes: res.votes, my_vote: res.my_vote ?? option });
@@ -696,6 +707,24 @@ function PostCard({
     }
   }, [editBody, post, onChanged]);
 
+  const openReactionPicker = useCallback(() => {
+    Haptics.selectionAsync().catch(() => {});
+    setPickerOpen(true);
+    // جلب كسول عند الفتح بس — مفيش طلب لكل بطاقة في الفييد
+    void fetchPostReactions(post.id).then((rows) => {
+      if (rows) setReactions(summarizePostReactions(rows, currentUserId));
+    });
+  }, [post.id, currentUserId]);
+  const doReact = useCallback(async (emoji: string) => {
+    const mine = reactions.find((r) => r.mine)?.emoji ?? null;
+    const target = mine === emoji ? null : emoji;
+    const prev = reactions;
+    setReactions(withMyPostReaction(prev, target));
+    setPickerOpen(false);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const ok = await setPostReaction(post.id, currentUserId, target);
+    if (!ok) setReactions(prev);
+  }, [reactions, post.id, currentUserId]);
   const onMenu = useCallback(() => {
     const mine = post.is_mine ?? post.author_id === currentUserId;
     if (mine) {
@@ -749,10 +778,26 @@ function PostCard({
       ]);
       return;
     }
-    appPrompt(t('timeline.report'), undefined, t('common.send'), async (reason) => {
-      const res = await reportPost(post.id, reason ?? '');
-      if (res.ok) appAlert(t('timeline.report'), t('timeline.reported'));
-    });
+    appAlert(t('timeline.postOptions'), undefined, [
+      {
+        text: t('timeline.notInterested'),
+        onPress: async () => {
+          Haptics.selectionAsync().catch(() => {});
+          await markNotInterested(post.id, currentUserId, post.author_id);
+          onDeleted(post.id);
+          appAlert(t('timeline.notInterested'), t('timeline.notInterestedDone'));
+        },
+      },
+      {
+        text: t('timeline.report'),
+        onPress: () =>
+          appPrompt(t('timeline.report'), undefined, t('common.send'), async (reason) => {
+            const res = await reportPost(post.id, reason ?? '');
+            if (res.ok) appAlert(t('timeline.report'), t('timeline.reported'));
+          }),
+      },
+      { text: t('common.cancel'), style: 'cancel' },
+    ]);
   }, [post, currentUserId, isAdmin, onDeleted, onChanged, t]);
 
   const totalVotes = (votes ?? []).reduce((a, b) => a + b, 0);
@@ -788,7 +833,7 @@ function PostCard({
             delayLongPress={380}>
             <Avatar uri={avatarUrl} name={post.shown_name} size={44} />
           </TouchableOpacity>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <TouchableOpacity
                 style={{ flexShrink: 1, minWidth: 0 }}
@@ -1090,13 +1135,33 @@ function PostCard({
           </TouchableOpacity>
         ) : null}
 
+        {pickerOpen ? (
+          <Reanimated.View entering={FadeInDown.springify().damping(16)} style={styles.reactionPicker}>
+            {POST_REACTIONS.map((e) => (
+              <TouchableOpacity key={e} onPress={() => void doReact(e)} hitSlop={6}
+                accessibilityRole="button" accessibilityLabel={`${t('timeline.reactToPost')} ${e}`}
+                style={[styles.reactionEmojiBtn, reactions.find((r) => r.mine)?.emoji === e && styles.reactionEmojiMine]}>
+                <Text style={styles.reactionEmoji}>{e}</Text>
+              </TouchableOpacity>
+            ))}
+          </Reanimated.View>
+        ) : null}
+        {reactions.length ? (
+          <TouchableOpacity style={styles.reactionSummary} hitSlop={8}
+            accessibilityRole="button" accessibilityLabel={t('timeline.whoReacted')}
+            onPress={() => router.push(`/likers?type=reactions&id=${post.id}`)}>
+            <Text style={styles.reactionSummaryText}>
+              {reactions.map((r) => `${r.emoji} ${r.count}`).join('  ·  ')}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
         {/* صف أفعال زي إنستجرام: قلب، تعليق، إعادة نشر، سهم إرسال
             متجمعين في جهة البداية، والحفظ لوحده في الطرف التاني.
             flexDirection row بيحترم الاتجاه: العربي يبدأ من اليمين
             والحفظ شمال، والإنجليزي العكس. */}
         <View style={styles.actions}>
           <View style={styles.actionBtn}>
-            <TouchableOpacity onPress={doLike} hitSlop={8} style={styles.actionHit} accessibilityRole="button" accessibilityLabel={t(liked ? 'misc.a11yUnlike' : 'misc.a11yLike')} accessibilityState={{ selected: liked }}>
+            <TouchableOpacity onPress={doLike} onLongPress={openReactionPicker} delayLongPress={320} hitSlop={8} style={styles.actionHit} accessibilityRole="button" accessibilityLabel={t(liked ? 'misc.a11yUnlike' : 'misc.a11yLike')} accessibilityState={{ selected: liked }}>
               <Animated.View style={{ transform: [{ scale: likePop }] }}>
                 <Ionicons
                   name={liked ? 'heart' : 'heart-outline'}
@@ -1276,7 +1341,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   repostBody: { color: colors.text, fontSize: fonts.sizes.sm, lineHeight: 20, marginTop: 2 },
   repostImg: {
     width: '100%',
-    height: 140,
+    aspectRatio: 16 / 9,
+    maxHeight: 220,
     borderRadius: radius.sm,
     marginTop: spacing.sm,
     backgroundColor: colors.surfaceLight,
@@ -1370,7 +1436,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.lg,
+    gap: spacing.md,
+    flexWrap: 'wrap',
     marginTop: spacing.md,
     paddingHorizontal: spacing.md,
   },
@@ -1384,4 +1451,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   /** قلب/عدّاد اللايك جوّه عمودهما: نفس ارتفاع اللمس */
   actionHit: { minHeight: 44, justifyContent: 'center' },
   actionCount: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
+  reactionPicker: { flexDirection: 'row', alignSelf: 'flex-start', gap: 4, marginTop: spacing.sm, marginHorizontal: spacing.md, paddingHorizontal: 8, paddingVertical: 6, borderRadius: radius.full, backgroundColor: colors.surface },
+  reactionEmojiBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  reactionEmojiMine: { backgroundColor: withAlpha(colors.primary, 0.25) },
+  reactionEmoji: { fontSize: 22 },
+  reactionSummary: { alignSelf: 'flex-start', marginTop: spacing.xs, marginHorizontal: spacing.md, paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.full, backgroundColor: colors.surface },
+  reactionSummaryText: { color: colors.text, fontSize: fonts.sizes.sm, fontWeight: '700' },
 });

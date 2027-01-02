@@ -3,6 +3,7 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import i18n from '../i18n';
 import { fonts, spacing, type ThemeColors } from '../theme';
+import { captureSentry } from '../lib/sentry';
 
 // فشل تحميل chunk بعد تحديث (نسخة قديمة متخزنة في المتصفح طلبت ملف
 // مبقاش موجود) — أشهرها AsyncRequireError: Loading module ... failed.
@@ -30,6 +31,7 @@ class ErrorBoundaryInner extends React.Component<Props & { colors: ThemeColors }
   }
 
   componentDidCatch(error: Error) {
+    captureSentry(error, 'error-boundary');
     // ويب بس: لو الخطأ فشل تحميل ملف بعد تحديث، حدّث الصفحة مرة واحدة
     // (النسخة الجديدة هتتحمل) بدل الشاشة الحمرا — والعلامة في
     // sessionStorage بتمنع loop لو التحديث نفسه فشل

@@ -74,6 +74,7 @@ function mapError(error: { message?: string; code?: string } | string): string {
     return 'auth.samePassword';
   if (m.includes('signup_disabled') || m.includes('signups not allowed'))
     return 'auth.signupsDisabled';
+  if (m.includes('captcha')) return 'auth.captchaRequired';
   if (
     m.includes('rate limit') ||
     m.includes('rate_limit') ||
@@ -105,44 +106,66 @@ function mapError(error: { message?: string; code?: string } | string): string {
 }
 
 /** إنشاء حساب ببريد + كلمة مرور — يبعت لينك تفعيل للبريد لو التأكيد مفعّل */
-export async function signUp(email: string, password: string): Promise<AuthResult> {
+export async function signUp(
+  email: string,
+  password: string,
+  captchaToken?: string | null,
+): Promise<AuthResult> {
   await setIntent('signup');
   const { data, error } = await supabase.auth.signUp({
     email: email.trim(),
     password,
-    options: { emailRedirectTo: authCallbackUrl() },
+    options: {
+      emailRedirectTo: authCallbackUrl(),
+      captchaToken: captchaToken ?? undefined,
+    },
   });
   if (error) return { ok: false, errorKey: mapError(error) };
   // جلسة فورية = تأكيد البريد غير مفعّل في المشروع؛ غير كده نستنى اللينك
   return { ok: true, needsConfirm: !data.session };
 }
 
-export async function signIn(email: string, password: string): Promise<AuthResult> {
+export async function signIn(
+  email: string,
+  password: string,
+  captchaToken?: string | null,
+): Promise<AuthResult> {
   const { error } = await supabase.auth.signInWithPassword({
     email: email.trim(),
     password,
+    options: { captchaToken: captchaToken ?? undefined },
   });
   if (error) return { ok: false, errorKey: mapError(error) };
   return { ok: true, needsConfirm: false };
 }
 
 /** إعادة إرسال لينك التفعيل — الفشل يرجع كنتيجة، مش بيتدفن */
-export async function resendConfirmation(email: string): Promise<AuthResult> {
+export async function resendConfirmation(
+  email: string,
+  captchaToken?: string | null,
+): Promise<AuthResult> {
   await setIntent('signup');
   const { error } = await supabase.auth.resend({
     type: 'signup',
     email: email.trim(),
-    options: { emailRedirectTo: authCallbackUrl() },
+    options: {
+      emailRedirectTo: authCallbackUrl(),
+      captchaToken: captchaToken ?? undefined,
+    },
   });
   if (error) return { ok: false, errorKey: mapError(error) };
   return { ok: true, needsConfirm: true };
 }
 
 /** طلب لينك استعادة كلمة المرور */
-export async function requestPasswordReset(email: string): Promise<AuthResult> {
+export async function requestPasswordReset(
+  email: string,
+  captchaToken?: string | null,
+): Promise<AuthResult> {
   await setIntent('recovery');
   const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
     redirectTo: authCallbackUrl(),
+    captchaToken: captchaToken ?? undefined,
   });
   if (error) return { ok: false, errorKey: mapError(error) };
   return { ok: true, needsConfirm: true };

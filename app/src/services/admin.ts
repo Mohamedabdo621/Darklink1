@@ -1,5 +1,8 @@
 import { supabase } from '../lib/supabase';
 import type { PostReportRow } from '../lib/types';
+import { sortReportQueue } from '../lib/reportQueue';
+
+export { reportQueueScore, sortReportQueue } from '../lib/reportQueue';
 
 // ---------------- لوحة الإدارة (كل الدوال محمية خادميًا بـ is_admin) --------
 // (أقسام المحفظة/الهدايا/الدفع/البرومو/الدعوات/المسابقة اتشالت
@@ -108,19 +111,30 @@ export interface AdminReport {
   message_id: string | null;
   reason: string;
   status: string;
+  priority: 'low' | 'normal' | 'high';
   created_at: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  open_against_user: number;
 }
 
-export async function fetchAdminReports(): Promise<AdminReport[]> {
-  const { data, error } = await supabase.rpc('admin_list_reports');
+export type ReportStatusFilter = 'open' | 'reviewed' | 'actioned' | 'all';
+
+export async function fetchAdminReports(
+  status: ReportStatusFilter = 'open',
+): Promise<AdminReport[]> {
+  const { data, error } = await supabase.rpc('admin_list_reports', {
+    p_status: status === 'all' ? null : status,
+    p_limit: 100,
+  });
   if (error) throw error;
   if (!data) return [];
-  return data as AdminReport[];
+  return sortReportQueue(data as AdminReport[]);
 }
 
 export async function setReportStatus(
   reportId: string,
-  status: 'reviewed' | 'actioned',
+  status: 'open' | 'reviewed' | 'actioned',
 ): Promise<boolean> {
   const { error } = await supabase.rpc('admin_set_report_status', {
     p_report: reportId,
@@ -152,6 +166,14 @@ export async function fetchAdminPostReports(): Promise<PostReportRow[]> {
   if (error) throw error;
   if (!data) return [];
   return data as PostReportRow[];
+}
+
+/** قفل بلاغات بوست بالمراجعة — بتختفي من الطابور */
+export async function reviewAdminPostReports(postId: string): Promise<boolean> {
+  const { error } = await supabase.rpc('admin_review_post_reports', {
+    p_post: postId,
+  });
+  return !error;
 }
 
 /** إحصاءات Nova AI (للمشرف فقط — عبر RPC آمن) */

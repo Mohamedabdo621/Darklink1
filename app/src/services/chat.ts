@@ -17,6 +17,12 @@ import {
 import { Platform } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 import { compressImage } from '../lib/media/compressImage';
+import { IMAGE_SIZES } from '../lib/media/imageSizes';
+import {
+  imageContentTypeFromUri,
+  imageExtensionFromUri,
+} from '../lib/media/imageFormat';
+
 import { readLocalFileBytes } from '../lib/media/localFile';
 import {
   deleteMedia,
@@ -727,8 +733,55 @@ export async function fetchMessagesAround(
   return msgs;
 }
 
-export async function markConversationRead(conversationId: string): Promise<void> {
-  await supabase.rpc('mark_conversation_read', { p_conversation: conversationId });
+/** مستمعو «اتقرت محادثة» — قائمة المحادثات وشارة التبويب بيصفّروا
+ *  العلامة فورًا من غير انتظار ريلتايم أو إعادة جلب. الحدث بيتنشر
+ *  متفائلًا عند بدء التعليم (الفتح = قراءة)؛ ولو فشل التعليم خادميًا
+ *  بعد كل المحاولات، تحديث الأعداد عند الرجوع للقائمة بيرجّع الحقيقة. */
+const conversationReadListeners = new Set<(conversationId: string) => void>();
+
+export function onConversationRead(
+  cb: (conversationId: string) => void,
+): () => void {
+  conversationReadListeners.add(cb);
+  return () => {
+    conversationReadListeners.delete(cb);
+  };
+}
+
+function emitConversationRead(conversationId: string): void {
+  for (const cb of conversationReadListeners) {
+    try {
+      cb(conversationId);
+    } catch {
+      // مستمع وقع ما يوقفش الباقي ولا التعليم نفسه
+    }
+  }
+}
+
+/** تعليم المحادثة مقروءة عندي — دايمًا عند فتح الشات، حتى لو
+ *  إيصالات القراءة مقفولة أو المحادثة لسه طلب: الخادم بيحرّك علامة
+ *  غير المقروء بتاعتي (read_a_at/read_b_at) دايمًا، وبيبوّب إيصال
+ *  القراءة للطرف التاني (read_at) على الإعدادات وحالة القبول.
+ *  قبل كده العميل ماكانش بينادي أصلًا في الحالتين دول فالعلامة
+ *  بتفضل في القائمة والشارة للأبد. خطأ الـ RPC بييجي في { error }
+ *  مش استثناء — بيتفحص وبيتعاد 3 مرات بتراجع، صامت للمستخدم. */
+export async function markConversationRead(
+  conversationId: string,
+): Promise<boolean> {
+  emitConversationRead(conversationId);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { error } = await supabase.rpc('mark_conversation_read', {
+        p_conversation: conversationId,
+      });
+      if (!error) return true;
+    } catch {
+      // شبكة — المحاولة الجاية تحت
+    }
+    if (attempt < 2)
+      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+  }
+  return false;
 }
 
 /** تعليم رسايل الطرف التاني في المحادثة إنها وصلت جهازي (مرة واحدة
@@ -744,15 +797,56 @@ export async function markMessagesDelivered(conversationId: string): Promise<voi
   }
 }
 
+/** مزامنة «اتسمع» الجارية/الناجحة في الجلسة دي — دوسات تشغيل
+ *  متكررة أو فقاعات كتير لنفس الرسالة ما تبعتش RPC مكرر. */
+const voicePlayedSyncing = new Map<string, Promise<boolean>>();
+const voicePlayedSynced = new Set<string>();
+
 /** تعليم فويس الطرف التاني إنه اتسمع فعلًا (أول تشغيل عندي) —
- *  خادميًا مرة واحدة، وبس لو إيصالات القراءة مفعّلة عند الطرفين.
- *  فشل صامت دايمًا: المايك المحلي بيزرق عندي في كل الأحوال. */
-export async function markVoicePlayed(messageId: string): Promise<void> {
-  try {
-    await supabase.rpc('mark_voice_played', { p_message_id: messageId });
-  } catch {
-    // صامت
-  }
+ *  خادميًا مرة واحدة، فيزرق المايك عند الطرفين (عادي أو مشفر:
+ *  الـ RPC بيشتغل على صف الرسالة نفسه). مستقل عن إيصالات القراءة
+ *  بقرار المنتج: قفلها بيخفي الصح الزرق بس. خطأ الـ RPC بييجي في
+ *  { error } مش استثناء، فبيتفحص صراحة وبيتعاد 3 مرات بتراجع —
+ *  ولو فشل خالص بيرجع false فالمحاولة الجاية (إعادة تشغيل/فتح
+ *  الشات) تعيد المزامنة من العلامة المحلية. فشل صامت للمستخدم:
+ *  المايك المحلي بيزرق عند المستلم في كل الأحوال. */
+export function markVoicePlayed(
+  messageId: string,
+  accountId?: string | null,
+): Promise<boolean> {
+  // المفتاح بالحساب: تبديل الحساب أثناء مزامنة ما يورّثش نجاح
+  // حساب لحساب تاني ما علّمش الرسالة أصلًا
+  const syncKey = `${accountId ?? ''}:${messageId}`;
+  if (voicePlayedSynced.has(syncKey)) return Promise.resolve(true);
+  const inFlight = voicePlayedSyncing.get(syncKey);
+  if (inFlight) return inFlight;
+  const run = (async (): Promise<boolean> => {
+    for (const delayMs of [0, 800, 2500]) {
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+      try {
+        const { error } = await supabase.rpc('mark_voice_played', {
+          p_message_id: messageId,
+        });
+        if (!error) {
+          if (voicePlayedSynced.size > 2000) voicePlayedSynced.clear();
+          voicePlayedSynced.add(syncKey);
+          return true;
+        }
+      } catch {
+        // شبكة: جرّب المحاولة اللي بعدها
+      }
+    }
+    return false;
+  })();
+  voicePlayedSyncing.set(syncKey, run);
+  void run.finally(() => {
+    if (voicePlayedSyncing.get(syncKey) === run) {
+      voicePlayedSyncing.delete(syncKey);
+    }
+  });
+  return run;
 }
 
 /** تعليم كل الوارد غير المُسلَّم في كل المحادثات دفعة واحدة — عند
@@ -1192,10 +1286,15 @@ export async function sendChatMediaFile(
   let uploadedPath: string | null = null;
   let prepared: PreparedEncryptedSend | null = null;
   try {
-    const uploadUri =
-      opts.contentType.startsWith('image/')
-        ? await compressImage(opts.localUri, { maxSide: 1920, quality: 0.9 })
-        : opts.localUri;
+    const isImage = opts.contentType.startsWith('image/');
+    const uploadUri = isImage
+      ? await compressImage(opts.localUri, IMAGE_SIZES.chat)
+      : opts.localUri;
+    // بعد ضغط WebP الامتداد ونوع المحتوى لازم يوصفوا البايتات الفعلية
+    const mediaExt = isImage ? imageExtensionFromUri(uploadUri) : opts.ext;
+    const mediaContentType = isImage
+      ? imageContentTypeFromUri(uploadUri)
+      : opts.contentType;
     const plain = await readLocalFileBytes(uploadUri);
     const { ciphertext, key, nonce } = encryptMediaBytes(plain);
     const path = `${opts.conversationId}/${opts.senderId}/${Date.now()}.bin`;
@@ -1222,8 +1321,8 @@ export async function sendChatMediaFile(
         bucket,
         key,
         nonce,
-        ext: opts.ext,
-        contentType: opts.contentType,
+        ext: mediaExt,
+        contentType: mediaContentType,
         durationSec: opts.durationSec,
         waveform: opts.waveform ?? null,
         viewOnce: !!opts.viewOnce,
@@ -1240,8 +1339,8 @@ export async function sendChatMediaFile(
         bucket,
         mediaKey: key,
         mediaNonce: nonce,
-        ext: opts.ext,
-        contentType: opts.contentType,
+        ext: mediaExt,
+        contentType: mediaContentType,
         durationSec: opts.durationSec,
         waveform: opts.waveform ?? null,
         viewOnce: !!opts.viewOnce,

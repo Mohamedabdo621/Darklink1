@@ -9,7 +9,7 @@ import {
 import { isAppRTL } from '../lib/direction';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   closeDialog,
   getDialog,

@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { getActiveConversation } from '../lib/chat/activeChat';
 import type { AppNotification } from '../lib/types';
+import { dedupeRequest } from '../lib/system/requestDedupe';
 
 /** الإشعارات بتنتهي بعد 3 أيام — القايمة والشارة بيخفوا القديم،
  *  والتنضيف الفعلي من الداتابيز بيتم أسبوعيًا (weekly-backup.py)
@@ -85,7 +86,16 @@ export function aggregateNotifications(
 
 /** الشارة بنفس منطق القائمة: غير الرسائل بعددها، والرسائل
  *  بمحادثاتها (واحدة لكل محادثة)، ومحادثة الشات المفتوح بره الحساب. */
-export async function fetchUnreadNotifications(userId: string): Promise<number> {
+export function fetchUnreadNotifications(userId: string): Promise<number> {
+  // الشارة بتتطلب من كذا مكان في نفس اللحظة: طلب واحد يكفي.
+  // المفتاح فيه الشات المفتوح لأن النتيجة بتستثنيه.
+  return dedupeRequest(
+    `unread-notifications:${userId}:${getActiveConversation() ?? ''}`,
+    () => fetchUnreadNotificationsOnce(userId),
+  );
+}
+
+async function fetchUnreadNotificationsOnce(userId: string): Promise<number> {
   const { data, error } = await supabase
     .from('notifications')
     .select('type,payload')

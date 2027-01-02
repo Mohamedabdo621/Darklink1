@@ -3,6 +3,7 @@
 // بيتبلع بصمت عشان تسجيل الخطأ نفسه ميكسرش التطبيق أبدًا.
 // في تكرار لنفس الرسالة خلال 60 ثانية بيتسجّل مرة واحدة بس.
 import { supabase } from '../lib/supabase';
+import { captureSentry } from '../lib/sentry';
 
 export interface ErrorLogRow {
   id: string;
@@ -38,6 +39,8 @@ export async function logError(error: unknown, route?: string): Promise<void> {
     const last = recent.get(key);
     if (last && now - last < DEDUPE_MS) return;
     recent.set(key, now);
+    // Sentry (لو مهيأ بـDSN) بياخد نفس الخطأ بعد منع التكرار
+    captureSentry(error, route);
     let userId: string | null = null;
     try {
       const { data } = await supabase.auth.getSession();

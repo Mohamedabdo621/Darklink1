@@ -14,6 +14,7 @@
 //   وبعد كده التاريخ (17 ديسمبر / بسنة لو سنة مختلفة).
 // - date: 17 ديسمبر 2026 — عضو منذ وفاصل أيام الشات والتواريخ الثابتة.
 // - datetime: التاريخ + الوقت بلا ثوانٍ — الدعم والإدارة.
+import dayjs from 'dayjs';
 import i18n from '../i18n';
 import type { LastSeenLabel } from './types';
 
@@ -62,7 +63,9 @@ function dateText(d: Date, withYear: boolean): string {
 function relativeText(d: Date): string {
   const ar = lang() === 'ar';
   const now = new Date();
-  const diffMs = now.getTime() - d.getTime();
+  // Day.js للحسابات (فرق/بداية يوم) بس — النصوص العربية والإنجليزية
+  // بتاعتنا زي ما هي بالظبط، فالمخرجات ما تتغيرش على المستخدم.
+  const diffMs = dayjs(now).diff(dayjs(d));
 
   // مستقبل أبعد من دقيقة (بيانات غريبة): تاريخ صريح بدل «الآن» الكاذبة
   if (diffMs < -60_000) return dateText(d, d.getFullYear() !== now.getFullYear());
@@ -79,8 +82,7 @@ function relativeText(d: Date): string {
 
   // فرق الأيام التقويمية (مش 24 ساعة منزلقة) — «أمس» واليوم بيتحسبوا
   // على حدود منتصف الليل زي فيسبوك
-  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const dayDiff = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000);
+  const dayDiff = dayjs(now).startOf('day').diff(dayjs(d).startOf('day'), 'day');
 
   if (dayDiff === 0) {
     const hours = Math.floor(diffMs / 3_600_000);
@@ -100,8 +102,7 @@ function relativeText(d: Date): string {
 /** نظام قائمة المحادثات: النهاردة ساعة، أمس، وبعد كده تاريخ */
 function chatListText(d: Date): string {
   const now = new Date();
-  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const dayDiff = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000);
+  const dayDiff = dayjs(now).startOf('day').diff(dayjs(d).startOf('day'), 'day');
   if (dayDiff === 0) return timeText(d, true);
   if (dayDiff === 1) return lang() === 'ar' ? 'أمس' : 'Yesterday';
   return dateText(d, d.getFullYear() !== now.getFullYear());

@@ -1,7 +1,7 @@
 // DARKLINK — شريط أوفلاين هادي: بيظهر فوق لما الاتصال يقطع
 // وبيختفي لوحده أول ما يرجع. بلا تنبيه وبلا زر — حل صامت.
 import NetInfo from '@react-native-community/netinfo';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Animated, Platform, Text, View } from 'react-native';

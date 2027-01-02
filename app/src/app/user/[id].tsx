@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react'
 import { ActivityIndicator, RefreshControl, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { appAlert, appPrompt } from '../../lib/dialog';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -29,6 +29,8 @@ import {
   unblockUser,
 } from '../../services/social';
 import { fonts, radius, spacing } from '../../theme';
+import { getStoryNotify, setStoryNotify } from '../../lib/account/storyNotify';
+import { inviteLink as buildInviteLink } from '../../lib/links';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
@@ -321,7 +323,7 @@ export default function UserProfile() {
     Haptics.selectionAsync().catch(() => {});
     followBusyRef.current = true;
     setFollowBusy(true);
-    const res = (await toggleFollow(user.id).finally(() => {
+    const res = (await toggleFollow(user.id, { desired: !following, baseline: !!following }).finally(() => {
       followBusyRef.current = false;
       setFollowBusy(false);
     })) as {
@@ -348,11 +350,26 @@ export default function UserProfile() {
   const shareProfile = async () => {
     if (!user.public_code) return;
     await Share.share({
-      message: t('misc.inviteShareOther', { code: user.public_code, link: `https://darklinkeg.vercel.app/r/${user.public_code}` }),
+      message: t('misc.inviteShareOther', { code: user.public_code, link: buildInviteLink(user.public_code) }),
     });
   };
-  const onTopMenu = () => {
+  const onTopMenu = async () => {
+    const storyNotifyOn = isSelf ? false : await getStoryNotify(user.id);
     appAlert(user.shown_name, undefined, [
+      ...(isSelf
+        ? []
+        : [
+            {
+              text: storyNotifyOn
+                ? ar
+                  ? 'إيقاف تنبيه القصص'
+                  : 'Turn off story alerts'
+                : ar
+                  ? 'تنبيه عند نزول قصة'
+                  : 'Alert me for new stories',
+              onPress: () => void setStoryNotify(user.id, !storyNotifyOn),
+            },
+          ]),
       { text: t('userProfile.report'), onPress: report },
       {
         text: blocked ? t('userProfile.unblock') : t('userProfile.block'),

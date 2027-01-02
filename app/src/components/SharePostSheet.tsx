@@ -15,7 +15,7 @@ import {
 import { isAppRTL } from '../lib/direction';
 import { SmoothSheet } from './SmoothSheet';
 import { Image as ExpoImage } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -34,6 +34,8 @@ import {
   sendSharedPostMessage,
 } from '../services/chat';
 import { appAlert } from '../lib/dialog';
+import { postLink as buildPostLink } from '../lib/links';
+import { useQuery } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
@@ -69,9 +71,33 @@ export function SharePostSheet({
   const { colors, resolved } = useTheme();
   const styles = useMemo(() => makeStyles(colors, resolved === 'dark'), [colors, resolved]);
   const { t } = useTranslation();
-  const [people, setPeople] = useState<FollowUser[]>([]);
-  const [avatars, setAvatars] = useState<Record<string, string | null>>({});
-  const [loading, setLoading] = useState(true);
+  // ناس المشاركة عبر TanStack Query: فتح الورقة تاني خلال دقيقة
+  // بييجي من الكاش فورًا من غير طلب للسيرفر، وفشل التحديث بيخلي
+  // القائمة المعروضة زي ما هي
+  const peopleQuery = useQuery({
+    queryKey: ['share-people', currentUserId],
+    enabled: visible,
+    queryFn: async () => {
+      const [following, followers] = await Promise.all([
+        fetchFollowing(currentUserId),
+        fetchFollowers(currentUserId),
+      ]);
+      const seen = new Set<string>();
+      const merged: FollowUser[] = [];
+      for (const u of [...following, ...followers]) {
+        if (u.user_id === currentUserId || seen.has(u.user_id)) continue;
+        seen.add(u.user_id);
+        merged.push(u);
+      }
+      const entries = await Promise.all(
+        merged.map(async (u) => [u.user_id, await avatarSignedUrl(u.avatar_url)] as const),
+      );
+      return { people: merged, avatars: Object.fromEntries(entries) as Record<string, string | null> };
+    },
+  });
+  const people = useMemo(() => peopleQuery.data?.people ?? [], [peopleQuery.data]);
+  const avatars = useMemo(() => peopleQuery.data?.avatars ?? {}, [peopleQuery.data]);
+  const loading = peopleQuery.isPending && !peopleQuery.data;
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState('');
@@ -83,7 +109,8 @@ export function SharePostSheet({
   const [storyPct, setStoryPct] = useState<number | null>(null);
   const [storyDone, setStoryDone] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const { height: winH } = useWindowDimensions();
+  const { height: winH, width: winW } = useWindowDimensions();
+  const storyPreviewWidth = Math.max(180, Math.min(224, winW - spacing.md * 4));
   // لمسة اختيار خلفية قبل ما آخر اختيار محفوظ يحمّل ما تتغطاش بيه
   const storyBgTouchedRef = useRef(false);
   const storyPhotoTokenRef = useRef(0);
@@ -106,36 +133,6 @@ export function SharePostSheet({
   const effectiveBody = post.repost_body ?? post.body ?? '';
   const effectiveMediaType = post.repost_media_type ?? post.media_type;
   const effectiveMediaPath = post.repost_media_path ?? post.media_path;
-
-  useEffect(() => {
-    if (!visible) return;
-    let alive = true;
-    Promise.all([fetchFollowing(currentUserId), fetchFollowers(currentUserId)])
-      .then(async ([following, followers]) => {
-        if (!alive) return;
-        const seen = new Set<string>();
-        const merged: FollowUser[] = [];
-        for (const u of [...following, ...followers]) {
-          if (u.user_id === currentUserId || seen.has(u.user_id)) continue;
-          seen.add(u.user_id);
-          merged.push(u);
-        }
-        setPeople(merged);
-        const entries = await Promise.all(
-          merged.map(async (u) => [u.user_id, await avatarSignedUrl(u.avatar_url)] as const),
-        );
-        if (alive) setAvatars(Object.fromEntries(entries));
-      })
-      .catch(() => {
-        // فشل الشبكة: قائمة الأشخاص المعروضة تفضل زي ما هي
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [visible, currentUserId]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase().replace(/^@+/, '');
@@ -246,7 +243,7 @@ export function SharePostSheet({
   // لأي تطبيق — نص المنشور + رابط صفحته على الموقع، والصورة كملف
   // لو المنشور فيه صورة. الرابط بيفتح صفحة المنشور/التحميل على
   // الموقع، وداخل التطبيق بيودي للمنشور نفسه.
-  const postLink = `https://darklinkeg.vercel.app/post/${post.id}`;
+  const postLink = buildPostLink(post.id);
   const [sharingOutside, setSharingOutside] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
 
@@ -350,19 +347,20 @@ export function SharePostSheet({
           {(() => {
             const bg = storyShareBackground(storyBgId);
             const previewBody = stripUrls(effectiveBody);
-            const previewH = Math.max(280, Math.min(398, Math.round(winH * 0.42)));
+            const previewW = Math.min(storyPreviewWidth, Math.round(Math.min(398, winH * 0.5) * 0.5625));
+            const previewH = Math.round(previewW / 0.5625);
             const align = isAppRTL() ? 'right' : 'left';
             return (
               <LinearGradient
                 colors={[bg.from, bg.to]}
-                style={[styles.storyPreview, { height: previewH, width: Math.round(previewH * 0.5625) }]}>
+                style={[styles.storyPreview, { height: previewH, width: previewW }]}>
                 <View style={[styles.storyCard, { backgroundColor: bg.card, borderColor: bg.cardStroke }]}>
                   <Text style={[styles.storyAuthor, { color: bg.text, textAlign: align }]} numberOfLines={1}>{stripUrls(post.shown_name) || 'DARKLINK'}</Text>
                   {post.username ? (
                     <Text style={[styles.storyUsername, { color: bg.muted, textAlign: align }]} numberOfLines={1}>@{post.username}</Text>
                   ) : null}
                   {storyPhoto ? (
-                    <ExpoImage source={{ uri: storyPhoto }} style={[styles.storyPhoto, { height: Math.round(previewH * 0.44) }]} contentFit="contain" cachePolicy="memory-disk" recyclingKey={storyPhoto} />
+                    <ExpoImage source={{ uri: storyPhoto }} style={[styles.storyPhoto, { height: Math.round(previewH * 0.44) }]} contentFit="contain" cachePolicy="memory-disk" allowDownscaling recyclingKey={storyPhoto} />
                   ) : null}
                   {previewBody ? (
                     <Text style={[styles.storyBody, { color: bg.text, textAlign: align }]} numberOfLines={6}>{previewBody}</Text>
@@ -544,7 +542,7 @@ const makeStyles = (colors: ThemeColors, isDark: boolean) =>
     gridContent: { paddingBottom: spacing.sm },
     rowContent: { gap: 4, paddingHorizontal: 2, alignItems: 'flex-start' },
     gridRow: { justifyContent: 'space-between' },
-    empty: { color: colors.muted, textAlign: 'center', paddingVertical: spacing.md, minWidth: 220 },
+    empty: { color: colors.muted, textAlign: 'center', paddingVertical: spacing.md, alignSelf: 'stretch' },
     cell: { width: '31%', alignItems: 'center', paddingVertical: spacing.sm, minHeight: 112 },
     cellCompact: { width: 68, paddingVertical: 2, minHeight: 72 },
     avatarRing: {
@@ -578,7 +576,7 @@ const makeStyles = (colors: ThemeColors, isDark: boolean) =>
       width: 42, height: 42, borderRadius: 21, backgroundColor: colors.surface,
       alignItems: 'center', justifyContent: 'center',
     },
-    actionLabel: { color: colors.text, fontSize: 11, textAlign: 'center' },
+    actionLabel: { color: colors.text, fontSize: 11, lineHeight: 14, textAlign: 'center', flexShrink: 1 },
     pickerScroll: { flex: 1 },
     pickerWrap: { alignItems: 'center', paddingBottom: spacing.sm },
     pickerHeader: {
@@ -588,7 +586,7 @@ const makeStyles = (colors: ThemeColors, isDark: boolean) =>
     pickerBack: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
     pickerTitle: { color: colors.text, fontWeight: '800', fontSize: fonts.sizes.md },
     storyPreview: {
-      width: 224, height: 398, borderRadius: 28, alignItems: 'center',
+      width: '100%', maxWidth: 224, aspectRatio: 224 / 398, borderRadius: 28, alignItems: 'center',
       justifyContent: 'center', paddingHorizontal: 22,
     },
     storyCard: {
@@ -597,7 +595,7 @@ const makeStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     storyAuthor: { fontWeight: '800', fontSize: 17, textAlign: 'right' },
     storyUsername: { fontSize: 13, textAlign: 'right' },
-    storyPhoto: { width: '100%', height: 190, borderRadius: 14, marginVertical: 8 },
+    storyPhoto: { width: '100%', aspectRatio: 1, maxHeight: 190, borderRadius: 14, marginVertical: 8 },
     storyBody: { fontSize: 16, lineHeight: 26, textAlign: 'right' },
     storyMark: {
       fontWeight: '800', letterSpacing: 3, textAlign: 'center',

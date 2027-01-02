@@ -1,6 +1,6 @@
 // DARKLINK — حالة فراغ محترمة موحّدة: أيقونة هادية ونص قصير،
 // بلا كلام تفسيري وبلا أزرار إجبارية.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { Text, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';

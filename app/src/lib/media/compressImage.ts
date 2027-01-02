@@ -4,13 +4,15 @@ import { Image } from 'react-native';
 export interface CompressOptions {
   /** أطول ضلع في الصورة الناتجة بالبكسل — الصورة بتصغّر مع الحفاظ على نسبة الأبعاد. */
   maxSide: number;
-  /** جودة JPEG من 0 إلى 1. */
+  /** جودة WebP من 0 إلى 1. */
   quality: number;
 }
 
 /**
  * ضغط صورة محلية: تصغير بحيث لا يتجاوز أطول ضلع `maxSide` (مع الحفاظ
- * على نسبة الأبعاد) وحفظها JPEG بالجودة المطلوبة.
+ * على نسبة الأبعاد) وحفظها WebP بالجودة المطلوبة — أصغر بكتير من
+ * JPEG بنفس الجودة البصرية، فرفع أسرع ومساحة وبيانات أقل. لو
+ * المنصة رفضت WebP بنقع على JPEG، والضغط عمره ما يكسر رفع.
  *
  * بيستخدم الـ builder API الحالي في expo-image-manipulator (SDK 58):
  * `ImageManipulator.manipulate()` مع `maxWidth/maxHeight` عند التحميل
@@ -24,9 +26,9 @@ export async function compressImage(uri: string, options: CompressOptions): Prom
   const { maxSide, quality } = options;
   try {
     if (!uri || maxSide <= 0 || quality <= 0 || quality > 1) return uri;
-    // صورة JPEG أصلًا ضمن الحد: ارفعها كما هي — إعادة الترميز هنا
+    // صورة WebP أصلًا ضمن الحد: ارفعها كما هي — إعادة الترميز هنا
     // ضغط مزدوج بياكل الجودة من غير أي فايدة في الحجم.
-    if (/\.(jpe?g)(?:\?.*)?$/i.test(uri)) {
+    if (/\.webp(?:\?.*)?$/i.test(uri)) {
       const size = await new Promise<{ width: number; height: number } | null>(
         (resolve) => {
           Image.getSize(
@@ -54,6 +56,12 @@ export async function compressImage(uri: string, options: CompressOptions): Prom
           height: Math.max(1, Math.round(ref.height * scale)),
         })
         .renderAsync();
+    }
+    try {
+      const out = await ref.saveAsync({ format: SaveFormat.WEBP, compress: quality });
+      if (out.uri) return out.uri;
+    } catch {
+      // منصة بلا WebP — JPEG بديل آمن
     }
     const out = await ref.saveAsync({ format: SaveFormat.JPEG, compress: quality });
     return out.uri || uri;

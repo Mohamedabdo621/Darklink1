@@ -4,5 +4,4 @@ export type {
   EditedImage,
   ImageEditorSource,
   ImageEditorState,
-  TextOverlay,
 } from './types';
