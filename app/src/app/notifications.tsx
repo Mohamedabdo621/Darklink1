@@ -30,7 +30,7 @@ import { Avatar } from '../components/Avatar';
 import {
   decrementUnreadNotifications,
   setUnreadNotificationsCount,
-} from '../lib/unreadNotifications';
+} from '../lib/badges/unreadNotifications';
 import { IntentionalPressable } from '../components/IntentionalPressable';
 import { fonts, spacing } from '../theme';
 
@@ -213,8 +213,10 @@ export default function Notifications() {
                   new Date(a.created_at).getTime(),
               )
             : page;
-      rawRef.current = merged;
-      setRaw(merged);
+      // سقف ذاكرة: أحدث ٦٠٠ إشعار خام في الجلسة
+      const capped = merged.slice(0, 600);
+      rawRef.current = capped;
+      setRaw(capped);
       setHasMore(
         mode === 'merge'
           ? page.length >= NOTIFICATIONS_PAGE_SIZE || merged.length > page.length
@@ -222,13 +224,21 @@ export default function Notifications() {
       );
       setLoadError(false);
       setLoaded(true);
-      const aggregated = aggregateNotifications(merged);
+      const aggregated = aggregateNotifications(capped);
       markDisplayedRead(aggregated);
       // الفاعل والمقتطف يوصلوا بعد القائمة — الصف يترسم فوراً ثم يغتني.
       // الدمج بيحفظ تفاصيل الصفحات اللي قبلها بدل مسحها.
       if (me) {
         fetchNotificationDetails(aggregated.map((a) => a.item), me.id)
-          .then((next) => setDetails((prev) => ({ ...prev, ...next })))
+          .then((next) =>
+            setDetails((prev) => {
+              const mergedDetails = { ...prev, ...next };
+              const entries = Object.entries(mergedDetails);
+              return entries.length > 600
+                ? Object.fromEntries(entries.slice(-600))
+                : mergedDetails;
+            }),
+          )
           .catch(() => {});
       }
     },

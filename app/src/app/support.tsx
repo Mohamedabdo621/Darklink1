@@ -13,7 +13,7 @@ import { NeonButton, RetryState, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { appAlert } from '../lib/dialog';
-import { clearDraft, loadDraft, saveDraft } from '../lib/drafts';
+import { clearDraft, loadDraft, saveDraft } from '../lib/chat/drafts';
 import { formatTimeAr } from '../lib/format';
 import { supabase } from '../lib/supabase';
 import type { ThemeColors } from '../theme';

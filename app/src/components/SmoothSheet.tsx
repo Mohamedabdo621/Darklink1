@@ -75,6 +75,10 @@ export function SmoothSheet({
   keyboardAvoiding = false,
   /** بلا مقبض مرسوم (المحتوى بيرسم مقبضه بنفسه) */
   hideHandle = false,
+  /** نقطتا توقف: فتح صغير، سحب لفوق يوسّع، سحب لتحت يقفل */
+  snapHeights,
+  forceExpanded = false,
+  onExpandedChange,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -85,6 +89,9 @@ export function SmoothSheet({
   dragHandleOnly?: boolean;
   keyboardAvoiding?: boolean;
   hideHandle?: boolean;
+  snapHeights?: { initial: number; expanded: number };
+  forceExpanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
 }) {
   const { colors } = useTheme();
   const reduceMotion = useReduceMotion();
@@ -92,6 +99,15 @@ export function SmoothSheet({
   const [sheetY] = useState(() => new Animated.Value(SHEET_TRAVEL));
   const [backdrop] = useState(() => new Animated.Value(0));
   const heightRef = useRef(320);
+  const [heightAnim] = useState(() => new Animated.Value(snapHeights?.initial ?? 320));
+  const snapRef = useRef(snapHeights);
+  const expandedRef = useRef(false);
+  const dragStartHeightRef = useRef(0);
+  const onExpandedChangeRef = useRef(onExpandedChange);
+  useEffect(() => {
+    snapRef.current = snapHeights;
+    onExpandedChangeRef.current = onExpandedChange;
+  }, [snapHeights, onExpandedChange]);
   const closingRef = useRef(false);
   const visibleRef = useRef(visible);
   const onCloseRef = useRef(onClose);
@@ -108,6 +124,11 @@ export function SmoothSheet({
   useEffect(() => {
     if (visible) {
       closingRef.current = false;
+      if (snapRef.current) {
+        expandedRef.current = false;
+        heightAnim.setValue(snapRef.current.initial);
+        onExpandedChangeRef.current?.(false);
+      }
       if (reduceMotion) {
         sheetY.setValue(0);
         backdrop.setValue(1);
@@ -151,7 +172,19 @@ export function SmoothSheet({
     }
     // mounted مقصود بره الاعتماديات: الحركة بتتفعّل بتغيّر visible بس
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, reduceMotion, sheetY, backdrop]);
+  }, [visible, reduceMotion, sheetY, backdrop, heightAnim]);
+
+  useEffect(() => {
+    const snap = snapRef.current;
+    if (!visible || !snap || expandedRef.current === forceExpanded) return;
+    expandedRef.current = forceExpanded;
+    onExpandedChangeRef.current?.(forceExpanded);
+    Animated.spring(heightAnim, {
+      toValue: forceExpanded ? snap.expanded : snap.initial,
+      useNativeDriver: false,
+      ...SMOOTH.returnSpring,
+    }).start();
+  }, [visible, forceExpanded, heightAnim]);
 
   const requestClose = () => {
     if (closingRef.current) return;
@@ -164,33 +197,82 @@ export function SmoothSheet({
     PanResponder.create({
       onMoveShouldSetPanResponder: (_e, g) =>
         Math.abs(g.dy) > 8 && Math.abs(g.dy) > Math.abs(g.dx) * 1.4,
+      onPanResponderGrant: () => {
+        dragStartHeightRef.current = heightRef.current;
+      },
       onPanResponderMove: (_e, g) => {
+        const snap = snapRef.current;
+        if (snap) {
+          const raw = dragStartHeightRef.current - g.dy;
+          const next =
+            raw > snap.expanded
+              ? snap.expanded + (raw - snap.expanded) * 0.25
+              : Math.max(snap.initial * 0.3, raw);
+          heightAnim.setValue(next);
+          backdrop.setValue(Math.max(0, Math.min(1, next / snap.initial)));
+          return;
+        }
         if (g.dy >= 0) {
           sheetY.setValue(g.dy);
           const h = Math.max(1, heightRef.current);
           backdrop.setValue(Math.max(0, 1 - g.dy / h));
         } else {
-          // مقاومة مطاطية لفوق
           sheetY.setValue(g.dy * 0.32);
         }
       },
       onPanResponderRelease: (_e, g) => {
+        const snap = snapRef.current;
+        if (snap) {
+          const current = dragStartHeightRef.current - g.dy;
+          const wasExpanded = expandedRef.current;
+          // سحب لتحت من الصغير يقفل؛ من الكبير يرجع للصغير الأول
+          if (!wasExpanded && (current < snap.initial * 0.68 || (g.vy > 0.55 && g.dy > 24))) {
+            closingRef.current = true;
+            Animated.parallel([
+              Animated.timing(backdrop, {
+                toValue: 0, duration: SMOOTH.backdropOut,
+                easing: Easing.inOut(Easing.cubic), useNativeDriver: true,
+              }),
+              Animated.timing(sheetY, {
+                toValue: Math.max(SHEET_TRAVEL, heightRef.current + 60),
+                duration: SMOOTH.sheetOut,
+                easing: Easing.inOut(Easing.cubic), useNativeDriver: true,
+              }),
+            ]).start(() => {
+              if (!visibleRef.current) setMounted(false);
+            });
+            onCloseRef.current();
+            return;
+          }
+          const expand =
+            g.vy < -0.5 ||
+            (g.vy <= 0.5 && current > (snap.initial + snap.expanded) / 2);
+          expandedRef.current = expand;
+          onExpandedChangeRef.current?.(expand);
+          Animated.parallel([
+            Animated.timing(backdrop, {
+              toValue: 1, duration: 240,
+              easing: Easing.out(Easing.cubic), useNativeDriver: true,
+            }),
+            Animated.spring(heightAnim, {
+              toValue: expand ? snap.expanded : snap.initial,
+              useNativeDriver: false, ...SMOOTH.returnSpring,
+            }),
+          ]).start();
+          return;
+        }
         const h = Math.max(1, heightRef.current);
         if (g.dy > h * 0.32 || g.vy > 0.55) {
-          // تكملة النزول من مكان الصباع — بلا قفزة
           closingRef.current = true;
           Animated.parallel([
             Animated.timing(backdrop, {
-              toValue: 0,
-              duration: SMOOTH.backdropOut,
-              easing: Easing.inOut(Easing.cubic),
-              useNativeDriver: true,
+              toValue: 0, duration: SMOOTH.backdropOut,
+              easing: Easing.inOut(Easing.cubic), useNativeDriver: true,
             }),
             Animated.timing(sheetY, {
               toValue: Math.max(SHEET_TRAVEL, h + 60),
               duration: SMOOTH.sheetOut,
-              easing: Easing.inOut(Easing.cubic),
-              useNativeDriver: true,
+              easing: Easing.inOut(Easing.cubic), useNativeDriver: true,
             }),
           ]).start(() => {
             if (!visibleRef.current) setMounted(false);
@@ -199,26 +281,27 @@ export function SmoothSheet({
         } else {
           Animated.parallel([
             Animated.timing(backdrop, {
-              toValue: 1,
-              duration: 240,
-              easing: Easing.out(Easing.cubic),
-              useNativeDriver: true,
+              toValue: 1, duration: 240,
+              easing: Easing.out(Easing.cubic), useNativeDriver: true,
             }),
             Animated.spring(sheetY, {
-              toValue: 0,
-              useNativeDriver: true,
-              ...SMOOTH.returnSpring,
+              toValue: 0, useNativeDriver: true, ...SMOOTH.returnSpring,
             }),
           ]).start();
         }
       },
       onPanResponderTerminate: () => {
+        const snap = snapRef.current;
+        if (snap) {
+          Animated.spring(heightAnim, {
+            toValue: expandedRef.current ? snap.expanded : snap.initial,
+            useNativeDriver: false, ...SMOOTH.returnSpring,
+          }).start();
+        }
         Animated.parallel([
           Animated.timing(backdrop, { toValue: 1, duration: 200, useNativeDriver: true }),
           Animated.spring(sheetY, {
-            toValue: 0,
-            useNativeDriver: true,
-            ...SMOOTH.returnSpring,
+            toValue: 0, useNativeDriver: true, ...SMOOTH.returnSpring,
           }),
         ]).start();
       },
@@ -237,6 +320,7 @@ export function SmoothSheet({
         styles.sheetBase,
         { backgroundColor: colors.sheet },
         sheetStyle,
+        snapHeights ? { height: heightAnim, maxHeight: snapHeights.expanded } : null,
         { transform: [{ translateY: sheetY }] },
       ]}
       {...(dragToClose && !dragHandleOnly ? pan.panHandlers : {})}>

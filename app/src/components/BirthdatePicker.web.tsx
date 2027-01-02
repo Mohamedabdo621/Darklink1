@@ -7,7 +7,7 @@ import {
   parseBirthdateIso,
   type BirthdateChangeState,
   type BirthdateValue,
-} from '../lib/birthdate';
+} from '../lib/account/birthdate';
 
 /**
  * نسخة الويب من منتقي تاريخ الميلاد: حزمة @expo/ui بترجع null على

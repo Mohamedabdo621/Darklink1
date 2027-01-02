@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import { getActiveConversation } from '../lib/activeChat';
+import { getActiveConversation } from '../lib/chat/activeChat';
 import type { AppNotification } from '../lib/types';
 
 /** الإشعارات بتنتهي بعد 3 أيام — القايمة والشارة بيخفوا القديم،

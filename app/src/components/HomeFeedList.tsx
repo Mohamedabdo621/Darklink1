@@ -40,7 +40,6 @@ import {
   type PostMediaItem,
 } from '../services/feed';
 import type { Post } from '../lib/types';
-import { FEED_DECELERATION_RATE } from '../lib/scrollPhysics';
 
 /** ثابت على مستوى الوحدة: FlatList بيمنع تغيير viewabilityConfig
  *  بعد التركيب، فمينفعش يتعاد إنشاؤه مع كل رسم. */
@@ -58,6 +57,8 @@ export interface HomeFeedListProps {
   /** آخر محاولة تحميل فشلت ومفيش بوستات معروضة — حالة خطأ
    *  صادقة بدل هياكل للأبد أو فراغ كاذب */
   feedError?: boolean;
+  /** نص الفراغ المؤكد (اختياري — افتراضيًا نص التايم لاين العام) */
+  emptyText?: string;
   /** إعادة محاولة من حالة الفراغ/الخطأ (تحديث الرئيسية كله) */
   onRetry?: () => void;
   currentUserId: string;
@@ -87,8 +88,8 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
       header,
       posts,
       feedLoaded,
-      feedBusy,
       feedError = false,
+      emptyText,
       onRetry,
       currentUserId,
       isAdmin,
@@ -209,13 +210,10 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
   );
   const keyExtractor = useCallback((p: Post) => p.id, []);
 
-  const footer = (
-    <>
-      {feedBusy && feedLoaded ? <SkeletonPost /> : null}
-      {/* مساحة سفلية: الشريط عايم فوق المحتوى */}
-      <View style={{ height: 96 }} />
-    </>
-  );
+  // بلا هيكل في الذيل أثناء جلب الصفحة التالية: ظهوره واختفاؤه
+  // كان بيغيّر ارتفاع المحتوى ويلمع تحت آخر بوست. الجلب بيحصل
+  // بدري (onEndReachedThreshold) والصفحة بتلزق في مكانها بصمت.
+  const footer = <View style={{ height: 96 }} />;
 
   // بلا بوستات معروضة: فشل = خطأ صادق + إعادة محاولة، فراغ
   // مؤكد بعد نجاح = نص الفراغ + إعادة محاولة، ولسه بيحمّل =
@@ -230,7 +228,7 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
     ) : feedLoaded ? (
       <RetryState
         icon="newspaper-outline"
-        text={i18n.t('timeline.noPosts')}
+        text={emptyText ?? i18n.t('timeline.noPosts')}
         onRetry={() => onRetry?.()}
       />
     ) : (
@@ -276,7 +274,7 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
       ListFooterComponent={footer}
       refreshControl={refreshControl}
       onEndReached={onEndReached}
-      onEndReachedThreshold={0.5}
+      onEndReachedThreshold={1.2}
       viewabilityConfig={viewabilityConfig}
       onViewableItemsChanged={onViewableItemsChanged}
       // إزاحة بوست في الأول (المنشور تواً) ما تزحزحش موضعي —
@@ -291,17 +289,17 @@ const HomeFeedList = forwardRef<HomeFeedListHandle, HomeFeedListProps>(
       // ست بطاقات تقيلة. نافذة 5 (شاشتين حوالين المرئي) وبلا
       // removeClippedSubviews (بيعمل مشاكل مع الفيديو على أندرويد)
       initialNumToRender={4}
-      maxToRenderPerBatch={3}
-      updateCellsBatchingPeriod={50}
-      windowSize={5}
+      maxToRenderPerBatch={4}
+      updateCellsBatchingPeriod={16}
+      windowSize={7}
       removeClippedSubviews={false}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
-      // فيزياء طبيعية: تباطؤ أهدى من الافتراضي فالسحبة الصغيرة
-      // ما تفضلش ماشية بسرعة (scrollPhysics) — بلا snap/momentum
-      // hacks. throttle 16 = كل فريم، لازم لسلاسة إخفاء الشريط
+      // فيزياء النظام الناتيف زي ما هي: بلا decelerationRate
+      // مخصص — أي تباطؤ مفروض كان بيغيّر إحساس النزول/الصعود
+      // عن باقي التطبيق ويبان كقفزة عند رفع الصباع.
+      // throttle 16 = كل فريم، لازم لسلاسة إخفاء الشريط
       // وNova، والمعالج خفيف (refs وعتبات بس).
-      decelerationRate={FEED_DECELERATION_RATE}
       scrollEventThrottle={16}
       onScroll={(e) => onScrollY(e.nativeEvent.contentOffset.y)}
     />

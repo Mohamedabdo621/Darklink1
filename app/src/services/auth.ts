@@ -209,15 +209,13 @@ export async function handleAuthLink(url: string): Promise<LinkResult> {
       });
       if (error) throw error;
     } else {
-      const { data } = await supabase.auth.getSession();
-      if (!data.session) return { ok: false, errorKey: 'auth.invalidLink' };
+      // رابط بلا بيانات مصادقة مش نجاح لمجرد إن فيه جلسة قائمة —
+      // الجلسة دي ممكن تكون لحساب تاني خالص.
+      return { ok: false, errorKey: 'auth.invalidLink' };
     }
   } catch (e) {
-    // احتياطي: تبادل الكود/التوكن فشل (لينك قديم أو مستخدم قبل كده)
-    // لكن الجلسة قائمة أصلًا — نعتبر اللينك ناجح ونكمل حسب النية
-    // المحفوظة، بدل ما نرمي "اللينك غلط" لمستخدم داخل بالفعل.
-    const { data } = await supabase.auth.getSession();
-    if (data.session) return { ok: true, intent };
+    // فشل التبادل = رابط غير صالح؛ جلسة قائمة لا تثبت إن الرابط
+    // ده بتاع صاحبها، فممنوع قبولها كنجاح.
     return {
       ok: false,
       errorKey: mapError(e instanceof Error ? e : ''),

@@ -9,7 +9,7 @@ import { Avatar } from '../components/Avatar';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { avatarSignedUrl } from '../services/profile';
-import { refreshFollowRequestsCount } from '../lib/useFollowRequestsCount';
+import { refreshFollowRequestsCount } from '../lib/badges/useFollowRequestsCount';
 import { fonts, radius, spacing } from '../theme';
 
 import { useTheme } from '../contexts/ThemeContext';

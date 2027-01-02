@@ -13,7 +13,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { deferFocusWork } from '../../lib/deferFocusWork';
+import { deferFocusWork } from '../../lib/tabs/deferFocusWork';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Avatar } from '../../components/Avatar';
@@ -38,7 +38,7 @@ import {
   toggleConversationFlag,
 } from '../../services/chat';
 import { avatarSignedUrl } from '../../services/profile';
-import { loadAllChatDrafts } from '../../lib/drafts';
+import { loadAllChatDrafts } from '../../lib/chat/drafts';
 import { blockUser } from '../../services/social';
 import {
   TAB_CACHE_TTL_MS,
@@ -46,9 +46,9 @@ import {
   isEmptyTabCacheData,
   readTabCache,
   writeTabCache,
-} from '../../lib/tabCache';
-import { reportTabBarScroll } from '../../lib/tabBarScroll';
-import { releaseChatOpenLock } from '../../lib/navGuard';
+} from '../../lib/tabs/tabCache';
+import { reportTabBarScroll } from '../../lib/tabs/tabBarScroll';
+import { releaseChatOpenLock } from '../../lib/guards/navGuard';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { ROW_FETCH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fonts, spacing } from '../../theme';
@@ -581,20 +581,47 @@ export default function Chats() {
     let subscribedOnce = false;
     const channel = supabase
       .channel(`chats-list-${Math.random().toString(36).slice(2, 8)}`)
+      // مفلتر بالمرسل/المشارك بدل جدول الرسائل كله: الوارد يترقع
+      // لحظيًا، وتغيّرات محادثاتي (ومنها رسايلي من جهاز تاني
+      // وقراءاتي) بتيجي من اشتراك المحادثات المفلتر بطرفيّ.
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages' },
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `sender_id=neq.${me.id}`,
+        },
         (payload) => patchInsertedMessage(payload.new as Message),
       )
       .on(
         'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'messages' },
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+          filter: `sender_id=neq.${me.id}`,
+        },
         (payload) => patchUpdatedMessage(payload.new as Message),
       )
-      // حالة طلب الرسائل اتغيرت (قبول/رفض من أي جهاز) — إعادة بناء صامتة
       .on(
         'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'conversations' },
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'conversations',
+          filter: `user_a=eq.${me.id}`,
+        },
+        () => scheduleFallbackLoad(),
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'conversations',
+          filter: `user_b=eq.${me.id}`,
+        },
         () => scheduleFallbackLoad(),
       )
       .subscribe((status) => {

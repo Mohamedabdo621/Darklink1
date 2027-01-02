@@ -39,7 +39,7 @@ import Reanimated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import { useComposerBottomMargin } from '../lib/composerKeyboardMargin';
+import { useComposerBottomMargin } from '../lib/composer/composerKeyboardMargin';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
@@ -613,7 +613,8 @@ export default function AiChat() {
       .from('ai_messages')
       .select('id, role, content, created_at')
       .eq('conversation_id', convId)
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: false })
+      .limit(200);
     // فشل الجلب ما يمسحش المعروض — خصوصًا بعد إرسال ناجح،
     // الرسالة المتفائلة تفضل ظاهرة بدل ما تختفي فجأة. وبنقول
     // الحقيقة بخطأ ظاهر بدل شاشة فاضية توحي إن مفيش رسايل.
@@ -622,7 +623,7 @@ export default function AiChat() {
       setInlineError(t('common.loadFailed'));
       return;
     }
-    setMessages(data as AiMessage[]);
+    setMessages((data as AiMessage[]).slice().reverse());
   }, [t]);
 
   const loadHistory = useCallback(async () => {
@@ -760,7 +761,7 @@ export default function AiChat() {
         const query = searchMatch[1].trim();
         if (inputRef.current.trim() === text) updateInput('');
         const userMsg: AiMessage = { id: `tmp-${makeRequestId()}`, role: 'user', content: text, created_at: new Date().toISOString() };
-        setMessages((prev) => [...prev, userMsg]);
+        setMessages((prev) => [...prev, userMsg].slice(-200));
         revealGenerationRef.current += 1;
         const searchGeneration = revealGenerationRef.current;
         sendingRef.current = true;
@@ -788,10 +789,10 @@ export default function AiChat() {
           if (revealGenerationRef.current !== searchGeneration) return;
           if (!actions.length) flashExpression('surprised');
           setMessages((prev) => [...prev, {
-            id: `search-${makeRequestId()}`, role: 'assistant',
+            id: `search-${makeRequestId()}`, role: 'assistant' as const,
             content: actions.length ? t('ai.searchResults', { query }) : t('ai.noSearchResults', { query }),
             created_at: new Date().toISOString(), actions,
-          }]);
+          }].slice(-200));
         } finally {
           if (revealGenerationRef.current === searchGeneration) {
             sendingRef.current = false;
@@ -809,7 +810,7 @@ export default function AiChat() {
         if (inputRef.current.trim() === text) updateInput('');
         setSelectedImage(null);
         const userMsg: AiMessage = { id: `tmp-${makeRequestId()}`, role: 'user', content: text, created_at: new Date().toISOString(), imageUri: image.uri };
-        setMessages((prev) => [...prev, userMsg]);
+        setMessages((prev) => [...prev, userMsg].slice(-200));
         revealGenerationRef.current += 1;
         const editGeneration = revealGenerationRef.current;
         sendingRef.current = true;
@@ -836,9 +837,9 @@ export default function AiChat() {
           const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.9 });
           if (revealGenerationRef.current !== editGeneration) return;
           setMessages((prev) => [...prev, {
-            id: `edit-${makeRequestId()}`, role: 'assistant', content: t('ai.editedImage'),
+            id: `edit-${makeRequestId()}`, role: 'assistant' as const, content: t('ai.editedImage'),
             created_at: new Date().toISOString(), imageUri: saved.uri,
-          }]);
+          }].slice(-200));
         } catch {
           if (revealGenerationRef.current === editGeneration) setInlineError(t('ai.imageFailed'));
         } finally {
@@ -895,7 +896,7 @@ export default function AiChat() {
         created_at: new Date().toISOString(),
         imageUri: image?.uri,
       };
-      if (!regenerate) setMessages((prev) => [...prev, userMsg]);
+      if (!regenerate) setMessages((prev) => [...prev, userMsg].slice(-200));
       if (image) setSelectedImage(null);
       // فشل الإرسال: شيل الفقاعة المتفائلة ورجّع النص لصندوق
       // الكتابة لو فاضي، ولو فيه مسودة جديدة النص يفضل محفوظ
@@ -1059,12 +1060,13 @@ export default function AiChat() {
           .from('ai_messages')
           .select('id, role, content, created_at')
           .eq('conversation_id', reply.conversationId)
-          .order('created_at', { ascending: true });
+          .order('created_at', { ascending: false })
+          .limit(200);
         if (error || !data) return;
         // إرسال/محادثة جديدة أثناء المزامنة يلغي النسخة القديمة حتى
         // لا تمسح رسالة متفائلة أو ردًا يجري إظهاره.
         if (revealGenerationRef.current !== generation || sendingRef.current) return;
-        setMessages(data as AiMessage[]);
+        setMessages((data as AiMessage[]).slice().reverse());
       })();
     },
     [flashExpression],

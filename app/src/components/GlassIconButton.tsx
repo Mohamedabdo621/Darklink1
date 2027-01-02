@@ -3,7 +3,7 @@ import { StyleSheet, TouchableOpacity, View, type ViewStyle } from 'react-native
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../contexts/ThemeContext';
 import { radius } from '../theme';
-import { useOncePress } from '../lib/actionGuard';
+import { useOncePress } from '../lib/guards/actionGuard';
 
 export type GlassIconName = React.ComponentProps<typeof Ionicons>['name'];
 

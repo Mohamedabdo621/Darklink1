@@ -3,12 +3,13 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
+import * as TaskManager from 'expo-task-manager';
 import { AndroidImportance } from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { fetchMessages, sendTextMessage } from './chat';
-import { readChatCache, writeChatCache } from '../lib/chatMessageCache';
+import { readChatCache, writeChatCache } from '../lib/chat/chatMessageCache';
 import { logError } from './errorLog';
 import i18n from '../i18n';
 
@@ -20,6 +21,132 @@ import i18n from '../i18n';
 // قد يمنع ظهور أزرارها على أندرويد.
 const MESSAGE_CATEGORY_ID = 'darklinkmessage';
 const REPLY_ACTION_ID = 'reply';
+const BACKGROUND_NOTIFICATION_TASK = 'darklink-background-notification';
+
+interface NotificationReplyData {
+  conversation_id?: string | null;
+  recipient_id?: string | null;
+  user_id?: string | null;
+  target_user_id?: string | null;
+  message_id?: string | null;
+}
+
+function stableReplyClientId(
+  notificationId: string,
+  conversationId: string,
+  messageId: string | null | undefined,
+  replyText: string,
+): string {
+  // نفس ضغطة الرد لو اتعالجت مرتين (مستمع + خلفية/فتح بارد)
+  // تطلع نفس client_id فالخادم يمنع التكرار، ونص مختلف يطلع
+  // معرّف مختلف فالرد التاني المقصود ما يضيعش.
+  const seed = `${notificationId}|${conversationId}|${messageId ?? ''}|${replyText}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < seed.length; i++) {
+    const code = seed.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 + code, 0x85ebca6b) >>> 0;
+  }
+  return `notif-reply-${h1.toString(36)}${h2.toString(36)}`;
+}
+
+/** إرسال رد الإشعار فعليًا — مشترك بين المستمع العادي ومهمة
+ *  الخلفية. بيرجع true بس لو الرسالة اتبعتت فعلًا؛ مربوط بالحساب
+ *  المستلم لو الإشعار شايله، وبمشاركة الحساب الحالي في المحادثة
+ *  في كل الأحوال، فإشعار قديم لحساب سابق ما يبعتش من حساب تاني. */
+async function sendNotificationReply(
+  data: NotificationReplyData,
+  replyText: string,
+  notificationId: string,
+): Promise<boolean> {
+  try {
+    const conversationId = data.conversation_id;
+    if (!conversationId || !replyText.trim()) return false;
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const me = session?.user?.id;
+    if (!me) return false;
+    const recipient =
+      data.recipient_id ?? data.target_user_id ?? data.user_id ?? null;
+    if (recipient && recipient !== me) return false;
+    const { data: conv, error } = await supabase
+      .from('conversations')
+      .select('user_a,user_b')
+      .eq('id', conversationId)
+      .maybeSingle();
+    if (error || !conv) return false;
+    if (conv.user_a !== me && conv.user_b !== me) return false;
+    const sent = await sendTextMessage(
+      conversationId,
+      me,
+      replyText,
+      null,
+      null,
+      stableReplyClientId(
+        notificationId,
+        conversationId,
+        data.message_id,
+        replyText.trim(),
+      ),
+    );
+    return !!sent;
+  } catch {
+    return false;
+  }
+}
+
+// مهمة خلفية: على أندرويد بتشتغل عند دوسة زر الرد حتى والتطبيق
+// مقفول تمامًا — كده يقدر يرد على كذا شخص من الستارة من غير ما
+// يفتح التطبيق. كل محادثة إشعارها لوحده (threadId = المحادثة في
+// push-send) فالرد بيروح لصاحبه الصح.
+if (Platform.OS !== 'web') {
+  try {
+    TaskManager.defineTask<Notifications.NotificationTaskPayload>(
+      BACKGROUND_NOTIFICATION_TASK,
+      async ({ data, error }) => {
+        if (error || !data || !('actionIdentifier' in data)) {
+          await updateGroupSummary();
+          return Notifications.BackgroundNotificationTaskResult.NoData;
+        }
+        const response = data as Notifications.NotificationResponse;
+        const replyText = response.userText?.trim();
+        const replyData = response.notification.request.content
+          .data as NotificationReplyData;
+        if (
+          response.actionIdentifier !== REPLY_ACTION_ID ||
+          !replyText ||
+          !replyData?.conversation_id
+        ) {
+          return Notifications.BackgroundNotificationTaskResult.NoData;
+        }
+        const sent = await sendNotificationReply(
+          replyData,
+          replyText,
+          response.notification.request.identifier,
+        );
+        if (sent) {
+          try {
+            await Notifications.dismissNotificationAsync(
+              response.notification.request.identifier,
+            );
+          } catch {
+            // الرد وصل — بقاء الإشعار مش مشكلة
+          }
+          await updateGroupSummary();
+          return Notifications.BackgroundNotificationTaskResult.NewData;
+        }
+        return Notifications.BackgroundNotificationTaskResult.Failed;
+      },
+    );
+    void Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK).catch(
+      () => {},
+    );
+  } catch {
+    // الخلفية اختيارية — المستمع العادي لسه شغال والتطبيق مفتوح
+  }
+}
 
 /** قناة إشعارات أندرويد الأساسية — معرّف جديد عشان الإعدادات تطبق
  *  على الأجهزة المثبّت عليها التطبيق أصلًا (أندرويد بيحفظ إعدادات
@@ -168,6 +295,10 @@ async function handleNotificationTap(
   const key = `${response.notification.request.identifier}:${response.actionIdentifier}`;
   if (handledResponses.has(key)) return;
   handledResponses.add(key);
+  if (handledResponses.size > 200) {
+    const oldest = handledResponses.values().next().value;
+    if (oldest) handledResponses.delete(oldest);
+  }
   const replied = await handleNotificationReply(response);
   if (replied) return;
   const data = response.notification.request.content.data as {
@@ -241,17 +372,17 @@ async function handleNotificationReply(
   if (response.actionIdentifier !== REPLY_ACTION_ID || !replyText) {
     return false;
   }
-  const data = response.notification.request.content.data as {
-    conversation_id?: string | null;
-  };
+  const data = response.notification.request.content
+    .data as NotificationReplyData;
   if (data?.conversation_id) {
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const me = session?.user?.id;
-      if (me) {
-        await sendTextMessage(data.conversation_id, me, replyText);
+      if (
+        await sendNotificationReply(
+          data,
+          replyText,
+          response.notification.request.identifier,
+        )
+      ) {
         // الرد اتبعت — نقفل الإشعار من الستارة عشان السبينر يوقف
         // (فشل القفل نفسه مش لازم يكسر حاجة: الرد اتبعت خلاص).
         try {
@@ -276,6 +407,54 @@ async function handleNotificationReply(
  *  بيمسح إشعارات المحادثة دي بس (data.conversation_id) — إشعارات
  *  الشاتات التانية بتفضل زي ما هي. الفشل هنا مش لازم يكسر أي حاجة:
  *  الشات بيفتح عادي حتى لو الإشعار فضل في الستارة. */
+const SUMMARY_NOTIFICATION_ID = 'darklink-message-summary';
+
+/** ملخص الستارة زي واتساب: «DARKLINK • X رسالة من Y محادثات»
+ *  فوق، وكل محادثة إشعارها لوحده بزر الرد بتاعها تحت الملخص.
+ *  بيتحسب من الإشعارات المعروضة فعلًا وبيتحدث مع كل رسالة/رد/فتح
+ *  شات، وبيختفي لو فضل إشعار واحد أو أقل. */
+export async function updateGroupSummary(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  try {
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    const msgs = presented.filter((n) => {
+      const d = n.request.content.data as {
+        conversation_id?: string | null;
+        type?: string;
+      };
+      return !!d?.conversation_id && d.type !== 'summary';
+    });
+    const convs = new Set(
+      msgs.map(
+        (n) =>
+          (n.request.content.data as { conversation_id?: string })
+            .conversation_id,
+      ),
+    );
+    if (msgs.length < 2) {
+      await Notifications.dismissNotificationAsync(
+        SUMMARY_NOTIFICATION_ID,
+      ).catch(() => {});
+      return;
+    }
+    const ar = !i18n.language?.startsWith('en');
+    await Notifications.scheduleNotificationAsync({
+      identifier: SUMMARY_NOTIFICATION_ID,
+      content: {
+        title: 'DARKLINK',
+        body: ar
+          ? `${msgs.length} رسالة من ${convs.size} محادثات`
+          : `${msgs.length} messages from ${convs.size} chats`,
+        data: { type: 'summary' },
+        sound: false,
+      },
+      trigger: null,
+    });
+  } catch {
+    // الملخص تجميلي — فشله ما يكسرش الإشعارات نفسها
+  }
+}
+
 export async function dismissNotificationsForConversation(
   conversationId: string,
 ): Promise<void> {
@@ -296,6 +475,7 @@ export async function dismissNotificationsForConversation(
   } catch {
     // فشل جلب الإشعارات المعروضة — الشات يفتح عادي
   }
+  void updateGroupSummary();
 }
 
 /** قنوات إشعارات أندرويد (اهتزاز خفيف + صوت الملف المخصص).
@@ -345,6 +525,12 @@ export function setupNotificationHandler() {
     // الاهتزاز بس. مفيش اهتزاز لو المفتاح مقفول، أو نوع الإشعار
     // معطّل، أو المحادثة مكتومة.
     Notifications.addNotificationReceivedListener((notification) => {
+      if (
+        (notification.request.content.data as { type?: string })?.type !==
+        'summary'
+      ) {
+        void updateGroupSummary();
+      }
       // تجهيز الشات قبل ما يفتحه: الرسالة الجديدة تتجاب وتتحفظ في
       // كاش المحادثة لحظة وصول الإشعار، فأول ما يدخل من الإشعار
       // يلاقيها موجودة فورًا من غير انتظار الشبكة.
@@ -544,6 +730,10 @@ export async function registerPushToken(
   userId: string,
 ): Promise<PushRegisterResult> {
   try {
+    // فئة الرد والقنوات لازم تتسجل على الجهاز قبل التوكن نفسه،
+    // وإلا أول إشعار ممكن يوصل قبل ما زر الرد يبقى معروف للنظام.
+    await registerMessageReplyCategory();
+    await setupNotificationChannel();
     const cur = await currentToken();
     if (!cur.token) return cur.failed ? 'failed' : 'unavailable';
     const { error } = await supabase.from('push_tokens').upsert(

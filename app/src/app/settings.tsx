@@ -29,8 +29,8 @@ import {
   setLockEnabled,
   setPin,
   verifyPin,
-} from '../lib/applock';
-import { loadDataSaver, setDataSaver } from '../lib/dataSaver';
+} from '../lib/account/applock';
+import { loadDataSaver, setDataSaver } from '../lib/media/dataSaver';
 import { reloadForDirection, setLanguage } from '../i18n';
 import { supabase } from '../lib/supabase';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';

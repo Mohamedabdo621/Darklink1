@@ -1,4 +1,5 @@
-import { registerSignedUrlClearer, setCapped } from '../lib/signedUrlCache';
+import { registerSignedUrlClearer, setCapped } from '../lib/media/signedUrlCache';
+import { newLocalMessageId } from '../lib/chat/localId';
 import { withTimeout } from '../lib/withTimeout';
 import { logError } from './errorLog';
 import i18n from '../i18n';
@@ -10,17 +11,18 @@ import {
   peerHasSignal,
   sendEncryptedContent,
   sendEncryptedText,
-} from '../lib/signal';
+  type PreparedEncryptedSend,
+  type SignalEnvelopePayload,
+} from '../lib/signal/signal';
 import { Platform } from 'react-native';
 import { File, Paths } from 'expo-file-system';
-import { compressImage } from '../lib/compressImage';
-import { readLocalFileBytes } from '../lib/localFile';
+import { compressImage } from '../lib/media/compressImage';
+import { readLocalFileBytes } from '../lib/media/localFile';
 import {
   deleteMedia,
   resolveMediaUrl,
-  uploadMedia,
   uploadMediaWithProgress,
-} from '../lib/mediaStorage';
+} from '../lib/media/mediaStorage';
 import type {
   Conversation,
   Message,
@@ -285,6 +287,50 @@ export async function fetchUnreadCount(
  *  محادثة (N+1 كان بيضرب مع كل رسالة ريلتايم في الشارة والقائمة).
  *  نفس منطق fetchUnreadCount: بعد آخر قراءة ليّ، أو read_at فاضي
  *  لو مفيش وقت قراءة. الفشل بيرمي والمستدعي يحافظ على القديم. */
+// عقد الخادم المتوقع: get_unread_counts() بلا وسائط (auth.uid())
+// وترجع صفوف {conversation_id, unread_count}. لو الدالة لسه مش
+// منشورة بنقع على الحساب العميل المحدود بدل كسر الشارة.
+let unreadRpcMissing = false;
+async function fetchUnreadCountsRpc(
+  convIds: string[],
+): Promise<Map<string, number> | null> {
+  if (unreadRpcMissing || !convIds.length) return null;
+  const { data, error } = await supabase.rpc('get_unread_counts');
+  if (error) {
+    const code = (error as { code?: string }).code ?? '';
+    if (
+      code === 'PGRST202' ||
+      code === '42883' ||
+      /get_unread_counts|function.*does not exist|schema cache/i.test(
+        error.message ?? '',
+      )
+    ) {
+      unreadRpcMissing = true;
+      return null;
+    }
+    throw error;
+  }
+  const wanted = new Set(convIds);
+  const map = new Map<string, number>(convIds.map((id) => [id, 0]));
+  const rows = Array.isArray(data)
+    ? data
+    : data && typeof data === 'object'
+      ? Object.entries(data as Record<string, unknown>).map(
+          ([conversation_id, unread_count]) => ({
+            conversation_id,
+            unread_count,
+          }),
+        )
+      : [];
+  for (const row of rows as Record<string, unknown>[]) {
+    const id = row.conversation_id;
+    if (typeof id !== 'string' || !wanted.has(id)) continue;
+    const n = Number(row.unread_count ?? row.count ?? row.unread ?? 0);
+    map.set(id, Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0);
+  }
+  return map;
+}
+
 export async function fetchUnreadCountsBatch(
   convs: Conversation[],
   myId: string,
@@ -292,6 +338,8 @@ export async function fetchUnreadCountsBatch(
 ): Promise<Map<string, number>> {
   const map = new Map<string, number>(convs.map((c) => [c.id, 0]));
   if (!convs.length) return map;
+  const rpcCounts = await fetchUnreadCountsRpc(convs.map((c) => c.id));
+  if (rpcCounts) return rpcCounts;
   const readAtByConv = new Map(convs.map((c) => [c.id, myReadAt(c, myId)]));
   const readAts = [...readAtByConv.values()].filter((v): v is string => !!v);
   const earliest = readAts.length ? readAts.sort()[0] : null;
@@ -398,6 +446,8 @@ export async function fetchChatListData(
   })();
 
   const unreadP = (async (): Promise<Map<string, number>> => {
+    const rpcCounts = await fetchUnreadCountsRpc(convIds);
+    if (rpcCounts) return rpcCounts;
     const map = new Map<string, number>(convIds.map((id) => [id, 0]));
     const readAtByConv = new Map(convs.map((c) => [c.id, myReadAt(c, myId)]));
     const readAts = [...readAtByConv.values()].filter((v): v is string => !!v);
@@ -458,6 +508,10 @@ export async function fillDecryptedBodies(
     const hit = texts.get(m.client_id as string);
     if (hit) {
       if (hit.body) m.body = hit.body;
+      if (!m.shared_post_id && hit.sharedPostId) {
+        m.shared_post_id = hit.sharedPostId;
+      }
+      if (!m.story_id && hit.storyId) m.story_id = hit.storyId;
       if (hit.durationSec != null) m.voice_duration = hit.durationSec;
       if (hit.waveform) m.waveform = hit.waveform;
     }
@@ -725,62 +779,99 @@ export async function markAllIncomingDelivered(myId: string): Promise<void> {
   }
 }
 
-async function insertMessage(
+/** حقول صف الرسالة اللي الـ RPC الذرّي بياخدها جنب الظروف. */
+interface SignalMessageFields {
+  replyToId?: string | null;
+  storyId?: string | null;
+  sharedPostId?: string | null;
+  mediaPath?: string | null;
+  thumbnailPath?: string | null;
+  voiceDuration?: number | null;
+  waveform?: number[] | null;
+  viewOnce?: boolean;
+}
+
+/** إرسال ذرّي واحد: صف الرسالة (enc_version=3, body=null) وكل
+ *  ظروف سيجنال في transaction خادمية واحدة عبر send_signal_message
+ *  — مفيش ظرف يتيم من غير صف ولا صف من غير ظرف. إعادة المحاولة
+ *  بنفس client_id بترجّع نفس الصف (duplicate) وبتدخل أي ظرف
+ *  ناقص بس، فالرد الضايع ما يكررش الرسالة. */
+async function sendSignalMessage(
   conversationId: string,
-  senderId: string,
-  fields: Partial<Message> & { enc_version?: number },
+  clientId: string,
+  type: 'text' | 'voice' | 'image' | 'post',
+  envelopes: SignalEnvelopePayload[],
+  fields: SignalMessageFields = {},
 ): Promise<Message | null> {
-  let data: Message | null = null;
   try {
     // مهلة زمنية: طلب معلّق شبكيًا ميفضلش مجمّد طابور الإرسال للأبد
     const res = await withTimeout(
       Promise.resolve(
-        supabase
-          .from('messages')
-          .insert({ conversation_id: conversationId, sender_id: senderId, ...fields })
-          .select()
-          .single(),
+        supabase.rpc('send_signal_message', {
+          p_conversation_id: conversationId,
+          p_client_id: clientId,
+          p_type: type,
+          p_envelopes: envelopes,
+          p_reply_to_id: fields.replyToId ?? null,
+          p_story_id: fields.storyId ?? null,
+          p_shared_post_id: fields.sharedPostId ?? null,
+          p_media_path: fields.mediaPath ?? null,
+          p_thumbnail_path: fields.thumbnailPath ?? null,
+          p_voice_duration: fields.voiceDuration ?? null,
+          p_waveform: fields.waveform ?? null,
+          p_view_once: fields.viewOnce ?? false,
+        }),
       ),
       15_000,
-      'insertMessage',
+      'sendSignalMessage',
     );
     if (res.error) {
-      // تكرار صامت: المحاولة السابقة وصلت والرد ضاع — نرجّع نفس
-      // الرسالة الموجودة بدل نسخة تانية أو خطأ للمستخدم
-      if (res.error.code === '23505' && fields.client_id) {
-        const { data: existing } = await supabase
-          .from('messages')
-          .select('*')
-          .eq('sender_id', senderId)
-          .eq('client_id', fields.client_id)
-          .maybeSingle();
-        if (existing) {
-          lastSendError = null;
-          return existing as Message;
-        }
-      }
       lastSendError = res.error.message;
       // تسجيل السبب الحقيقي (غير حد السرعة المتوقع) بدل ابتلاعه صامتًا
       if (!isRateLimitError(res.error.message)) {
         void logError(
-          new Error(`insertMessage: ${res.error.code ?? ''} ${res.error.message}`),
-          'chat/insertMessage',
+          new Error(
+            `sendSignalMessage: ${res.error.code ?? ''} ${res.error.message}`,
+          ),
+          'chat/sendSignalMessage',
         );
       }
       return null;
     }
-    data = res.data as Message;
+    const data = res.data as (Message & { duplicate?: boolean }) | null;
+    if (!data?.id) {
+      lastSendError = 'network:send_signal_message_empty';
+      void logError(
+        new Error('sendSignalMessage: empty rpc result'),
+        'chat/sendSignalMessage',
+      );
+      return null;
+    }
+    delete data.duplicate;
+    lastSendError = null;
+    return data;
   } catch (e) {
-    lastSendError = `network:${e instanceof Error ? e.message : 'insert_failed'}`;
-    void logError(e, 'chat/insertMessage');
+    lastSendError = `network:${e instanceof Error ? e.message : 'send_failed'}`;
+    void logError(e, 'chat/sendSignalMessage');
     return null;
   }
-  lastSendError = null;
-  return data;
+}
+
+/** الحفظ المحلي المفكوك بعد نجاح الـ RPC بس. فشله ما يلغييش
+ *  إرسالًا وصل فعلًا: بنسجّله ونرجّع الصف، والفقاعة بتتملي من
+ *  الصف نفسه في الجلسة دي. */
+async function commitPreparedLocal(
+  prepared: PreparedEncryptedSend,
+): Promise<void> {
+  try {
+    await prepared.commitLocal();
+  } catch (e) {
+    void logError(e, 'chat/commitLocal');
+  }
 }
 
 /** حد سرعة الرسايل على السيرفر (trigger على messages): أكتر من 20 رسالة
- *  في الدقيقة أو 300 في اليوم — insertMessage() بترجع null والخطأ بيبقى
+ *  في الدقيقة أو 300 في اليوم — sendSignalMessage() بترجع null والخطأ بيبقى
  *  `rate_limit_minute: ...` أو `rate_limit_day: ...`. الخطأ بيتسجّل هنا
  *  عشان المتصل يقراه بعد ما send*Message ترجع null ويميز حد السرعة
  *  عن فشل الشبكة — بدل فشل صامت أو رسالة "خطأ" عامة. */
@@ -795,6 +886,14 @@ export function getLastChatSendError(): string | null {
  *  سابقة ميتفسّرش على إنه سبب فشل المحاولة دي. */
 export function clearChatSendError(): void {
   lastSendError = null;
+}
+
+export const SIGNAL_UPDATE_REQUIRED = 'signal_update_required';
+export function isSignalUpdateRequiredError(err: string | null): boolean {
+  return !!err && err.includes(SIGNAL_UPDATE_REQUIRED);
+}
+export function isSignalIdentityConflictError(err: string | null): boolean {
+  return !!err && err.includes('signal_identity_conflict');
 }
 
 export function isRateLimitError(err: string | null): boolean {
@@ -823,6 +922,12 @@ export function isConfirmedBlockError(err: string | null): boolean {
 export function chatSendErrorMessage(err: string | null): string {
   const rl = rateLimitMessage(err);
   if (rl) return rl;
+  if (isSignalUpdateRequiredError(err)) {
+    return i18n.t('chat.peerUpdateRequired');
+  }
+  if (isSignalIdentityConflictError(err)) {
+    return i18n.t('chat.signalIdentityConflict');
+  }
   if (isConfirmedBlockError(err)) return i18n.t('chat.blockedNotice');
   if (!err) return i18n.t('chat.sendFailedGeneric');
   if (/network|fetch|timeout|timed out|connection/i.test(err)) {
@@ -837,88 +942,81 @@ export function chatSendErrorMessage(err: string | null): string {
   return i18n.t('chat.sendFailedReason', { reason: err.trim().slice(0, 160) });
 }
 
+/** الطرف التاني لازم يكون عنده هوية سيجنال قبل أي إرسال خاص.
+ *  مفيش جسر نص عادي: غياب الهوية = حالة «لازم يحدّث» صريحة،
+ *  وفشل الفحص = خطأ شبكي قابل لإعادة المحاولة. */
+async function requireSignalPeer(
+  conversationId: string,
+  senderId: string,
+): Promise<string | null> {
+  let peerId: string | null = null;
+  try {
+    peerId = await conversationPeer(conversationId, senderId);
+  } catch (e) {
+    lastSendError = `network:${e instanceof Error ? e.message : 'peer_check_failed'}`;
+    return null;
+  }
+  if (!peerId) {
+    lastSendError = 'not_participant';
+    return null;
+  }
+  let ready = false;
+  try {
+    ready = await peerHasSignal(peerId);
+  } catch (e) {
+    lastSendError = `network:${e instanceof Error ? e.message : 'peer_check_failed'}`;
+    return null;
+  }
+  if (!ready) {
+    lastSendError = SIGNAL_UPDATE_REQUIRED;
+    return null;
+  }
+  return peerId;
+}
+
 export async function sendTextMessage(
   conversationId: string,
   senderId: string,
   body: string,
   replyToId?: string | null,
-  /** الستوري اللي الرد ده عليها (رد ستوري من story-viewer) */
+  /** الستوري اللي الرد ده عليها — النص نفسه مشفر زي أي رسالة */
   storyId?: string | null,
   clientId?: string | null,
 ) {
   const text = body.trim();
-  const stableClientId =
-    clientId ??
-    `local-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-  // الطرف التاني في المحادثة. فشل معرفة الطرف أو فحص هويته
-  // مش معناه «مفيش تشفير»: إعادة محاولة صامتة، وممنوع النص
-  // العادي. الجسر للنص العادي بس لما يتأكد إن مفيش هوية.
-  let peerId: string | null = null;
-  if (!storyId) {
-    const { data: conv, error: convError } = await supabase
-      .from('conversations')
-      .select('user_a,user_b')
-      .eq('id', conversationId)
-      .maybeSingle();
-    if (convError) {
-      lastSendError = `network:${convError.message}`;
-      return null;
-    }
-    if (conv) peerId = conv.user_a === senderId ? conv.user_b : conv.user_a;
+  const stableClientId = clientId ?? newLocalMessageId();
+  const peerId = await requireSignalPeer(conversationId, senderId);
+  if (!peerId) return null;
+  let prepared: PreparedEncryptedSend;
+  try {
+    prepared = await sendEncryptedText(
+      senderId,
+      peerId,
+      conversationId,
+      stableClientId,
+      text,
+      replyToId ?? null,
+      storyId ?? null,
+    );
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'signal_failed';
+    lastSendError = msg.includes('signal_identity_conflict')
+      ? 'signal_identity_conflict'
+      : `signal:${msg}`;
+    void logError(e, 'chat/signalSend');
+    return null;
   }
-  if (peerId && peerId !== senderId && !storyId) {
-    let peerReady = false;
-    try {
-      peerReady = await peerHasSignal(peerId);
-    } catch (e) {
-      lastSendError = `network:${e instanceof Error ? e.message : 'peer_check_failed'}`;
-      return null;
-    }
-    if (peerReady) {
-      // تشفير طرف لطرف ببروتوكول سيجنال: الظرف بيروح للطرف، وصف
-      // الرسالة على السيرفر body=null وenc_version=3 — السيرفر
-      // عمره ما يشوف النص. فشل التشفير/الإرسال = فشل شبكي صامت
-      // يعيد الطابور المحاولة، ومفيش رجوع لنص عادي أبدًا هنا.
-      try {
-        const ok = await sendEncryptedText(
-          senderId,
-          peerId,
-          conversationId,
-          stableClientId,
-          text,
-          replyToId ?? null,
-        );
-        if (!ok) throw new Error('signal_unavailable');
-      } catch (e) {
-        lastSendError = `network:${e instanceof Error ? e.message : 'signal_failed'}`;
-        return null;
-      }
-      const row = await insertMessage(conversationId, senderId, {
-        type: 'text',
-        client_id: stableClientId,
-        body: null,
-        enc_version: 3,
-        reply_to_id: replyToId ?? null,
-        story_id: null,
-      });
-      if (row) row.body = text;
-      return row;
-    }
-  }
-  // ⚠️ جسر هجرة مؤقت — نص عادي: الطرف التاني لسه ما عندوش هوية
-  // سيجنال (نسخة قديمة من التطبيق لسه في إيد الناس)، أو رد ستوري.
-  // قطع الشات عن كل المستخدمين الحاليين قبل ما يحدّثوا أسوأ من
-  // الجسر، لكن ده مش الحالة النهائية: أول ما الطرف يحدّث ويظهر
-  // له هوية سيجنال، رسايله بتتشفر تلقائيًا من غير أي تدخل.
-  // الجسر ده يتشال نهائيًا قبل إعلان التشفير الكامل.
-  return insertMessage(conversationId, senderId, {
-    type: 'text',
-    client_id: stableClientId,
-    body: text,
-    enc_version: 0,
-    reply_to_id: replyToId ?? null,
-    story_id: storyId ?? null,
-  });
+  const row = await sendSignalMessage(
+    conversationId,
+    stableClientId,
+    'text',
+    prepared.envelopes,
+    { replyToId: replyToId ?? null, storyId: storyId ?? null },
+  );
+  if (!row) return null;
+  await commitPreparedLocal(prepared);
+  row.body = text;
+  return row;
 }
 
 /** مشاركة منشور/فيديو ككارت جوه الشات (type='post' + shared_post_id) —
@@ -932,14 +1030,54 @@ export async function sendSharedPostMessage(
   caption?: string | null,
   clientId?: string | null,
 ) {
-  return insertMessage(conversationId, senderId, {
-    type: 'post',
-    client_id: clientId ?? null,
-    body: caption?.trim() ? caption.trim().slice(0, 500) : null,
-    enc_version: 0,
-    shared_post_id: postId,
-    reply_to_id: null,
-  });
+  const stableClientId = clientId ?? newLocalMessageId();
+  const peerId = await requireSignalPeer(conversationId, senderId);
+  if (!peerId) return null;
+  const text = caption?.trim() ? caption.trim().slice(0, 500) : null;
+  let prepared: PreparedEncryptedSend;
+  try {
+    prepared = await sendEncryptedContent(
+      senderId,
+      peerId,
+      {
+        kind: 'post',
+        conversationId,
+        clientId: stableClientId,
+        body: text ?? '',
+        caption: text,
+        sharedPostId: postId,
+        replyToId: null,
+      },
+      {
+        clientId: stableClientId,
+        conversationId,
+        body: text ?? '',
+        replyToId: null,
+        kind: 'post',
+        sharedPostId: postId,
+        caption: text,
+      },
+    );
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'signal_failed';
+    lastSendError = msg.includes('signal_identity_conflict')
+      ? 'signal_identity_conflict'
+      : `signal:${msg}`;
+    void logError(e, 'chat/signalSharedPost');
+    return null;
+  }
+  // shared_post_id بيانات وصفية للكارت؛ التعليق نفسه جوه الظرف بس
+  const row = await sendSignalMessage(
+    conversationId,
+    stableClientId,
+    'post',
+    prepared.envelopes,
+    { sharedPostId: postId, replyToId: null },
+  );
+  if (!row) return null;
+  await commitPreparedLocal(prepared);
+  if (text) row.body = text;
+  return row;
 }
 
 /** حالة طلب الرسائل لمحادثة — ورقة المشاركة بتفحصها قبل إرسال كارت
@@ -990,51 +1128,6 @@ export async function fetchSharedPost(
   return value;
 }
 
-/** رفع ملف وسائط/صوت عادي إلى bucket خاص بمسار {conversation}/{sender}/... */
-export async function uploadChatFile(
-  bucket: 'chat-media' | 'voice-notes',
-  conversationId: string,
-  senderId: string,
-  localUri: string,
-  ext: string,
-  contentType: string,
-  opts?: {
-    encrypt?: boolean;
-    /** تقدم الرفع الحي 0..1 — فقاعة الفيديو ما تسكتش */
-    onProgress?: (ratio: number) => void;
-    registerAbort?: (abort: () => void) => void;
-  },
-): Promise<string | null> {
-  const path = `${conversationId}/${senderId}/${Date.now()}.${ext}`;
-  // خطأ محاولة سابقة ما يتفسّرش على إنه سبب فشل الرفع ده
-  clearChatSendError();
-  try {
-    // الصور بس بتتضغط (أطول ضلع 1920 @ 90%) — الفيديو والصوت بيترفعوا زي ما هم.
-    const uploadUri =
-      contentType.startsWith('image/')
-        ? await compressImage(localUri, { maxSide: 1920, quality: 0.9 })
-        : localUri;
-    // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
-    // صور البوستات) فالرفع كان ممكن يحفظ نص بدل الملف.
-    const bytes = await readLocalFileBytes(uploadUri);
-    const uploadBytes = bytes;
-    const uploadType = contentType;
-    // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
-    const stored =
-      opts?.onProgress || opts?.registerAbort
-        ? await uploadMediaWithProgress(bucket, path, uploadBytes, uploadType, opts)
-        : await uploadMedia(bucket, path, uploadBytes, uploadType);
-    if (!stored) {
-      lastSendError = 'network:upload_failed';
-      return null;
-    }
-    return stored;
-  } catch (e) {
-    lastSendError = `network:${e instanceof Error ? e.message : 'upload_failed'}`;
-    return null;
-  }
-}
-
 /** حذف ملف مرفوع من التخزين — لما إدخال الرسالة يفشل بعد نجاح الرفع،
  *  عشان الملف ميبقاش يتيم في الـ bucket. */
 export async function deleteChatFile(
@@ -1042,62 +1135,6 @@ export async function deleteChatFile(
   path: string,
 ): Promise<void> {
   await deleteMedia(bucket, path);
-}
-
-export async function sendMediaMessage(
-  conversationId: string,
-  senderId: string,
-  type: 'image' | 'video',
-  mediaPath: string,
-  replyToId?: string | null,
-  /** مسار صورة الغلاف للفيديو (أول فريم) — بيتخزن في thumbnail_path */
-  thumbnailPath?: string | null,
-  /** مرة واحدة: المستلم بيفتحها مرة وبعدها بتتمسح خادميًا ومن التخزين */
-  viewOnce?: boolean,
-  /** تعليق اختياري كنص عادي */
-  caption?: string | null,
-  clientId?: string | null,
-) {
-  // الفيديو متوقف مؤقتًا (featureFlags): لا إرسال فيديو من أي مسار
-  if (type === 'video') return null;
-  const trimmedCaption = caption?.trim() ? caption.trim().slice(0, 500) : null;
-  return insertMessage(conversationId, senderId, {
-    type,
-    client_id: clientId ?? null,
-    body: trimmedCaption,
-    enc_version: 0,
-    media_path: mediaPath,
-    // مرة واحدة ملهاش غلاف — الغلاف كان هيسرّب فريم بعد المسح
-    thumbnail_path: viewOnce ? null : (thumbnailPath ?? null),
-    view_once: !!viewOnce,
-    reply_to_id: replyToId ?? null,
-  });
-}
-
-export async function sendVoiceMessage(
-  conversationId: string,
-  senderId: string,
-  mediaPath: string,
-  durationSec: number,
-  replyToId?: string | null,
-  /** موجة صوتية حقيقية (عينات dB مطبّعة 0..1، ≤40) — null = موجة
-   *  اصطناعية عند العرض (رسايل قديمة أو أوفلاين من غير عينات) */
-  waveform?: number[] | null,
-  /** مرة واحدة: المستلم بيسمعها مرة وبعدها بتتمسح خادميًا ومن التخزين */
-  viewOnce?: boolean,
-  clientId?: string | null,
-) {
-  return insertMessage(conversationId, senderId, {
-    type: 'voice',
-    client_id: clientId ?? null,
-    body: null,
-    enc_version: 0,
-    media_path: mediaPath,
-    voice_duration: durationSec,
-    waveform: waveform ?? null,
-    view_once: !!viewOnce,
-    reply_to_id: replyToId ?? null,
-  });
 }
 
 /** نتيجة فتح رسالة مرة واحدة — العقد الخادمي النهائي:
@@ -1141,71 +1178,19 @@ export interface SendChatMediaOpts {
   onProgress?: (ratio: number) => void;
 }
 
-/** إرسال صورة/فويس: لو الطرف عنده هوية سيجنال، البايتات بتتشفر
- *  على الجهاز بمفتاح عشوائي لكل ملف (AES-GCM) واللي بيترفع
- *  بايتات مقفولة بس، والمفتاح والبيانات (مدة/موجة/تعليق) جوه
- *  ظرف سيجنال، وصف الرسالة body=null وenc_version=3. فشل أي خطوة
- *  = فشل شبكي صامت يعيد الطابور المحاولة بنفس clientId، والملف
- *  الزيادة بيتمسح من التخزين، ومفيش رجوع لوسائط عادية أبدًا هنا.
- *  ⚠️ جسر هجرة مؤقت: الطرف بلا هوية سيجنال (نسخة قديمة) بيكمل
- *  بالمسار العادي الحالي لحد ما يحدّث، والجسر يتشال قبل إعلان
- *  التشفير الكامل. */
+/** إرسال صورة/فويس مشفر دايمًا: البايتات بتتقفل على الجهاز
+ *  بمفتاح عشوائي لكل ملف، والمفتاح والبيانات جوه ظرف سيجنال،
+ *  وصف الرسالة body=null وenc_version=3. الطرف بلا هوية سيجنال
+ *  = حالة «لازم يحدّث» قبل أي رفع، ومفيش وسائط عادية أبدًا. */
 export async function sendChatMediaFile(
   opts: SendChatMediaOpts,
 ): Promise<Message | null> {
   const bucket = opts.kind === 'voice' ? 'voice-notes' : 'chat-media';
-  const stableClientId =
-    opts.clientId ??
-    `local-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-  let peerId: string | null = null;
-  let peerReady = false;
-  try {
-    peerId = await conversationPeer(opts.conversationId, opts.senderId);
-    if (peerId) peerReady = await peerHasSignal(peerId);
-  } catch (e) {
-    // فحص الطرف/الهوية فشل: إعادة محاولة صامتة، وممنوع الوسائط
-    // العادية. الجسر بس لما يتأكد إن مفيش هوية سيجنال.
-    lastSendError = `network:${e instanceof Error ? e.message : 'peer_check_failed'}`;
-    return null;
-  }
-  if (!peerId || !peerReady) {
-    const path = await uploadChatFile(
-      bucket,
-      opts.conversationId,
-      opts.senderId,
-      opts.localUri,
-      opts.ext,
-      opts.contentType,
-      { onProgress: opts.onProgress },
-    );
-    if (!path) return null;
-    const msg =
-      opts.kind === 'voice'
-        ? await sendVoiceMessage(
-            opts.conversationId,
-            opts.senderId,
-            path,
-            opts.durationSec ?? 0,
-            opts.replyToId ?? null,
-            opts.waveform ?? null,
-            !!opts.viewOnce,
-            stableClientId,
-          )
-        : await sendMediaMessage(
-            opts.conversationId,
-            opts.senderId,
-            'image',
-            path,
-            opts.replyToId ?? null,
-            null,
-            !!opts.viewOnce,
-            opts.caption ?? null,
-            stableClientId,
-          );
-    if (!msg || msg.media_path !== path) await deleteChatFile(bucket, path);
-    return msg;
-  }
+  const stableClientId = opts.clientId ?? newLocalMessageId();
+  const peerId = await requireSignalPeer(opts.conversationId, opts.senderId);
+  if (!peerId) return null;
   let uploadedPath: string | null = null;
+  let prepared: PreparedEncryptedSend | null = null;
   try {
     const uploadUri =
       opts.contentType.startsWith('image/')
@@ -1226,7 +1211,7 @@ export async function sendChatMediaFile(
     const caption = opts.caption?.trim()
       ? opts.caption.trim().slice(0, 500)
       : null;
-    const ok = await sendEncryptedContent(
+    prepared = await sendEncryptedContent(
       opts.senderId,
       peerId,
       {
@@ -1263,30 +1248,74 @@ export async function sendChatMediaFile(
         caption,
       },
     );
-    if (!ok) throw new Error('signal_unavailable');
-    const row = await insertMessage(opts.conversationId, opts.senderId, {
-      type: opts.kind,
-      client_id: stableClientId,
-      body: null,
-      enc_version: 3,
-      media_path: uploadedPath,
-      thumbnail_path: null,
-      view_once: !!opts.viewOnce,
-      reply_to_id: opts.replyToId ?? null,
-    });
-    if (!row) throw new Error('insert_failed');
-    if (row.media_path !== uploadedPath) {
-      // نسخة سابقة وصلت والرد ضاع — امسح الرفع الزيادة بصمت
-      await deleteChatFile(bucket, uploadedPath);
-    }
+    const row = await sendSignalMessage(
+      opts.conversationId,
+      stableClientId,
+      opts.kind,
+      prepared.envelopes,
+      {
+        mediaPath: uploadedPath,
+        thumbnailPath: null,
+        viewOnce: !!opts.viewOnce,
+        replyToId: opts.replyToId ?? null,
+        voiceDuration:
+          opts.kind === 'voice' && opts.durationSec != null
+            ? Math.round(opts.durationSec)
+            : null,
+        waveform: opts.kind === 'voice' ? (opts.waveform ?? null) : null,
+      },
+    );
+    if (!row) throw new Error('send_failed');
+    // الحفظ المحلي بعد نجاح الـ RPC بس. لو الصف مكرر من محاولة
+    // سابقة وصلت وردها ضاع، الرفع الحالي بيبقى مرجع العرض
+    // المحلي عندي (الطرف وصله ظرف المحاولة الأولى) فما يتمسحش.
+    await commitPreparedLocal(prepared);
     if (caption) row.body = caption;
     if (opts.durationSec != null) row.voice_duration = opts.durationSec;
     if (opts.waveform) row.waveform = opts.waveform;
     return row;
   } catch (e) {
-    if (uploadedPath) await deleteChatFile(bucket, uploadedPath).catch(() => {});
-    if (!isRateLimitError(lastSendError)) {
-      lastSendError = `network:${e instanceof Error ? e.message : 'media_send_failed'}`;
+    // نتيجة غامضة: الإدخال ممكن يكون وصل والرد ضاع. قبل مسح
+    // الملف المرفوع نتأكد إن مفيش صف بيشاور عليه بنفس client_id؛
+    // لو الفحص نفسه فشل نسيب الملف يتيمًا بدل كسر رسالة وصلت.
+    if (uploadedPath) {
+      let existing: Message | null = null;
+      let lookupFailed = false;
+      try {
+        const { data, error } = await supabase
+          .from('messages')
+          .select('*')
+          .eq('sender_id', opts.senderId)
+          .eq('client_id', stableClientId)
+          .maybeSingle();
+        if (error) lookupFailed = true;
+        else existing = (data as Message | null) ?? null;
+      } catch {
+        lookupFailed = true;
+      }
+      if (existing && existing.media_path === uploadedPath) {
+        // الـ RPC وصل فعلًا والرد ضاع: الحفظ المحلي يكتمل هنا
+        if (prepared) await commitPreparedLocal(prepared);
+        const caption = opts.caption?.trim()
+          ? opts.caption.trim().slice(0, 500)
+          : null;
+        if (caption) existing.body = caption;
+        if (opts.durationSec != null) existing.voice_duration = opts.durationSec;
+        if (opts.waveform) existing.waveform = opts.waveform;
+        lastSendError = null;
+        return existing;
+      }
+      if (!lookupFailed) {
+        await deleteChatFile(bucket, uploadedPath).catch(() => {});
+      }
+    }
+    // خطأ الـ RPC (حظر/حد سرعة/طلب معلق) متسجل أصلًا في
+    // lastSendError وما يتكتبش فوقه بخطأ شبكة عام
+    if (!lastSendError) {
+      const msg = e instanceof Error ? e.message : 'media_send_failed';
+      lastSendError = msg.includes('signal_identity_conflict')
+        ? 'signal_identity_conflict'
+        : `network:${msg}`;
     }
     return null;
   }
@@ -1337,7 +1366,7 @@ export async function resolveEncryptedMediaUri(
       }
       uri = dest.uri;
     }
-    decryptedMediaCache.set(cacheKey, uri);
+    setCapped(decryptedMediaCache, cacheKey, uri, 100);
     return uri;
   } catch {
     return null;
@@ -1522,7 +1551,11 @@ export async function fetchConversationMedia(
 }
 
 const mediaCache = new Map<string, { url: string; at: number }>();
-registerSignedUrlClearer(() => mediaCache.clear());
+const mediaInflight = new Map<string, Promise<string | null>>();
+registerSignedUrlClearer(() => {
+  mediaCache.clear();
+  mediaInflight.clear();
+});
 
 /** رابط موقّع لعرض وسائط محادثة أو رسالة صوتية */
 export async function mediaSignedUrl(
@@ -1533,9 +1566,17 @@ export async function mediaSignedUrl(
   const key = `${bucket}:${path}`;
   const hit = mediaCache.get(key);
   if (hit && Date.now() - hit.at < 50 * 60 * 1000) return hit.url;
-  // B2 للجديد (بادئة b2/) وSupabase للقديم — نفس الكاش.
-  const url = await resolveMediaUrl(bucket, path);
-  if (!url) return null;
-  setCapped(mediaCache, key, { url, at: Date.now() });
-  return url;
+  const pending = mediaInflight.get(key);
+  if (pending) return pending;
+  const run = (async () => {
+    const url = await resolveMediaUrl(bucket, path);
+    if (url) setCapped(mediaCache, key, { url, at: Date.now() });
+    return url;
+  })();
+  mediaInflight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (mediaInflight.get(key) === run) mediaInflight.delete(key);
+  }
 }

@@ -11,15 +11,15 @@ import type { Session } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import { supabase } from '../lib/supabase';
-import { initSignal } from '../lib/signal';
-import { startRecoveryAutoRefresh } from '../lib/signalRecovery';
+import { initSignal } from '../lib/signal/signal';
+import { startRecoveryAutoRefresh } from '../lib/signal/signalRecovery';
 import type { Profile } from '../lib/types';
 import { fetchMyProfileResult } from '../services/profile';
 import { registerPushToken, unregisterPushToken } from '../services/push';
 import {
   CACHED_PROFILE_KEY,
   clearAccountLocalData,
-} from '../lib/accountCleanup';
+} from '../lib/account/accountCleanup';
 
 /** آخر ملف معروف للمستخدم، محفوظ محليًا — احتياطي لبوابة إكمال
  *  البيانات: لو جلب الملف فشل/اتأخر، البوابة بتستخدم تاريخ الميلاد
@@ -88,6 +88,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profileError, setProfileError] = useState(false);
   const [suspended, setSuspended] = useState<AuthState['suspended']>(null);
   const userIdRef = useRef<string | null>(null);
+  // جيل المصادقة: كل حدث/تحميل جديد يرفعه، فنتيجة تحميل حساب
+  // قديم خلصت متأخر ما تطبقش فوق جلسة الحساب الحالي.
+  const authGenerationRef = useRef(0);
   /** معرّف المستخدم + كل معرّفاتي + فحص "دي بتاعتي؟" */
   const activeIdentityId = profile?.id ?? '';
   const identityIds = useMemo(
@@ -119,6 +122,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loadProfile = useCallback(async (userId: string | null) => {
+    const generation = ++authGenerationRef.current;
+    const isCurrent = () =>
+      generation === authGenerationRef.current &&
+      userIdRef.current === userId;
     userIdRef.current = userId;
     if (!userId) {
       // مفيش جلسة (خروج/انتهاء بلا خروج صريح/أول فتحة بعد انتهاء):
@@ -128,6 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // supabase-js ومبيوصلش هنا بجلسة فاضية، فالأوفلاين سليم.)
       const cached = await getCachedProfile();
       if (cached?.id) await clearAccountLocalData(cached.id);
+      if (!isCurrent()) return;
       setProfile(null);
       setSuspended(null);
       setProfileError(false);
@@ -139,8 +147,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // غيره — ومحلي الحساب السابق بيتمسح قبل أي عرض للحساب الجديد
     // (تبديل مباشر أو دخول بعد انتهاء جلسة السابق).
     const cached = await getCachedProfile();
+    if (!isCurrent()) return;
     if (cached && cached.id !== userId) {
       await clearAccountLocalData(cached.id);
+      if (!isCurrent()) return;
     }
     const cachedMine = cached && cached.id === userId ? cached : null;
     if (cachedMine && !cachedMine.is_suspended) {
@@ -149,6 +159,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setProfileError(false);
     }
     const { profile: p, error } = await fetchMyProfileResult(userId);
+    if (!isCurrent()) return;
     if (error) {
       // بلا نت ومعانا نسخة محفوظة: نكمّل بيها بدل شاشة فشل الدخول
       setProfileError(!cachedMine);
@@ -173,6 +184,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { data: sub } = supabase.auth.onAuthStateChange(async (event, s) => {
       const prev = userIdRef.current;
       const next = s?.user.id ?? null;
+      // تجديد توكن لنفس الحساب ما يلغي تحميل ملف شغال
+      const eventGeneration =
+        event === 'SIGNED_OUT' || prev !== next
+          ? ++authGenerationRef.current
+          : authGenerationRef.current;
       setSession(s);
       // انتهاء جلسة بلا خروج صريح (refresh مرفوض/جلسة اتشالت
       // خادميًا) بييجي SIGNED_OUT من supabase-js — حتى لو التطبيق
@@ -189,10 +205,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           await clearAccountLocalData(target);
         }
       }
+      if (eventGeneration !== authGenerationRef.current) return;
       if (next !== prev || event === 'SIGNED_OUT') {
         await loadProfile(next);
       }
-      setLoading(false);
+      if (mounted) setLoading(false);
     });
     return () => {
       mounted = false;
@@ -201,8 +218,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [loadProfile]);
 
   const refreshProfile = useCallback(async (): Promise<boolean> => {
-    if (!userIdRef.current) return false;
-    const { profile: p, error } = await fetchMyProfileResult(userIdRef.current);
+    const uid = userIdRef.current;
+    if (!uid) return false;
+    const generation = authGenerationRef.current;
+    const { profile: p, error } = await fetchMyProfileResult(uid);
+    if (
+      generation !== authGenerationRef.current ||
+      userIdRef.current !== uid
+    ) {
+      return false;
+    }
     setProfileError(error);
     if (error) return false;
     applyProfile(p);
@@ -244,13 +269,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     const uid = userIdRef.current;
+    authGenerationRef.current++;
     if (uid) await unregisterPushToken(uid);
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      // الخادم رفض/الشبكة وقعت: خروج محلي صريح بدل تجاهل الفشل
+      // ومسح محلي فوق جلسة لسه عايشة على الجهاز.
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    }
     setProfile(null);
     setSuspended(null);
     setSession(null);
     // عزل الحساب: المحفوظ المحلي بتاع الحساب الخارج يتمسح (كاش
     // تبويبات/شات/مسودات/طابور/ملف) فما يفضلش على الجهاز لغيره.
+    userIdRef.current = null;
     await clearAccountLocalData(uid);
   }, []);
 

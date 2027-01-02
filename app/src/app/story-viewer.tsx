@@ -3,6 +3,7 @@ import {
   Animated,
   Easing,
   type GestureResponderEvent,
+  Keyboard,
   ScrollView,
   StyleSheet,
   Text,
@@ -27,6 +28,7 @@ import Reanimated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
@@ -37,17 +39,19 @@ import { celebrateLike } from '../components/LikeCelebration';
 import { formatTimeAr } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
-import { focusComposerInput } from '../lib/focusComposer';
-import { useComposerBottomMargin } from '../lib/composerKeyboardMargin';
+import { focusComposerInput } from '../lib/composer/focusComposer';
+import { useComposerBottomMargin } from '../lib/composer/composerKeyboardMargin';
 import type { Story } from '../lib/types';
 import {
   addStoryComment,
   deleteStory,
+  fetchMyViewedStoryIds,
   fetchStories,
   getStoryComments,
   getStoryLikeState,
   getStoryStats,
   isStoryBackgroundCaption,
+  legacySharedStoryBody,
   storyBackgroundFromCaption,
   storyPostIdFromCaption,
   recordStoryView,
@@ -58,7 +62,12 @@ import {
 } from '../services/stories';
 import { avatarSignedUrl } from '../services/profile';
 import { fetchPublicProfile } from '../services/social';
-import { getOrCreateConversation, sendTextMessage } from '../services/chat';
+import {
+  getLastChatSendError,
+  getOrCreateConversation,
+  isSignalUpdateRequiredError,
+  sendTextMessage,
+} from '../services/chat';
 import { fonts, radius, spacing } from '../theme';
 import { VideoPlaceholder } from '../components/VideoPlaceholder';
 
@@ -73,7 +82,7 @@ function StoryVideo() {
   return <VideoPlaceholder style={StyleSheet.absoluteFill} />;
 }
 
-/** عارض قصص مستخدم واحد: تقدم تلقائي + تنقل باللمس */
+/** عارض الستوري: تقدم تلقائي + تنقل باللمس، وبين الأشخاص زي واتساب */
 export default function StoryViewer() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -93,6 +102,9 @@ export default function StoryViewer() {
   // رابط الوسائط مربوط بمعرّف قصته: رابط قصة سابقة ما يتعرضش
   // تحت قصة جديدة لحد ما رابطها هي يوصل
   const [media, setMedia] = useState<{ id: string; url: string } | null>(null);
+  // روابط موقّعة محفوظة: التنقل لستوري اتجهزت قبل كده فوري من غير
+  // انتظار طلب شبكة جديد عند كل دوسة
+  const signedUrlCacheRef = useRef(new Map<string, string>());
   // رابط وسائط القصة دي اتحسم وفشل — بدل «…» لحد ما الشريط يخلص
   const [mediaFailedId, setMediaFailedId] = useState<string | null>(null);
   // قصص الصور اللي صورتها اتحمّلت فعلًا — مؤقّت القصة ما يبدأش
@@ -129,6 +141,22 @@ export default function StoryViewer() {
     },
     [],
   );
+  // إغلاق الكيبورد على أندرويد ما بيعملش blur لصندوق التعليق
+  // دايمًا، فكانت حالة التركيز تفضل true والستوري واقفة للأبد.
+  // الإيقاف للكتابة بس: أول ما الكيبورد يقفل نلغي التركيز
+  // صراحة فيرجع شريط التقدم يمشي من نفس النقطة.
+  const resumeAfterComment = useCallback(() => {
+    commentInputRef.current?.blur();
+    setCommentFocused(false);
+  }, []);
+  useEffect(() => {
+    const hideSub = Keyboard.addListener('keyboardDidHide', resumeAfterComment);
+    const willHideSub = Keyboard.addListener('keyboardWillHide', resumeAfterComment);
+    return () => {
+      hideSub.remove();
+      willHideSub.remove();
+    };
+  }, [resumeAfterComment]);
   // قلب القصة: مرآة فورية للحالة + طابور كتابات متسلسل — الضغطات
   // السريعة بتتنفذ بالترتيب على السيرفر وآخر رد هو المعتمد،
   // فالعدد عمره ما يتلخبط من سباق طلبات متوازية.
@@ -162,6 +190,8 @@ export default function StoryViewer() {
   // وقبل كده بترجع مكانها بنابض.
   const { height: winH } = useWindowDimensions();
   const dragY = useSharedValue(0);
+  // انتقال بين الأشخاص: انزلاق أفقي هادي من جهة التنقّل
+  const personX = useSharedValue(0);
   const dismissDragRef = useRef(false);
   const dismissStartYRef = useRef(0);
   const bottomBarTopRef = useRef(Number.POSITIVE_INFINITY);
@@ -171,8 +201,10 @@ export default function StoryViewer() {
   // فالكيبورد كان بيغطي الكلام وزر الإرسال.
   const composerMarginStyle = useComposerBottomMargin(insets.bottom + 10);
   const dismissStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: dragY.value }],
-    opacity: interpolate(dragY.value, [0, winH * 0.6], [1, 0.35], 'clamp'),
+    transform: [{ translateY: dragY.value }, { translateX: personX.value }],
+    opacity:
+      interpolate(dragY.value, [0, winH * 0.6], [1, 0.35], 'clamp') *
+      interpolate(Math.abs(personX.value), [0, 56], [1, 0.55], 'clamp'),
   }));
   // كولباكات الـ Pan دي إيفنت هاندلرز بتتنفذ عند اللمس (بعد الريندر)،
   // مش أثناءه — الـ lint مبيقدرش يفرّقها عن طريق سلسلة الـ builder
@@ -205,6 +237,132 @@ export default function StoryViewer() {
     });
   /* eslint-enable react-hooks/refs, react-hooks/immutability */
 
+  // --- التنقّل بين الأشخاص (زي واتساب) ---
+  // كل الأشخاص اللي عندهم ستوري نشطة، بنفس ترتيب صف الستوري في
+  // الرئيسية: قصتي أولًا، ثم اللي فيه جديد ما شفتهوش، ثم اللي اتشاف
+  // كله — والترتيب الأصلي ثابت جوّه كل مجموعة. خلصت ستوريهات شخص
+  // (تلقائي أو بدوسة) → اللي بعده على طول، والدوسة للرجوع من أول
+  // ستوري → الشخص اللي قبله (آخر ستوري عنده)، وآخر شخص → خروج.
+  type StoryPerson = { userId: string; stories: Story[] };
+  const peopleRef = useRef<StoryPerson[]>([]);
+  const personIdxRef = useRef(0);
+  const currentPersonIdRef = useRef<string | null>(null);
+  // اللي شفته (من السيرفر + جلسة المشاهدة دي) — الدخول على شخص
+  // بيبدأ من أول ستوري ما شفتهاش، ولو كله اتشاف من الأول.
+  const viewedIdsRef = useRef(new Set<string>());
+  const personInfoCacheRef = useRef(
+    new Map<string, { name: string; avatar: string | null }>(),
+  );
+  const personInfoPendingRef = useRef(
+    new Map<string, Promise<{ name: string; avatar: string | null }>>(),
+  );
+  // الفتح الأول بس بيحترم storyId/أول غير مشاهَدة؛ إعادة الجلب عند
+  // الرجوع من بروفايل/منشور بتحافظ على الشخص والقصة الحاليين حتى
+  // لو كنا انتقلنا لشخص تاني غير اللي اتفتح العارض عليه.
+  const initialOpenedRef = useRef(false);
+  const meId = me?.id;
+
+  const firstUnseenIdx = useCallback(
+    (person: StoryPerson) => {
+      if (isMyIdentityId(person.userId)) return 0;
+      const i = person.stories.findIndex((st) => !viewedIdsRef.current.has(st.id));
+      return i >= 0 ? i : 0;
+    },
+    [isMyIdentityId],
+  );
+
+  // اسم/صورة شخص: لقطة الكاتب المجمّدة من صف الستوري بتتفضّل على
+  // الحلّ الحي من الملف، والنتيجة بتتخزّن فالانتقال لشخص اتجهّز
+  // قبل كده فوري من غير وميض اسم الشخص اللي قبله.
+  const resolvePersonInfo = useCallback((person: StoryPerson) => {
+    const cached = personInfoCacheRef.current.get(person.userId);
+    if (cached) return Promise.resolve(cached);
+    const pending = personInfoPendingRef.current.get(person.userId);
+    if (pending) return pending;
+    const promise = (async () => {
+      const snap = person.stories[0];
+      let info = { name: '', avatar: null as string | null };
+      try {
+        if (snap?.shown_name) {
+          info = {
+            name: snap.shown_name,
+            avatar: await avatarSignedUrl(snap.author_avatar_url ?? null),
+          };
+        } else {
+          const pub = await fetchPublicProfile(person.userId);
+          if (pub) {
+            info = {
+              name: pub.shown_name,
+              avatar: await avatarSignedUrl(pub.avatar_url),
+            };
+          }
+        }
+      } catch {
+        // الاسم/الصورة يفضلوا فاضيين عند فشل الشبكة — الستوري نفسها شغالة
+      }
+      personInfoCacheRef.current.set(person.userId, info);
+      personInfoPendingRef.current.delete(person.userId);
+      return info;
+    })();
+    personInfoPendingRef.current.set(person.userId, promise);
+    return promise;
+  }, []);
+
+  const showPersonInfo = useCallback(
+    (person: StoryPerson) => {
+      const cached = personInfoCacheRef.current.get(person.userId);
+      if (cached) {
+        setName(cached.name);
+        setAvatar(cached.avatar);
+        return;
+      }
+      setName('');
+      setAvatar(null);
+      void resolvePersonInfo(person).then((info) => {
+        // وصلت بعد ما انتقلنا لشخص تاني: ما تكتبش فوق اسمه
+        if (peopleRef.current[personIdxRef.current]?.userId !== person.userId) return;
+        setName(info.name);
+        setAvatar(info.avatar);
+      });
+    },
+    [resolvePersonInfo],
+  );
+
+  /** الانتقال لشخص تاني بانزلاق هادي من جهة التنقّل.
+   *  direction: 1 = اللي بعده، -1 = اللي قبله. */
+  const goToPerson = useCallback(
+    (targetIdx: number, entryIdx: number, direction: 1 | -1) => {
+      const person = peopleRef.current[targetIdx];
+      if (!person || !person.stories.length) return false;
+      personIdxRef.current = targetIdx;
+      currentPersonIdRef.current = person.userId;
+      showPersonInfo(person);
+      setStories(person.stories);
+      setIdx(Math.min(Math.max(entryIdx, 0), person.stories.length - 1));
+      // الدخول من جهة «التالي» في اتجاه القراءة (عربي: من الشمال)
+      // قيمة مشتركة للأنيميشن — تعديلها مقصود برّه الريندر
+      /* eslint-disable react-hooks/immutability */
+      personX.value = direction * (isAppRTL() ? -56 : 56);
+      personX.value = withTiming(0, { duration: 260 });
+      /* eslint-enable react-hooks/immutability */
+      return true;
+    },
+    [personX, showPersonInfo],
+  );
+
+  const goNextPerson = useCallback(() => {
+    const next = peopleRef.current[personIdxRef.current + 1];
+    if (!next) return false;
+    return goToPerson(personIdxRef.current + 1, firstUnseenIdx(next), 1);
+  }, [firstUnseenIdx, goToPerson]);
+
+  const goPrevPerson = useCallback(() => {
+    const prev = peopleRef.current[personIdxRef.current - 1];
+    if (!prev) return false;
+    // الرجوع المستمر: آخر ستوري عند الشخص اللي قبله
+    return goToPerson(personIdxRef.current - 1, prev.stories.length - 1, -1);
+  }, [goToPerson]);
+
   const load = useCallback(async () => {
     // من غير معرّف مستخدم مفيش قصة تتجاب — حالة منتهية/غير موجودة
     // صريحة بدل «…» ما بتخلصش
@@ -213,40 +371,82 @@ export default function StoryViewer() {
       return;
     }
     try {
-    const all = await fetchStories();
-    const mine = all.filter((s) => s.user_id === userId);
-    setStories(mine);
-    setLoaded(true);
-    setLoadError(false);
-    // فتح على قصة معينة (من إشعار مثلًا) بدل أول قصة
-    if (storyId) {
-      const i = mine.findIndex((s) => s.id === storyId);
-      if (i >= 0) {
-        setIdx(i);
-        setStoryMissing(false);
+      const [all, viewed] = await Promise.all([
+        fetchStories(),
+        meId
+          ? fetchMyViewedStoryIds(meId).catch(() => new Set<string>())
+          : Promise.resolve(new Set<string>()),
+      ]);
+      // مشاهدات الجلسة دي ما تضيعش لو إعادة الجلب رجعت أقدم منها
+      for (const id of viewed) viewedIdsRef.current.add(id);
+      for (const id of viewedRef.current) viewedIdsRef.current.add(id);
+      const byUser = new Map<string, Story[]>();
+      for (const st of all) {
+        const arr = byUser.get(st.user_id) ?? [];
+        arr.push(st);
+        byUser.set(st.user_id, arr);
+      }
+      const people: StoryPerson[] = [...byUser.entries()]
+        .map(([uid, arr]) => ({ userId: uid, stories: arr }))
+        .sort((a, b) => {
+          const aMine = isMyIdentityId(a.userId);
+          const bMine = isMyIdentityId(b.userId);
+          const aUnseen =
+            aMine || a.stories.some((st) => !viewedIdsRef.current.has(st.id));
+          const bUnseen =
+            bMine || b.stories.some((st) => !viewedIdsRef.current.has(st.id));
+          return Number(bMine) - Number(aMine) || Number(bUnseen) - Number(aUnseen);
+        });
+      peopleRef.current = people;
+      // إعادة جلب بعد انتقال لشخص تاني: نفضل عنده، مش نرجع للي
+      // اتفتح العارض عليه أصلًا
+      const keepUserId = initialOpenedRef.current
+        ? (currentPersonIdRef.current ?? userId)
+        : userId;
+      const targetIdx = people.findIndex((person) => person.userId === keepUserId);
+      if (targetIdx < 0) {
+        setStories([]);
+        setLoaded(true);
+        setLoadError(false);
+        if (storyId && !initialOpenedRef.current) setStoryMissing(true);
+        initialOpenedRef.current = true;
+        return;
+      }
+      personIdxRef.current = targetIdx;
+      currentPersonIdRef.current = people[targetIdx].userId;
+      const person = people[targetIdx];
+      setStories(person.stories);
+      setLoaded(true);
+      setLoadError(false);
+      if (!initialOpenedRef.current) {
+        initialOpenedRef.current = true;
+        if (storyId) {
+          // فتح على قصة معينة (من إشعار مثلًا) بدل أول غير مشاهَدة
+          const i = person.stories.findIndex((st) => st.id === storyId);
+          if (i >= 0) {
+            setIdx(i);
+            setStoryMissing(false);
+          } else {
+            setStoryMissing(true);
+          }
+        } else {
+          setIdx(firstUnseenIdx(person));
+          setStoryMissing(false);
+        }
       } else {
-        setStoryMissing(true);
+        // نفس القصة المعروضة تفضل معروضة بعد إعادة الجلب
+        const curId = currentStoryIdRef.current;
+        const i = curId ? person.stories.findIndex((st) => st.id === curId) : -1;
+        if (i >= 0) setIdx(i);
+        else setIdx((prev) => Math.min(prev, person.stories.length - 1));
       }
-    }
-    // لقطة الكاتب المجمّدة من صف الستوري (لو الهجرة أضافتها) بتتفضّل
-    // على الحلّ الحي من الملف — وإلا السلوك القديم زي ما هو.
-    const snap = mine[0];
-    if (snap?.shown_name) {
-      setName(snap.shown_name);
-      setAvatar(await avatarSignedUrl(snap.author_avatar_url ?? null));
-    } else {
-      const pub = await fetchPublicProfile(userId);
-      if (pub) {
-        setName(pub.shown_name);
-        setAvatar(await avatarSignedUrl(pub.avatar_url));
-      }
-    }
+      showPersonInfo(person);
     } catch {
       // فشل الشبكة: الستوريهات المعروضة تفضل، ولو لسه مفيش قصة
       // معروضة تظهر حالة خطأ بإعادة محاولة بدل «…» للأبد
       setLoadError(true);
     }
-  }, [userId, storyId]);
+  }, [userId, storyId, meId, isMyIdentityId, firstUnseenIdx, showPersonInfo]);
 
   useFocusEffect(
     useCallback(() => {
@@ -263,7 +463,14 @@ export default function StoryViewer() {
   useEffect(() => {
     let live = true;
     if (current?.type === 'image') {
+      const cached = signedUrlCacheRef.current.get(current.id);
+      if (cached) {
+        setMedia({ id: current.id, url: cached });
+        setMediaFailedId((prev) => (prev === current.id ? null : prev));
+        return () => { live = false; };
+      }
       storySignedUrl(current.media_path).then((u) => {
+        if (u) signedUrlCacheRef.current.set(current.id, u);
         if (!live) return;
         setMedia(u ? { id: current.id, url: u } : null);
         // الرابط اتحسم ومفيش رابط: فشل صريح بدل «…» لحد آخر الشريط
@@ -273,13 +480,38 @@ export default function StoryViewer() {
         if (live) setMediaFailedId(current.id);
       });
     } else {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setMedia(null);
     }
     return () => {
       live = false;
     };
   }, [current]);
+
+  // تجهيز الستوري اللي قبل واللي بعد (رابط موقّع + صورة) في الخلفية،
+  // فالدوسة للتنقل تلاقي الصورة جاهزة بدل «…» وانتظار الشبكة
+  useEffect(() => {
+    // حدود الأشخاص كمان: آخر ستوري عند اللي قبله وأول غير مشاهَدة
+    // عند اللي بعده، مع اسم/صورة الجيران — الانتقال بين الأشخاص
+    // يلاقي كل حاجة جاهزة من غير انتظار شبكة ولا وميض اسم
+    const prevPerson = peopleRef.current[personIdxRef.current - 1];
+    const nextPerson = peopleRef.current[personIdxRef.current + 1];
+    if (prevPerson) void resolvePersonInfo(prevPerson);
+    if (nextPerson) void resolvePersonInfo(nextPerson);
+    const boundary = [
+      prevPerson?.stories[prevPerson.stories.length - 1],
+      nextPerson ? nextPerson.stories[firstUnseenIdx(nextPerson)] : undefined,
+    ];
+    for (const n of [stories[idx - 1], stories[idx + 1], ...boundary]) {
+      if (!n || n.type !== 'image' || signedUrlCacheRef.current.has(n.id)) continue;
+      void storySignedUrl(n.media_path)
+        .then((u) => {
+          if (!u) return;
+          signedUrlCacheRef.current.set(n.id, u);
+          void ExpoImage.prefetch(u);
+        })
+        .catch(() => {});
+    }
+  }, [stories, idx, firstUnseenIdx, resolvePersonInfo]);
 
   // تفاعلات القصة الحالية: سجّل المشاهدة مرة واحدة، وحمّل القلب/التعليقات/الإحصائيات
   useEffect(() => {
@@ -289,6 +521,7 @@ export default function StoryViewer() {
     const isMine = isMyIdentityId(current.user_id);
     if (!isMine && !viewedRef.current.has(current.id)) {
       viewedRef.current.add(current.id);
+      viewedIdsRef.current.add(current.id);
       void recordStoryView(current.id);
     }
     let live = true;
@@ -362,86 +595,134 @@ export default function StoryViewer() {
   const HOLD_TAP_MS = 250;
   const holdZoneRef = useRef<'start' | 'center' | 'end'>('center');
   const holdPressAtRef = useRef(0);
-  // دوسة مزدوجة على الستوري = لايك + احتفال بسيط (قلب صغير
-  // وجزئيات قليلة) من مكان الصباع — قرار Alex. الدوسة الواحدة
-  // بتستنى لحظة صغيرة عشان لو جت تانية وراها ما تتنقلش،
-  // والضغطة المطولة إيقاف مؤقت زي ما هي من غير لايك.
-  const DOUBLE_TAP_MS = 320;
-  const lastTapRef = useRef<{ at: number; storyId: string } | null>(null);
-  const pendingNavRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // دوسة مزدوجة على الستوري = لايك + احتفال بسيط من مكان الصباع
+  // (قرار Alex) — من غير ما الدوسة الواحدة تستنى: التنقل بيحصل
+  // فورًا عند رفع الصباع، ولو جت دوسة تانية بسرعة بنرجع للستوري
+  // الأصلية ونعمل عليها لايك بدل ما نتنقل مرتين. مفيش أي انتظار
+  // في أي دوسة، والضغطة المطولة إيقاف مؤقت من غير لايك.
+  const DOUBLE_TAP_MS = 300;
+  const lastTapRef = useRef<{
+    at: number;
+    storyId: string;
+    authorId: string;
+    fromIdx: number;
+    fromPersonIdx: number;
+    /** المؤشر بعد تنقّل الدوسة الأولى — الرجوع منه عند الدوسة التانية */
+    landedIdx: number | null;
+    landedPersonIdx: number | null;
+  } | null>(null);
   // معالج اللايك بالدوسة المزدوجة بيتركّب تحت بعد تعريف
   // onToggleLike — لايك بس، عمره ما يلغي لايك موجود.
-  const doubleTapLikeRef = useRef<() => void>(() => {});
-  const cancelPendingNav = useCallback(() => {
-    if (pendingNavRef.current) {
-      clearTimeout(pendingNavRef.current);
-      pendingNavRef.current = null;
-    }
-  }, []);
-  useEffect(
-    () => () => {
-      cancelPendingNav();
-    },
-    [cancelPendingNav],
-  );
-  // قصة جديدة (تنقّل/تقدم تلقائي): أي دوسة معلّقة من القصة
-  // اللي فاتت تتلغي، فما تتنقلش ولا تعمل لايك بالغلط.
-  useEffect(() => {
-    cancelPendingNav();
-    lastTapRef.current = null;
-  }, [idx, cancelPendingNav]);
+  const doubleTapLikeRef = useRef<(storyId: string, authorId: string) => void>(() => {});
+  // (lastTap ما بيتمسحش مع تغيّر المؤشر: هو نفسه اللي بيكشف
+  // الدوسة التانية بعد تنقّل فوري ويرجع للستوري الأصلية للايك)
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdingRef = useRef(false);
   const holdGrant = (zone: 'start' | 'center' | 'end') => {
     holdZoneRef.current = zone;
     holdPressAtRef.current = Date.now();
-    setHolding(true);
+    // الإيقاف المؤقت ما يفعّلش حالة (وإعادة رسم الشاشة كلها مع
+    // البلور) إلا لو الصباع فضل فعلًا: الدوسة السريعة بتتنقل من
+    // غير ما توقف الشريط وتعيد تشغيله. قرب نهاية الستوري بنوقف
+    // فورًا عشان التقدم التلقائي ما يسبقش الصباع.
+    const run = barRunRef.current;
+    const remainingMs = run ? run.duration - (Date.now() - run.startedAt) : STORY_MS;
+    if (remainingMs < 300) {
+      holdingRef.current = true;
+      setHolding(true);
+      return;
+    }
+    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = setTimeout(() => {
+      holdTimerRef.current = null;
+      holdingRef.current = true;
+      setHolding(true);
+    }, 160);
   };
   const holdRelease = (e?: GestureResponderEvent) => {
     const pressMs = Date.now() - holdPressAtRef.current;
-    setHolding(false);
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (holdingRef.current) {
+      holdingRef.current = false;
+      setHolding(false);
+    }
     // سحبة إغلاق لتحت حصلت — متتنقلش لقصة تانية بالغلط عند الإفلات
     if (dismissDragRef.current) {
       dismissDragRef.current = false;
-      cancelPendingNav();
       lastTapRef.current = null;
       return;
     }
     // ضغطة مطولة = إيقاف مؤقت بس، لا تنقّل ولا لايك
-    if (pressMs >= HOLD_TAP_MS || !current) return;
+    if (pressMs >= HOLD_TAP_MS || !current) {
+      lastTapRef.current = null;
+      return;
+    }
     const now = Date.now();
     const last = lastTapRef.current;
-    if (last && last.storyId === current.id && now - last.at <= DOUBLE_TAP_MS) {
-      // دوسة تانية سريعة: إلغاء تنقّل الدوسة الأولى، واحتفال
-      // بسيط من مكان الصباع + لايك (من غير إلغاء لو موجود)
-      cancelPendingNav();
+    if (last && now - last.at <= DOUBLE_TAP_MS) {
+      // دوسة تانية سريعة = لايك على ستوري الدوسة الأولى: نرجع
+      // لها لو الدوسة الأولى نقّلتنا منها، واحتفال بسيط من مكان
+      // الصباع (من غير إلغاء لو اللايك موجود)
       lastTapRef.current = null;
-      // قصتي أنا: لا احتفال ولا لايك
-      if (isMyIdentityId(current.user_id)) return;
+      if (
+        last.landedPersonIdx !== null &&
+        last.landedPersonIdx !== last.fromPersonIdx &&
+        personIdxRef.current === last.landedPersonIdx
+      ) {
+        // الدوسة الأولى عدّت لشخص تاني: نرجع للشخص الأصلي وستوريه
+        goToPerson(last.fromPersonIdx, last.fromIdx, last.fromPersonIdx > last.landedPersonIdx ? 1 : -1);
+      } else if (last.landedIdx !== null && last.landedIdx !== last.fromIdx && idx === last.landedIdx) {
+        setIdx(last.fromIdx);
+      }
+      if (isMyIdentityId(last.authorId)) return;
       const x = e?.nativeEvent.pageX;
       const y = e?.nativeEvent.pageY;
       if (typeof x === 'number' && typeof y === 'number') {
         celebrateLike(x, y, true);
       }
-      doubleTapLikeRef.current();
+      doubleTapLikeRef.current(last.storyId, last.authorId);
       return;
     }
-    lastTapRef.current = { at: now, storyId: current.id };
     const zone = holdZoneRef.current;
     const fromIdx = idx;
+    const fromPersonIdx = personIdxRef.current;
     const total = stories.length;
-    const fromStoryId = current.id;
-    cancelPendingNav();
-    pendingNavRef.current = setTimeout(() => {
-      pendingNavRef.current = null;
+    let landedIdx: number | null = null;
+    let landedPersonIdx: number | null = null;
+    // تنقّل فوري عند رفع الصباع — مفيش انتظار لدوسة تانية
+    if (zone === 'start' && fromIdx > 0) {
+      landedIdx = fromIdx - 1;
+      setIdx(landedIdx);
+    } else if (zone === 'start' && goPrevPerson()) {
+      // أول ستوري: دوسة الرجوع تودّي للشخص اللي قبله
+      landedPersonIdx = personIdxRef.current;
+      landedIdx = peopleRef.current[landedPersonIdx].stories.length - 1;
+    } else if (zone === 'end' && fromIdx < total - 1) {
+      landedIdx = fromIdx + 1;
+      setIdx(landedIdx);
+    } else if (zone === 'end' && goNextPerson()) {
+      // آخر ستوري عند الشخص ده: اللي بعده على طول (زي واتساب)
+      landedPersonIdx = personIdxRef.current;
+      landedIdx = firstUnseenIdx(peopleRef.current[landedPersonIdx]);
+    } else if (zone === 'end') {
+      // آخر ستوري عند آخر شخص: خروج فوري برضه — مفيش أي انتظار
+      // لدوسة مزدوجة في أي حتة
+      router.back();
       lastTapRef.current = null;
-      // القصة اتغيرت في النص (تقدم تلقائي/إعادة جلب): ما نتنقلش
-      if (currentStoryIdRef.current !== fromStoryId) return;
-      if (zone === 'start') {
-        if (fromIdx > 0) setIdx(fromIdx - 1);
-      } else if (zone === 'end') {
-        if (fromIdx < total - 1) setIdx(fromIdx + 1);
-        else router.back();
-      }
-    }, DOUBLE_TAP_MS);
+      return;
+    }
+    lastTapRef.current = {
+      at: now,
+      storyId: current.id,
+      authorId: current.user_id,
+      fromIdx,
+      fromPersonIdx,
+      landedIdx,
+      landedPersonIdx,
+    };
   };
   const holdTerminate = () => {
     // النظام قتل اللمسة من برّه — عاملها زي الإفلات
@@ -477,7 +758,8 @@ export default function StoryViewer() {
       barRunRef.current = null;
       barValueRef.current = 1;
       if (idx < stories.length - 1) setIdx(idx + 1);
-      else router.back();
+      // خلصت ستوريهات الشخص ده: اللي بعده على طول، وآخر شخص خروج
+      else if (!goNextPerson()) router.back();
     });
     return () => {
       // إيقاف/إعادة تشغيل: التقدم الحقيقي من الوقت المنقضي،
@@ -491,22 +773,22 @@ export default function StoryViewer() {
     };
     // currentId مش current: إعادة جلب نفس القصة (رجوع من بروفايل)
     // ما تعيدش تشغيل الشريط من قيمة قديمة وتمدد مدة العرض.
-  }, [idx, paused, stories.length, currentId, barAnim, storyMissing]);
+  }, [idx, paused, stories.length, currentId, barAnim, storyMissing, goNextPerson]);
 
   /** قلب / إلغاء قلب — تحديث متفائل فوري، والكتابات بتتسلسل
    *  في طابور واحد: ضغطات سريعة ما تبعتش طلبات متوازية تتسابق
    *  على العدد، وآخر رد من السيرفر هو الحالة المعتمدة. */
-  const onToggleLike = () => {
-    if (!current) return;
-    const storyId = current.id;
+  const onToggleLike = (targetId?: string) => {
+    const storyId = targetId ?? current?.id;
+    if (!storyId) return;
     const base =
       likeRef.current.storyId === storyId
         ? likeRef.current
-        : { storyId, liked };
+        : { storyId, liked: currentStoryIdRef.current === storyId ? liked : false };
     const next = { storyId, liked: !base.liked };
     likeRef.current = next;
     likeKnownRef.current = storyId;
-    setLiked(next.liked);
+    if (currentStoryIdRef.current === storyId) setLiked(next.liked);
     likePendingRef.current += 1;
     likeChainRef.current = likeChainRef.current.then(async () => {
       let res: { liked: boolean } | null = null;
@@ -554,15 +836,14 @@ export default function StoryViewer() {
   // لايك الدوسة المزدوجة: قصتي أنا ما يتعملش عليها لايك،
   // ولو اللايك موجود أصلًا الاحتفال بس — عمره ما يلغي.
   useEffect(() => {
-    doubleTapLikeRef.current = () => {
-      if (!current || isMyIdentityId(current.user_id)) return;
-      const storyId = current.id;
+    doubleTapLikeRef.current = (storyId, authorId) => {
+      if (isMyIdentityId(authorId)) return;
       if (likeKnownRef.current === storyId) {
         const base =
           likeRef.current.storyId === storyId
             ? likeRef.current
-            : { storyId, liked };
-        if (!base.liked) onToggleLike();
+            : { storyId, liked: currentStoryIdRef.current === storyId ? liked : false };
+        if (!base.liked) onToggleLike(storyId);
         return;
       }
       // الحالة لسه مش معروفة: نجلبها الأول، فدوسة مزدوجة على
@@ -577,11 +858,10 @@ export default function StoryViewer() {
             }
             return;
           }
-          if (currentStoryIdRef.current !== storyId) return;
           if (likePendingRef.current > 0 || likeKnownRef.current === storyId) return;
           likeRef.current = { storyId, liked: false };
           likeKnownRef.current = storyId;
-          onToggleLike();
+          onToggleLike(storyId);
         })
         .catch(() => {});
     };
@@ -651,10 +931,16 @@ export default function StoryViewer() {
    *  كارت منشور مشترك لستوري بيخزن علامة darklink-post:<id> هنا:
    *  ما تتعرضش كنص، وزرار «عرض المنشور» بيفتح المنشور نفسه. */
   const rawCaption = current.caption ?? null;
-  const sharedPostId = storyPostIdFromCaption(rawCaption);
+  // ستوري مشاركة قديمة: سطر «من فلان على DARKLINK: رابط» كان
+  // مخزن في النص نفسه — يتشال من العرض بس، والمنشور يفتح بالزرار
+  const legacyBody = legacySharedStoryBody(current.body);
+  const storyText = legacyBody.text;
+  const sharedPostId = storyPostIdFromCaption(rawCaption) ?? legacyBody.postId;
   // علامات داخلية (منشور/خلفية) ما تتعرضش كنص أبدًا
   const caption =
-    sharedPostId || isStoryBackgroundCaption(rawCaption) ? null : rawCaption;
+    sharedPostId || isStoryBackgroundCaption(rawCaption)
+      ? null
+      : legacySharedStoryBody(rawCaption).text || null;
 
   /** فتح قائمة اللي عجبتهم القصة */
   const openLikers = () => {
@@ -676,7 +962,8 @@ export default function StoryViewer() {
   };
 
   const onSendComment = async () => {
-    if (!current || commentSendingRef.current) return;
+    // المالك ما بيعلّقش على ستوريه — إحصائيات وقوائم بس
+    if (!current || mine || commentSendingRef.current) return;
     if (!commentText.trim()) {
       focusComposerInput(commentInputRef);
       return;
@@ -700,16 +987,11 @@ export default function StoryViewer() {
     }
     // امسح بس لو النص ما اتغيرش أثناء الإرسال (كتابة جديدة تفضل)
     setCommentText((prev) => (prev.trim() === body ? '' : prev));
+    // بعد الإرسال الستوري تكمل لوحدها — ما تفضلش واقفة
+    // مستنية قفل الكيبورد يدويًا.
+    Keyboard.dismiss();
+    resumeAfterComment();
     // المعلّق نفسه ما بيشوفش تعليقات الستوري — صاحبها بس.
-    if (mine) {
-      try {
-        setComments(await getStoryComments(storyId));
-        const s = await getStoryStats(storyId);
-        if (s) setStatsState({ id: storyId, stats: s });
-      } catch {
-        // التعليقات/الإحصائيات المعروضة تفضل عند فشل إعادة الجلب
-      }
-    }
   };
 
   /** رد خاص على القصة: نفس النص بيتبعت رسالة خاصة لصاحب القصة
@@ -717,7 +999,7 @@ export default function StoryViewer() {
    *  حارس busy فوري يمنع الإرسال المزدوج، والتأكيد هادي بيظهر
    *  فوق الشريط ويختفي لوحده بدل تنبيه بيقطع المشاهدة. */
   const onReplyDM = async () => {
-    if (!current || !me || dmSendingRef.current) return;
+    if (!current || !me || mine || dmSendingRef.current) return;
     // ضغطة «رد» من غير نص: الكيبورد يطلع فورًا للكتابة (كانت
     // ضغطة صامتة بلا أي أثر) — اقفل أي ورقة الأول وبعدين ركّز
     // بنفس تركيز رد الشات القوي.
@@ -752,10 +1034,17 @@ export default function StoryViewer() {
     if (sent) {
       // امسح بس لو النص ما اتغيرش أثناء الإرسال (كتابة جديدة تفضل)
       setCommentText((prev) => (prev.trim() === body ? '' : prev));
+      Keyboard.dismiss();
+      resumeAfterComment();
       showDmNotice('success', t('misc.storyReplySent'));
     } else {
       // النص يفضل في الصندوق زي ما هو لإعادة المحاولة
-      showDmNotice('error', t('misc.storyReplyFailed'));
+      showDmNotice(
+        'error',
+        isSignalUpdateRequiredError(getLastChatSendError())
+          ? t('chat.peerUpdateRequired')
+          : t('misc.storyReplyFailed'),
+      );
     }
   };
 
@@ -798,7 +1087,7 @@ export default function StoryViewer() {
           onPress={() =>
             mine
               ? router.navigate('/(tabs)/profile')
-              : router.push({ pathname: '/user/[id]', params: { id: userId } })
+              : router.push({ pathname: '/user/[id]', params: { id: current.user_id } })
           }>
           <Avatar uri={avatar} name={name} size={36} />
           <View style={styles.headerPersonText}>
@@ -859,7 +1148,7 @@ export default function StoryViewer() {
                 styles.textBox,
                 { paddingTop: insets.top + 96, paddingBottom: 124 },
               ]}>
-              <Text style={[styles.storyText, { color: bg.text }]}>{current.body}</Text>
+              <Text style={[styles.storyText, { color: bg.text }]}>{storyText}</Text>
             </LinearGradient>
           );
         })()
@@ -952,11 +1241,12 @@ export default function StoryViewer() {
             </View>
           </View>
         ) : null}
-        {/* صندوق كتابة أكبر لأي ستوري (بتاعتي أو بتاعة غيري) +
-            مجموعة متقاربة جنبه: قلب/تعليق/رد للمشاهد، وعدّادات
-            المشاهدات/التعليقات/القلوب لاصقة في أيقوناتها للمالك
-            بس — المشاهد ما يشوفش أي عدد. */}
+        {/* المشاهد بس عنده صندوق كتابة + قلب/تعليق/رد.
+            المالك: عدّادات المشاهدات/التعليقات/القلوب لاصقة في
+            أيقوناتها وقابلة للدوس (قوائم المشاهدين/المعلّقين/
+            المعجبين) — من غير صندوق تعليق على ستوريه. */}
         <Reanimated.View style={[styles.bottomBar, composerMarginStyle]}>
+          {!mine ? (
           <View style={styles.commentBox}>
             {/* بلور تقيل حقيقي (هدف الوسائط) + تعتيم غامق ورا
                 الكلام عشان يبان فوق أي صورة أو خلفية فاتحة */}
@@ -993,7 +1283,8 @@ export default function StoryViewer() {
               <Ionicons name="send" size={19} color={colors.white} style={{ transform: [{ scaleX: isAppRTL() ? -1 : 1 }] }} />
             </TouchableOpacity>
           </View>
-          <View style={styles.actionGroup}>
+          ) : null}
+          <View style={[styles.actionGroup, mine && styles.actionGroupMine]}>
             {mine ? (
               <>
                 <TouchableOpacity style={styles.barBtn} onPress={() => setSheet('views')} accessibilityRole="button" accessibilityLabel={t('stories.viewers')}>
@@ -1018,7 +1309,7 @@ export default function StoryViewer() {
             ) : (
               <>
                 <TouchableOpacity
-                  onPress={onToggleLike}
+                  onPress={() => onToggleLike()}
                   style={styles.actionBtn}
                   accessibilityRole="button"
                   accessibilityLabel={t('stories.likes')}
@@ -1302,6 +1593,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   // قلب/تعليق/رد (أو عدّادات المالك) مجموعة واحدة متقاربة
   actionGroup: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  // المالك: العدّادات مجموعة واحدة متقاربة من أول الشريط
+  actionGroupMine: { flex: 1, gap: spacing.md },
   actionBtn: {
     width: 42,
     height: 48,

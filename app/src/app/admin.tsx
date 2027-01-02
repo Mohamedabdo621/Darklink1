@@ -46,7 +46,7 @@ import { fetchRecentErrors, type ErrorLogRow } from '../services/errorLog';
 import type { PostReportRow } from '../lib/types';
 import { fonts, radius, spacing } from '../theme';
 
-import { runOnce } from '../lib/actionGuard';
+import { runOnce } from '../lib/guards/actionGuard';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
 type Section = 'overview' | 'users' | 'reports' | 'postReports' | 'errors' | 'ai' | 'tickets' | 'actions';

@@ -10,18 +10,23 @@ import { NeonButton, Screen } from '../components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
-import { clearDraft, loadDraft, saveDraft } from '../lib/drafts';
+import { clearDraft, loadDraft, saveDraft } from '../lib/chat/drafts';
 import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
+import {
+  ImageEditor,
+  type EditedImage,
+  type ImageEditorSource,
+} from '../components/image-editor';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
-import { compressImage } from '../lib/compressImage';
+import { compressImage } from '../lib/media/compressImage';
 import { supabase } from '../lib/supabase';
-import { readLocalFileBytes } from '../lib/localFile';
-import { deleteMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
+import { readLocalFileBytes } from '../lib/media/localFile';
+import { deleteMedia, uploadMediaWithProgress } from '../lib/media/mediaStorage';
 import { fonts, spacing } from '../theme';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
@@ -114,6 +119,8 @@ export default function StoryNew() {
   // قصة صورة: الصورة المختارة + التعليق (caption) قبل النشر
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
+  // الصورة المختارة بتعدي على المحرر الأول؛ الإلغاء ما يدخلهاش الستوري.
+  const [editorSource, setEditorSource] = useState<ImageEditorSource | null>(null);
   // تحويل الصورة في المحرر: تكبير وتحريك بالإصبعين، الافتراضي كاملة
   const imgScale = useSharedValue(1);
   const imgTx = useSharedValue(0);
@@ -370,14 +377,22 @@ export default function StoryNew() {
     });
     if (res.canceled || !res.assets[0]) return;
     const asset = res.assets[0];
+    if (asset.width <= 0 || asset.height <= 0) return;
+    setEditorSource({ uri: asset.uri, width: asset.width, height: asset.height });
+  };
+
+  const onEditorConfirm = (images: EditedImage[]) => {
+    const image = images[0];
+    setEditorSource(null);
+    if (!image) return;
     imgScale.set(1);
     savedScale.set(1);
     imgTx.set(0);
     imgTy.set(0);
     savedTx.set(0);
     savedTy.set(0);
-    setImageSize({ width: asset.width, height: asset.height });
-    setImageUri(asset.uri);
+    setImageSize({ width: image.width, height: image.height });
+    setImageUri(image.uri);
   };
 
   const postImage = async () => {
@@ -506,6 +521,17 @@ export default function StoryNew() {
       ))}
     </View>
   );
+
+  if (editorSource) {
+    return (
+      <ImageEditor
+        sources={[editorSource]}
+        defaultRatio="9:16"
+        onCancel={() => setEditorSource(null)}
+        onConfirm={onEditorConfirm}
+      />
+    );
+  }
 
   // محرر صورة الستوري — ملء الشاشة زي إنستجرام: الصورة النهائية
   // (مقصوصة على مقاس الشاشة) بتملا الشاشة، والتعليق وزرار النشر

@@ -16,7 +16,7 @@ import { isAppRTL } from '../lib/direction';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { useOncePress } from '../lib/actionGuard';
+import { useOncePress } from '../lib/guards/actionGuard';
 import { useTheme } from '../contexts/ThemeContext';
 import i18n from '../i18n';
 import { fonts, radius, spacing, type ThemeColors } from '../theme';

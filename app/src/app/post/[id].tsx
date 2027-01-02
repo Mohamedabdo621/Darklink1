@@ -14,9 +14,14 @@ import { Avatar } from '../../components/Avatar';
 import { useAuth } from '../../contexts/AuthContext';
 import { appAlert } from '../../lib/dialog';
 import { formatTimeAr } from '../../lib/format';
-import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
-import { focusComposerInput } from '../../lib/focusComposer';
-import { publishCommentsCount } from '../../lib/postCommentsCount';
+import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
+import { focusComposerInput } from '../../lib/composer/focusComposer';
+import {
+  publishCommentsCount,
+  publishPostLike,
+  subscribePostLike,
+  syncPostLikeFromServer,
+} from '../../lib/posts/postSync';
 import { supabase } from '../../lib/supabase';
 import { avatarSignedUrl } from '../../services/profile';
 import {
@@ -235,6 +240,15 @@ export default function PostDetail() {
     // لكاتب مش بتابعه) — جيبه مباشرة برقمه. لو مش موجود خالص
     // (اتحذف) بيفضل null والواجهة بتعرض حالة الحذف.
     if (!found) found = await fetchPost(id);
+    // حالة اللايك من نظام المزامنة: جلب بدأ قبل لايك لسه حاصل
+    // ما يرجّعش القلب لورا، والجلب الجديد يحدّث كل الشاشات
+    if (found) {
+      const shown = syncPostLikeFromServer(found.id, {
+        liked: found.liked_by_me,
+        likes: found.likes_count,
+      });
+      found = { ...found, liked_by_me: shown.liked, likes_count: shown.likes };
+    }
     setPost(found);
     setFollowing(found?.following_author ?? false);
     // صورة الكاتب لقطة مجمّدة (author_avatar_url الجديد، وavatar_url بديل)
@@ -273,6 +287,18 @@ export default function PostDetail() {
       load();
     }, [load]),
   );
+
+  // لايك من أي شاشة تانية (أو جهاز تاني) يحدّث القلب هنا حيًا
+  useEffect(() => {
+    if (!id) return;
+    return subscribePostLike(id, (s) => {
+      setPost((cur) =>
+        cur && cur.id === id
+          ? { ...cur, liked_by_me: s.liked, likes_count: s.likes }
+          : cur,
+      );
+    });
+  }, [id]);
 
   const submit = async () => {
     if (!id || !profile || body.trim().length < 1 || busy || submitRef.current) return;
@@ -506,16 +532,50 @@ export default function PostDetail() {
   const onToggleLike = async () => {
     if (!post || likeBusy) return;
     const wasLiked = post.liked_by_me;
+    const wasLikes = post.likes_count;
+    const optimisticLikes = Math.max(0, wasLikes + (wasLiked ? -1 : 1));
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setLikeBusy(true);
-    setPost({ ...post, liked_by_me: !wasLiked, likes_count: post.likes_count + (wasLiked ? -1 : 1) });
-    const res = await togglePostLike(post.id);
-    setLikeBusy(false);
-    if (res.ok && res.liked !== undefined) {
-      setPost((cur) => (cur ? { ...cur, liked_by_me: res.liked!, likes_count: res.likes ?? cur.likes_count } : cur));
-    } else {
-      // تراجع كامل — الإعجاب ما اتسجلش على الخادم
-      setPost((cur) => (cur ? { ...cur, liked_by_me: wasLiked, likes_count: cur.likes_count + (wasLiked ? 1 : -1) } : cur));
+    setPost({ ...post, liked_by_me: !wasLiked, likes_count: optimisticLikes });
+    // الفييد والبروفايل والبحث يشوفوا اللايك في نفس اللحظة —
+    // ده كان أصل المشكلة: اللايك من التعليقات ما بيظهرش بره
+    publishPostLike(
+      post.id,
+      { liked: !wasLiked, likes: optimisticLikes },
+      { own: true },
+    );
+    try {
+      const res = await togglePostLike(post.id);
+      if (res.ok && res.liked !== undefined) {
+        const confirmedLikes = res.likes ?? optimisticLikes;
+        setPost((cur) =>
+          cur
+            ? { ...cur, liked_by_me: res.liked!, likes_count: confirmedLikes }
+            : cur,
+        );
+        publishPostLike(
+          post.id,
+          { liked: res.liked, likes: confirmedLikes },
+          { own: true },
+        );
+      } else {
+        // تراجع كامل — الإعجاب ما اتسجلش على الخادم، في كل الشاشات
+        setPost((cur) =>
+          cur ? { ...cur, liked_by_me: wasLiked, likes_count: wasLikes } : cur,
+        );
+        publishPostLike(
+          post.id,
+          { liked: wasLiked, likes: wasLikes },
+          { own: true },
+        );
+      }
+    } catch {
+      setPost((cur) =>
+        cur ? { ...cur, liked_by_me: wasLiked, likes_count: wasLikes } : cur,
+      );
+      publishPostLike(post.id, { liked: wasLiked, likes: wasLikes }, { own: true });
+    } finally {
+      setLikeBusy(false);
     }
   };
 

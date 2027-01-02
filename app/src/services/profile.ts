@@ -1,8 +1,8 @@
 import { supabase } from '../lib/supabase';
-import { compressImage } from '../lib/compressImage';
-import { readLocalFileBytes } from '../lib/localFile';
-import { resolveMediaUrl, uploadMediaWithProgress } from '../lib/mediaStorage';
-import { registerSignedUrlClearer, setCapped } from '../lib/signedUrlCache';
+import { compressImage } from '../lib/media/compressImage';
+import { readLocalFileBytes } from '../lib/media/localFile';
+import { resolveMediaUrl, uploadMediaWithProgress } from '../lib/media/mediaStorage';
+import { registerSignedUrlClearer, setCapped } from '../lib/media/signedUrlCache';
 import type { Profile } from '../lib/types';
 import { PUBLIC_CODE_RE } from './social';
 

@@ -15,7 +15,7 @@ import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { runOnce } from '../lib/actionGuard';
+import { runOnce } from '../lib/guards/actionGuard';
 import {
   NaturalImage,
   frameRatioFor,
@@ -31,11 +31,16 @@ import { RollingCount } from './RollingCount';
 import { celebrateLike } from './LikeCelebration';
 import { appAlert, appPrompt } from '../lib/dialog';
 import { formatTimeAr } from '../lib/format';
-import { loadDataSaver } from '../lib/dataSaver';
+import { loadDataSaver } from '../lib/media/dataSaver';
 import {
   getKnownCommentsCount,
+  getKnownPostLike,
+  publishPostLike,
+  seedPostLike,
   subscribeCommentsCount,
-} from '../lib/postCommentsCount';
+  subscribePostLike,
+  syncPostLikeFromServer,
+} from '../lib/posts/postSync';
 import { supabase } from '../lib/supabase';
 import type { Post } from '../lib/types';
 import { avatarSignedUrl } from '../services/profile';
@@ -57,7 +62,7 @@ import {
   createTabSwipeLockOwner,
   lockTabSwipe,
   unlockTabSwipe,
-} from '../lib/tabSwipeLock';
+} from '../lib/tabs/tabSwipeLock';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -176,9 +181,42 @@ function PostCard({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t } = useTranslation();
-  const [liked, setLiked] = useState(post.liked_by_me);
+  // اللايك من نظام المزامنة: لايك من التفاصيل (التعليقات) أو أي
+  // شاشة تانية يظهر هنا فورًا، والحالة المعروفة تكسب على نسخة
+  // القائمة القديمة لو البطاقة اتركبت من جديد.
+  const [liked, setLiked] = useState(
+    () => getKnownPostLike(post.id)?.liked ?? post.liked_by_me,
+  );
   const [peek, setPeek] = useState(false);
-  const [likes, setLikes] = useState(post.likes_count);
+  const [likes, setLikes] = useState(
+    () => getKnownPostLike(post.id)?.likes ?? post.likes_count,
+  );
+  useEffect(() => {
+    seedPostLike(post.id, {
+      liked: post.liked_by_me,
+      likes: post.likes_count,
+    });
+    return subscribePostLike(post.id, (s) => {
+      setLiked(s.liked);
+      setLikes(s.likes);
+    });
+    // البذرة من أول تركيب بس — تحديثات الخادم بعد كده تحت
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [post.id]);
+  // نسخة جديدة من الخادم (تحديث القائمة) تزامن القلب والعدّاد،
+  // إلا لو لايكي لسه حاصل من ثواني والجلب رجع بحالة أقدم منه.
+  const lastPropLikeRef = useRef(`${post.liked_by_me}|${post.likes_count}`);
+  useEffect(() => {
+    const key = `${post.liked_by_me}|${post.likes_count}`;
+    if (key === lastPropLikeRef.current) return;
+    lastPropLikeRef.current = key;
+    const shown = syncPostLikeFromServer(post.id, {
+      liked: post.liked_by_me,
+      likes: post.likes_count,
+    });
+    setLiked(shown.liked);
+    setLikes(shown.likes);
+  }, [post.id, post.liked_by_me, post.likes_count]);
   // إعادة نشر فورية زي إنستجرام (قرار Alex 2026-12-16): دوس السهمين
   // يعيد النشر على طول بلا شاشة تعليق، ودوس تاني يلغي.
   const [reposted, setReposted] = useState(post.reposted_by_me);
@@ -219,6 +257,7 @@ function PostCard({
   }
   const [shareOpen, setShareOpen] = useState(false);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [mediaFailed, setMediaFailed] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [repostImgUrl, setRepostImgUrl] = useState<string | null>(null);
   // توفير البيانات: صورة البوست متنزلش إلا لما المستخدم يدوس عليها
@@ -300,18 +339,12 @@ function PostCard({
     [carouselLockOwner],
   );
 
-  // دخول ناعم للبوست الجديد
-  const [enter] = useState(() => new Animated.Value(0));
   // نبضة زر اللايك
   const [likePop] = useState(() => new Animated.Value(1));
   // نبضة سهمي إعادة النشر — ناعمة بلا لفة كاملة وبلا ألوان
   const [repostPop] = useState(() => new Animated.Value(1));
   // احتفال اللايك بالدوسة المزدوجة — طبقة عامة شاشة كاملة من
   // مكان الصباع (celebrateLike)، برّه القائمة فالتمرير ما يقفش.
-
-  useEffect(() => {
-    Animated.timing(enter, { toValue: 1, duration: 350, useNativeDriver: true }).start();
-  }, [enter]);
 
   useEffect(() => {
     loadDataSaver().then(setDataSaver);
@@ -326,7 +359,11 @@ function PostCard({
       (!dataSaver || imgLoaded)
     ) {
       postMediaUrl(post.media_path).then((u) => {
-        if (alive) setMediaUrl(u);
+        if (!alive) return;
+        setMediaUrl(u);
+        // فشل التوقيع نهائي لهذا التركيب: الإطار المحجوز يتشال
+        // بدل ما يفضل فراغ 4:5 على طول
+        if (!u) setMediaFailed(true);
       });
     }
     // وسائط متعددة — جدول post_media (position): لو فيه جلب
@@ -432,10 +469,17 @@ function PostCard({
     if (toggleBusyRef.current.like) return;
     toggleBusyRef.current.like = true;
     const wasLiked = liked;
+    const optimisticLikes = Math.max(0, likes + (wasLiked ? -1 : 1));
     setLiked(!wasLiked);
     // نفس إحساس تفاعل الشات: نبضة خفيفة مع كل تبديل لايك
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    setLikes((n) => n + (wasLiked ? -1 : 1));
+    setLikes(optimisticLikes);
+    // كل الشاشات التانية تشوف اللايك في نفس اللحظة
+    publishPostLike(
+      post.id,
+      { liked: !wasLiked, likes: optimisticLikes },
+      { own: true },
+    );
     Animated.sequence([
       Animated.spring(likePop, { toValue: 1.18, useNativeDriver: true, speed: 40 }),
       Animated.spring(likePop, { toValue: 1, useNativeDriver: true, speed: 20 }),
@@ -443,13 +487,20 @@ function PostCard({
     try {
       const res = await togglePostLike(post.id);
       if (res.ok && res.liked !== undefined) {
+        const confirmedLikes = res.likes ?? optimisticLikes;
         setLiked(res.liked);
-        if (res.likes !== undefined) setLikes(res.likes);
-        onChanged({ ...post, liked_by_me: res.liked, likes_count: res.likes ?? likes });
+        setLikes(confirmedLikes);
+        publishPostLike(
+          post.id,
+          { liked: res.liked, likes: confirmedLikes },
+          { own: true },
+        );
+        onChanged({ ...post, liked_by_me: res.liked, likes_count: confirmedLikes });
       } else {
-        // تراجع كامل — الإعجاب ما اتسجلش على الخادم
+        // تراجع كامل — الإعجاب ما اتسجلش على الخادم، في كل الشاشات
         setLiked(wasLiked);
-        setLikes((n) => n + (wasLiked ? 1 : -1));
+        setLikes(likes);
+        publishPostLike(post.id, { liked: wasLiked, likes }, { own: true });
       }
     } finally {
       toggleBusyRef.current.like = false;
@@ -722,11 +773,7 @@ function PostCard({
   }, [post.id]);
 
   return (
-    <Animated.View
-      style={{
-        opacity: enter,
-        transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
-      }}>
+    <View>
       {/* منشور بلا كارت ولا إطار ولا حواف دائرية — المحتوى النصي
           بهوامش جانبية والميديا كاملة العرض من الحافة للحافة */}
       <View style={styles.post}>
@@ -920,6 +967,14 @@ function PostCard({
               )
             ) : (
               <>
+                {!mediaUrl &&
+                !mediaFailed &&
+                post.media_type !== 'voice' &&
+                post.media_type !== 'video' &&
+                (post.media_type === 'image' || mediaList.length > 0) &&
+                (!dataSaver || imgLoaded) ? (
+                  <View style={[styles.mediaBleed, styles.mediaPlaceholder]} />
+                ) : null}
                 {mediaUrl && post.media_type === 'image' ? (
                   <TouchableOpacity
                     activeOpacity={1}
@@ -950,6 +1005,7 @@ function PostCard({
                   bucket="post-media"
                   avatarUri={avatarUrl}
                   avatarName={post.shown_name}
+                  fillWidth
                 />
               </View>
             ) : null}
@@ -963,6 +1019,11 @@ function PostCard({
                   <Text style={styles.repostName}>{post.repost_author_name ?? ''}</Text>
                   {post.repost_body ? (
                     <Text style={styles.repostBody} numberOfLines={4}>{post.repost_body}</Text>
+                  ) : null}
+                  {post.repost_media_path &&
+                  post.repost_media_type === 'image' &&
+                  !repostImgUrl ? (
+                    <View style={styles.repostImg} />
                   ) : null}
                   {repostImgUrl ? (
                     <Image
@@ -1104,7 +1165,7 @@ function PostCard({
           onClose={() => setPeek(false)}
         />
       </View>
-    </Animated.View>
+    </View>
   );
 }
 
@@ -1173,20 +1234,34 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   carouselCounterText: { color: '#fff', fontSize: fonts.sizes.xs, fontWeight: '700' },
   carouselDots: {
+    position: 'absolute',
+    bottom: spacing.sm,
+    start: 0,
+    end: 0,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
     gap: 6,
-    marginTop: spacing.sm,
   },
-  carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sheetHandle },
+  carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.55)' },
   carouselDotActive: { backgroundColor: colors.primary, width: 16 },
   /** ميديا مفردة من الحافة للحافة (NaturalImage/NaturalVideo بعرض كامل) */
   mediaBleed: { marginTop: spacing.sm },
+  /** إطار محجوز بنفس نسبة الصورة النهائية لحد ما الرابط يوصل */
+  mediaPlaceholder: {
+    width: '100%',
+    aspectRatio: 4 / 5,
+    backgroundColor: colors.surfaceLight,
+  },
   voiceRow: {
+    // فويس البوست بالحجم المريح السابق (~80) والموجة تملأ عرض
+    // الفقاعة وارتفاعها (fillWidth) — الأعمدة واضحة عبر المساحة.
+    minHeight: 80,
+    justifyContent: 'center',
     marginTop: spacing.sm,
     marginHorizontal: spacing.md,
-    padding: spacing.sm,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: radius.md,
     backgroundColor: colors.surface,
   },

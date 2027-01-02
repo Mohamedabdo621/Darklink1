@@ -39,29 +39,29 @@ import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fonts, radius, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
-import { useUnreadChatsTotal } from '../../lib/useUnreadChatsTotal';
-import { useFollowRequestsCount } from '../../lib/useFollowRequestsCount';
+import { useUnreadChatsTotal } from '../../lib/badges/useUnreadChatsTotal';
+import { useFollowRequestsCount } from '../../lib/badges/useFollowRequestsCount';
 import {
   reportTabBarScroll,
   showTabBar,
   useTabBarHidden,
-} from '../../lib/tabBarScroll';
+} from '../../lib/tabs/tabBarScroll';
 import type { ThemeColors } from '../../theme';
 import TabPager, { type TabPagerHandle } from '../../components/TabPager';
 import {
   TabPagerProvider,
   TabPageProvider,
   setFeedVideoGateTab,
-} from '../../lib/tabPager';
-import { useTabSwipeLocked } from '../../lib/tabSwipeLock';
+} from '../../lib/tabs/tabPager';
+import { useTabSwipeLocked } from '../../lib/tabs/tabSwipeLock';
 import {
   TabIntentCoordinator,
   type TabIntentAction,
-} from '../../lib/tabIntent';
+} from '../../lib/tabs/tabIntent';
 import {
   requestHomeTabScrollRefresh,
   shouldScrollRefreshHome,
-} from '../../lib/homeTabPress';
+} from '../../lib/tabs/homeTabPress';
 import Home from './home';
 import Chats from './chats';
 import Discover from './discover';
@@ -293,6 +293,31 @@ export default function TabsLayout() {
       ? activeTabIndex
       : intentSnapshot.visualPage;
   const pagerRef = useRef<TabPagerHandle>(null);
+  // تركيب كسول: التبويب الحالي وجيرانه بس في الأول (السحبة تلاقي
+  // جارها جاهز)، والبعيد ما يركّبش ولا يشغّل effects لحد أول
+  // زيارة/دوسة. بعد الزيارة يفضل مركّب حافظًا موضع تمريره.
+  const initialTabForLazy = activeTabIndex >= 0 ? activeTabIndex : 0;
+  const [visitedTabs, setVisitedTabs] = useState<Set<number>>(
+    () =>
+      new Set(
+        [initialTabForLazy - 1, initialTabForLazy, initialTabForLazy + 1].filter(
+          (i) => i >= 0 && i < TABS.length,
+        ),
+      ),
+  );
+  const markTabVisited = useCallback((index: number) => {
+    setVisitedTabs((prev) => {
+      const next = new Set(prev);
+      let changed = false;
+      for (const i of [index - 1, index, index + 1]) {
+        if (i >= 0 && i < TABS.length && !next.has(i)) {
+          next.add(i);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
   const currentPageRef = useRef(activeTabIndex >= 0 ? activeTabIndex : 0);
   const carouselLocked = useTabSwipeLocked();
   // refs للمعالجات الثابتة والمؤقّتات: المسار الحالي واستخدام
@@ -569,6 +594,7 @@ export default function TabsLayout() {
   // نفسها على قيمة التقدّم المشتركة بره خيط JS خالص.
   const onPageStateChange = useCallback(
     (nearestPage: number, settledPage: number | null) => {
+      markTabVisited(nearestPage);
       if (settledPage !== null) {
         // تقرير استقرار فعلي (idle/واقف بالظبط): بيعدّي على
         // المنسّق زي onPageSelected — النهائي بس بيزامن
@@ -603,6 +629,7 @@ export default function TabsLayout() {
       applyIntentActions,
       pathnameTabIndex,
       openGateIfSettledFinal,
+      markTabVisited,
     ],
   );
   const onPageSelected = useCallback(
@@ -639,6 +666,7 @@ export default function TabsLayout() {
   const onTabPressIn = useCallback(
     (index: number) => {
       showTabBar();
+      markTabVisited(index);
       if (!usePagerRef.current) return;
       // سياق المرئية/المسار: دوسة على هدف نية معلّقة نفسه
       // بتعيد تأكيد setPage أو بتصفّي النية وتزامن المسار
@@ -655,6 +683,7 @@ export default function TabsLayout() {
       applyIntentActions,
       visiblePageIndex,
       pathnameTabIndex,
+      markTabVisited,
     ],
   );
   const onTabPress = useCallback(
@@ -737,31 +766,31 @@ export default function TabsLayout() {
   // فشل. نفس الحساب = نفس المفتاح، فلا إعادة تركيب ولا فقدان
   // موضع تمرير في الاستخدام العادي.
   const accountKey = session?.user.id ?? profile?.id ?? 'anon';
-  const pagerPages = useMemo(
-    () => [
-      <View key={`home:${accountKey}`} style={pageWrapStyle} collapsable={false}>
-        <TabPageProvider index={0}>
-          <HomePage />
+  const [visitedAccountKey, setVisitedAccountKey] = useState(accountKey);
+  if (visitedAccountKey !== accountKey) {
+    setVisitedAccountKey(accountKey);
+    setVisitedTabs(
+      new Set(
+        [initialTabForLazy - 1, initialTabForLazy, initialTabForLazy + 1].filter(
+          (i) => i >= 0 && i < TABS.length,
+        ),
+      ),
+    );
+  }
+  const pagerPages = useMemo(() => {
+    const pages = [HomePage, ChatsPage, DiscoverPage, ProfilePage];
+    const names = ['home', 'chats', 'discover', 'profile'];
+    return pages.map((Page, index) => (
+      <View
+        key={`${names[index]}:${accountKey}`}
+        style={pageWrapStyle}
+        collapsable={false}>
+        <TabPageProvider index={index}>
+          {visitedTabs.has(index) ? <Page /> : <View style={{ flex: 1 }} />}
         </TabPageProvider>
-      </View>,
-      <View key={`chats:${accountKey}`} style={pageWrapStyle} collapsable={false}>
-        <TabPageProvider index={1}>
-          <ChatsPage />
-        </TabPageProvider>
-      </View>,
-      <View key={`discover:${accountKey}`} style={pageWrapStyle} collapsable={false}>
-        <TabPageProvider index={2}>
-          <DiscoverPage />
-        </TabPageProvider>
-      </View>,
-      <View key={`profile:${accountKey}`} style={pageWrapStyle} collapsable={false}>
-        <TabPageProvider index={3}>
-          <ProfilePage />
-        </TabPageProvider>
-      </View>,
-    ],
-    [pageWrapStyle, accountKey],
-  );
+      </View>
+    ));
+  }, [pageWrapStyle, accountKey, visitedTabs]);
   // الويب: الصفحة نفسها بتسكرول في كل التبويبات (بما فيها
   // المحادثات والبحث)، فبنرصد سكرول النافذة هنا مرة واحدة.
   useEffect(() => {

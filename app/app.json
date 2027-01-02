@@ -17,7 +17,7 @@
       "predictiveBackGestureEnabled": false,
       "googleServicesFile": "./google-services.json",
       "softwareKeyboardLayoutMode": "resize",
-      "versionCode": 22
+      "versionCode": 23
     },
     "experiments": {
       "baseUrl": "",
@@ -67,7 +67,6 @@
         {
           "color": "#a855f7",
           "icon": "./assets/notification-icon.png",
-          "largeIcon": "./assets/icon.png",
           "sounds": [
             "./assets/sounds/sound_1_calm.wav",
             "./assets/sounds/sound_2_pop.wav",

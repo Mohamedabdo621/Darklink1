@@ -17,9 +17,9 @@ import {
   setVoiceRate,
   toggleVoice,
   useVoicePlayback,
-} from '../lib/voicePlayback';
-import { resolveVoiceUri } from '../lib/voiceUri';
-import { markVoiceListened, useVoiceListened } from '../lib/voiceListened';
+} from '../lib/voice/voicePlayback';
+import { resolveVoiceUri } from '../lib/voice/voiceUri';
+import { markVoiceListened, useVoiceListened } from '../lib/voice/voiceListened';
 import { markVoicePlayed } from '../services/chat';
 import { isAppRTL } from '../lib/direction';
 import { fonts, radius } from '../theme';
@@ -65,23 +65,32 @@ export function VoiceWaveform({
     if (w > 0 && w !== width) setWidth(w);
   };
   const bars = useMemo(() => {
-    // عمود 3 + فجوة 2.5 — العدد اللي يملأ العرض المقاس بالظبط
-    const count = Math.max(8, Math.min(64, Math.floor((width + 2.5) / 5.5)));
+    // عمود 3 + فجوة 3 — العدد اللي يملأ العرض المقاس بالظبط،
+    // والأعمدة طويلة وواضحة (6–27) مش نقط صغيرة متشابهة.
+    const count = Math.max(8, Math.min(72, Math.floor((width + 3) / 6)));
     if (waveform && waveform.length > 0) {
-      return Array.from({ length: count }, (_, i) => {
+      const raw = Array.from({ length: count }, (_, i) => {
         const pos = count === 1 ? 0 : (i / (count - 1)) * (waveform.length - 1);
         const lo = Math.floor(pos);
         const hi = Math.min(waveform.length - 1, lo + 1);
-        const v =
-          waveform[lo] + (waveform[hi] - waveform[lo]) * (pos - lo);
-        return 4 + Math.min(1, Math.max(0, v)) * 14;
+        return Math.min(
+          1,
+          Math.max(0, waveform[lo] + (waveform[hi] - waveform[lo]) * (pos - lo)),
+        );
       });
+      // تطبيع على أعلى عينة + جذر تربيعي: أعلى صوت يوصل لآخر
+      // الارتفاع، والهادي يفضل باين — تباين واضح بين الأعمدة.
+      const peak = Math.max(0.15, ...raw);
+      return raw.map((v) => 7 + Math.sqrt(v / peak) * 25);
     }
-    const seed = (durationSec ?? 7) * 13;
-    return Array.from(
-      { length: count },
-      (_, i) => Math.abs(Math.sin(seed + i * 1.7)) * 14 + 4,
-    );
+    // موجة اصطناعية للرسائل القديمة: ارتفاعات متنوعة فعلًا
+    // (هاش ثابت من المدة والمكان) مش موجة منتظمة الشكل.
+    const seed = Math.round((durationSec ?? 7) * 13);
+    return Array.from({ length: count }, (_, i) => {
+      const h = Math.abs(Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453) % 1;
+      const wave = 0.55 + 0.45 * Math.sin(i * 0.55 + seed);
+      return 8 + h * wave * 24;
+    });
   }, [waveform, durationSec, width]);
   const scrub = (x: number) => {
     if (!onScrub || width <= 0) return;
@@ -101,7 +110,7 @@ export function VoiceWaveform({
   );
   return (
     <View
-      style={[waveStyles.bars, { minHeight: 30 }]}
+      style={[waveStyles.bars, { minHeight: 34 }]}
       onLayout={onLayout}
       {...(onScrub ? pan.panHandlers : {})}>
       {width > 0
@@ -118,10 +127,10 @@ export function VoiceWaveform({
                       ? colors.onPrimary
                       : colors.accent
                     : mine
-                      ? 'rgba(255,255,255,0.35)'
+                      ? 'rgba(255,255,255,0.45)'
                       : resolved === 'light'
-                        ? 'rgba(23,20,31,0.25)'
-                        : 'rgba(255,255,255,0.28)',
+                        ? 'rgba(23,20,31,0.38)'
+                        : 'rgba(255,255,255,0.45)',
               }}
             />
           ))
@@ -135,7 +144,7 @@ const waveStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    height: 22,
+    height: 34,
     width: '100%',
     overflow: 'hidden',
   },
@@ -162,6 +171,8 @@ export default function VoiceBubble({
   subLabel,
   listened,
   onLongPress,
+  fillWidth,
+  localUri,
 }: {
   messageId: string;
   mediaPath: string | null;
@@ -187,15 +198,20 @@ export default function VoiceBubble({
   listened?: boolean;
   /** ضغطة طويلة على أي جزء (تشغيل/سرعة) — قائمة التفاعلات في الشات */
   onLongPress?: () => void;
+  /** يملأ عرض الحاوية كله (بوست التايم لاين) بدل عرض على قد المدة */
+  fillWidth?: boolean;
+  /** ملف محلي جاهز للتشغيل (معاينة فويس المنشور قبل النشر) —
+   *  من غير حل رابط موقّع ولا مصدر خادمي. */
+  localUri?: string | null;
 }) {
   const { colors } = useTheme();
   const { activeIdentityId } = useAuth();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const [uri, setUri] = useState<string | null>(null);
+  const [uri, setUri] = useState<string | null>(localUri ?? null);
   /** true لحد ما يتجهز مصدر الصوت (ملف كاش أو رابط موقّع) — زرار
    *  التشغيل بيعرض ActivityIndicator في الفترة دي، والدوسة عليه
    *  بتسجّل انتظار بدل ما تتجاهل */
-  const [preparing, setPreparing] = useState(true);
+  const [preparing, setPreparing] = useState(!localUri);
   const [speedIdx, setSpeedIdx] = useState(0);
   /** حالة التشغيل من المشغّل المشترك — التقدم/الوقت للفقاعة النشطة بس */
   const playback = useVoicePlayback(messageId);
@@ -236,6 +252,11 @@ export default function VoiceBubble({
   useEffect(() => {
     let live = true;
     (async () => {
+      if (localUri) {
+        setUri(localUri);
+        setPreparing(false);
+        return;
+      }
       setUri(null);
       setPreparing(true);
       if (!mediaPath) {
@@ -256,13 +277,13 @@ export default function VoiceBubble({
     return () => {
       live = false;
     };
-  }, [mediaPath, bucket, activeIdentityId, encryptedClientId]);
+  }, [mediaPath, bucket, activeIdentityId, encryptedClientId, localUri]);
 
   const duration = playback.duration || durationSec || 0;
   const progress = duration > 0 ? Math.min(1, playback.currentTime / duration) : 0;
 
   const toggle = () => {
-    if (!uri && !mediaPath) return; // مفيش ملف أصلًا — مفيش انتظار
+    if (!uri && !mediaPath && !localUri) return; // مفيش ملف أصلًا — مفيش انتظار
     // المشغّل المشترك: دوسة على اللي شغالة بتوقفها، ودوسة على تانية
     // بتوقف الحالية وتشغّل الجديدة، ودوسة على اللي لسه بيتحمل
     // بتستناه — وأي دوسة بتلغي انتظار قائم لفويس تاني
@@ -281,21 +302,22 @@ export default function VoiceBubble({
   };
 
   const waiting = playback.pending;
-  // العرض على قد المدة: فويس قصير ضيق (~46-52% شاشة) وبيكبر
-  // تدريجيًا لحد سقف ~76% — الموجة المرنة بتملأ اللي يتوفر
+  // الحجم المريح السابق: الفويس القصير يبدأ من 224 (طول مريح،
+  // لا قصير ولا طويل)، ويكبر تدريجيًا مع المدة لحد 268 — والموجة المرنة
+  // بتملأ العرض والارتفاع المتاحين كلهم.
   const durForWidth = durationSec ?? duration ?? 0;
   const rowWidth = Math.round(
-    168 + Math.min(1, Math.max(0, (durForWidth - 2) / 58)) * 104,
+    224 + Math.min(1, Math.max(0, (durForWidth - 2) / 58)) * 44,
   );
   return (
-    <View style={[styles.row, { width: rowWidth }]}>
+    <View style={[styles.row, { width: fillWidth ? '100%' : rowWidth }]}>
       {avatarName !== undefined ? (
         <View style={styles.avatarWrap}>
-          <Avatar uri={avatarUri} name={avatarName} size={32} />
+          <Avatar uri={avatarUri} name={avatarName} size={46} />
           <View style={[styles.micBadge, { backgroundColor: colors.bg }]}>
             <Ionicons
               name="mic-outline"
-              size={10}
+              size={12}
               color={micListened ? '#38BDF8' : colors.muted}
             />
           </View>
@@ -342,7 +364,7 @@ export default function VoiceBubble({
         {preparing || waiting ? (
           <ActivityIndicator size="small" color={colors.onPrimary} />
         ) : (
-          <Ionicons name={playback.playing ? 'pause' : 'play'} size={15} color={colors.onPrimary} />
+          <Ionicons name={playback.playing ? 'pause' : 'play'} size={17} color={colors.onPrimary} />
         )}
       </TouchableOpacity>
     </View>
@@ -353,18 +375,19 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 10,
     maxWidth: '100%',
-    paddingVertical: 0,
+    minHeight: 58,
+    paddingVertical: 2,
   },
-  avatarWrap: { width: 32, height: 32, flexShrink: 0 },
+  avatarWrap: { width: 46, height: 46, flexShrink: 0 },
   micBadge: {
     position: 'absolute',
     bottom: -2,
     end: -2,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
+    width: 19,
+    height: 19,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -373,16 +396,16 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: -4,
+    marginTop: 1,
   },
-  subLabel: { color: colors.muted, fontSize: 11, flexShrink: 1 },
+  subLabel: { color: colors.muted, fontSize: 11.5, flexShrink: 1 },
   /** زر تشغيل بنفسجي دائري (زي المعاينة) — على فقاعتي بيبقى أفتح سنة.
    *  ثابت الحجم ومبيتقلصش، والموجة في الجسم المرن بينه وبين
    *  الأفاتار فعمرها ما تتداخل معاه. */
   playBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -391,8 +414,8 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   playBtnMine: { backgroundColor: 'rgba(255,255,255,0.22)' },
   time: {
     color: colors.muted,
-    fontSize: 11.5,
-    minWidth: 28,
+    fontSize: 12,
+    minWidth: 30,
     fontVariant: ['tabular-nums'],
   },
   speedBtn: {

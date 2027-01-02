@@ -29,10 +29,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isAppRTL } from '../lib/direction';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Reanimated from 'react-native-reanimated';
-import { useComposerBottomMargin } from '../lib/composerKeyboardMargin';
+import { useComposerBottomMargin } from '../lib/composer/composerKeyboardMargin';
 import { NeonButton } from '../components/ui';
 import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
 import { OnceIcon } from '../components/OnceIcon';
+import {
+  ImageEditor,
+  type EditedImage,
+  type ImageEditorSource,
+  type ImageEditorState,
+} from '../components/image-editor';
 import { appAlert } from '../lib/dialog';
 import {
   getLastChatSendError,
@@ -59,7 +65,8 @@ export default function CameraScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const ar = i18n.language?.startsWith('ar');
   const params = useLocalSearchParams<{
     conversationId?: string;
     senderId?: string;
@@ -75,6 +82,11 @@ export default function CameraScreen() {
   const [retryKey, setRetryKey] = useState(0);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [photoSource, setPhotoSource] = useState<'camera' | 'gallery'>('camera');
+  // الأصل محفوظ عشان تغيير الفلتر بعد الالتقاط يبدأ منه، مش من نسخة
+  // اتفلترت قبل كده فتتركب الفلاتر فوق بعض.
+  const [originalPhoto, setOriginalPhoto] = useState<ImageEditorSource | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorState, setEditorState] = useState<ImageEditorState | undefined>(undefined);
   /** مرة واحدة لصورة الكاميرا — نفس أيقونة ١ بتاعة المعرض في الشات */
   const [viewOnce, setViewOnce] = useState(false);
   /** تعليق الصورة — بيتبعت مشفر جوه ظرف مفتاح الوسائط */
@@ -248,11 +260,14 @@ export default function CameraScreen() {
         skipProcessing: false,
         exif: false,
       });
-      if (photo?.uri) {
+      if (photo?.uri && photo.width > 0 && photo.height > 0) {
         setPhotoSource('camera');
         setViewOnce(false);
         setCaption('');
+        setOriginalPhoto({ uri: photo.uri, width: photo.width, height: photo.height });
+        setEditorState(undefined);
         setPhotoUri(photo.uri);
+        setEditorOpen(true);
       }
     } catch {
       appAlert(t('common.error'), t('camera.captureFailed'));
@@ -275,11 +290,27 @@ export default function CameraScreen() {
       quality: 1,
     });
     if (res.canceled || !res.assets[0]) return;
+    const asset = res.assets[0];
+    if (asset.width <= 0 || asset.height <= 0) return;
     setPhotoSource('gallery');
     setViewOnce(false);
     setCaption('');
-    setPhotoUri(res.assets[0].uri);
+    setOriginalPhoto({ uri: asset.uri, width: asset.width, height: asset.height });
+    setEditorState(undefined);
+    setPhotoUri(asset.uri);
+    setEditorOpen(true);
   }, []);
+
+  const onEditorConfirm = useCallback(
+    (images: EditedImage[], states: ImageEditorState[]) => {
+      const image = images[0];
+      setEditorOpen(false);
+      if (!image) return;
+      setPhotoUri(image.uri);
+      setEditorState(states[0]);
+    },
+    [],
+  );
 
   const sendPhoto = useCallback(async () => {
     if (!photoUri || !conversationId || !senderId || busy || sendBusyRef.current) return;
@@ -311,11 +342,19 @@ export default function CameraScreen() {
         );
         return;
       }
-      // امسح الملف المؤقت من الهاتف بعد ما اتبعت — ميفضلش أي أثر.
-      // صورة المعرض ملف المستخدم نفسه، ما تتمسحش.
-      if (photoSource === 'camera' && photoUri.startsWith('file://')) {
+      // امسح الملفات المؤقتة بعد الإرسال — أصل الكاميرا والنسخة
+      // المعدلة. أصل المعرض ملف المستخدم نفسه، ما يتمسحش.
+      const temporaryUris = new Set<string>();
+      if (photoUri.startsWith('file://')) temporaryUris.add(photoUri);
+      if (photoSource === 'camera' && originalPhoto?.uri.startsWith('file://')) {
+        temporaryUris.add(originalPhoto.uri);
+      }
+      if (photoSource === 'gallery' && photoUri === originalPhoto?.uri) {
+        temporaryUris.delete(photoUri);
+      }
+      for (const uri of temporaryUris) {
         try {
-          new File(photoUri).delete();
+          new File(uri).delete();
         } catch {
           // الملف مش موجود أصلًا — تمام
         }
@@ -327,7 +366,7 @@ export default function CameraScreen() {
       sendBusyRef.current = false;
       setBusy(false);
     }
-  }, [photoUri, photoSource, viewOnce, caption, conversationId, senderId, replyToId, busy, t]);
+  }, [photoUri, photoSource, originalPhoto, viewOnce, caption, conversationId, senderId, replyToId, busy, t]);
 
   // ---- الإذن ----
   if (!permission) {
@@ -356,6 +395,20 @@ export default function CameraScreen() {
     );
   }
 
+  // نفس محرر المعرض والمنشور والستوري: بيفتح بعد الالتقاط أو اختيار
+  // صورة من المعرض، وإلغاؤه يرجع لمراجعة الصورة من غير ما يضيعها.
+  if (editorOpen && originalPhoto) {
+    return (
+      <ImageEditor
+        sources={[originalPhoto]}
+        defaultRatio="free"
+        initialState={editorState}
+        onCancel={() => setEditorOpen(false)}
+        onConfirm={onEditorConfirm}
+      />
+    );
+  }
+
   // ---- مراجعة الصورة بعد الالتقاط/الاختيار ----
   // الترتيب المعتمد: أدوات فوق، كبسولة تعليق وجنبها مرة واحدة براها تحت،
   // إرسال دائرة بنفسجية. التعليق بيتبعت مشفر جوه ظرف المفتاح.
@@ -373,6 +426,9 @@ export default function CameraScreen() {
           <TouchableOpacity
             onPress={() => {
               setPhotoUri(null);
+              setOriginalPhoto(null);
+              setEditorState(undefined);
+              setEditorOpen(false);
               setViewOnce(false);
               setCaption('');
             }}
@@ -382,6 +438,15 @@ export default function CameraScreen() {
             accessibilityLabel={t('camera.retake')}>
             <Ionicons name="refresh-outline" size={19} color={colors.primaryBright} />
             <Text style={styles.previewToolText}>{t('camera.retake')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setEditorOpen(true)}
+            style={[styles.previewToolPill, busy && styles.previewOff]}
+            disabled={busy || !originalPhoto}
+            hitSlop={6}
+            accessibilityLabel={ar ? 'تعديل وفلاتر' : 'Edit and filters'}>
+            <Ionicons name="color-filter-outline" size={19} color={colors.primaryBright} />
+            <Text style={styles.previewToolText}>{ar ? 'فلاتر' : 'Filters'}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => router.back()}

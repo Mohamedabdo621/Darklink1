@@ -18,7 +18,7 @@ import type { ThemeColors } from '../theme';
 import { fonts, spacing } from '../theme';
 import { appAlert } from '../lib/dialog';
 import { formatTimeAr } from '../lib/format';
-import { deferFocusWork } from '../lib/deferFocusWork';
+import { deferFocusWork } from '../lib/tabs/deferFocusWork';
 import {
   confirmSafetyNumber,
   getSafetyNumber,
@@ -28,12 +28,12 @@ import {
   type SafetyNumberResult,
   type SafetyPeer,
   type SignalDevice,
-} from '../lib/signal';
+} from '../lib/signal/signal';
 import {
   recoveryStatus,
   restoreRecoveryBackup,
   saveRecoveryBackup,
-} from '../lib/signalRecovery';
+} from '../lib/signal/signalRecovery';
 
 /** حماية رسائلك — بلغة بسيطة بلا مصطلحات: كود الاسترداد لتغيير
  *  الموبايل، والأجهزة اللي تقدر تقرا الرسائل. */

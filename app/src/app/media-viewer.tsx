@@ -15,7 +15,7 @@ import { GlassIconButton } from '../components/GlassIconButton';
 import { Ionicons } from '@expo/vector-icons';
 import { fonts, spacing } from '../theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { downloadMedia, fileNameFromPath } from '../lib/mediaDownload';
+import { downloadMedia, fileNameFromPath } from '../lib/media/mediaDownload';
 import * as ScreenCapture from 'expo-screen-capture';
 import { appAlert } from '../lib/dialog';
 import { VideoPlaceholder } from '../components/VideoPlaceholder';

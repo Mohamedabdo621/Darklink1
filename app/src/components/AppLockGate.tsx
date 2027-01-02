@@ -21,7 +21,7 @@ import {
   isLockEnabled,
   setLockEnabled,
   verifyPin,
-} from '../lib/applock';
+} from '../lib/account/applock';
 import { fonts, radius, spacing, type ThemeColors } from '../theme';
 import { Logo } from './ui';
 

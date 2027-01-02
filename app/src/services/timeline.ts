@@ -1,14 +1,14 @@
 import * as ImagePicker from 'expo-image-picker';
-import { registerSignedUrlClearer, setCapped } from '../lib/signedUrlCache';
+import { registerSignedUrlClearer, setCapped } from '../lib/media/signedUrlCache';
 import { supabase } from '../lib/supabase';
-import { compressImage } from '../lib/compressImage';
-import { readLocalFileBytes } from '../lib/localFile';
+import { compressImage } from '../lib/media/compressImage';
+import { readLocalFileBytes } from '../lib/media/localFile';
 import {
   deleteMedia,
   resolveMediaUrl,
   uploadMedia,
   uploadMediaWithProgress,
-} from '../lib/mediaStorage';
+} from '../lib/media/mediaStorage';
 import type { FollowRequest, FollowUser, Post, PostComment } from '../lib/types';
 
 export type TimelineFilter = 'all' | 'friends' | 'saved' | 'mine' | 'tag' | 'foryou';

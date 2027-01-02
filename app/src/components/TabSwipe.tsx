@@ -9,14 +9,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import { View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { useInTabPager } from '../lib/tabPager';
+import { useInTabPager } from '../lib/tabs/tabPager';
 import { isAppRTL } from '../lib/direction';
 import {
   closeOpenRows,
   isTabSwipeLocked,
   registerTabSwipeGo,
   tabSwipeLockedShared,
-} from '../lib/tabSwipeLock';
+} from '../lib/tabs/tabSwipeLock';
 
 // سحبة واحدة = نقلة واحدة: تجاهل تكرار نفس الهدف في مهلة قصيرة
 // (الإيماءة الواحدة ممكن تولّد onEnd مرتين ورا بعض). الحارس بيتصفّر

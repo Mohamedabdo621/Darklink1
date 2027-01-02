@@ -17,8 +17,8 @@ import { NeonButton, RetryState, Screen } from '../../components/ui';
 import { SkeletonPost } from '../../components/Skeleton';
 import PostCard from '../../components/PostCard';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
-import { TabBarScrollView } from '../../lib/tabBarScroll';
-import { FEED_DECELERATION_RATE } from '../../lib/scrollPhysics';
+import { TabBarScrollView, reportTabBarScroll } from '../../lib/tabs/tabBarScroll';
+import HomeFeedList from '../../components/HomeFeedList';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchTimeline, type TimelineFilter } from '../../services/timeline';
@@ -29,7 +29,7 @@ import {
   isEmptyTabCacheData,
   readTabCache,
   writeTabCache,
-} from '../../lib/tabCache';
+} from '../../lib/tabs/tabCache';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fonts, radius, spacing } from '../../theme';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -206,130 +206,158 @@ export default function Timeline() {
     }, [loadTimeline]),
   );
 
-  // تحميل لا نهائي على سكرول الصفحة — ويب بس (زرار «تحميل المزيد» اللي
-  // تحت لسه موجود كبديل). على الموبايل مفيش أي تغيير.
   const isDesktopWeb = useIsDesktopWeb();
-  useWebWindowScrollEndReached(
-    useCallback(() => {
-      if (timelineDone || timelineBusy || posts.length === 0) return;
-      void loadTimeline(posts[posts.length - 1]?.created_at);
-    }, [timelineDone, timelineBusy, posts, loadTimeline]),
-    Platform.OS === 'web',
-  );
+  const loadMore = useCallback(() => {
+    if (timelineDone || timelineBusy || posts.length === 0 || loadError) return;
+    void loadTimeline(posts[posts.length - 1]?.created_at);
+  }, [timelineDone, timelineBusy, posts, loadError, loadTimeline]);
+  useWebWindowScrollEndReached(loadMore, Platform.OS === 'web');
+
+  // كولباكات ثابتة: inline كانت بتكسر memo بتاع PostCard
+  // فكل إعادة رسم للشاشة تعيد رسم كل البطاقات الظاهرة.
+  const onPostChanged = useCallback((np: Post) => {
+    setPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)));
+  }, []);
+  const onPostDeleted = useCallback((id: string) => {
+    setPosts((prev) => prev.filter((x) => x.id !== id));
+  }, []);
+  const onOpenComments = useCallback((pp: Post) => {
+    router.push({ pathname: '/post/[id]', params: { id: pp.id } });
+  }, []);
 
   if (!profile) return <Screen>{null}</Screen>;
 
+  const listHeader = (
+    <>
+      <Text style={[styles.title, { marginTop: spacing.lg }]}>
+        {t('timeline.title')}
+      </Text>
+      {activeTag ? (
+        <TouchableOpacity
+          style={styles.tagChip}
+          hitSlop={2}
+          accessibilityRole="button"
+          accessibilityLabel={`${t('misc.a11yClearFilter')} #${activeTag}`}
+          onPress={() => switchFilter('all')}>
+          <Text style={styles.tagChipText}>#{activeTag}</Text>
+          <Ionicons name="close" size={16} color={colors.onPrimary} />
+        </TouchableOpacity>
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.tabsRow}>
+          {TABS.map((tab) => (
+            <TouchableOpacity
+              key={tab.key}
+              hitSlop={2}
+              onPress={() => switchFilter(tab.key)}
+              style={[styles.tab, filter === tab.key && styles.tabOn]}>
+              <Text style={[styles.tabText, filter === tab.key && styles.tabTextOn]}>
+                {t(tab.label)}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      )}
+    </>
+  );
+
   return (
     <TabSwipe current="timeline">
-      {/* edgeToEdge: ميديا المنشورات من الحافة للحافة؛ العنوان والفلاتر بهوامشهما */}
       <Screen edgeToEdge>
-        {/* على الويب الصفحة نفسها بتسكرول (TabBarScrollView زي WebPageScroll)؛ على الموبايل
-            flex:1 هو الإصلاح: من غيره الـ ScrollView بيكبر مع المحتوى
-            والزرار العايم "+" بيتحرك مع القايمة بدل ما يثبت. */}
-        <TabBarScrollView
-          style={{ flex: 1 }}
-          contentContainerStyle={{ paddingBottom: 96 }}
-          showsVerticalScrollIndicator={false}
-          decelerationRate={FEED_DECELERATION_RATE}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-          }>
-          <Text style={[styles.title, { marginTop: spacing.lg }]}>
-            {t('timeline.title')}
-          </Text>
-
-          {activeTag ? (
-            <TouchableOpacity
-              style={styles.tagChip}
-              hitSlop={2}
-              accessibilityRole="button"
-              accessibilityLabel={`${t('misc.a11yClearFilter')} #${activeTag}`}
-              onPress={() => switchFilter('all')}>
-              <Text style={styles.tagChipText}>#{activeTag}</Text>
-              <Ionicons name="close" size={16} color={colors.onPrimary} />
-            </TouchableOpacity>
-          ) : (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.tabsRow}>
-              {TABS.map((tab) => (
-                <TouchableOpacity
-                  key={tab.key}
-                  hitSlop={2}
-                  onPress={() => switchFilter(tab.key)}
-                  style={[styles.tab, filter === tab.key && styles.tabOn]}>
-                  {/* فلاتر نصية سادة بلا إطار/بلور — النشط بنفسجي بس */}
-                  <Text style={[styles.tabText, filter === tab.key && styles.tabTextOn]}>
-                    {t(tab.label)}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          )}
-
-          {/* حالات الفراغ: هياكل أثناء التحميل (مش صفحة فاضية تبان فاضية)،
-              وخطأ + إعادة محاولة لو أول تحميل فشل (مش هياكل للأبد)،
-              ونص "مفيش بوستات" بس بعد ما الجلب يرجع فاضي فعلًا. */}
-          {loadError && !timelineBusy ? (
-            <RetryState
-              icon="cloud-offline-outline"
-              text={t('common.loadFailed')}
-              onRetry={() => void loadTimeline(undefined, filter, activeTag, true)}
-            />
-          ) : null}
-          {!loadError && (!firstLoaded || (timelineBusy && posts.length === 0)) ? (
-            <View style={{ marginTop: spacing.md }}>
-              <SkeletonPost />
-              <SkeletonPost />
-              <SkeletonPost />
-            </View>
-          ) : null}
-          {posts.length === 0 && firstLoaded && !timelineBusy && !loadError ? (
-            <View style={{ alignItems: 'center', paddingVertical: spacing.xl }}>
-              <Ionicons name="chatbubbles-outline" size={36} color={colors.faint} />
-              <Text style={{ color: colors.muted, marginTop: spacing.sm, textAlign: 'center' }}>
-              {filter === 'friends'
+        {Platform.OS === 'web' ? (
+          <TabBarScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{ paddingBottom: 96 }}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+            }>
+            {listHeader}
+            {loadError && !timelineBusy ? (
+              <RetryState
+                icon="cloud-offline-outline"
+                text={t('common.loadFailed')}
+                onRetry={() => void loadTimeline(undefined, filter, activeTag, true)}
+              />
+            ) : null}
+            {!loadError && (!firstLoaded || (timelineBusy && posts.length === 0)) ? (
+              <View style={{ marginTop: spacing.md }}>
+                <SkeletonPost />
+                <SkeletonPost />
+                <SkeletonPost />
+              </View>
+            ) : null}
+            {posts.length === 0 && firstLoaded && !timelineBusy && !loadError ? (
+              <View style={{ alignItems: 'center', paddingVertical: spacing.xl }}>
+                <Ionicons name="chatbubbles-outline" size={36} color={colors.faint} />
+                <Text style={{ color: colors.muted, marginTop: spacing.sm, textAlign: 'center' }}>
+                  {filter === 'friends'
+                    ? t('timeline.noFriendsPosts')
+                    : filter === 'saved'
+                      ? t('timeline.noSavedPosts')
+                      : t('timeline.noPosts')}
+                </Text>
+              </View>
+            ) : null}
+            {posts.map((post) => (
+              <PostCard
+                key={post.id}
+                post={post}
+                currentUserId={activeIdentityId}
+                isAdmin={profile.is_admin}
+                onChanged={onPostChanged}
+                onDeleted={onPostDeleted}
+                onOpenComments={onOpenComments}
+              />
+            ))}
+            {!timelineDone && posts.length > 0 && !loadError ? (
+              <View style={{ marginBottom: spacing.xl, marginHorizontal: spacing.md }}>
+                <NeonButton
+                  title={t('common.loading')}
+                  variant="ghost"
+                  loading={timelineBusy}
+                  onPress={loadMore}
+                />
+              </View>
+            ) : (
+              <View style={{ height: spacing.xxl }} />
+            )}
+            <View style={{ height: 86 }} />
+          </TabBarScrollView>
+        ) : (
+          // الموبايل: نفس قائمة الرئيسية الافتراضية (FlatList +
+          // جلب وسائط مجمّع) بدل ScrollView بكل البطاقات مركّبة
+          // واستعلام وسائط لكل بطاقة — ده كان أصل التقطيع هنا.
+          // فيزياء تمرير النظام الناتيف بلا أي تعديل.
+          <HomeFeedList
+            header={listHeader}
+            posts={posts}
+            feedLoaded={firstLoaded}
+            feedBusy={timelineBusy}
+            feedError={loadError}
+            emptyText={
+              filter === 'friends'
                 ? t('timeline.noFriendsPosts')
                 : filter === 'saved'
                   ? t('timeline.noSavedPosts')
-                  : t('timeline.noPosts')}
-              </Text>
-            </View>
-          ) : null}
-          {posts.map((p) => (
-            <PostCard
-              key={p.id}
-              post={p}
-              currentUserId={activeIdentityId}
-              isAdmin={profile.is_admin}
-              onChanged={(np) =>
-                setPosts((prev) => prev.map((x) => (x.id === np.id ? np : x)))
-              }
-              onDeleted={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))}
-              onOpenComments={(pp) =>
-                router.push({ pathname: '/post/[id]', params: { id: pp.id } })
-              }
-            />
-          ))}
-          {/* أثناء خطأ أول صفحة مفيش «تحميل المزيد» — إعادة المحاولة
-              فوق هي الطريق، عشان صفحة تالية ما تتخلطش بمعروض قديم */}
-          {!timelineDone && posts.length > 0 && !loadError ? (
-            <View style={{ marginBottom: spacing.xl, marginHorizontal: spacing.md }}>
-              <NeonButton
-                title={t('common.loading')}
-                variant="ghost"
-                loading={timelineBusy}
-                onPress={() => loadTimeline(posts[posts.length - 1]?.created_at)}
-              />
-            </View>
-          ) : (
-            <View style={{ height: spacing.xxl }} />
-          )}
-          {/* مساحة سفلية على الويب بس: الشريط السفلي position:fixed فوق
-              المحتوى، ومن غيرها آخر العناصر بتقعد تحته. */}
-          <View style={{ height: Platform.OS === 'web' ? 86 : 0 }} />
-        </TabBarScrollView>
+                  : t('timeline.noPosts')
+            }
+            onRetry={() => void loadTimeline(undefined, filter, activeTag, true)}
+            currentUserId={activeIdentityId}
+            isAdmin={profile.is_admin}
+            onChanged={onPostChanged}
+            onDeleted={onPostDeleted}
+            onOpenComments={onOpenComments}
+            onEndReached={loadMore}
+            onScrollY={reportTabBarScroll}
+            maintainVisiblePosition={false}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+            }
+          />
+        )}
         {/* زر منشور جديد عايم فوق الشريط السفلي — على الويب position:fixed
             في الشاشة (من غيرها كان هيقع في آخر الصفحة الطويلة). */}
         <TouchableOpacity

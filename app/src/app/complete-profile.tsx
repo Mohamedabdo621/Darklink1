@@ -12,7 +12,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { appAlert } from '../lib/dialog';
-import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
+import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/account/interests';
 import { Avatar } from '../components/Avatar';
 import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
 import { BirthdatePicker } from '../components/BirthdatePicker';
@@ -25,7 +25,7 @@ import {
   parseBirthdateIso,
   type BirthdateChangeState,
   type BirthdateValue,
-} from '../lib/birthdate';
+} from '../lib/account/birthdate';
 import { Logo, NeonButton, NeonInput, Screen } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import type { Profile } from '../lib/types';

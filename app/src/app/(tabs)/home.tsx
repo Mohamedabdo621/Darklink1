@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { AccessibilityInfo, Animated, Easing, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { deferFocusWork } from '../../lib/deferFocusWork';
+import { deferFocusWork } from '../../lib/tabs/deferFocusWork';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { TabSwipe } from '../../components/TabSwipe';
@@ -14,7 +14,7 @@ import { StoryRing } from '../../components/StoryRing';
 import HomeFeedList, {
   type HomeFeedListHandle,
 } from '../../components/HomeFeedList';
-import { subscribeHomeTabScrollRefresh } from '../../lib/homeTabPress';
+import { subscribeHomeTabScrollRefresh } from '../../lib/tabs/homeTabPress';
 import CreateSheet from '../../components/CreateSheet';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
@@ -34,7 +34,7 @@ import {
   isUnreadNotificationsKnown,
   setUnreadNotificationsCount,
   useUnreadNotificationsCount,
-} from '../../lib/unreadNotifications';
+} from '../../lib/badges/unreadNotifications';
 import { askNotificationPermissionOnce } from '../../services/push';
 import {
   TAB_CACHE_TTL_MS,
@@ -42,9 +42,9 @@ import {
   isEmptyTabCacheData,
   readTabCache,
   writeTabCache,
-} from '../../lib/tabCache';
+} from '../../lib/tabs/tabCache';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
-import { reportTabBarScroll } from '../../lib/tabBarScroll';
+import { reportTabBarScroll } from '../../lib/tabs/tabBarScroll';
 import { fonts, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -444,7 +444,9 @@ export default function Home() {
 
   const appendFeedPosts = useCallback((rows: Post[]): number => {
     const seen = new Set(feedPostsRef.current.map((x) => x.id));
-    const fresh = rows.filter((x) => !seen.has(x.id));
+    // سقف ذاكرة الجلسة: ٣٠٠ منشور محمّل كحد أقصى
+    const room = Math.max(0, 300 - feedPostsRef.current.length);
+    const fresh = rows.filter((x) => !seen.has(x.id)).slice(0, room);
     if (fresh.length) {
       feedPostsRef.current = [...feedPostsRef.current, ...fresh];
       setFeedPosts(feedPostsRef.current);
@@ -594,7 +596,13 @@ export default function Home() {
   );
 
   const loadMoreFeed = useCallback(() => {
-    if (feedDone || feedBusy || !feedLoaded || feedPosts.length === 0)
+    if (
+      feedDone ||
+      feedBusy ||
+      !feedLoaded ||
+      feedPosts.length === 0 ||
+      feedPosts.length >= 300
+    )
       return;
     void loadFeed(false);
   }, [feedDone, feedBusy, feedLoaded, feedPosts.length, loadFeed]);
@@ -729,16 +737,25 @@ export default function Home() {
   const [homeFocused, setHomeFocused] = useState(false);
   const [reduceMotion, setReduceMotion] = useState<boolean | null>(null);
   const lastScrollYRef = useRef(0);
+  const novaHiddenRef = useRef(false);
   const handleScrollY = useCallback((y: number) => {
     scrollYRef.current = y;
     // شريط التبويبات بيختفي/يرجع مع نفس اتجاه Nova
     reportTabBarScroll(y);
     const last = lastScrollYRef.current;
+    // الحارس بالـ ref: بلا setState متكرر كل 6px أثناء التمرير
+    // (إعادة رسم الشاشة كلها فوق القائمة وهي بتتحرك)
     if (y > last + 6 && y > 60) {
-      setNovaHidden(true);
+      if (!novaHiddenRef.current) {
+        novaHiddenRef.current = true;
+        setNovaHidden(true);
+      }
       lastScrollYRef.current = y;
     } else if (y < last - 6 || y <= 60) {
-      setNovaHidden(false);
+      if (novaHiddenRef.current) {
+        novaHiddenRef.current = false;
+        setNovaHidden(false);
+      }
       lastScrollYRef.current = y;
     }
   }, []);
@@ -752,6 +769,7 @@ export default function Home() {
         if (!profile) return;
         homeFeedListRef.current?.scrollToTop();
         reportTabBarScroll(0);
+        novaHiddenRef.current = false;
         setNovaHidden(false);
         void onRefresh();
       }),
@@ -1100,12 +1118,7 @@ export default function Home() {
             accessibilityRole="button"
             accessibilityLabel="Nova AI"
             style={styles.novaFab}>
-            <Text
-              accessible={false}
-              importantForAccessibility="no-hide-descendants"
-              style={styles.novaAiText}>
-              AI
-            </Text>
+            <Ionicons name="sparkles-outline" size={28} color="#FFFFFF" />
           </TouchableOpacity>
         </Animated.View>
       </Animated.View>
@@ -1178,7 +1191,10 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   novaWrap: {
     position: 'absolute',
-    // bottom بيتحسب في الـ JSX فوق الشريط مباشرة
+    // bottom بيتحسب في الـ JSX فوق الشريط مباشرة.
+    // direction ltr عشان right تبقى يمين فيزيائيًا في العربي
+    // والإنجليزي (محرك RTL بيقلب right لشمال من غيرها).
+    direction: 'ltr',
     right: spacing.md,
     zIndex: 6,
   },
@@ -1188,19 +1204,12 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    // دايرة بنفسجية صلبة وكلمة AI بيضاء ناعمة، من غير صورة ولا حدود ولا ظل.
+    // الشكل القديم: دايرة بنفسجية صلبة ونجوم بيضاء،
+    // من غير صورة ولا حدود ولا ظل.
     backgroundColor: colors.primary,
     shadowColor: 'transparent',
     shadowOpacity: 0,
     shadowRadius: 0,
     elevation: 0,
-  },
-  novaAiText: {
-    color: '#FFFFFF',
-    fontSize: 20,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-    includeFontPadding: false,
-    textAlign: 'center',
   },
 });

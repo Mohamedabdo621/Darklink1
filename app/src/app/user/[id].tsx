@@ -17,7 +17,7 @@ import type { Post, PublicProfile } from '../../lib/types';
 import PostCard from '../../components/PostCard';
 import { fetchFollowing, fetchUserPostsPage, toggleFollow } from '../../services/timeline';
 import { getOrCreateConversation } from '../../services/chat';
-import { readTabCache } from '../../lib/tabCache';
+import { readTabCache } from '../../lib/tabs/tabCache';
 import { fetchUserLevel } from '../../services/levels';
 import { recordProfileVisit } from '../../services/profile-visits';
 import { avatarSignedUrl } from '../../services/profile';

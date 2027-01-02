@@ -105,7 +105,17 @@ Deno.serve(async (req) => {
     return json({ error: "bad_request", error_ar: ERR_AR.badRequest }, 400);
   }
 
-  const message = typeof body.message === "string" ? body.message.trim() : "";
+  const rawMessage = typeof body.message === "string" ? body.message.trim() : "";
+  const regenerate = body.regenerate === true;
+  const mode = typeof body.mode === "string" ? body.mode : "general";
+  const memoryPreferences = typeof body.memory_preferences === "string"
+    ? body.memory_preferences.trim().slice(0, 500)
+    : "";
+  const imageBase64 = typeof body.image_base64 === "string" ? body.image_base64 : "";
+  const imageMime = typeof body.image_mime === "string" ? body.image_mime : "image/jpeg";
+  const hasImage = imageBase64.length > 0 && imageBase64.length <= 2_800_000 &&
+    ["image/jpeg", "image/png", "image/webp"].includes(imageMime);
+  let message = rawMessage || (hasImage ? "اشرح الصورة دي بالتفصيل." : "");
   const requestId = typeof body.request_id === "string" && body.request_id
     ? body.request_id
     : crypto.randomUUID();
@@ -191,6 +201,20 @@ Deno.serve(async (req) => {
     conversationId = conv.id as string;
   }
 
+  if (regenerate) {
+    if (!conversationId) return json({ error: "bad_request", error_ar: ERR_AR.badRequest }, 400);
+    const { data: lastUser } = await admin
+      .from("ai_messages")
+      .select("content")
+      .eq("conversation_id", conversationId)
+      .eq("role", "user")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!lastUser?.content) return json({ error: "bad_request", error_ar: ERR_AR.badRequest }, 400);
+    message = String(lastUser.content).replace(/\n\[صورة مرفقة\]$/, "");
+  }
+
   // ---- الحد اليومي للمستخدم ----
   const today = new Date().toISOString().slice(0, 10);
   const { data: usageRow } = await admin
@@ -233,12 +257,35 @@ Deno.serve(async (req) => {
     ? "\n\nمعلومات من قاعدة معرفة التطبيق (استخدمها للإجابة، ولا تخترع غيرها):\n" +
       kbFinal.map((k) => `- [${k.topic}]: ${k.answer}`).join("\n")
     : "";
-  const systemContent = systemPrompt + kbBlock;
+  const modeInstructions: Record<string, string> = {
+    writing: "\n\nوضع الكتابة: ساعد في الصياغة والتحسين، واعرض نسخة جاهزة أولًا ثم ملاحظات قصيرة عند الحاجة.",
+    simple: "\n\nوضع التبسيط: اشرح بأبسط كلمات ممكنة وبأمثلة قصيرة، من غير مصطلحات معقدة.",
+    postIdeas: "\n\nوضع أفكار المنشورات: اقترح أفكار منشورات قصيرة قابلة للنشر، متنوعة الأسلوب، من غير تكرار.",
+  };
+  const memoryBlock = memoryPreferences
+    ? `\n\nتفضيلات المستخدم المحفوظة (احترمها ما لم تتعارض مع طلبه الحالي): ${memoryPreferences}`
+    : "";
+  const imageBlock = hasImage
+    ? "\n\nالمستخدم أرفق صورة. اشرحها أو أجب عن سؤاله عنها. تعديل الصور توليديًا غير متاح هنا؛ لو طلب تعديلًا بصريًا معقدًا، وضّح بصراحة واقترح وصف التعديل أو خطوات تنفيذه."
+    : "";
+  const systemContent = systemPrompt + kbBlock + (modeInstructions[mode] ?? "") + memoryBlock + imageBlock;
 
+  const contextHistory = regenerate ? [...historyAsc] : historyAsc;
+  if (regenerate) {
+    // شيل آخر رد وآخر سؤال من السياق، لأن السؤال هيتبعت من جديد تحت.
+    while (contextHistory.length && contextHistory[contextHistory.length - 1].role === "assistant") contextHistory.pop();
+    if (contextHistory.length && contextHistory[contextHistory.length - 1].role === "user") contextHistory.pop();
+  }
+  const userContent = hasImage
+    ? [
+        { type: "text", text: message },
+        { type: "image_url", image_url: { url: `data:${imageMime};base64,${imageBase64}` } },
+      ]
+    : message;
   const chatMessages = [
     { role: "system", content: systemContent },
-    ...historyAsc,
-    { role: "user", content: message },
+    ...contextHistory,
+    { role: "user", content: userContent },
   ];
 
   // ---- استدعاء المزوّدين بالترتيب مع التبديل التلقائي ----
@@ -260,7 +307,10 @@ Deno.serve(async (req) => {
   let completionTokens = 0;
   const failures: string[] = [];
 
-  for (const provider of providerOrder) {
+  const orderedProviders = hasImage
+    ? ["gemini", ...providerOrder.filter((p) => p !== "gemini")]
+    : providerOrder;
+  for (const provider of orderedProviders) {
     const ep = endpoints[provider];
     if (!ep) continue;
     const apiKey = Deno.env.get(ep.keyEnv) ?? "";
@@ -340,15 +390,17 @@ Deno.serve(async (req) => {
   }
 
   // ---- الحفظ: رسالة المستخدم + رد المساعد (مع عدم التكرار) ----
-  const { error: userMsgErr } = await admin
-    .from("ai_messages")
-    .insert({
-      conversation_id: conversationId,
-      user_id: user.id,
-      role: "user",
-      content: message,
-      request_id: requestId,
-    });
+  const { error: userMsgErr } = regenerate
+    ? { error: null }
+    : await admin
+      .from("ai_messages")
+      .insert({
+        conversation_id: conversationId,
+        user_id: user.id,
+        role: "user",
+        content: hasImage ? `${message}\n[صورة مرفقة]` : message,
+        request_id: requestId,
+      });
   if (userMsgErr) {
     // غالبًا سباق إعادة إرسال — الرد موجود أصلًا، رجّعه بلا تكرار.
     const { data: prevReply } = await admin

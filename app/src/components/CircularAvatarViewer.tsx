@@ -37,7 +37,7 @@ import { useTranslation } from 'react-i18next';
 import { AvatarInitial } from './Avatar';
 import { GlassIconButton } from './GlassIconButton';
 import { appAlert } from '../lib/dialog';
-import { downloadMedia, fileNameFromPath } from '../lib/mediaDownload';
+import { downloadMedia, fileNameFromPath } from '../lib/media/mediaDownload';
 import { spacing } from '../theme';
 
 /** سحب لتحت للخروج: مسافة أو سرعة كافية تقفل العارض */

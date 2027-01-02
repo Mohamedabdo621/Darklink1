@@ -22,7 +22,6 @@ interface ProfileRow {
   display_name: string | null;
   anonymous_alias: string;
   language: string;
-  avatar_url: string | null;
 }
 
 function shownName(p: ProfileRow): string {
@@ -55,10 +54,28 @@ Deno.serve(async (req) => {
 
   const { data: notif } = await admin
     .from("notifications")
-    .select("id, user_id, type, payload")
+    .select("id, user_id, type, payload, push_sent_at")
     .eq("id", notification_id)
     .single();
   if (!notif) return json({ ok: true, skipped: "notif gone" });
+
+  // Idempotency: claim this notification exactly once. A duplicate trigger
+  // delivery / retry sees push_sent_at set and skips instead of double-push.
+  // The claim is released below if Expo delivery itself fails, so a later
+  // retry can still send.
+  const { data: claimed } = await admin
+    .from("notifications")
+    .update({ push_sent_at: new Date().toISOString() })
+    .eq("id", notification_id)
+    .is("push_sent_at", null)
+    .select("id");
+  if (!claimed?.length) return json({ ok: true, skipped: "already sent" });
+  const releaseClaim = async () => {
+    await admin
+      .from("notifications")
+      .update({ push_sent_at: null })
+      .eq("id", notification_id);
+  };
 
   // لغة المستلم + توكنات أجهزته + صوت الإشعار المختار
   const { data: recipient } = await admin
@@ -114,53 +131,33 @@ Deno.serve(async (req) => {
   // اسم عرض المرسل (إن وجد) — من ملفه العام.
   const payload = (notif.payload ?? {}) as Record<string, unknown>;
   let senderName = "";
-  let avatarImage: string | undefined;
   const senderId = (payload.sender_id ?? payload.from_user_id) as
     | string
     | undefined;
   if (senderId) {
     const { data: sender } = await admin
       .from("profiles")
-      .select("identity_mode, share_info, share_photo, display_name, anonymous_alias, language, avatar_url")
+      .select("identity_mode, share_info, share_photo, display_name, anonymous_alias, language")
       .eq("id", senderId)
       .single();
     if (sender) {
       senderName = shownName(sender as ProfileRow);
-      // صورة المرسل كأيقونة كبيرة في الإشعار: رابط موقّع 1 ساعة من
-      // حاوية avatars الخاصة (service_role يتجاوز RLS). عند الفشل أو
-      // غياب الصورة لا نرسل صورة فينطبق الأيقونة الاحتياطية.
-      // لا تُرفق الصورة أبدًا لو المرسل مخفي صورته (share_photo=false)
-      // — وإلا الإشعار نفسه يكشف هويته.
-      const avatarPath =
-        (sender as ProfileRow).share_photo === false
-          ? null
-          : (sender as ProfileRow).avatar_url;
-      if (avatarPath) {
-        if (avatarPath.startsWith("http")) {
-          avatarImage = avatarPath;
-        } else {
-          const { data: signed } = await admin.storage
-            .from("avatars")
-            .createSignedUrl(avatarPath, 3600);
-          if (signed?.signedUrl) avatarImage = signed.signedUrl;
-        }
-      }
     }
   }
 
   const L = {
     ar: {
-      new_message: ["💬 رسالة جديدة", senderName ? `${senderName} أرسل لك رسالة` : "وصلتك رسالة جديدة"],
-      voice_note: ["🎤 رسالة صوتية", senderName ? `${senderName} أرسل لك رسالة صوتية` : "وصلتك رسالة صوتية"],
-      post_like: ["❤️ إعجاب جديد", senderName ? `${senderName} أعجب بمنشورك` : "أعجب أحدهم بمنشورك"],
-      post_comment: ["💬 تعليق جديد", senderName ? `${senderName} علّق على منشورك` : "علّق أحدهم على منشورك"],
+      new_message: [senderName || "DARKLINK", "وصلتك رسالة"],
+      voice_note: [senderName || "DARKLINK", "رسالة صوتية"],
+      post_like: [senderName || "DARKLINK", "أعجب بمنشورك"],
+      post_comment: [senderName || "DARKLINK", "علّق على منشورك"],
       fallback: ["DARKLINK", "عندك إشعار جديد"],
     },
     en: {
-      new_message: ["💬 New message", senderName ? `${senderName} sent you a message` : "You have a new message"],
-      voice_note: ["🎤 Voice note", senderName ? `${senderName} sent you a voice note` : "You have a new voice note"],
-      post_like: ["❤️ New like", senderName ? `${senderName} liked your post` : "Someone liked your post"],
-      post_comment: ["💬 New comment", senderName ? `${senderName} commented on your post` : "Someone commented on your post"],
+      new_message: [senderName || "DARKLINK", "Sent you a message"],
+      voice_note: [senderName || "DARKLINK", "Voice note"],
+      post_like: [senderName || "DARKLINK", "Liked your post"],
+      post_comment: [senderName || "DARKLINK", "Commented on your post"],
       fallback: ["DARKLINK", "You have a new notification"],
     },
   }[lang];
@@ -175,16 +172,32 @@ Deno.serve(async (req) => {
   // الـ body هنا ظرف مشفر، فعرضه كان هيسرّب نصًا مشفرًا بلا معنى
   // (ومعاه إشارة إن المحادثة مشفرة)، مش نص الرسالة.
 
-  // رسالة نصية جديدة: نعرض نص الرسالة نفسه في الإشعار
-  // ("الاسم: نص الرسالة"، مقصوص ~110 حرف).
-  // الزناد (notify_on_message) لا يمرّر message_id — الـ payload فيه
-  // conversation_id و sender_id فقط — فنجلب أحدث رسالة نصية من المرسل
-  // في نفس المحادثة (وهي عمليًا الرسالة التي أشعلت الزناد).
-  // لو الرسالة مش نصية (صورة/فيديو) أو مشفرة (enc_version=1) أو لم
-  // تُجلب، نبقي النص العام.
+  // رسالة نصية جديدة: نعرض نص الرسالة نفسه في الإشعار (مقصوص ~110 حرف).
+  // الزناد يمرّر message_id الدقيق (من 2027-01-02) فنجلب نفس الرسالة،
+  // لا أحدث رسالة — الرسايل السريعة/الصور كانت ممكن تعرض نص غلط.
+  // إشعارات قديمة بلا message_id ترجع لأحدث رسالة نصية من المرسل.
+  // أي رسالة مشفرة (enc_version غير فارغ) لا يُعرض منها أي محتوى أبدًا.
   if (notif.type === "new_message") {
     const convId = payload.conversation_id as string | undefined;
-    if (convId) {
+    const messageId = payload.message_id as string | undefined;
+    let msg: { body?: string | null; enc_version?: number | null } | null =
+      null;
+    if (messageId) {
+      const { data } = await admin
+        .from("messages")
+        .select("body, enc_version, conversation_id, sender_id, type")
+        .eq("id", messageId)
+        .maybeSingle();
+      // لازم تطابق المحادثة والمرسل في الـ payload وإلا نتجاهلها.
+      if (
+        data &&
+        data.type === "text" &&
+        (!convId || data.conversation_id === convId) &&
+        (!senderId || data.sender_id === senderId)
+      ) {
+        msg = data;
+      }
+    } else if (convId) {
       let q = admin
         .from("messages")
         .select("body, enc_version")
@@ -193,16 +206,15 @@ Deno.serve(async (req) => {
         .order("created_at", { ascending: false })
         .limit(1);
       if (senderId) q = q.eq("sender_id", senderId);
-      const { data: msg } = await q.maybeSingle();
-      const text =
-        msg && (msg as { enc_version?: number }).enc_version === 1
-          ? ""
-          : ((msg?.body ?? "") as string).replace(/\s+/g, " ").trim();
-      if (text) {
-        const clipped =
-          text.length > 110 ? text.slice(0, 110).trimEnd() + "…" : text;
-        body = senderName ? `${senderName}: ${clipped}` : clipped;
-      }
+      const { data } = await q.maybeSingle();
+      msg = data;
+    }
+    const text =
+      msg && msg.enc_version != null
+        ? ""
+        : ((msg?.body ?? "") as string).replace(/\s+/g, " ").trim();
+    if (text) {
+      body = text.length > 110 ? text.slice(0, 110).trimEnd() + "…" : text;
     }
   }
 
@@ -220,27 +232,83 @@ Deno.serve(async (req) => {
     // فئة الرد من الإشعار (زر "رد" مع حقل نص) — للرسائل النصية فقط
     // بدون شرطة في الاسم: Expo تحذر أن '-' في معرّف الفئة قد يمنع
     // ظهور الأزرار على أندرويد — والتطبيق يسجّل نفس الاسم.
-    ...(notif.type === "new_message"
-      ? { categoryId: "darklinkmessage" }
+    ...(notif.type === "new_message" || notif.type === "voice_note"
+      ? {
+          categoryId: "darklinkmessage",
+          // تجميع إشعارات نفس المحادثة بدل ما تتفرق في الستارة.
+          ...(payload.conversation_id
+            ? { threadId: String(payload.conversation_id) }
+            : {}),
+        }
       : {}),
-    // صورة المرسل في الإشعار (richContent) — لأنواع الإشعارات التي لها
-    // مرسل فقط. أندرويد يعرضها
-    // كأيقونة كبيرة بدل largeIcon الافتراضي.
-    ...((notif.type === "new_message" ||
-      notif.type === "voice_note") && avatarImage
-      ? { richContent: { image: avatarImage } }
-      : {}),
+    // أولوية عالية: إشعارات الرسائل لازم توصل وتتعرض فورًا
+    // حتى والتطبيق مقفول، مش تتأجل في وضع توفير الطاقة.
+    priority: "high",
     data: {
       type: notif.type,
       conversation_id: payload.conversation_id ?? null,
+      sender_id: senderId ?? null,
+      message_id: payload.message_id ?? null,
+      notification_id: notif.id,
     },
   }));
 
-  const res = await fetch("https://exp.host/--/api/v2/push/send", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(messages),
+  // Expo accepts at most 100 messages per request: chunk, collect tickets,
+  // and prune tokens Expo reports as DeviceNotRegistered so dead devices
+  // stop costing sends forever.
+  const deadTokens: string[] = [];
+  let sent = 0;
+  let lastOut = "";
+  for (let i = 0; i < messages.length; i += 100) {
+    const chunk = messages.slice(i, i + 100);
+    let res: Response;
+    try {
+      res = await fetch("https://exp.host/--/api/v2/push/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(chunk),
+      });
+    } catch {
+      await releaseClaim();
+      return json({ ok: false, error: "expo unreachable", sent }, 502);
+    }
+    lastOut = await res.text();
+    if (!res.ok) {
+      await releaseClaim();
+      return json(
+        { ok: false, error: "expo rejected", status: res.status, sent },
+        502,
+      );
+    }
+    sent += chunk.length;
+    try {
+      const parsed = JSON.parse(lastOut) as {
+        data?: { status?: string; details?: { error?: string } }[];
+      };
+      (parsed.data ?? []).forEach((ticket, idx) => {
+        if (
+          ticket.status === "error" &&
+          ticket.details?.error === "DeviceNotRegistered" &&
+          chunk[idx]
+        ) {
+          deadTokens.push(chunk[idx].to);
+        }
+      });
+    } catch {
+      // Ticket parsing is best-effort; delivery already succeeded.
+    }
+  }
+  if (deadTokens.length) {
+    await admin
+      .from("push_tokens")
+      .delete()
+      .eq("user_id", notif.user_id)
+      .in("token", deadTokens);
+  }
+  return json({
+    ok: true,
+    sent,
+    pruned_tokens: deadTokens.length,
+    expo: lastOut.slice(0, 300),
   });
-  const out = await res.text();
-  return json({ ok: true, sent: messages.length, expo: out.slice(0, 300) });
 });

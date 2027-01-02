@@ -33,7 +33,7 @@ import {
   registerVoiceChain,
   registerVoiceSource,
   stopSharedVoice,
-} from '../../lib/voicePlayback';
+} from '../../lib/voice/voicePlayback';
 import { SmoothSheet } from '../../components/SmoothSheet';
 import { OnceIcon } from '../../components/OnceIcon';
 import { VideoPlaceholder } from '../../components/VideoPlaceholder';
@@ -43,11 +43,10 @@ import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
 import type { Message, PublicProfile, ReplyPreview, Story } from '../../lib/types';
 import { shownNameOf } from '../../lib/types';
-import { setCapped } from '../../lib/signedUrlCache';
 import {
   VIEW_ONCE_CACHE_PREFIX,
   pruneCacheFiles,
-} from '../../lib/cacheFiles';
+} from '../../lib/media/cacheFiles';
 import {
   enqueueOutbox,
   flushOutbox,
@@ -58,14 +57,14 @@ import {
   outboxProgressOf,
   retryOutboxItem,
   type OutboxItem,
-} from '../../lib/outbox';
-import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
+} from '../../lib/chat/outbox';
+import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
 import { peekChatCache,
-  readChatCache, writeChatCache } from '../../lib/chatMessageCache';
-import { loadDataSaver } from '../../lib/dataSaver';
-import { onSignalDecrypted } from '../../lib/signal';
-import { useComposerBottomMargin } from '../../lib/composerKeyboardMargin';
-import { focusComposerInput } from '../../lib/focusComposer';
+  readChatCache, writeChatCache } from '../../lib/chat/chatMessageCache';
+import { loadDataSaver } from '../../lib/media/dataSaver';
+import { onSignalDecrypted, peerHasSignal } from '../../lib/signal/signal';
+import { useComposerBottomMargin } from '../../lib/composer/composerKeyboardMargin';
+import { focusComposerInput } from '../../lib/composer/focusComposer';
 import {
   chatSendErrorMessage,
   editMessage,
@@ -97,9 +96,9 @@ import { dismissNotificationsForConversation } from '../../services/push';
 import {
   registerMountedChat,
   setActiveConversation,
-} from '../../lib/activeChat';
+} from '../../lib/chat/activeChat';
 import { clearConversationMessageNotifications } from '../../services/notifications';
-import { releaseChatOpenLock } from '../../lib/navGuard';
+import { releaseChatOpenLock } from '../../lib/guards/navGuard';
 import { avatarSignedUrl } from '../../services/profile';
 import { storySignedUrl } from '../../services/stories';
 import {
@@ -185,11 +184,10 @@ type BubbleExtras = {
   replyIcon?: 'mic-outline' | 'image-outline' | 'videocam-outline' | 'albums-outline' | null;
 };
 
-/** معاينة روابط: أول رابط في نص الرسالة — العنوان بيتجلب بمهلة 3 ثواني
- *  وبيفشل بصمت (مفيش حظر CORS/شبكة يبطّأ الشات)؛ العناوين بتتخزّن
- *  في خريطة ذاكرة عشان ميتجلبش نفس الرابط مع كل ريندر. */
+/** معاينة رابط بلا أي جلب تلقائي: جلب عنوان الرابط من الجهاز كان
+ *  بيكشف IP/وقت الفتح للمرسل وينزّل صفحات بلا سقف. بنعرض النطاق
+ *  والرابط بس، والفتح بيحصل بضغطة المستخدم الصريحة. */
 const URL_RE = /(https?:\/\/[^\s]+)/i;
-const linkTitleCache = new Map<string, string | null>();
 function extractUrl(text: string | null | undefined): string | null {
   if (!text) return null;
   const m = URL_RE.exec(text);
@@ -213,34 +211,6 @@ function LinkPreview({
   onLongPress?: () => void;
 }) {
   const { colors } = useTheme();
-  const [title, setTitle] = useState<string | null>(() => linkTitleCache.get(url) ?? null);
-  const [tried, setTried] = useState(linkTitleCache.has(url));
-  useEffect(() => {
-    if (tried) return;
-    let live = true;
-    const ctrl = new AbortController();
-    const to = setTimeout(() => ctrl.abort(), 3000);
-    fetch(url, { signal: ctrl.signal })
-      .then((r) => (r.ok ? r.text() : Promise.reject(new Error('bad status'))))
-      .then((html) => {
-        const m = /<title[^>]*>([^<]{1,120})<\/title>/i.exec(html);
-        const t = m ? m[1].replace(/\s+/g, ' ').trim() : null;
-        setCapped(linkTitleCache, url, t);
-        if (live && t) setTitle(t);
-      })
-      .catch(() => {
-        setCapped(linkTitleCache, url, null);
-      })
-      .finally(() => {
-        clearTimeout(to);
-        if (live) setTried(true);
-      });
-    return () => {
-      live = false;
-      clearTimeout(to);
-      ctrl.abort();
-    };
-  }, [url, tried]);
   return (
     <TouchableOpacity
       activeOpacity={0.85}
@@ -269,7 +239,7 @@ function LinkPreview({
           fontSize: fonts.sizes.sm,
         }}
         numberOfLines={2}>
-        {title ?? url}
+        {url}
       </Text>
     </TouchableOpacity>
   );
@@ -289,6 +259,17 @@ function isEmojiOnly(text: string): boolean {
 /** فيديو مرة واحدة قديم: عنصر نائب هادئ، بلا مشغّل. */
 function ViewOnceVideo() {
   return <VideoPlaceholder style={{ flex: 1, width: '100%' }} />;
+}
+
+const MAX_LOADED_MESSAGES = 800;
+/** سقف ذاكرة القائمة في الجلسات الطويلة: أحدث ٤٠٠ + أقدم ٤٠٠
+ *  محمّلة (هدف نطّ/بحث قديم ما يختفيش) والوسط بيخرج. */
+function pruneLoadedMessages(list: Message[]): Message[] {
+  if (list.length <= MAX_LOADED_MESSAGES) return list;
+  const head = list.slice(0, MAX_LOADED_MESSAGES / 2);
+  const tail = list.slice(-MAX_LOADED_MESSAGES / 2);
+  const seen = new Set(head.map((m) => m.id));
+  return [...head, ...tail.filter((m) => !seen.has(m.id))];
 }
 
 /**
@@ -449,6 +430,30 @@ export default function ChatScreen({
     };
   }, [viewOnceActive]);
   const [otherId, setOtherId] = useState<string | null>(peerId || null);
+  // الطرف عنده هوية سيجنال؟ null = لسه بنفحص/فشل الفحص (ما نعرضش
+  // تحذير كاذب)، false = لازم يحدّث والإرسال واقف بوضوح.
+  const [peerSignal, setPeerSignal] = useState<{
+    id: string;
+    ready: boolean | null;
+  } | null>(null);
+  // النتيجة مربوطة بصاحبها: تبديل الطرف ما يعرضش نتيجة الطرف
+  // اللي قبله لحد ما فحص الجديد يخلص
+  const peerSignalReady =
+    otherId && peerSignal?.id === otherId ? peerSignal.ready : null;
+  useEffect(() => {
+    if (!otherId) return;
+    let live = true;
+    peerHasSignal(otherId)
+      .then((ready) => {
+        if (live) setPeerSignal({ id: otherId, ready });
+      })
+      .catch(() => {
+        if (live) setPeerSignal({ id: otherId, ready: null });
+      });
+    return () => {
+      live = false;
+    };
+  }, [otherId]);
   /** الستوريهات الأصلية لردود الستوري — null للّي اتمسحت، وغياب
    *  المفتاح يعني لسه متجابتش (عشان المعاينة متظهرش "انتهت" بالغلط). */
   const [storyMap, setStoryMap] = useState<Record<string, Story | null>>({});
@@ -476,6 +481,24 @@ export default function ChatScreen({
    *    أصلًا) — ومزامنة الحقيقة بتحصل مرة واحدة بعد آخر كتابة.
    */
   const reactionsRef = useRef<Record<string, ReactionSummary[]>>({});
+  // خرائط جانبية ما تكبرش بلا حد في جلسة طويلة
+  useEffect(() => {
+    setReactions((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length <= MAX_LOADED_MESSAGES) return prev;
+      const keep = new Set(messages.map((m) => m.id));
+      const next = Object.fromEntries(
+        Object.entries(prev).filter(([id]) => keep.has(id)),
+      );
+      reactionsRef.current = next;
+      return next;
+    });
+    setStoryMap((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length <= 200) return prev;
+      return Object.fromEntries(Object.entries(prev).slice(-200));
+    });
+  }, [messages]);
   /** المحادثة اللي بياناتها معروضة دلوقتي — كاش الشات (cache-first):
    *  كل دخول يعرض الرسائل المحفوظة فورًا بلا فراغ/تحميل، والجديد
    *  بييجي بالخلفية من load/realtime ويندمج فوقها. المفتاح فيه
@@ -1488,7 +1511,7 @@ export default function ChatScreen({
           oldestFresh !== null &&
           m.created_at < oldestFresh,
       );
-      return [...visible, ...olderKept];
+      return pruneLoadedMessages([...visible, ...olderKept]);
     });
     loadStoryInfo(visible);
     void loadPinned();
@@ -1825,7 +1848,7 @@ export default function ChatScreen({
                       : m,
                   );
                 }
-                return [r, ...prev];
+                return pruneLoadedMessages([r, ...prev]);
               }
               return prev.map((m) =>
                 m.id === r.id
@@ -1915,11 +1938,21 @@ export default function ChatScreen({
       })
       .subscribe();
     channelRef.current = typingChannel;
-    const rChannel = supabase
-      .channel(`reactions-${conversationId}-${suffix}`)
-      .on(
+    const rChannel = supabase.channel(
+      `reactions-${conversationId}-${suffix}`,
+    );
+    const reactionUserIds = [
+      ...new Set([activeIdentityId, otherId].filter(Boolean) as string[]),
+    ];
+    for (const reactionUserId of reactionUserIds) {
+      rChannel.on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'message_reactions' },
+        {
+          event: '*',
+          schema: 'public',
+          table: 'message_reactions',
+          filter: `user_id=eq.${reactionUserId}`,
+        },
         async (payload) => {
           const row = (payload.new ?? payload.old) as {
             message_id?: string;
@@ -1949,8 +1982,9 @@ export default function ChatScreen({
           // وأي لقطة أقدم من آخر اختيار محلي بتترمي
           await refreshReactions(row.message_id);
         },
-      )
-      .subscribe();
+      );
+    }
+    rChannel.subscribe();
     return () => {
       // مغادرة الشات: إشارة وقوف صريحة قبل فك الاشتراك
       void typingChannel.send({
@@ -1965,7 +1999,7 @@ export default function ChatScreen({
       supabase.removeChannel(rChannel);
       channelRef.current = null;
     };
-  }, [conversationId, me, activeIdentityId, isMyIdentityId, loadStoryInfo, refreshReactions, t]);
+  }, [conversationId, me, activeIdentityId, otherId, isMyIdentityId, loadStoryInfo, refreshReactions, t]);
 
   // ---------- دوال ثابتة (useCallback/useMemo) قبل الإرجاع المبكر —
   // عشان الكتابة ما تعيدش رسم كل فقاعة: صفوف القائمة memo والـ props
@@ -2481,8 +2515,10 @@ export default function ChatScreen({
       const have = new Set(prev.map((m) => m.id));
       const fresh = incoming.filter((m) => !have.has(m.id));
       if (!fresh.length) return prev;
-      return [...prev, ...fresh].sort((a, b) =>
-        b.created_at.localeCompare(a.created_at),
+      return pruneLoadedMessages(
+        [...prev, ...fresh].sort((a, b) =>
+          b.created_at.localeCompare(a.created_at),
+        ),
       );
     });
   }, []);
@@ -2598,7 +2634,7 @@ export default function ChatScreen({
         pool = [...pool, ...visible];
         setMessages((prev) => {
           const have = new Set(prev.map((m) => m.id));
-          return [...prev, ...visible.filter((m) => !have.has(m.id))];
+          return pruneLoadedMessages([...prev, ...visible.filter((m) => !have.has(m.id))]);
         });
         idx = findIdx();
         tries += 1;
@@ -2633,7 +2669,7 @@ export default function ChatScreen({
       if (visible.length) {
         setMessages((prev) => {
           const have = new Set(prev.map((m) => m.id));
-          return [...prev, ...visible.filter((m) => !have.has(m.id))];
+          return pruneLoadedMessages([...prev, ...visible.filter((m) => !have.has(m.id))]);
         });
       }
     } catch {
@@ -2818,7 +2854,7 @@ export default function ChatScreen({
           item.type === 'image' ||
           item.type === 'video' ||
           (!!nextItem && (nextItem.type === 'image' || nextItem.type === 'video'));
-        const pendingGap = pendingMedia ? (pendingSame ? 12 : 18) : pendingSame ? 6 : 16;
+        const pendingGap = pendingMedia ? (pendingSame ? 8 : 12) : pendingSame ? 2 : 9;
         return (
           <>
             <PendingBubble item={item} onRetry={retryPending} gap={pendingGap} />
@@ -2838,15 +2874,15 @@ export default function ChatScreen({
       // مسافة أصغر بين رسائل نفس الشخص المتتالية
       const nextMine =
         !!next && !('localId' in next) && !('uploadId' in next) && next.sender_id === item.sender_id;
-      // مريحة بصريًا (Alex: «لزقين في بعض»): مجموعة نفس الشخص 6،
-      // وتبديل الشخص 16 — وجنب صورة/فيديو هوا أكتر: 12 لنفس
-      // الشخص و18 لتبديله، عشان الصورة ما تلزقش في الفقاعة اللي جنبها
+      // مقاسات مريحة (Alex 2027-01-02): مجموعة نفس الشخص 2،
+      // وتبديل الشخص 9 — وجنب صورة/فيديو هوا أكتر سنة: 8 لنفس
+      // الشخص و12 لتبديله، عشان الصورة ما تلزقش في الفقاعة اللي جنبها
       const mediaAdjacent =
         item.type === 'image' ||
         item.type === 'video' ||
         (!!next && !('localId' in next) && !('uploadId' in next) &&
           (next.type === 'image' || next.type === 'video'));
-      const gap = mediaAdjacent ? (nextMine ? 12 : 18) : nextMine ? 6 : 16;
+      const gap = mediaAdjacent ? (nextMine ? 8 : 12) : nextMine ? 2 : 9;
       // لا صورة جنب الرسائل (قرار Alex 2026-12-15) — الفقاعات بهامش
       // ثابت من حافة القائمة زي واتساب، بلا عمود محجوز فاضي.
       const bubble = (
@@ -2913,7 +2949,7 @@ export default function ChatScreen({
             <View
               style={{
                 alignSelf: mine ? 'flex-end' : 'flex-start',
-                maxWidth: '75%',
+                maxWidth: '80%',
                 marginBottom: gap,
               }}>
               {bubble}
@@ -2937,7 +2973,7 @@ export default function ChatScreen({
             overshootRight={false}
             containerStyle={{
               alignSelf: mine ? 'flex-end' : 'flex-start',
-              maxWidth: '75%',
+              maxWidth: '80%',
               marginBottom: gap,
             }}
             renderLeftActions={(progress) => (
@@ -3581,7 +3617,7 @@ export default function ChatScreen({
         // مع صبعك وأنت بتسجل (زي واتساب)؛ بترجع أول ما ترفع إصبعك
         scrollEnabled={phase !== 'recording'}
         keyExtractor={(m) => ('localId' in m ? m.localId : m.id)}
-        contentContainerStyle={{ padding: spacing.md }}
+        contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: spacing.md }}
         ListHeaderComponent={<TypingBubble visible={typing} />}
         renderItem={renderItem}
         onEndReached={() => void loadOlder()}
@@ -3880,6 +3916,21 @@ export default function ChatScreen({
                 </View>
               </View>
             </Modal>
+          ) : null}
+          {peerSignalReady === false ? (
+            <View
+              style={{
+                marginHorizontal: 16,
+                marginBottom: 8,
+                borderRadius: 12,
+                backgroundColor: colors.surfaceLight,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+              }}>
+              <Text style={{ color: colors.text, fontSize: fonts.sizes.sm, textAlign: 'center' }}>
+                {t('chat.peerUpdateRequired')}
+              </Text>
+            </View>
           ) : null}
           <Reanimated.View style={[styles.composer, composerMarginStyle]}>
             {phase === 'recording' ? (
@@ -5356,7 +5407,7 @@ const MessageBubble = React.memo(function MessageBubble({
     // ميغطيش الرسالة اللي بعدها (زي المعاينة)
     reactions.length ? { marginBottom: 31 } : null,
     // فقاعة الفويس مضغوطة الارتفاع: حشو أقل من فقاعة النص
-    m.type === 'voice' ? { paddingTop: 6, paddingBottom: 4, paddingHorizontal: 10 } : null,
+    m.type === 'voice' ? { paddingTop: 8, paddingBottom: 6, paddingHorizontal: 12 } : null,
   ];
   const bubbleInner = (
     <>
@@ -5747,7 +5798,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry, gap }: 
         onPress={() => onRetry(item.localId)}
         style={{
           alignSelf: 'flex-end',
-          maxWidth: '75%',
+          maxWidth: '80%',
           marginBottom: gap,
           opacity: failed ? 1 : 0.65,
         }}>
@@ -5772,7 +5823,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry, gap }: 
       <Pressable
         disabled={!failed}
         onPress={() => onRetry(item.localId)}
-        style={{ alignSelf: 'flex-end', maxWidth: '75%', marginBottom: gap }}>
+        style={{ alignSelf: 'flex-end', maxWidth: '80%', marginBottom: gap }}>
         <Image
           source={{ uri: item.localUri }}
           style={[styles.mediaImg, { opacity: failed ? 1 : 0.85 }]}
@@ -5797,7 +5848,7 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry, gap }: 
       onPress={() => onRetry(item.localId)}
       style={{
         alignSelf: 'flex-end',
-        maxWidth: '75%',
+        maxWidth: '80%',
         marginBottom: gap,
         opacity: failed ? 1 : 0.85,
       }}>
@@ -5805,42 +5856,90 @@ const PendingBubble = React.memo(function PendingBubble({ item, onRetry, gap }: 
         colors={[colors.accent, colors.primary]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={[styles.bubble, styles.bubbleMine]}>
+        style={[
+          styles.bubble,
+          styles.bubbleMine,
+          item.type === 'voice' && {
+            minHeight: 80,
+            justifyContent: 'center',
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+          },
+        ]}>
         {isMedia ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Ionicons name="image-outline" size={16} color={MINE_TEXT} />
             <Text style={[styles.msgText, { color: MINE_TEXT }]}>{label}</Text>
           </View>
         ) : item.type === 'voice' ? (
-          // فويس معلّق: موجته الحقيقية ومدته من لحظة الإرسال،
-          // والرفع في الخلفية — مش مجرد سطر «رسالة صوتية»
-          <View style={{ minWidth: 210 }}>
-            <VoiceWaveform
-              waveform={item.waveform ?? null}
-              durationSec={item.durationSec ?? null}
-              progress={0}
-              mine
-            />
-            <Text style={[styles.time, { color: MINE_TEXT }]}>
-              {`${Math.floor((item.durationSec ?? 0) / 60)}:${String(Math.floor((item.durationSec ?? 0) % 60)).padStart(2, '0')}`}
-            </Text>
+          // فويس معلّق بالحجم المريح السابق زي فقاعة الفويس
+          // المرسلة: عرض 224–268 على قد المدة، موجة تملأ
+          // المساحة، ومدة/ساعة/نسبة في سطر مرتب تحتها.
+          <View
+            style={{
+              width: Math.round(
+                224 +
+                  Math.min(1, Math.max(0, ((item.durationSec ?? 0) - 2) / 58)) * 44,
+              ),
+              maxWidth: '100%',
+            }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <VoiceWaveform
+                  waveform={item.waveform ?? null}
+                  durationSec={item.durationSec ?? null}
+                  progress={0}
+                  mine
+                />
+              </View>
+              <View
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 22,
+                  backgroundColor: 'rgba(255,255,255,0.22)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}>
+                <Ionicons name="time-outline" size={18} color={colors.onPrimary} />
+              </View>
+            </View>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                marginTop: 1,
+              }}>
+              <Text style={[styles.time, { color: MINE_TEXT, fontVariant: ['tabular-nums'] }]}>
+                {`${Math.floor((item.durationSec ?? 0) / 60)}:${String(Math.floor((item.durationSec ?? 0) % 60)).padStart(2, '0')}`}
+              </Text>
+              {uploadPct !== null ? (
+                <Text style={{ color: colors.onPrimary, fontSize: 11, fontWeight: '700' }}>
+                  {uploadPct}%
+                </Text>
+              ) : null}
+            </View>
           </View>
         ) : (
           <Text style={[styles.msgText, { color: MINE_TEXT }]}>{label}</Text>
         )}
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'flex-end',
-            gap: 3,
-            marginTop: 3,
-          }}>
-          <Ionicons name={failed ? 'alert-circle-outline' : 'time-outline'} size={11} color={colors.onPrimary} />
-          {uploadPct !== null && item.type !== 'text' ? (
-            <Text style={{ color: colors.onPrimary, fontSize: 11, fontWeight: '700' }}>{uploadPct}%</Text>
-          ) : null}
-        </View>
+        {item.type !== 'voice' ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              gap: 3,
+              marginTop: 3,
+            }}>
+            <Ionicons name={failed ? 'alert-circle-outline' : 'time-outline'} size={11} color={colors.onPrimary} />
+            {uploadPct !== null && item.type !== 'text' ? (
+              <Text style={{ color: colors.onPrimary, fontSize: 11, fontWeight: '700' }}>{uploadPct}%</Text>
+            ) : null}
+          </View>
+        ) : null}
       </LinearGradient>
     </Pressable>
   );
@@ -6187,15 +6286,15 @@ const makeStyles = (colors: ThemeColors) => {
   storyStripText: { color: colors.text, fontSize: fonts.sizes.xs, marginTop: 1 },
   storyStripExpired: { color: colors.muted, fontSize: fonts.sizes.xs },
   bubble: {
-    borderRadius: 19,
-    paddingHorizontal: 12,
-    paddingTop: 8,
-    paddingBottom: 6,
+    borderRadius: 16,
+    paddingHorizontal: 10,
+    paddingTop: 6,
+    paddingBottom: 5,
   },
   /** المرسلة: تدرج الثيم الحالي accent→primary — بيتطبق بـ LinearGradient،
    *  فمفيش backgroundColor هنا؛ بلا إطار ولا توهج ولا ظل */
   bubbleMine: {
-    borderBottomEndRadius: 7,
+    borderBottomEndRadius: 6,
     // بلا ظل: elevation على LinearGradient بلا backgroundColor بيرسم
     // مستطيل غامق مزاح جنب الفقاعة على أندرويد (ملحوظة أليكس)
   },
@@ -6203,8 +6302,8 @@ const makeStyles = (colors: ThemeColors) => {
   typingRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    marginTop: 16,
-    marginBottom: 4,
+    marginTop: 9,
+    marginBottom: 2,
   },
   typingBubble: {
     flexDirection: 'row',
@@ -6214,9 +6313,9 @@ const makeStyles = (colors: ThemeColors) => {
     backgroundColor: colors.surfaceLight,
     borderWidth: 1,
     borderColor: colors.surface,
-    borderRadius: 19,
-    borderBottomStartRadius: 7,
-    paddingHorizontal: 16,
+    borderRadius: 16,
+    borderBottomStartRadius: 6,
+    paddingHorizontal: 14,
   },
   typingDot: {
     width: 8,
@@ -6230,8 +6329,8 @@ const makeStyles = (colors: ThemeColors) => {
     backgroundColor: colors.surfaceLight,
     borderWidth: 1,
     borderColor: colors.surface,
-    borderBottomStartRadius: 7,
-    // flexShrink بيخلي الفقاعة تاخد العرض المتاح (سقف 75% من الحاوية)
+    borderBottomStartRadius: 6,
+    // flexShrink بيخلي الفقاعة تاخد العرض المتاح (سقف 80% من الحاوية)
     // والنص يلف على كذا سطر بدل ما يتقصّ
     flexShrink: 1,
   },
@@ -6240,7 +6339,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderWidth: 2,
     borderColor: colors.gold,
   },
-  msgText: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 20 },
+  msgText: { color: colors.text, fontSize: fonts.sizes.md, lineHeight: 21 },
   /** رسالة إيموجي بس: من غير فقاعة (زي واتساب) — إيموجي كبير والوقت صغير تحته */
   emojiOnlyWrap: {},
   emojiOnlyMine: { alignItems: 'flex-end' },
@@ -6264,10 +6363,11 @@ const makeStyles = (colors: ThemeColors) => {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 4,
-    marginTop: 1,
+    gap: 3,
+    marginTop: 2,
+    marginEnd: -2,
   },
-  time: { color: colors.muted, fontSize: 11 },
+  time: { color: colors.muted, fontSize: 10.5, lineHeight: 13 },
   mediaImg: { width: 210, height: 210, borderRadius: 20 },
   mediaPlaceholder: {
     backgroundColor: colors.surfaceLight,
@@ -6427,7 +6527,7 @@ const makeStyles = (colors: ThemeColors) => {
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 4,
-    marginVertical: 8,
+    marginVertical: 10,
   },
   datePillText: { color: colors.muted, fontSize: fonts.sizes.xs },
   /** فاصل «رسائل غير مقروءة» — كبسولة بنفسجية هادية بعرض الشات */
@@ -6713,7 +6813,7 @@ const makeStyles = (colors: ThemeColors) => {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    minWidth: 190,
+    minWidth: 224,
     paddingVertical: 2,
   },
   viewOnceTitle: { fontSize: 14.5, fontWeight: '700' },

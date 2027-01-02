@@ -22,7 +22,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import type { TabPagerHandle, TabPagerProps } from './TabPager';
 import { useTheme } from '../contexts/ThemeContext';
-import { clampPagerPage } from '../lib/tabPagerDirection';
+import { clampPagerPage } from '../lib/tabs/tabPagerDirection';
 
 // DARKLINK — pager التبويبات الأربعة الأصلي (2026-12-27)
 //

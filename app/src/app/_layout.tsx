@@ -17,7 +17,7 @@ import { WebShell } from '../components/WebShell';
 import UpdateScreen from '../components/UpdateScreen';
 import i18n, { initI18n } from '../i18n';
 import { isAppRTL } from '../lib/direction';
-import { installNavGuard, releaseNavLock } from '../lib/navGuard';
+import { installNavGuard, releaseNavLock } from '../lib/guards/navGuard';
 import { AuthProvider } from '../contexts/AuthContext';
 import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
 import {

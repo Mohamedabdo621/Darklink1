@@ -28,7 +28,9 @@ import { avatarSignedUrl } from '../services/profile';
 import { fetchFollowers, fetchFollowing, postMediaUrl } from '../services/timeline';
 import {
   fetchConversationRequestState,
+  getLastChatSendError,
   getOrCreateConversation,
+  isSignalUpdateRequiredError,
   sendSharedPostMessage,
 } from '../services/chat';
 import { appAlert } from '../lib/dialog';
@@ -80,6 +82,7 @@ export function SharePostSheet({
   const [addingStory, setAddingStory] = useState(false);
   const [storyPct, setStoryPct] = useState<number | null>(null);
   const [storyDone, setStoryDone] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const { height: winH } = useWindowDimensions();
   // لمسة اختيار خلفية قبل ما آخر اختيار محفوظ يحمّل ما تتغطاش بيه
   const storyBgTouchedRef = useRef(false);
@@ -181,6 +184,7 @@ export function SharePostSheet({
     let firstConversation: string | null = null;
     let sent = 0;
     let pendingBlocked = 0;
+    let updateBlocked = 0;
     for (const userId of selected) {
       const cid = await getOrCreateConversation(userId);
       if (!cid) continue;
@@ -192,10 +196,12 @@ export function SharePostSheet({
       } catch {
         continue;
       }
-      if (state !== 'accepted') {
+      if (state === 'declined') {
         pendingBlocked += 1;
         continue;
       }
+      // المعلّق: كارت المنشور بيتبعت ضمن حد 3 رسائل طلب على
+      // السيرفر — المنع المقدم كان بيخلي الإرسال شكله بايظ.
       const res = await sendSharedPostMessage(
         cid,
         currentUserId,
@@ -205,20 +211,26 @@ export function SharePostSheet({
       if (res) {
         sent += 1;
         if (!firstConversation) firstConversation = cid;
+      } else if (isSignalUpdateRequiredError(getLastChatSendError())) {
+        updateBlocked += 1;
       }
     }
     setSending(false);
     if (sent === 0) {
       appAlert(
         t('common.error'),
-        pendingBlocked > 0
-          ? t('timeline.sharePendingTextOnly')
-          : t('timeline.shareSendFailed'),
+        updateBlocked > 0
+          ? t('chat.peerUpdateRequired')
+          : pendingBlocked > 0
+            ? t('timeline.sharePendingTextOnly')
+            : t('timeline.shareSendFailed'),
       );
       return;
     }
     onClose();
-    if (pendingBlocked > 0) {
+    if (updateBlocked > 0) {
+      appAlert(t('timeline.share'), t('chat.peerUpdateRequired'));
+    } else if (pendingBlocked > 0) {
       appAlert(t('timeline.share'), t('timeline.sharePendingPartial'));
     }
     if (firstConversation) {
@@ -317,7 +329,10 @@ export function SharePostSheet({
   });
 
   return (
-    <SmoothSheet visible={visible} onClose={() => { setStoryPicker(false); onClose(); }} dragHandleOnly keyboardAvoiding sheetStyle={styles.sheet}>
+    <SmoothSheet visible={visible} onClose={() => { setStoryPicker(false); onClose(); }} dragHandleOnly keyboardAvoiding sheetStyle={styles.sheet}
+      snapHeights={{ initial: Math.round(winH * 0.35), expanded: Math.round(winH * 0.88) }}
+      forceExpanded={storyPicker || selected.size > 0}
+      onExpandedChange={setExpanded}>
       {storyPicker ? (
         <ScrollView
           style={styles.pickerScroll}
@@ -407,28 +422,30 @@ export function SharePostSheet({
         <ActivityIndicator color={colors.accent} style={styles.loading} />
       ) : (
         <FlatList
+          key={expanded ? 'grid' : 'row'}
           data={filtered}
           keyExtractor={(u) => u.user_id}
-          numColumns={3}
+          horizontal={!expanded}
+          numColumns={expanded ? 3 : 1}
           style={styles.grid}
-          columnWrapperStyle={styles.gridRow}
-          contentContainerStyle={styles.gridContent}
+          columnWrapperStyle={expanded ? styles.gridRow : undefined}
+          contentContainerStyle={expanded ? styles.gridContent : styles.rowContent}
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={<Text style={styles.empty}>{t('timeline.shareNoPeople')}</Text>}
           renderItem={({ item }) => {
             const on = selected.has(item.user_id);
             return (
-              <TouchableOpacity style={styles.cell} activeOpacity={0.75} onPress={() => toggle(item.user_id)}
+              <TouchableOpacity style={[styles.cell, !expanded && styles.cellCompact]} activeOpacity={0.75} onPress={() => toggle(item.user_id)}
                 accessibilityLabel={item.shown_name} accessibilityState={{ selected: on }}>
-                <View style={[styles.avatarRing, on && styles.avatarRingOn]}>
-                  <Avatar uri={avatars[item.user_id] ?? null} name={item.shown_name} size={68} />
+                <View style={[styles.avatarRing, !expanded && styles.avatarRingCompact, on && styles.avatarRingOn]}>
+                  <Avatar uri={avatars[item.user_id] ?? null} name={item.shown_name} size={expanded ? 68 : 46} />
                   {on ? (
                     <View style={styles.checkBadge}>
                       <Ionicons name="checkmark" size={14} color={colors.white} />
                     </View>
                   ) : null}
                 </View>
-                <Text style={[styles.name, on && styles.nameOn]} numberOfLines={2}>{item.shown_name}</Text>
+                <Text style={[styles.name, !expanded && styles.nameCompact, on && styles.nameOn]} numberOfLines={expanded ? 2 : 1}>{item.shown_name}</Text>
               </TouchableOpacity>
             );
           }}
@@ -505,20 +522,19 @@ const makeStyles = (colors: ThemeColors, isDark: boolean) =>
       borderTopStartRadius: 28,
       borderTopEndRadius: 28,
       paddingHorizontal: spacing.md,
-      paddingBottom: spacing.md,
-      paddingTop: spacing.sm,
-      height: '88%',
+      paddingBottom: spacing.sm,
+      paddingTop: 2,
     },
-    searchWrap: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
+    searchWrap: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: 6 },
     searchRow: {
       flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
       backgroundColor: colors.surface, borderRadius: radius.full,
-      paddingHorizontal: spacing.md, minHeight: 48,
+      paddingHorizontal: spacing.md, minHeight: 40,
     },
     searchInput: { flex: 1, color: colors.text, fontSize: fonts.sizes.md, paddingVertical: 8 },
     clearBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
     groupBtn: {
-      width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface,
+      width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surface,
       alignItems: 'center', justifyContent: 'center',
     },
     groupBtnOn: { backgroundColor: colors.accent },
@@ -526,13 +542,16 @@ const makeStyles = (colors: ThemeColors, isDark: boolean) =>
     loading: { flex: 1, paddingVertical: spacing.xl },
     grid: { flex: 1 },
     gridContent: { paddingBottom: spacing.sm },
+    rowContent: { gap: 4, paddingHorizontal: 2, alignItems: 'flex-start' },
     gridRow: { justifyContent: 'space-between' },
-    empty: { color: colors.muted, textAlign: 'center', paddingVertical: spacing.xl },
+    empty: { color: colors.muted, textAlign: 'center', paddingVertical: spacing.md, minWidth: 220 },
     cell: { width: '31%', alignItems: 'center', paddingVertical: spacing.sm, minHeight: 112 },
+    cellCompact: { width: 68, paddingVertical: 2, minHeight: 72 },
     avatarRing: {
       width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center',
       borderWidth: 2.5, borderColor: 'transparent',
     },
+    avatarRingCompact: { width: 52, height: 52, borderRadius: 26 },
     avatarRingOn: { borderColor: colors.accent },
     checkBadge: {
       position: 'absolute', bottom: 0, end: 0, width: 24, height: 24, borderRadius: 12,
@@ -540,6 +559,7 @@ const makeStyles = (colors: ThemeColors, isDark: boolean) =>
       borderWidth: 2, borderColor: isDark ? '#12101c' : colors.sheet,
     },
     name: { color: colors.text, fontSize: fonts.sizes.sm, textAlign: 'center', marginTop: 6, lineHeight: 17 },
+    nameCompact: { fontSize: 11, marginTop: 3, lineHeight: 14, maxWidth: 66 },
     nameOn: { fontWeight: '800' },
     sendWrap: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.surfaceLight, paddingTop: spacing.xs },
     messageInput: { color: colors.text, fontSize: fonts.sizes.md, minHeight: 44, paddingVertical: spacing.xs },
@@ -551,11 +571,11 @@ const makeStyles = (colors: ThemeColors, isDark: boolean) =>
     actionRow: {
       flexDirection: 'row', justifyContent: 'space-between',
       borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.surfaceLight,
-      paddingTop: spacing.sm,
+      paddingTop: 6,
     },
-    action: { flex: 1, alignItems: 'center', gap: 5, minHeight: 72, justifyContent: 'center' },
+    action: { flex: 1, alignItems: 'center', gap: 3, minHeight: 58, justifyContent: 'center' },
     actionCircle: {
-      width: 54, height: 54, borderRadius: 27, backgroundColor: colors.surface,
+      width: 42, height: 42, borderRadius: 21, backgroundColor: colors.surface,
       alignItems: 'center', justifyContent: 'center',
     },
     actionLabel: { color: colors.text, fontSize: 11, textAlign: 'center' },

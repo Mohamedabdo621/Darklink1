@@ -1,9 +1,10 @@
-import { registerSignedUrlClearer, setCapped } from '../lib/signedUrlCache';
+import { registerSignedUrlClearer, setCapped } from '../lib/media/signedUrlCache';
 import { supabase } from '../lib/supabase';
-import { readLocalFileBytes } from '../lib/localFile';
-import { deleteMedia, resolveMediaUrl, uploadMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
+import { readLocalFileBytes } from '../lib/media/localFile';
+import { deleteMedia, resolveMediaUrl, uploadMedia, uploadMediaWithProgress } from '../lib/media/mediaStorage';
 import type { Post, PublicProfile, Story, StoryAudience } from '../lib/types';
-import { loadDraft, saveDraft } from '../lib/drafts';
+import { loadDraft, saveDraft } from '../lib/chat/drafts';
+import { bytesToBase64 } from '../lib/signal/cryptoUtils';
 
 // ---------------- الستوري ----------------
 
@@ -165,6 +166,24 @@ export function storyPostIdFromCaption(caption?: string | null): string | null {
     : null;
 }
 
+/** ستوري مشاركة قديمة (قبل علامة caption): النص نفسه كان بيخزن
+ *  «من فلان على DARKLINK: رابط المنشور» في آخره، فالرابط كان بيظهر
+ *  كنص في العارض. بنشيل سطر الإسناد+الرابط من العرض بس (البيانات
+ *  ما بتتلمسش) وبنرجّع معرّف المنشور عشان زرار «عرض المنشور»
+ *  يشتغل عليها زي الجديدة. نص عادي من المستخدم ما بيتأثرش:
+ *  لازم نمط الإسناد الكامل + رابط /post/<uuid> بتاعنا. */
+export function legacySharedStoryBody(body?: string | null): {
+  text: string;
+  postId: string | null;
+} {
+  const raw = body ?? '';
+  const match = raw.match(
+    /\n*\s*(?:من\s+.+?\s+على|By\s+.+?\s+on)\s+DARKLINK:\s*https?:\/\/darklinkeg\.vercel\.app\/post\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$/i,
+  );
+  if (!match) return { text: raw, postId: null };
+  return { text: raw.slice(0, match.index).trimEnd(), postId: match[1] };
+}
+
 /** مفيش رابط ظاهر في الستوري أبدًا (قرار Alex 2027-01-01):
  *  أي URL في نص المنشور بيتمسح من الكارت، والوصول للمنشور
  *  من زرار «عرض المنشور» الداخلي بس. */
@@ -226,15 +245,6 @@ function wrapLines(text: string, maxChars: number, maxLines: number): string[] {
     lines[maxLines - 1] = lines[maxLines - 1].replace(/…?$/, '…');
   }
   return lines;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let bin = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(bin);
 }
 
 /**

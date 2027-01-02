@@ -18,13 +18,20 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
+import VoiceBubble from '../components/VoiceBubble';
+import {
+  ImageEditor,
+  type EditedImage,
+  type ImageEditorSource,
+} from '../components/image-editor';
+import { stopSharedVoice } from '../lib/voice/voicePlayback';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
-import { compressImage } from '../lib/compressImage';
-import { readLocalFileBytes } from '../lib/localFile';
-import { deleteMedia, uploadMediaWithProgress } from '../lib/mediaStorage';
+import { compressImage } from '../lib/media/compressImage';
+import { readLocalFileBytes } from '../lib/media/localFile';
+import { deleteMedia, uploadMediaWithProgress } from '../lib/media/mediaStorage';
 import { useAuth } from '../contexts/AuthContext';
-import { clearDraft, loadDraft, saveDraft } from '../lib/drafts';
+import { clearDraft, loadDraft, saveDraft } from '../lib/chat/drafts';
 import { createPost, deletePost, fetchPost, postMediaUrl } from '../services/timeline';
 import { avatarSignedUrl } from '../services/profile';
 import type { Post } from '../lib/types';
@@ -100,21 +107,26 @@ function LazyVoiceRecorder({
 }: {
   stopSignal: number;
   onTick: (seconds: number) => void;
-  onStopped: (uri: string | null, durationSec: number) => void;
+  onStopped: (uri: string | null, durationSec: number, waveform: number[] | null) => void;
   onError: () => void;
 }) {
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
-    isMeteringEnabled: false,
+    isMeteringEnabled: true,
   });
-  const recState = useAudioRecorderState(recorder, 500);
+  const recState = useAudioRecorderState(recorder, 250);
   const startedRef = useRef(false);
   const stoppedRef = useRef(false);
   const durationRef = useRef(0);
+  const waveSamplesRef = useRef<number[]>([]);
   useEffect(() => {
     durationRef.current = recState.durationMillis;
     onTick(Math.floor(recState.durationMillis / 1000));
-  }, [recState.durationMillis, onTick]);
+    const metering = recState.metering;
+    if (startedRef.current && metering !== undefined && metering > -160) {
+      waveSamplesRef.current.push(metering);
+    }
+  }, [recState.durationMillis, recState.metering, onTick]);
 
   // بدء التسجيل مرة واحدة عند التركيب (التركيب نفسه هو ضغطة الميكروفون
   // بعد منح الإذن في الأب).
@@ -147,13 +159,23 @@ function LazyVoiceRecorder({
         } catch {
           // المسجل واقف أصلًا
         }
+        const samples = waveSamplesRef.current;
+        let waveform: number[] | null = null;
+        if (samples.length > 0) {
+          const step = Math.max(1, Math.floor(samples.length / 48));
+          waveform = [];
+          for (let i = 0; i < samples.length; i += step) {
+            waveform.push(Math.min(1, Math.max(0.05, (samples[i] + 60) / 60)));
+          }
+        }
         onStopped(
           recorder.uri,
           Math.max(1, Math.round(durationRef.current / 1000)),
+          waveform,
         );
       } else {
         // لسه بيجهّز ومتسجّلش حاجة — مفيش ملف يرجع.
-        onStopped(null, 0);
+        onStopped(null, 0, null);
       }
     })();
   }, [stopSignal, recorder, onStopped]);
@@ -274,16 +296,20 @@ export default function ComposePost() {
   // صور البوست: لحد 10 صور (صورة واحدة بتفضل على المسار القديم بالظبط،
   // وأكتر من صورة بيترفعوا لـ post-media + صفوف post_media).
   const [imageUris, setImageUris] = useState<string[]>([]);
+  // الصور المختارة بتعدي على المحرر الأول؛ الإلغاء ما يدخلش أي صورة.
+  const [editorSources, setEditorSources] = useState<ImageEditorSource[]>([]);
   // الفويس: مرفق واحد بس في البوست — الصور والفويس بيلغوا بعض.
   const [mediaUri, setMediaUri] = useState<string | null>(null);
   const [mediaType, setMediaType] = useState<'voice' | null>(null);
   const [voiceDuration, setVoiceDuration] = useState<number | null>(null);
+  const [voiceWaveform, setVoiceWaveform] = useState<number[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   // تحكم إلغاء النشر الجاري: إلغاء أثناء الرفع كان بيخرج من الشاشة
   // بس والنشر يكمل في الخلفية، وبعدين تنبيه «تم النشر» يطرد الشاشة
   // الحالية أيًّا كانت. دلوقتي الإلغاء بيوقف الرفع/الإنشاء فعلًا.
   const publishControlRef = useRef<PublishControl | null>(null);
+  useEffect(() => () => stopSharedVoice(), []);
   useEffect(
     () => () => {
       const c = publishControlRef.current;
@@ -323,13 +349,17 @@ export default function ComposePost() {
   // منطق النشر والتحقق في submit زي ما هو بالظبط)
   // الخادم (create_post) بيشترط نصًا حتى مع صورة/فويس، فالزر بينوّر
   // بالنص بس — قبل كده كان بينوّر بالصورة وبعدين يرفض النشر.
-  const publishActive = body.trim().length > 0;
+  const voicePreviewReady =
+    mediaType !== 'voice' || (!!mediaUri && (voiceDuration ?? 0) > 0);
+  const publishActive = body.trim().length > 0 && !recording && voicePreviewReady;
 
   const clearMedia = () => {
+    stopSharedVoice();
     setImageUris([]);
     setMediaUri(null);
     setMediaType(null);
     setVoiceDuration(null);
+    setVoiceWaveform(null);
   };
 
   /** اختيار صور (لحد 10 إجمالي) — اختيار متعدد من مكتبة الصور */
@@ -352,14 +382,24 @@ export default function ComposePost() {
       quality: 1,
     });
     if (res.canceled) return;
-    const uris = res.assets.map((a) => a.uri).filter((u) => u.length > 0);
-    if (uris.length) {
-      // الصور بتلغي الفويس
-      setMediaUri(null);
-      setMediaType(null);
-      setVoiceDuration(null);
-      setImageUris((prev) => [...prev, ...uris].slice(0, MAX_POST_PHOTOS));
-    }
+    const sources = res.assets
+      .filter((a) => a.uri.length > 0 && a.width > 0 && a.height > 0)
+      .map((a) => ({ uri: a.uri, width: a.width, height: a.height }));
+    if (sources.length) setEditorSources(sources);
+  };
+
+  const onEditorConfirm = (images: EditedImage[]) => {
+    setEditorSources([]);
+    if (!images.length) return;
+    // الصور المؤكدة من المحرر بس هي اللي بتلغي الفويس وتدخل المنشور.
+    stopSharedVoice();
+    setMediaUri(null);
+    setMediaType(null);
+    setVoiceDuration(null);
+    setVoiceWaveform(null);
+    setImageUris((prev) =>
+      [...prev, ...images.map((image) => image.uri)].slice(0, MAX_POST_PHOTOS),
+    );
   };
 
   const startVoice = async () => {
@@ -370,8 +410,14 @@ export default function ComposePost() {
       return;
     }
     // الفويس بيلغي الصور — وتركيب LazyVoiceRecorder هو اللي بينشئ
-    // المسجل ويبدأ التسجيل فعليًا.
+    // المسجل ويبدأ التسجيل فعليًا. إعادة التسجيل بتمسح المعاينة
+    // القديمة بعد منح الإذن بس، فرفض الإذن ما يضيّعش التسجيل.
+    stopSharedVoice();
     setImageUris([]);
+    setMediaUri(null);
+    setMediaType(null);
+    setVoiceDuration(null);
+    setVoiceWaveform(null);
     setRecSeconds(0);
     setStopSignal(0);
     setRecording(true);
@@ -384,13 +430,14 @@ export default function ComposePost() {
   };
 
   const onVoiceStopped = useCallback(
-    (uri: string | null, dur: number) => {
+    (uri: string | null, dur: number, waveform: number[] | null) => {
       setRecording(false);
       setRecorderMounted(false);
       if (uri) {
         setMediaUri(uri);
         setMediaType('voice');
         setVoiceDuration(dur);
+        setVoiceWaveform(waveform);
       }
     },
     [],
@@ -452,6 +499,11 @@ export default function ComposePost() {
   };
 
   const submit = async () => {
+    if (recording || !voicePreviewReady) {
+      appAlert(t('common.error'), t('timeline.stopRecordingFirst'));
+      return;
+    }
+    stopSharedVoice();
     // البوست الأصلي اتحذف بعد ما اتفتحت الشاشة — النشر ممنوع.
     if (repostId && originalLoaded && !original) {
       appAlert(t('common.error'), t('timeline.postDeleted'));
@@ -536,6 +588,7 @@ export default function ComposePost() {
   };
 
   const onCancel = () => {
+    stopSharedVoice();
     const c = publishControlRef.current;
     if (busy && c) {
       c.cancelled = true;
@@ -547,6 +600,14 @@ export default function ComposePost() {
 
   return (
     <Screen>
+      {editorSources.length ? (
+        <ImageEditor
+          sources={editorSources}
+          defaultRatio="free"
+          onCancel={() => setEditorSources([])}
+          onConfirm={onEditorConfirm}
+        />
+      ) : null}
       {recorderMounted ? (
         <LazyVoiceRecorder
           stopSignal={stopSignal}
@@ -566,7 +627,7 @@ export default function ComposePost() {
           </TouchableOpacity>
           <TouchableOpacity
             onPress={submit}
-            disabled={busy}
+            disabled={busy || recording || !voicePreviewReady}
             accessibilityLabel={repostId ? t('timeline.quoteRepost') : t('timeline.compose')}
             style={busy ? { opacity: 0.5 } : undefined}>
             {publishActive ? (
@@ -625,16 +686,42 @@ export default function ComposePost() {
           ) : null}
 
           {mediaUri && mediaType === 'voice' ? (
-            <View style={styles.voiceRow}>
-              <Ionicons name="mic-outline" size={22} color={colors.primaryBright} />
-              <Text style={styles.voiceText}>{fmt(voiceDuration ?? 0)}</Text>
-              <TouchableOpacity
-                style={styles.voiceDelete}
-                onPress={clearMedia}
-                hitSlop={8}
-                accessibilityLabel={t('timeline.removeVoice')}>
-                <Ionicons name="close" size={15} color={colors.muted} />
-              </TouchableOpacity>
+            <View style={styles.voicePreviewBox}>
+              <VoiceBubble
+                messageId={`compose-voice-preview:${mediaUri}`}
+                mediaPath={null}
+                localUri={mediaUri}
+                durationSec={voiceDuration}
+                waveform={voiceWaveform}
+                mine={false}
+                bucket="post-media"
+                avatarUri={myAvatar}
+                avatarName={profile?.display_name ?? profile?.anonymous_alias ?? ''}
+                subLabel={t('timeline.voicePreview')}
+                fillWidth
+              />
+              <View style={styles.voicePreviewActions}>
+                <TouchableOpacity
+                  style={styles.voicePreviewAction}
+                  onPress={() => void startVoice()}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('timeline.reRecordVoice')}>
+                  <Ionicons name="refresh-outline" size={18} color={colors.primaryBright} />
+                  <Text style={styles.voicePreviewActionText}>{t('timeline.reRecordVoice')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.voicePreviewAction}
+                  onPress={clearMedia}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('timeline.removeVoice')}>
+                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                  <Text style={[styles.voicePreviewActionText, { color: colors.danger }]}>
+                    {t('timeline.removeVoice')}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
           ) : null}
 
@@ -743,7 +830,9 @@ export default function ComposePost() {
             <Text style={[styles.toolLabel, recording && { color: colors.danger }]}>
               {recording
                 ? `${t('timeline.recording')} ${fmt(recSeconds)}`
-                : t('timeline.voice')}
+                : mediaType === 'voice'
+                  ? t('timeline.reRecordVoice')
+                  : t('timeline.voice')}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.tool} onPress={() => setPollOn((v) => !v)}>
@@ -966,24 +1055,30 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
   },
-  voiceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
+  voicePreviewBox: {
     marginTop: spacing.md,
     paddingVertical: spacing.sm + 2,
     paddingHorizontal: spacing.md,
     borderRadius: radius.lg,
     backgroundColor: colors.surfaceLight,
   },
-  voiceText: { color: colors.text, fontWeight: '700', flex: 1 },
-  voiceDelete: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: colors.surface,
+  voicePreviewActions: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.xs,
+  },
+  voicePreviewAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: spacing.xs,
+  },
+  voicePreviewActionText: {
+    color: colors.primaryBright,
+    fontSize: fonts.sizes.sm,
+    fontWeight: '700',
   },
   /** صف أدوات واحد مسمى تحت البطاقة — دايرة هادية + اسم صغير */
   toolsRow: {

@@ -22,13 +22,13 @@ module.exports = {
         monochromeImage: './assets/android-icon-monochrome.png',
       },
       package: 'com.alex.darklink',
-      // versionCode محلي 22 (متسق مع app.json). eas.json فيه
+      // versionCode محلي 23 (متسق مع app.json). eas.json فيه
       // appVersionSource=remote وautoIncrement للإنتاج، فبناء EAS
       // بياخد الرقم من الخادم (آخره 10) وبيزوّده — الرقم المحلي
       // ما بيتحكمش فيه. قبل بناء الإنتاج لازم الرقم البعيد يتظبط
       // على 20 على الأقل (eas build:version:set) عشان ما يطلعش 11
       // أقل من نسخ تجريبية اتثبتت فعلًا (لحد vc14) فالتثبيت فوقها يفشل.
-      versionCode: 22,
+      versionCode: 23,
       permissions: [
         'android.permission.RECORD_AUDIO',
         'android.permission.CAMERA',
@@ -96,7 +96,6 @@ module.exports = {
         {
           color: '#a855f7',
           icon: './assets/notification-icon.png',
-          largeIcon: './assets/icon.png',
           sounds: [
             './assets/sounds/sound_1_calm.wav',
             './assets/sounds/sound_2_pop.wav',

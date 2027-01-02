@@ -3,7 +3,7 @@ import { BackHandler, StyleSheet, Text, TouchableOpacity, View } from 'react-nat
 import { isAppRTL } from '../lib/direction';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { appAlert } from '../lib/dialog';
-import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/interests';
+import { INTEREST_KEYS, MAX_INTERESTS } from '../lib/account/interests';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useNavigation } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -23,7 +23,7 @@ import {
   parseBirthdateIso,
   type BirthdateChangeState,
   type BirthdateValue,
-} from '../lib/birthdate';
+} from '../lib/account/birthdate';
 import { useAuth } from '../contexts/AuthContext';
 import type { Profile } from '../lib/types';
 import {

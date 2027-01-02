@@ -20,7 +20,7 @@ import { IntentionalPressable } from '../../components/IntentionalPressable';
 import { Skeleton } from '../../components/Skeleton';
 import { ProfilePeek } from '../../components/ProfilePeek';
 import { useWebWindowScrollEndReached } from '../../components/WebPageScroll';
-import { INTEREST_KEYS } from '../../lib/interests';
+import { INTEREST_KEYS } from '../../lib/account/interests';
 import type { FollowUser, PublicProfile } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
 import { avatarSignedUrl } from '../../services/profile';
@@ -36,9 +36,9 @@ import {
   isEmptyTabCacheData,
   readTabCache,
   writeTabCache,
-} from '../../lib/tabCache';
-import { deferFocusWork } from '../../lib/deferFocusWork';
-import { reportTabBarScroll } from '../../lib/tabBarScroll';
+} from '../../lib/tabs/tabCache';
+import { deferFocusWork } from '../../lib/tabs/deferFocusWork';
+import { reportTabBarScroll } from '../../lib/tabs/tabBarScroll';
 import { REFRESH_TIMEOUT_MS, withTimeout } from '../../lib/withTimeout';
 import { fonts, spacing } from '../../theme';
 

@@ -11,7 +11,7 @@ import {
   formatBirthdate,
   type BirthdateChangeState,
   type BirthdateValue,
-} from '../lib/birthdate';
+} from '../lib/account/birthdate';
 import { fonts, radius, spacing } from '../theme';
 import type { ThemeColors } from '../theme';
 

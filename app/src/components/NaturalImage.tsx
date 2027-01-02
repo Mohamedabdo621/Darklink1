@@ -125,7 +125,6 @@ export function NaturalImage({
             priority="low"
             allowDownscaling
             recyclingKey={`${ratioKey}#backdrop`}
-            transition={150}
             pointerEvents="none"
           />
           {/* تعتيم خفيف فوق الخلفية عشان حدود الصورة الأصلية تبان */}

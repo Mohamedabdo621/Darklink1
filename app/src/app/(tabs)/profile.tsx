@@ -5,9 +5,9 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
-import { deferFocusWork } from '../../lib/deferFocusWork';
+import { deferFocusWork } from '../../lib/tabs/deferFocusWork';
 import { TabSwipe } from '../../components/TabSwipe';
-import { TabBarScrollView } from '../../lib/tabBarScroll';
+import { TabBarScrollView } from '../../lib/tabs/tabBarScroll';
 import { useTranslation } from 'react-i18next';
 import { Chip, RetryState, Screen } from '../../components/ui';
 import { Skeleton } from '../../components/Skeleton';
@@ -24,14 +24,14 @@ import { fetchMyLevel, type MyLevel } from '../../services/levels';
 import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
-import { useFollowRequestsCount } from '../../lib/useFollowRequestsCount';
+import { useFollowRequestsCount } from '../../lib/badges/useFollowRequestsCount';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
   isEmptyTabCacheData,
   readTabCache,
   writeTabCache,
-} from '../../lib/tabCache';
+} from '../../lib/tabs/tabCache';
 import { fonts, spacing, withAlpha } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
