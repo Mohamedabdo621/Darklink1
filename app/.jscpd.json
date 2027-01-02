@@ -1,0 +1,1 @@
+{"threshold": 2, "minTokens": 80, "minLines": 8, "reporters": ["console"], "ignore": ["**/node_modules/**", "src/lib/trustCenterDocs.ts", "scripts/*.test.mjs"], "format": ["typescript", "tsx"]}

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/app/**/*.{ts,tsx}",
+    "app.config.js",
+    "scripts/*.mjs",
+    "src/__tests__/**/*.test.tsx",
+    "jest.config.js",
+    "jest.setup.js"
+  ],
+  "ignore": [
+    "src/lib/trustCenterDocs.ts"
+  ],
+  "ignoreDependencies": [
+    "expo",
+    "react-native-web",
+    "react-dom",
+    "@expo/vector-icons",
+    "dependency-cruiser",
+    "jscpd",
+    "knip",
+    "jest",
+    "jest-expo",
+    "@testing-library/react-native",
+    "@types/jest"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "scripts/*.mjs"
+  ]
+}

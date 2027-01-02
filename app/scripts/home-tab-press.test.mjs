@@ -9,7 +9,7 @@ import {
   requestHomeTabScrollRefresh,
   shouldScrollRefreshHome,
   subscribeHomeTabScrollRefresh,
-} from '../src/lib/homeTabPress.ts';
+} from '../src/lib/tabs/homeTabPress.ts';
 
 const settledHome = {
   pressedIndex: 0,

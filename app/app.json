@@ -17,7 +17,39 @@
       "predictiveBackGestureEnabled": false,
       "googleServicesFile": "./google-services.json",
       "softwareKeyboardLayoutMode": "resize",
-      "versionCode": 23
+      "versionCode": 24,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "darklinkeg.vercel.app",
+              "pathPrefix": "/post"
+            },
+            {
+              "scheme": "https",
+              "host": "darklinkeg.vercel.app",
+              "pathPrefix": "/u"
+            },
+            {
+              "scheme": "https",
+              "host": "darklinkeg.vercel.app",
+              "pathPrefix": "/r"
+            },
+            {
+              "scheme": "https",
+              "host": "darklinkeg.vercel.app",
+              "pathPrefix": "/story"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ]
     },
     "experiments": {
       "baseUrl": "",
@@ -28,7 +60,9 @@
         "projectId": "7f71e285-fcbd-4d64-9117-4871ac944c71"
       },
       "supabaseAnonKey": "sb_publishable_xe_Az5y050MGKVJfjoS57A_yDo-cXY-",
-      "supabaseUrl": "https://ofpunbdiqlzevxasfzcw.supabase.co"
+      "supabaseUrl": "https://ofpunbdiqlzevxasfzcw.supabase.co",
+      "captchaProvider": "turnstile",
+      "captchaSiteKey": ""
     },
     "icon": "./assets/icon.png",
     "ios": {
@@ -108,6 +142,15 @@
           "photosPermission": "يحتاج DARKLINK إلى صورك عشان تنشر قصص ومنشورات.",
           "savePhotosPermission": "يحتاج DARKLINK إذن يحفظ الصور في معرضك."
         }
+      ],
+      "./plugins/withPhotoEditorTheme.js",
+      [
+        "react-native-audio-api",
+        {
+          "iosBackgroundMode": false,
+          "androidForegroundService": false,
+          "androidPermissions": []
+        }
       ]
     ],
     "scheme": "darklink",
@@ -122,6 +165,14 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "owner": "mohamed12112"
+    "owner": "mohamed12112",
+    "updates": {
+      "url": "https://u.expo.dev/7f71e285-fcbd-4d64-9117-4871ac944c71",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    }
   }
 }

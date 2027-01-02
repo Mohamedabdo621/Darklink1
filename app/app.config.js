@@ -22,13 +22,13 @@ module.exports = {
         monochromeImage: './assets/android-icon-monochrome.png',
       },
       package: 'com.alex.darklink',
-      // versionCode محلي 23 (متسق مع app.json). eas.json فيه
+      // versionCode محلي 24 (متسق مع app.json). eas.json فيه
       // appVersionSource=remote وautoIncrement للإنتاج، فبناء EAS
       // بياخد الرقم من الخادم (آخره 10) وبيزوّده — الرقم المحلي
       // ما بيتحكمش فيه. قبل بناء الإنتاج لازم الرقم البعيد يتظبط
       // على 20 على الأقل (eas build:version:set) عشان ما يطلعش 11
       // أقل من نسخ تجريبية اتثبتت فعلًا (لحد vc14) فالتثبيت فوقها يفشل.
-      versionCode: 23,
+      versionCode: 24,
       permissions: [
         'android.permission.RECORD_AUDIO',
         'android.permission.CAMERA',
@@ -36,11 +36,34 @@ module.exports = {
         'android.permission.POST_NOTIFICATIONS',
       ],
       predictiveBackGestureEnabled: false,
+      // روابط الموقع تفتح التطبيق مباشرة (App Links) — التحقق من
+      // /.well-known/assetlinks.json على نفس الدومين.
+      intentFilters: [
+        {
+          action: 'VIEW',
+          autoVerify: true,
+          data: ['/post', '/u', '/r', '/story'].map((pathPrefix) => ({
+            scheme: 'https',
+            host: 'darklinkeg.vercel.app',
+            pathPrefix,
+          })),
+          category: ['BROWSABLE', 'DEFAULT'],
+        },
+      ],
       // الكيبورد بيغيّر مقاس النافذة (مش pan) — مع automaticOffset
       // الدفع بيتحسب من ارتفاع الكيبورد الفعلي على كل جهاز
       softwareKeyboardLayoutMode: 'resize',
       googleServicesFile,
     },
+    // تحديثات OTA (إصلاحات JS صغيرة من غير بناء كامل): القناة
+    // بتتحدد من eas.json، وruntimeVersion بصمة الناتيف فتحديث
+    // ما يوصلش غير لبناء متوافق معاه فعلًا. النشر نفسه بقرار Alex.
+    updates: {
+      url: 'https://u.expo.dev/7f71e285-fcbd-4d64-9117-4871ac944c71',
+      checkAutomatically: 'ON_LOAD',
+      fallbackToCacheTimeout: 0,
+    },
+    runtimeVersion: { policy: 'fingerprint' },
     experiments: {
       baseUrl: '',
       typedRoutes: true,
@@ -51,6 +74,10 @@ module.exports = {
       },
       supabaseAnonKey: 'sb_publishable_xe_Az5y050MGKVJfjoS57A_yDo-cXY-',
       supabaseUrl: 'https://ofpunbdiqlzevxasfzcw.supabase.co',
+      // CAPTCHA: المفتاح العام بس هنا، والسر في Supabase Auth.
+      // فاضي = البوابة مقفولة والتطبيق شغال زي ما هو.
+      captchaProvider: 'turnstile',
+      captchaSiteKey: '',
     },
     icon: './assets/icon.png',
     ios: {
@@ -125,6 +152,11 @@ module.exports = {
           imageWidth: 200,
           resizeMode: 'contain',
         },
+      ],
+      './plugins/withPhotoEditorTheme.js',
+      [
+        'react-native-audio-api',
+        { iosBackgroundMode: false, androidForegroundService: false, androidPermissions: [] },
       ],
     ],
     scheme: 'darklink',

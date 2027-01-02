@@ -1,0 +1,27 @@
+# فتح التطبيق: يا شاشة دخول يا تبويبات (لو الجلسة محفوظة)
+appId: com.alex.darklink
+---
+- launchApp
+- assertVisible:
+    id: "login-email"
+    optional: true
+- runFlow:
+    when:
+      visible:
+        id: "login-email"
+    commands:
+      - assertVisible:
+          id: "login-password"
+      - assertVisible:
+          id: "login-submit"
+- runFlow:
+    when:
+      visible:
+        id: "tab-home"
+    commands:
+      - assertVisible:
+          id: "tab-chats"
+      - assertVisible:
+          id: "tab-discover"
+      - assertVisible:
+          id: "tab-profile"

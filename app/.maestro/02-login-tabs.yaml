@@ -1,0 +1,31 @@
+# دخول بحساب اختبار من البيئة + تنقّل التبويبات الأربعة
+appId: com.alex.darklink
+env:
+  MAESTRO_EMAIL: ${MAESTRO_EMAIL}
+  MAESTRO_PASSWORD: ${MAESTRO_PASSWORD}
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: "login-email"
+- inputText: ${MAESTRO_EMAIL}
+- tapOn:
+    id: "login-password"
+- inputText: ${MAESTRO_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "login-submit"
+- extendedWaitUntil:
+    visible:
+      id: "tab-home"
+    timeout: 30000
+- tapOn:
+    id: "tab-chats"
+- tapOn:
+    id: "tab-discover"
+- tapOn:
+    id: "tab-profile"
+- tapOn:
+    id: "tab-home"
+- assertVisible:
+    id: "tab-home"
