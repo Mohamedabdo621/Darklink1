@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 
-const BASELINE = { unusedFiles: 3, unusedDeps: 3, unusedExports: 130, orphans: 11 };
+const BASELINE = { unusedFiles: 0, unusedDeps: 0, unusedExports: 0, orphans: 11 };
 let failed = 0;
 const run = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', shell: false });
 

@@ -13,8 +13,6 @@
     "@open-e2ee/signal-protocol-sdk": "16.0.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/netinfo": "12.0.1",
-    "@react-navigation/bottom-tabs": "^7.22.0",
-    "@react-navigation/material-top-tabs": "^7.8.2",
     "@sentry/react-native": "~8.28.1",
     "@shopify/flash-list": "~2.3.2",
     "@supabase/supabase-js": "^2.119.2",
@@ -118,5 +116,15 @@
     "check-performance": "node scripts/check-performance.mjs",
     "test:screens": "jest --runInBand"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "dompurify": "3.5.3",
+    "js-yaml": "4.4.1",
+    "linkify-it": "5.0.5",
+    "markdown-it": "14.5.0",
+    "node-forge": "1.7.0",
+    "parse5": "8.1.1",
+    "ws": "8.23.4"
+  }
 }
