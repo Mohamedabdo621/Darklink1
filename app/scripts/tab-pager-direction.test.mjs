@@ -11,7 +11,7 @@ import {
   nearestPagerPage,
   pagerProgressFromScroll,
   settledPagerPage,
-} from '../src/lib/tabPagerDirection.ts';
+} from '../src/lib/tabs/tabPagerDirection.ts';
 
 test('أندرويد عربي/إنجليزي: position+offset منطقي زي ما هو', () => {
   assert.equal(pagerProgressFromScroll(0, 0, 4, false), 0);

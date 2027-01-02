@@ -7,16 +7,16 @@ import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { NeonButton, Screen } from '../components/ui';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useAuth } from '../contexts/AuthContext';
 import { appAlert } from '../lib/dialog';
 import { clearDraft, loadDraft, saveDraft } from '../lib/chat/drafts';
 import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
+import { LazyImageEditor as ImageEditor } from '../components/image-editor/LazyImageEditor';
 import {
-  ImageEditor,
   type EditedImage,
   type ImageEditorSource,
-} from '../components/image-editor';
+} from '../components/image-editor/types';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -24,6 +24,11 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import { compressImage } from '../lib/media/compressImage';
+import { IMAGE_SIZES } from '../lib/media/imageSizes';
+import {
+  imageContentTypeFromUri,
+  imageExtensionFromUri,
+} from '../lib/media/imageFormat';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/media/localFile';
 import { deleteMedia, uploadMediaWithProgress } from '../lib/media/mediaStorage';
@@ -416,11 +421,11 @@ export default function StoryNew() {
         )
       : imageUri;
     // ضغط قبل الرفع: أطول ضلع 2048 @ 92% — مع الحفاظ على نسبة الأبعاد.
-    const uri = await compressImage(framed, { maxSide: 2048, quality: 0.92 });
+    const uri = await compressImage(framed, IMAGE_SIZES.story);
     if (control.cancelled) return;
     const bytes = await readLocalFileBytes(uri);
     setUploadPct(15);
-    const stored = await uploadMediaWithProgress('stories', `${me.id}/${Date.now()}.jpg`, bytes, 'image/jpeg', {
+    const stored = await uploadMediaWithProgress('stories', `${me.id}/${Date.now()}.${imageExtensionFromUri(uri)}`, bytes, imageContentTypeFromUri(uri), {
       onProgress: (r) => setUploadPct(15 + Math.round(r * 80)),
       registerAbort: (abort) => {
         control.abortUpload = abort;

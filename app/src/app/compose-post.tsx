@@ -4,7 +4,7 @@ import { Image as ExpoImage } from 'expo-image';
 import { isAppRTL } from '../lib/direction';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -19,15 +19,21 @@ import { Screen } from '../components/ui';
 import { Avatar } from '../components/Avatar';
 import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
 import VoiceBubble from '../components/VoiceBubble';
+import { LazyImageEditor as ImageEditor } from '../components/image-editor/LazyImageEditor';
 import {
-  ImageEditor,
   type EditedImage,
   type ImageEditorSource,
-} from '../components/image-editor';
+} from '../components/image-editor/types';
 import { stopSharedVoice } from '../lib/voice/voicePlayback';
+import { decodeWaveform } from '../lib/voice/waveformDecode';
 import { appAlert } from '../lib/dialog';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/media/compressImage';
+import { IMAGE_SIZES } from '../lib/media/imageSizes';
+import {
+  imageContentTypeFromUri,
+  imageExtensionFromUri,
+} from '../lib/media/imageFormat';
 import { readLocalFileBytes } from '../lib/media/localFile';
 import { deleteMedia, uploadMediaWithProgress } from '../lib/media/mediaStorage';
 import { useAuth } from '../contexts/AuthContext';
@@ -67,14 +73,14 @@ async function uploadPostImages(
   try {
     for (let i = 0; i < uris.length; i++) {
       if (control.cancelled) throw new Error('cancelled');
-      const uploadUri = await compressImage(uris[i], { maxSide: 1920, quality: 0.9 });
+      const uploadUri = await compressImage(uris[i], IMAGE_SIZES.post);
       // بايتات حقيقية من الملف — fetch().blob() بيرجع الملف المحلي
       // كنص (text/plain) فالرفع كان بيحفظ نص بدل صورة JPEG.
       const bytes = await readLocalFileBytes(uploadUri);
-      const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
+      const ext = imageExtensionFromUri(uploadUri);
       const rawPath = `${uid}/${Date.now()}_${i}.${ext}`;
       // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
-      const stored = await uploadMediaWithProgress('post-media', rawPath, bytes, 'image/jpeg', {
+      const stored = await uploadMediaWithProgress('post-media', rawPath, bytes, imageContentTypeFromUri(uploadUri), {
         registerAbort: (abort) => {
           control.abortUpload = abort;
         },
@@ -168,10 +174,11 @@ function LazyVoiceRecorder({
             waveform.push(Math.min(1, Math.max(0.05, (samples[i] + 60) / 60)));
           }
         }
+        const decoded = await decodeWaveform(recorder.uri, 48);
         onStopped(
           recorder.uri,
           Math.max(1, Math.round(durationRef.current / 1000)),
-          waveform,
+          decoded ?? waveform,
         );
       } else {
         // لسه بيجهّز ومتسجّلش حاجة — مفيش ملف يرجع.
@@ -784,7 +791,7 @@ export default function ComposePost() {
                   <Text style={styles.quoteBody} numberOfLines={4}>{original.repost_body}</Text>
                 ) : null}
                 {originalImg ? (
-                  <ExpoImage source={{ uri: originalImg }} style={styles.quoteImg} contentFit="contain" cachePolicy="memory-disk" recyclingKey={originalImg} />
+                  <ExpoImage source={{ uri: originalImg }} style={styles.quoteImg} contentFit="contain" cachePolicy="memory-disk" allowDownscaling recyclingKey={originalImg} />
                 ) : null}
                 {original.media_type === 'video' ? (
                   <Text style={styles.quoteMeta}>{t('timeline.video')}</Text>
@@ -856,6 +863,7 @@ export default function ComposePost() {
               style={styles.preview}
               contentFit="contain"
               cachePolicy="memory"
+              allowDownscaling
               recyclingKey={imageUris[0]}
             />
             <TouchableOpacity
@@ -871,7 +879,7 @@ export default function ComposePost() {
           <View style={styles.thumbsRow}>
             {imageUris.map((uri, i) => (
               <View key={`${uri}-${i}`} style={styles.thumbWrap}>
-                <ExpoImage source={{ uri }} style={styles.thumb} contentFit="contain" cachePolicy="memory" recyclingKey={uri} />
+                <ExpoImage source={{ uri }} style={styles.thumb} contentFit="contain" cachePolicy="memory" allowDownscaling recyclingKey={uri} />
                 <TouchableOpacity
                   style={styles.thumbX}
                   hitSlop={10}

@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import { isAppRTL } from '../lib/direction';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { RetryState, Screen, Skeleton } from '../components/ui';
@@ -25,6 +25,7 @@ import type { ThemeColors } from '../theme';
 
 interface LikerRow {
   user_id: string;
+  emoji?: string;
   profile: PublicProfile;
   avatar: string | null;
 }
@@ -35,7 +36,7 @@ export default function Likers() {
   const ar = i18n.language?.startsWith('ar');
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { type, id } = useLocalSearchParams<{ type: 'post' | 'story'; id: string }>();
+  const { type, id } = useLocalSearchParams<{ type: 'post' | 'story' | 'reactions'; id: string }>();
   const isStory = type === 'story';
   const [rows, setRows] = useState<LikerRow[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -56,6 +57,15 @@ export default function Likers() {
       } catch (e) {
         error = e;
       }
+    } else if (type === 'reactions') {
+      const res = await supabase
+        .from('post_reactions')
+        .select('user_id, emoji')
+        .eq('post_id', id)
+        .order('created_at', { ascending: false })
+        .limit(200);
+      data = res.data as { user_id: string }[] | null;
+      error = res.error;
     } else {
       const res = await supabase
         .from('post_likes')
@@ -92,6 +102,7 @@ export default function Likers() {
     } else {
       setLocked(false);
     }
+    const emojiByUser = new Map(((data ?? []) as { user_id: string; emoji?: string }[]).map((r) => [r.user_id, r.emoji]));
     const likerIds = ((data ?? []) as { user_id: string }[]).map(
       (r) => r.user_id,
     );
@@ -119,6 +130,7 @@ export default function Likers() {
           if (!p) return null;
           return {
             user_id: uid,
+            emoji: emojiByUser.get(uid),
             profile: p,
             avatar: await avatarSignedUrl(p.avatar_url),
           };
@@ -134,7 +146,7 @@ export default function Likers() {
       setLoadError(true);
       setLoaded(true);
     }
-  }, [id, isStory]);
+  }, [id, isStory, type]);
 
   useFocusEffect(
     useCallback(() => {
@@ -148,7 +160,7 @@ export default function Likers() {
         <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
           <Ionicons name={isAppRTL() ? 'chevron-forward' : 'chevron-back'} size={24} color={colors.text} />
         </TouchableOpacity>
-        <Text style={styles.title}>{isStory ? t('misc.storyLikes') : t('misc.likes')}</Text>
+        <Text style={styles.title}>{isStory ? t('misc.storyLikes') : type === 'reactions' ? t('timeline.whoReacted') : t('misc.likes')}</Text>
         <View style={{ width: 22 }} />
       </View>
 
@@ -196,7 +208,8 @@ export default function Likers() {
                     <Ionicons name="lock-closed-outline" size={13} color={colors.faint} />
                   ) : null}
                 </View>
-                {r.profile.username ? (
+                {r.emoji ? <Text style={styles.sub}>{r.emoji}</Text> : null}
+              {r.profile.username ? (
                   <Text style={styles.sub}>@{r.profile.username}</Text>
                 ) : null}
               </View>

@@ -9,7 +9,7 @@ import { fonts, spacing } from '../../theme';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import type { ThemeColors } from '../../theme';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 export default function CheckEmail() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);

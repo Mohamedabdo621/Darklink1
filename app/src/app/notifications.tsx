@@ -5,7 +5,7 @@ import { appAlert } from '../lib/dialog';
 import { formatTimeAr } from '../lib/format';
 import { useTranslation } from 'react-i18next';
 import { RetryState, Screen, Skeleton } from '../components/ui';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { GlassIconChip, type GlassIconName } from '../components/GlassIconButton';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -337,6 +337,7 @@ export default function Notifications() {
       if (kind === 'story_like') return t('notifications.storyLikeBy', { name });
       if (kind === 'story_comment')
         return t('notifications.storyCommentBy', { name });
+      if (kind === 'new_story') return t('notifications.storyNewBy', { name });
     }
     // إشعارات الحساب بأنواع فرعية (منشورات/ستوريهات)
     if (n.type === 'account' && typeof n.payload.kind === 'string') {
@@ -355,6 +356,9 @@ export default function Notifications() {
       }
       if (kind === 'story_comment') {
         return t('notifications.storyComment');
+      }
+      if (kind === 'new_story') {
+        return t('notifications.storyNew');
       }
     }
     switch (n.type) {
@@ -416,7 +420,7 @@ export default function Notifications() {
     }
     // قصة: صاحب القصة هو وجهة العارض (author_id في إشعارات الستوري)
     const authorId = str(n.payload.author_id);
-    if ((kind === 'story_like' || kind === 'story_comment') && authorId) {
+    if ((kind === 'story_like' || kind === 'story_comment' || kind === 'new_story') && authorId) {
       const sid = str(n.payload.story_id);
       router.push({
         pathname: '/story-viewer',

@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { Logo, NeonButton, NeonInput, Screen } from '../../components/ui';
 import { WebAuthShell } from '../../components/WebAuthShell';
 import { isSupabaseConfigured } from '../../lib/supabase';
+import { CaptchaGate } from '../../components/CaptchaGate';
+import { isCaptchaConfigured } from '../../lib/captcha';
 import { isValidEmail, signIn } from '../../services/auth';
 import { fonts, spacing } from '../../theme';
 
@@ -19,6 +21,7 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [emailErr, setEmailErr] = useState('');
 
   const submit = async () => {
@@ -31,8 +34,12 @@ export default function Login() {
       return;
     }
     setEmailErr('');
+    if (isCaptchaConfigured() && !captchaToken) {
+      appAlert(t('common.error'), t('auth.captchaRequired'));
+      return;
+    }
     setBusy(true);
-    const res = await signIn(email, password);
+    const res = await signIn(email, password, captchaToken);
     setBusy(false);
     if (!res.ok) {
       if (res.errorKey === 'auth.emailNotConfirmed') {
@@ -61,6 +68,7 @@ export default function Login() {
           autoComplete="email"
           error={emailErr}
           placeholder="name@mail.com"
+          testID="login-email"
         />
         <NeonInput
           label={t('auth.password')}
@@ -69,6 +77,7 @@ export default function Login() {
           secureTextEntry
           autoComplete="password"
           placeholder="••••••••"
+          testID="login-password"
         />
 
         <TouchableOpacity
@@ -77,7 +86,8 @@ export default function Login() {
           <Text style={{ color: colors.primaryBright }}>{t('auth.forgotPassword')}</Text>
         </TouchableOpacity>
 
-        <NeonButton title={t('auth.login')} onPress={submit} loading={busy} />
+        <CaptchaGate onToken={setCaptchaToken} />
+        <NeonButton title={t('auth.login')} onPress={submit} loading={busy} testID="login-submit" />
 
         <View style={{ flex: 1 }} />
         <View style={styles.footer}>

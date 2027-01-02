@@ -1,5 +1,5 @@
 import 'react-native-get-random-values';
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { ErrorUtils, Platform, View } from 'react-native';
 import { Stack, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -7,6 +7,9 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
+import { queryClient } from '../lib/queryClient';
 import { AppBackground } from '../components/AppBackground';
 import AppDialog from '../components/AppDialog';
 import { AppLockGate } from '../components/AppLockGate';
@@ -14,7 +17,6 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 import { LikeCelebrationHost } from '../components/LikeCelebration';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { WebShell } from '../components/WebShell';
-import UpdateScreen from '../components/UpdateScreen';
 import i18n, { initI18n } from '../i18n';
 import { isAppRTL } from '../lib/direction';
 import { installNavGuard, releaseNavLock } from '../lib/guards/navGuard';
@@ -27,11 +29,20 @@ import {
 } from '../services/push';
 import { checkForUpdate, type UpdateInfo } from '../services/updateCheck';
 import { logError } from '../services/errorLog';
+import { initSentry } from '../lib/sentry';
+import { startOfflineQueue } from '../lib/system/offlineQueue';
+import { initAnalytics, trackEvent } from '../lib/system/analytics';
+import { deferNonCritical } from '../lib/system/defer';
+
+// شاشة التحديث نادرة: تتحمّل كسولًا عند الحاجة بس، مش مع فتح التطبيق.
+const UpdateScreen = React.lazy(() => import('../components/UpdateScreen'));
 
 // انتقال ناعم من شاشة فتح النظام لشاشة تحميل التطبيق — من غير
 // ما نمسك الشاشة أو نأخّر الفتح (مفيش preventAutoHide).
 // حارس دوسة مزدوجة: نفس الشاشة ما تتكدّسش مرتين بدوسة سريعة
 installNavGuard();
+// Sentry: صامت تمامًا من غير DSN (مفيش شبكة)، أخطاء JS بس معاه
+initSentry();
 
 try {
   SplashScreen.setOptions({ duration: 350, fade: true });
@@ -71,15 +82,30 @@ function ThemedRoot() {
     };
   }, []);
 
+  // طابور الأفعال الأوفلاين: يبدأ بعد أول رسمة، ويرسل عند رجوع النت
+  useEffect(
+    () =>
+      deferNonCritical(() => {
+        startOfflineQueue();
+        // تحليلات الخصوصية: صامتة من غير مفتاح وموافقة صريحة
+        if (initAnalytics()) trackEvent('app_open');
+      }, 1500),
+    [],
+  );
+
   // فحص التحديث مرة واحدة بعد التحميل — ساكت تمامًا لو مفيش نت أو
   // المفاتيح مش موجودة؛ على الويب بيرجع 'none' على طول.
   useEffect(() => {
     let live = true;
-    checkForUpdate().then((info) => {
-      if (live && info.status !== 'none') setUpdate(info);
-    });
+    // فحص التحديث مش مستعجل: بعد استقرار الفتح بثانيتين ونص
+    const cancel = deferNonCritical(() => {
+      checkForUpdate().then((info) => {
+        if (live && info.status !== 'none') setUpdate(info);
+      });
+    }, 2500);
     return () => {
       live = false;
+      cancel();
     };
   }, []);
 
@@ -89,7 +115,7 @@ function ThemedRoot() {
       <View style={{ flex: 1 }}>
         <AppBackground />
         <StatusBar style={resolved === 'light' ? 'dark' : 'light'} />
-        <UpdateScreen info={update} onDismiss={() => {}} />
+        <Suspense fallback={null}><UpdateScreen info={update} onDismiss={() => {}} /></Suspense>
         <AppDialog />
       </View>
     );
@@ -121,7 +147,7 @@ function ThemedRoot() {
         </Stack>
       </WebShell>
       {update?.status === 'optional' && !updateDismissed ? (
-        <UpdateScreen info={update} onDismiss={() => setUpdateDismissed(true)} />
+        <Suspense fallback={null}><UpdateScreen info={update} onDismiss={() => setUpdateDismissed(true)} /></Suspense>
       ) : null}
       <OfflineBanner />
       {/* احتفال اللايك: طبقة عامة pointerEvents="none" في نفس
@@ -177,13 +203,17 @@ export default function RootLayout() {
     <ErrorBoundary>
       <SafeAreaProvider>
         <GestureHandlerRootView style={{ flex: 1 }}>
+          <BottomSheetModalProvider>
           <KeyboardProvider>
+            <QueryClientProvider client={queryClient}>
             <AuthProvider>
               <ThemeProvider>
                 <ThemedRoot />
               </ThemeProvider>
             </AuthProvider>
+            </QueryClientProvider>
           </KeyboardProvider>
+          </BottomSheetModalProvider>
         </GestureHandlerRootView>
       </SafeAreaProvider>
     </ErrorBoundary>

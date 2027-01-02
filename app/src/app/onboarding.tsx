@@ -1,6 +1,6 @@
 import React, { useCallback, useRef, useState, useMemo } from 'react';
 import {
-  Dimensions,
+  useWindowDimensions,
   FlatList,
   Platform,
   ScrollView,
@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { isAppRTL } from '../lib/direction';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -23,12 +23,12 @@ import { ONBOARDING_KEY } from './index';
 
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
-const { width } = Dimensions.get('window');
 
 /** الشريحة تتعتبر ظاهرة لما نصها على الأقل يبان */
 const VIEWABILITY_CONFIG = { viewAreaCoveragePercentThreshold: 50 };
 
 export default function Onboarding() {
+  const { width } = useWindowDimensions();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { t, i18n } = useTranslation();

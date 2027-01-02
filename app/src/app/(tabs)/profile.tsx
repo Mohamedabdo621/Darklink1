@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { ActivityIndicator, Platform, RefreshControl, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isAppRTL } from '../../lib/direction';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
@@ -25,6 +25,7 @@ import PostCard from '../../components/PostCard';
 import type { Post } from '../../lib/types';
 import { avatarSignedUrl } from '../../services/profile';
 import { useFollowRequestsCount } from '../../lib/badges/useFollowRequestsCount';
+import { inviteLink as buildInviteLink } from '../../lib/links';
 import {
   TAB_CACHE_TTL_MS,
   isCacheFresh,
@@ -95,7 +96,7 @@ export default function ProfileTab() {
   // كود الدعوة هو الكود العام للحساب (A-1…) — من غير مكافآت:
   // رابط الدعوة بيفتح التسجيل بس، ومفيش ربط أكواد ولا جواهر.
   const inviteCode = profile?.public_code ?? '';
-  const inviteLink = `https://darklinkeg.vercel.app/r/${inviteCode}`;
+  const inviteLink = buildInviteLink(inviteCode);
 
   const shareInvite = async () => {
     if (!inviteCode) return;
@@ -858,7 +859,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     top: 2,
     end: 2,
     minWidth: 17,
-    height: 17,
+    minHeight: 17,
     borderRadius: 9,
     paddingHorizontal: 4,
     backgroundColor: colors.primary,
@@ -884,7 +885,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   requestsDesc: { color: colors.muted, fontSize: fonts.sizes.xs + 1, marginTop: 2 },
   requestsBadge: {
     minWidth: 22,
-    height: 22,
+    minHeight: 22,
     borderRadius: 11,
     paddingHorizontal: 6,
     backgroundColor: colors.primary,
@@ -917,7 +918,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fonts.weights.black,
     textAlign: 'center',
   },
-  followStat: { alignItems: 'center', minWidth: 56 },
+  followStat: { alignItems: 'center', flex: 1, minWidth: 0, paddingHorizontal: 4 },
   followNum: {
     color: colors.text,
     fontSize: fonts.sizes.lg,

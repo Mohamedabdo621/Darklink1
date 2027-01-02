@@ -14,7 +14,7 @@ import { test } from 'node:test';
 import {
   TabIntentCoordinator,
   TAB_INTENT_WATCHDOG_MS,
-} from '../src/lib/tabIntent.ts';
+} from '../src/lib/tabs/tabIntent.ts';
 import {
   fetchWithTimeout,
   supabaseFetchTimeoutMs,

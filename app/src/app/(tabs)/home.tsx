@@ -3,7 +3,7 @@ import { AccessibilityInfo, Animated, Easing, Platform, RefreshControl, ScrollVi
 import { router, useFocusEffect } from 'expo-router';
 import { deferFocusWork } from '../../lib/tabs/deferFocusWork';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { TabSwipe } from '../../components/TabSwipe';
 import { useTranslation } from 'react-i18next';
 import { Logo, Screen } from '../../components/ui';
@@ -1157,7 +1157,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.danger,
     borderRadius: 9,
     minWidth: 17,
-    height: 17,
+    minHeight: 17,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,

@@ -5,7 +5,7 @@ import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { NaturalImage } from '../../components/NaturalImage';
 import { celebrateLike } from '../../components/LikeCelebration';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
@@ -545,7 +545,7 @@ export default function PostDetail() {
       { own: true },
     );
     try {
-      const res = await togglePostLike(post.id);
+      const res = await togglePostLike(post.id, { desired: !wasLiked, baseline: wasLiked });
       if (res.ok && res.liked !== undefined) {
         const confirmedLikes = res.likes ?? optimisticLikes;
         setPost((cur) =>
@@ -600,7 +600,7 @@ export default function PostDetail() {
         : cur,
     );
     try {
-      const res = await toggleRepost(post.repost_of ?? post.id);
+      const res = await toggleRepost(post.repost_of ?? post.id, { desired: !was, baseline: was });
       if (res.ok && res.reposted !== undefined) {
         setPost((cur) =>
           cur
@@ -666,7 +666,7 @@ export default function PostDetail() {
     setFollowing(!was);
     Haptics.selectionAsync().catch(() => {});
     try {
-      const res = await toggleFollow(post.author_id);
+      const res = await toggleFollow(post.author_id, { desired: !was, baseline: was });
       if (res.ok && res.following !== undefined) setFollowing(res.following);
       else setFollowing(was);
     } finally {

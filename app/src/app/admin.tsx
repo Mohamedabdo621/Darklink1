@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useTranslation } from 'react-i18next';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { GlowCard, NeonButton, RetryState, Screen } from '../components/ui';
 import { GlassIconChip, type GlassIconName } from '../components/GlassIconButton';
 import { useAuth } from '../contexts/AuthContext';
@@ -28,6 +28,7 @@ import {
   fetchAdminStats,
   fetchAdminTickets,
   replyAdminTicket,
+  reviewAdminPostReports,
   searchAdminUsers,
   setAdminConfig,
   setReportStatus,
@@ -39,6 +40,7 @@ import {
   type AdminStats,
   type AdminTicket,
   type AdminUser,
+  type ReportStatusFilter,
   type AiKbRow,
 } from '../services/admin';
 import { deletePost } from '../services/timeline';
@@ -65,6 +67,9 @@ export default function Admin() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   // reports
   const [reports, setReports] = useState<AdminReport[]>([]);
+  const [reportFilter, setReportFilter] = useState<ReportStatusFilter>('open');
+  const reportFilterRef = useRef<ReportStatusFilter>('open');
+  useEffect(() => { reportFilterRef.current = reportFilter; }, [reportFilter]);
   // post reports
   const [postReports, setPostReports] = useState<PostReportRow[]>([]);
   // settings
@@ -138,7 +143,7 @@ export default function Admin() {
           setUsersForQuery(q);
         }
         if (s === 'reports') {
-          const v = await fetchAdminReports();
+          const v = await fetchAdminReports(reportFilterRef.current);
           if (!current()) return;
           setReports(v);
         }
@@ -450,6 +455,30 @@ export default function Admin() {
 
         {section === 'reports' ? (
           <View>
+            <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md, flexWrap: 'wrap' }}>
+              {(['open', 'reviewed', 'actioned', 'all'] as const).map((f) => (
+                <TouchableOpacity
+                  key={f}
+                  style={[styles.chip, reportFilter === f && styles.chipActive]}
+                  onPress={() => {
+                    setReportFilter(f);
+                    reportFilterRef.current = f;
+                    loadSection('reports');
+                  }}>
+                  <Text style={{ color: reportFilter === f ? colors.text : colors.muted }}>
+                    {f === 'all'
+                      ? t('admin.all')
+                      : t(
+                          f === 'open'
+                            ? 'admin.reportOpen'
+                            : f === 'reviewed'
+                              ? 'admin.reportReviewed'
+                              : 'admin.reportActioned',
+                        )}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
             {renderSectionStatus('reports', reports.length > 0)}
             {sectionState.reports.loaded &&
             !sectionState.reports.error &&
@@ -461,6 +490,10 @@ export default function Admin() {
               <View key={r.id} style={styles.card}>
                 <Text style={{ color: colors.text }}>{r.reason}</Text>
                 <Text style={styles.meta}>
+                  {r.priority === 'high' ? `${t('admin.reportHigh')} • ` : ''}
+                  {r.open_against_user > 1
+                    ? `${t('admin.reportAgainst', { count: r.open_against_user })} • `
+                    : ''}
                   {formatTimeAr(r.created_at, 'datetime')}
                 </Text>
                 <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
@@ -480,6 +513,16 @@ export default function Admin() {
                     })}>
                     <Text style={styles.smallBtnText}>{t('admin.markActioned')}</Text>
                   </TouchableOpacity>
+                  {r.status !== 'open' ? (
+                    <TouchableOpacity
+                      style={styles.smallBtn}
+                      onPress={() => runOnce(`report-${r.id}`, async () => {
+                        await setReportStatus(r.id, 'open');
+                        loadSection('reports');
+                      })}>
+                      <Text style={styles.smallBtnText}>{t('admin.reportReopen')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               </View>
             ))}
@@ -658,6 +701,14 @@ export default function Admin() {
                   </Text>
                 ) : null}
                 <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
+                  <TouchableOpacity
+                    style={[styles.smallBtn, { backgroundColor: colors.primary }]}
+                    onPress={() => runOnce(`post-report-${r.post_id}`, async () => {
+                      await reviewAdminPostReports(r.post_id);
+                      loadSection('postReports');
+                    })}>
+                    <Text style={styles.smallBtnText}>{t('admin.markReviewed')}</Text>
+                  </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.smallBtn, { backgroundColor: colors.danger }]}
                     onPress={() =>

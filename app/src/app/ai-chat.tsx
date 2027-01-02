@@ -41,7 +41,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { useComposerBottomMargin } from '../lib/composer/composerKeyboardMargin';
 import { router, useFocusEffect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';

@@ -23,7 +23,7 @@ import {
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isAppRTL } from '../lib/direction';
@@ -33,12 +33,12 @@ import { useComposerBottomMargin } from '../lib/composer/composerKeyboardMargin'
 import { NeonButton } from '../components/ui';
 import { PhotoPermissionNotice } from '../components/PhotoPermissionNotice';
 import { OnceIcon } from '../components/OnceIcon';
+import { LazyImageEditor as ImageEditor } from '../components/image-editor/LazyImageEditor';
 import {
-  ImageEditor,
   type EditedImage,
   type ImageEditorSource,
   type ImageEditorState,
-} from '../components/image-editor';
+} from '../components/image-editor/types';
 import { appAlert } from '../lib/dialog';
 import {
   getLastChatSendError,

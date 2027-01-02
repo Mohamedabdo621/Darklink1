@@ -22,7 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect, router, usePathname } from 'expo-router';
 import { Tabs, TabList, TabTrigger, TabSlot } from 'expo-router/ui';
 import type { TabTriggerSlotProps } from 'expo-router/ui';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
@@ -37,6 +37,7 @@ import { useAuth, getCachedProfile } from '../../contexts/AuthContext';
 import { NeonButton } from '../../components/ui';
 import { useIsDesktopWeb } from '../../lib/useWebLayout';
 import { fonts, radius, spacing } from '../../theme';
+import { useResponsiveLayout } from '../../lib/responsive';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { useUnreadChatsTotal } from '../../lib/badges/useUnreadChatsTotal';
@@ -152,11 +153,13 @@ const TabButton = memo(
           />
           {badge != null && badge > 0 ? (
             <View style={styles.badge}>
-              <Text style={styles.badgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
+              <Text maxFontSizeMultiplier={1.3} style={styles.badgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
             </View>
           ) : null}
         </View>
         <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={1.3}
           style={[
             styles.label,
             active ? styles.labelActive : null,
@@ -208,7 +211,7 @@ function TabBarShell({
           {
             translateY: tabBarAnim.interpolate({
               inputRange: [0, 1],
-              outputRange: [56 + bottomMargin + 24, 0],
+              outputRange: [96 + bottomMargin + 24, 0],
             }),
           },
         ],
@@ -234,12 +237,13 @@ export default function TabsLayout() {
   // مسافة أمان سفلية على الموبايل — الشريط كان قاعد على حافة الشاشة
   // وبيتداخل مع شريط إيماءات أندرويد.
   const insets = useSafeAreaInsets();
+  const responsive = useResponsiveLayout();
   // هامش سفلي عايم واضح (المعاينة المعتمدة: 16 على الأقل) — حتى لو
   // inset الإيماءات صفر على موبايل Alex، الشريط ميلزقش تحت.
   const bottomMargin = Math.max(16, spacing.sm + (Platform.OS === 'web' ? 0 : insets.bottom));
   const styles = useMemo(
-    () => makeStyles(colors, bottomMargin),
-    [colors, bottomMargin],
+    () => makeStyles(colors, bottomMargin, responsive.tabBarHeight, responsive.gutter),
+    [colors, bottomMargin, responsive.tabBarHeight, responsive.gutter],
   );
   // تبديل التبويب بيظهر الشريط دايمًا — شاشة لسه مبلّغتش (محادثات/
   // بحث على الموبايل، الليست بتاعتهم خاصة ومفيش مكوّن مشترك
@@ -938,6 +942,7 @@ export default function TabsLayout() {
                   href={tab.href}
                   asChild>
                   <TabButton
+                    testID={`tab-${tab.name}`}
                     active={tabIndex === visualTabIndex}
                     colors={colors}
                     styles={styles}
@@ -972,7 +977,7 @@ export default function TabsLayout() {
   );
 }
 
-const makeStyles = (colors: ThemeColors, bottomMargin = 16) => StyleSheet.create({
+const makeStyles = (colors: ThemeColors, bottomMargin = 16, barHeight = 56, gutter: number = spacing.md) => StyleSheet.create({
   /** شريط مستدير عايم هادي — زي المعاينة المعتمدة */
   bar: {
     flexDirection: 'row',
@@ -987,11 +992,11 @@ const makeStyles = (colors: ThemeColors, bottomMargin = 16) => StyleSheet.create
     borderRadius: radius.full,
     // قصّ البلور على شكل الحبة — من غيره الـ BlurView بيطلع مربع من الأطراف
     overflow: 'hidden',
-    marginHorizontal: spacing.md,
+    marginHorizontal: gutter,
     // على الموبايل: الشريط بيعوم فوق شريط إيماءات أندرويد بمسافة
     // الأمان السفلية؛ على الويب الـ inset صفر وبيفضل زي ما هو.
     marginBottom: bottomMargin,
-    height: 56,
+    minHeight: barHeight,
     paddingBottom: 4,
     paddingTop: 4,
     // على الويب: الشريط لازم يبقى مثبّت في أسفل الشاشة — من غيره
@@ -1001,8 +1006,8 @@ const makeStyles = (colors: ThemeColors, bottomMargin = 16) => StyleSheet.create
     ...(Platform.OS === 'web'
       ? ({
           position: 'fixed',
-          left: spacing.md,
-          right: spacing.md,
+          left: gutter,
+          right: gutter,
           bottom: 16,
           marginHorizontal: 0,
           marginBottom: 0,
@@ -1010,7 +1015,7 @@ const makeStyles = (colors: ThemeColors, bottomMargin = 16) => StyleSheet.create
         } as unknown as ViewStyle)
       : {}),
   },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 1, zIndex: 1 },
+  tab: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', gap: 1, zIndex: 1, paddingHorizontal: 2 },
   tabPressed: { opacity: 0.75, transform: [{ scale: 0.92 }] },
   // كبسولة النشط: ارتفاع 46 في نص الشريط (56) زي المعاينة
   capsule: {
@@ -1018,7 +1023,7 @@ const makeStyles = (colors: ThemeColors, bottomMargin = 16) => StyleSheet.create
     top: 5,
     // حافة البداية المنطقية — مش left (بيتبدّل في RTL، شوف slotX)
     start: 0,
-    height: 46,
+    height: barHeight - 10,
     borderRadius: radius.full,
     backgroundColor: colors.tabActiveBg,
     borderWidth: 1,
@@ -1032,7 +1037,7 @@ const makeStyles = (colors: ThemeColors, bottomMargin = 16) => StyleSheet.create
     top: -6,
     end: -10,
     minWidth: 17,
-    height: 17,
+    minHeight: 17,
     borderRadius: 9,
     paddingHorizontal: 4,
     backgroundColor: colors.primary,
@@ -1043,6 +1048,6 @@ const makeStyles = (colors: ThemeColors, bottomMargin = 16) => StyleSheet.create
     zIndex: 2,
   },
   badgeText: { color: colors.onPrimary, fontSize: 10, fontWeight: fonts.weights.bold },
-  label: { fontSize: 10, fontWeight: fonts.weights.medium },
+  label: { fontSize: 10, lineHeight: 13, fontWeight: fonts.weights.medium, flexShrink: 1, textAlign: 'center' },
   labelActive: { fontWeight: '800' },
 });

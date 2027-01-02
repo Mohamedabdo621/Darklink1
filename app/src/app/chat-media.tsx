@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { isAppRTL } from '../lib/direction';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ThemeColors } from '../theme';
@@ -239,6 +239,7 @@ export default function ChatMedia() {
                   style={styles.thumb}
                   contentFit="cover"
                   cachePolicy="memory-disk"
+                  allowDownscaling
                   recyclingKey={item.id}
                   onError={() =>
                     setFailedTiles((prev) => new Set(prev).add(item.id))

@@ -17,7 +17,7 @@ import { HoldToConfirm } from '../components/HoldToConfirm';
 import { GlowCard, NeonButton, Screen, Skeleton, ToggleRow } from '../components/ui';
 import { GlassIconChip } from '../components/GlassIconButton';
 import { Avatar } from '../components/Avatar';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import type { FontSize } from '../contexts/ThemeContext';

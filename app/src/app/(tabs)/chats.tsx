@@ -4,7 +4,6 @@ import {
   FlatList,
   Keyboard,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -14,10 +13,11 @@ import {
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { deferFocusWork } from '../../lib/tabs/deferFocusWork';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
 import { Avatar } from '../../components/Avatar';
 import { IntentionalPressable } from '../../components/IntentionalPressable';
+import { TouchIntentPressable } from '../../components/TouchIntentPressable';
 import { Logo, NeonButton, RetryState, Screen } from '../../components/ui';
 import ChatScreen from '../chat/[id]';
 import { SkeletonList } from '../../components/Skeleton';
@@ -34,6 +34,7 @@ import {
   fetchUnreadCountsBatch,
   getOrCreateConversation,
   markAllIncomingDelivered,
+  onConversationRead,
   hideConversation,
   toggleConversationFlag,
 } from '../../services/chat';
@@ -345,6 +346,30 @@ export default function Chats() {
       // فشل التحديث — الصفوف القديمة بتفضل زي ما هي
     }
   }, [me, activeIdentityId]);
+
+  // الشات اتفتح واتقرا (من القائمة أو إشعار أو ديسكتوب) — صفّه
+  // يتصفّر فورًا في العرض والكاش، من غير انتظار رجوع التركيز أو
+  // ريلتايم. لو التعليم فشل خادميًا، refreshUnreadCounts عند الرجوع
+  // للقائمة بيرجّع العدد الحقيقي.
+  useEffect(
+    () =>
+      onConversationRead((conversationId) => {
+        setRows((prev) => {
+          if (!prev) return prev;
+          let changed = false;
+          const next = prev.map((r) => {
+            if (r.conversationId !== conversationId || r.unread === 0)
+              return r;
+            changed = true;
+            return { ...r, unread: 0 };
+          });
+          if (!changed) return prev;
+          if (cacheKey) void writeTabCache(cacheKey, next);
+          return next;
+        });
+      }),
+    [cacheKey],
+  );
 
   const load = useCallback(async (force = false) => {
     if (!me) return;
@@ -674,6 +699,18 @@ export default function Chats() {
       peerAvatar: item.avatar ?? '',
     };
     if (item.conversationId) {
+      // فتح الشات = قراءة: العلامة تختفي من الصف والكاش في نفس
+      // لحظة الضغطة، والتعليم الخادمي بيحصل جوه الشات نفسه
+      if (item.unread > 0) {
+        setRows((prev) => {
+          if (!prev) return prev;
+          const next = prev.map((r) =>
+            r.conversationId === item.conversationId ? { ...r, unread: 0 } : r,
+          );
+          if (cacheKey) void writeTabCache(cacheKey, next);
+          return next;
+        });
+      }
       if (isDesktopWeb) setSelectedId(item.conversationId);
       else router.push({ pathname: '/chat/[id]', params: { id: item.conversationId, ...seed } });
       return;
@@ -1011,24 +1048,18 @@ export default function Chats() {
             ? (draftsByConv[item.conversationId] ?? '').replace(/\s+/g, ' ').trim()
             : '';
           return (
-      <Pressable
-        style={({ pressed }) => [
+      <View
+        style={[
           styles.row,
           // على الديسكتوب: الصف المختار باين، والـ hover بيفتّح الصف (ويب بس)
           isDesktopWeb && selectedId === item.conversationId && styles.rowSelected,
           hoveredId === chatRowKey(item) && Platform.OS === 'web' && styles.rowHover,
-          pressed && { opacity: 0.75 },
           openingKey !== null && openingKey !== chatRowKey(item) && { opacity: 0.55 },
-        ]}
-        onHoverIn={() => setHoveredId(chatRowKey(item))}
-        onHoverOut={() =>
-          setHoveredId((cur) => (cur === chatRowKey(item) ? null : cur))
-        }
-        accessibilityRole="button"
-        accessibilityLabel={t('misc.a11yOpenChat', { name: item.other?.shown_name ?? '' })}
-        onLongPress={() => onRowLongPress(item)}
-        onPress={() => void openRow(item)}>
-        {/* صورة الشخص تدخل بروفايله، وباقي الصف يفتح المحادثة */}
+        ]}>
+        {/* صورة الشخص تدخل بروفايله، وباقي الصف يفتح المحادثة.
+            الصورة وأزرار القبول إخوات بره منطقة الفتح عشان لمستهم
+            ما توصلش لفتح الشات. منطقة الفتح فاهمة نية اللمسة:
+            حركة/تمرير يلغي، لمس خاطف يترفض، دوسة مقصودة تفتح. */}
         <IntentionalPressable
           hitSlop={6}
           accessibilityLabel={t('misc.a11yOpenProfile', { name: item.other?.shown_name ?? '' })}
@@ -1040,6 +1071,16 @@ export default function Chats() {
           }>
           <Avatar uri={item.avatar} name={item.other?.shown_name} size={56} />
         </IntentionalPressable>
+        <TouchIntentPressable
+          style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 13 }}
+          pressedStyle={{ opacity: 0.75 }}
+          onHoverIn={() => setHoveredId(chatRowKey(item))}
+          onHoverOut={() =>
+            setHoveredId((cur) => (cur === chatRowKey(item) ? null : cur))
+          }
+          accessibilityLabel={t('misc.a11yOpenChat', { name: item.other?.shown_name ?? '' })}
+          onLongPress={() => onRowLongPress(item)}
+          onPress={() => void openRow(item)}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text
             style={[styles.name, item.unread > 0 && styles.nameUnread]}
@@ -1078,6 +1119,15 @@ export default function Chats() {
             </Text>
           </View>
         </View>
+        {!showRequests ? (
+          <View style={styles.rowSide}>
+            <Text style={[styles.time, item.unread > 0 && styles.timeUnread]}>
+              {item.time}
+            </Text>
+            {item.unread > 0 ? <View style={styles.unreadDot} /> : null}
+          </View>
+        ) : null}
+        </TouchIntentPressable>
         {showRequests ? (
           <View style={styles.decideBtns}>
             <TouchableOpacity
@@ -1097,15 +1147,8 @@ export default function Chats() {
               </Text>
             </TouchableOpacity>
           </View>
-        ) : (
-          <View style={styles.rowSide}>
-            <Text style={[styles.time, item.unread > 0 && styles.timeUnread]}>
-              {item.time}
-            </Text>
-            {item.unread > 0 ? <View style={styles.unreadDot} /> : null}
-          </View>
-        )}
-      </Pressable>
+        ) : null}
+      </View>
           );
         }}
       />
@@ -1303,7 +1346,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   requestsBadge: {
     minWidth: 22,
-    height: 22,
+    minHeight: 22,
     borderRadius: 11,
     paddingHorizontal: 6,
     backgroundColor: colors.accent,

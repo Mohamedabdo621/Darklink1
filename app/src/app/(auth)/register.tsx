@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { Logo, NeonButton, NeonInput, Screen } from '../../components/ui';
 import { WebAuthShell } from '../../components/WebAuthShell';
 import { isSupabaseConfigured } from '../../lib/supabase';
+import { CaptchaGate } from '../../components/CaptchaGate';
+import { isCaptchaConfigured } from '../../lib/captcha';
 import { isValidEmail, signUp } from '../../services/auth';
 import { fonts, spacing } from '../../theme';
 
@@ -21,6 +23,7 @@ export default function Register() {
   const [confirm, setConfirm] = useState('');
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ email?: string; password?: string; confirm?: string }>({});
 
   const submit = async () => {
@@ -38,8 +41,12 @@ export default function Register() {
       appAlert(t('common.error'), t('auth.serviceUnavailable'));
       return;
     }
+    if (isCaptchaConfigured() && !captchaToken) {
+      appAlert(t('common.error'), t('auth.captchaRequired'));
+      return;
+    }
     setBusy(true);
-    const res = await signUp(email, password);
+    const res = await signUp(email, password, captchaToken);
     setBusy(false);
     if (!res.ok) {
       appAlert(t('common.error'), t(res.errorKey));
@@ -99,6 +106,7 @@ export default function Register() {
           </TouchableOpacity>
         </View>
 
+        <CaptchaGate onToken={setCaptchaToken} />
         <NeonButton title={t('auth.createAccount')} onPress={submit} loading={busy} />
 
         <View style={{ flex: 1 }} />
