@@ -1,23 +1,10 @@
 import { registerSignedUrlClearer, setCapped } from '../lib/media/signedUrlCache';
 import { supabase } from '../lib/supabase';
-import { readLocalFileBytes } from '../lib/media/localFile';
-import {
-  imageContentTypeFromUri,
-  imageExtensionFromUri,
-} from '../lib/media/imageFormat';
 
-import { deleteMedia, resolveMediaUrl, uploadMedia, uploadMediaWithProgress } from '../lib/media/mediaStorage';
-import type { Post, PublicProfile, Story, StoryAudience } from '../lib/types';
+import { deleteMedia, resolveMediaUrl, uploadMediaWithProgress } from '../lib/media/mediaStorage';
+import type { Post, Story, StoryAudience } from '../lib/types';
 import { loadDraft, saveDraft } from '../lib/chat/drafts';
 import { bytesToBase64 } from '../lib/signal/cryptoUtils';
-
-// ---------------- الستوري ----------------
-
-export interface StoryGroup {
-  user: PublicProfile;
-  stories: Story[];
-  avatar: string | null;
-}
 
 export async function fetchStories(): Promise<Story[]> {
   // سقف توسّع: أحدث ٣٠٠ ستوري نشطة (تنازلي ثم قلب للأقدم-أولًا
@@ -61,40 +48,9 @@ export async function createTextStory(
   return !error;
 }
 
-export async function createImageStory(
-  myId: string,
-  localUri: string,
-  caption?: string | null,
-  audience: StoryAudience = 'all',
-): Promise<boolean> {
-  const path = `${myId}/${Date.now()}.${imageExtensionFromUri(localUri)}`;
-  // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
-  // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
-  const bytes = await readLocalFileBytes(localUri);
-  // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
-  const stored = await uploadMedia('stories', path, bytes, imageContentTypeFromUri(localUri));
-  if (!stored) return false;
-  const { error } = await supabase
-    .from('stories')
-    .insert({
-      user_id: myId,
-      type: 'image',
-      audience,
-      media_path: stored,
-      caption: caption?.trim() ? caption.trim() : null,
-      shown_name: null,
-      author_avatar_url: null,
-    });
-  if (error) {
-    await deleteMedia('stories', stored);
-    return false;
-  }
-  return true;
-}
-
 /** علامة كارت منشور في الستوري — بتتخزن في caption وبتتقرأ في
  *  العارض عشان زرار «عرض المنشور» يفتح المنشور نفسه، ومتظهرش كنص. */
-export const POST_STORY_CAPTION_PREFIX = 'darklink-post:';
+const POST_STORY_CAPTION_PREFIX = 'darklink-post:';
 
 /** خلفيات كارت مشاركة المنشور في الستوري (قرار Alex 2027-01-01):
  *  المستخدم بيختار لون الخلفية قبل النشر من لوحة هادية. */
@@ -410,7 +366,7 @@ export async function storySignedUrl(path: string | null): Promise<string | null
 
 // ---------------- تفاعلات الستوري: مشاهدات + قلوب + تعليقات ----------------
 
-export interface StoryViewerRow {
+interface StoryViewerRow {
   user_id: string;
   shown_name: string;
   avatar_url: string | null;

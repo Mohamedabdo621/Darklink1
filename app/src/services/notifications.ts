@@ -6,7 +6,7 @@ import { dedupeRequest } from '../lib/system/requestDedupe';
 /** الإشعارات بتنتهي بعد 3 أيام — القايمة والشارة بيخفوا القديم،
  *  والتنضيف الفعلي من الداتابيز بيتم أسبوعيًا (weekly-backup.py)
  *  عشان RLS مش بيسمح للمستخدم يمسح صوفوه بنفسه. */
-export const NOTIFICATION_RETENTION_DAYS = 3;
+const NOTIFICATION_RETENTION_DAYS = 3;
 
 function retentionCutoffISO(): string {
   return new Date(
@@ -34,11 +34,11 @@ export async function fetchNotifications(
   return (data ?? []) as AppNotification[];
 }
 
-export function isMessageNotification(n: { type: string }): boolean {
+function isMessageNotification(n: { type: string }): boolean {
   return n.type === 'new_message' || n.type === 'voice_note';
 }
 
-export function notificationConversationId(n: AppNotification): string | null {
+function notificationConversationId(n: AppNotification): string | null {
   const cid = n.payload.conversation_id;
   return typeof cid === 'string' ? cid : null;
 }
@@ -146,14 +146,6 @@ export async function clearConversationMessageNotifications(
   }
 }
 
-export async function markAllNotificationsRead(userId: string): Promise<void> {
-  await supabase
-    .from('notifications')
-    .update({ is_read: true })
-    .eq('user_id', userId)
-    .eq('is_read', false);
-}
-
 /** تعليم إشعارات اتشافت فعلًا بس — فتح الشاشة أوفلاين ما يعلّمش
  *  حاجة ما اتعرضتش أصلًا. بيرجع نجاح الخادم عشان الشارة التفاؤلية
  *  ترجع لو التعليم فشل بدل ما تختفي كذبًا. */
@@ -172,7 +164,7 @@ export async function markNotificationsRead(ids: string[]): Promise<boolean> {
  *  تُجلب من العميل: الملف العام للفاعل، والرسالة/التعليق/المنشور
  *  يفكها محلياً بمفتاحه كما في الشات — فالمقتطف يظهر على جهاز صاحب
  *  الرسالة فقط، ولا يمر نص صريح بالخادم أو الإشعار. */
-export interface NotificationActor {
+interface NotificationActor {
   id: string;
   name: string;
   avatarUrl: string | null;

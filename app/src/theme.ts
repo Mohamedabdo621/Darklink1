@@ -9,7 +9,6 @@
 // على كحلي #070D1C). لا كلاسيك ذهبي، ولا خيار "حسب النظام".
 // كل التدرجات بتتاخد من لوحة الثيم الحالي (primary/accent) —
 // مفيش ألوان تدرج ثابتة برّه الملف ده.
-import type { TextStyle, ViewStyle } from 'react-native';
 
 export type ThemeMode = 'light' | 'dark';
 export type ResolvedMode = 'light' | 'dark';
@@ -122,7 +121,7 @@ export const darkColors: ThemePalette = {
 
 /** الفاتح: أبيض سادة (#ffffff) + كروت رمادي فاتح + نص أسود،
  *  ونفس البنفسجي #a855f7 كلون تمييز. زي الشاشة اليمين في الصورة المرجعية. */
-export const lightColors: ThemePalette = {
+const lightColors: ThemePalette = {
   // «فاتح هادي» (معتمد 2026-12-15): خلفية #FBFAFD، نص #17141F،
   // ثانوي #6E6A87، نفس البنفسجي، أسطح داكنة شفافة .045-.06،
   // شريط تابات أبيض شبه معتم بظل خفيف. نفس توزيع الداكن بالظبط.
@@ -170,7 +169,7 @@ export const lightColors: ThemePalette = {
 /** «أزرق ملكي» داكن (2026-12-20، من نموذج الثيمات المعتمد):
  *  كحلي #070D1C، نص #EEF4FF، ثانوي #93A5C4، أزرق #2563EB→سماوي
  *  #38BDF8 للنشط والمهم بس، نفس توزيع «ليل هادي» بالظبط. */
-export const royalDarkColors: ThemePalette = {
+const royalDarkColors: ThemePalette = {
   bg: '#070D1C',
   bgDeep: '#070D1C',
   surface: 'rgba(255, 255, 255, 0.06)',
@@ -215,7 +214,7 @@ export const royalDarkColors: ThemePalette = {
 /** «أزرق ملكي» فاتح: أبيض مزرقّ هادي + نفس الأزرق الملكي.
  *  الـ accent هنا سماوي أعمق (#0EA5E9 بدل #38BDF8) عشان الأيقونات
  *  وعلامات الصح تفضل مقروءة على الأبيض — التدرج نفسه أزرق→سماوي. */
-export const royalLightColors: ThemePalette = {
+const royalLightColors: ThemePalette = {
   bg: '#F5F9FF',
   bgDeep: '#F5F9FF',
   surface: 'rgba(11, 27, 51, 0.05)',
@@ -272,23 +271,7 @@ export function withAlpha(hex: string, alpha: number): string {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
-/** اللوحة الافتراضية (ليل هادي الداكنة) — للتوافق مع أي كود لم يُهاجَر بعد */
-export const colors: ThemePalette = darkColors;
-
 export type ThemeColors = ThemePalette;
-
-/** التدرجات من لوحة الثيم الحالي — مفيش تدرج ثابت برّه اللوحة.
- *  primary/button/neon: accent→primary (بنفسجي في ليل هادي،
- *  سماوي→أزرق ملكي في الأزرق الملكي). */
-export function gradientsFor(c: ThemePalette) {
-  return {
-    primary: [c.accent, c.primary] as const,
-    button: [c.accent, c.primary] as const,
-    neon: [c.accent, c.primary] as const,
-    bgGlow: [withAlpha(c.primary, 0.4), 'rgba(0,0,0,0)'] as const,
-    glassSheen: ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.02)'] as const,
-  };
-}
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 export const radius = { sm: 10, md: 16, lg: 22, xl: 30, full: 999 } as const;
@@ -297,29 +280,3 @@ export const fonts = {
   sizes: { xs: 11, sm: 13, md: 15, lg: 17, xl: 20, xxl: 26, hero: 34 },
   weights: { regular: '400', medium: '600', bold: '700', black: '900' },
 } as const;
-
-/** ظل بلون تمييز الثيم الحالي — أخف في الوضع الفاتح */
-export function shadowGlowFor(c: ThemePalette, mode: ResolvedMode): ViewStyle {
-  return mode === 'light'
-    ? { shadowColor: c.primary, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.18, shadowRadius: 12, elevation: 4 }
-    : { shadowColor: c.accent, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.25, shadowRadius: 18, elevation: 10 };
-}
-
-export function shadowGlowSoftFor(c: ThemePalette, mode: ResolvedMode): ViewStyle {
-  return mode === 'light'
-    ? { shadowColor: c.primary, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 10, elevation: 3 }
-    : { shadowColor: c.primary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.18, shadowRadius: 16, elevation: 6 };
-}
-
-// توهج نص نيون (للعناوين واللوجو)
-export const textGlow: TextStyle = {
-  textShadowColor: 'transparent',
-  textShadowOffset: { width: 0, height: 0 },
-  textShadowRadius: 14,
-};
-
-export const lightTextGlow: TextStyle = {
-  textShadowColor: 'transparent',
-  textShadowOffset: { width: 0, height: 0 },
-  textShadowRadius: 8,
-};

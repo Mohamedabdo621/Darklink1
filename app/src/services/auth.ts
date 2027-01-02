@@ -13,7 +13,7 @@ export type AuthResult =
   | { ok: true; needsConfirm: boolean }
   | { ok: false; errorKey: string };
 
-export type AuthLinkIntent = 'signup' | 'recovery';
+type AuthLinkIntent = 'signup' | 'recovery';
 export type LinkResult =
   | { ok: true; intent: AuthLinkIntent }
   | { ok: false; errorKey: string };
@@ -25,7 +25,7 @@ const INTENT_KEY = 'darklink.authLinkIntent';
 
 // على الويب لازم اللينك يبقى عنوان https عادي — عنوان التطبيق
 // (darklink://...) المتصفح مش بيعرف يفتحه، فاللينك كان بيضيع.
-export const authCallbackUrl = () => {
+const authCallbackUrl = () => {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     return `${window.location.origin}/auth-callback`;
   }

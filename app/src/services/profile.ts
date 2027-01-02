@@ -12,21 +12,6 @@ import { registerSignedUrlClearer, setCapped } from '../lib/media/signedUrlCache
 import type { Profile } from '../lib/types';
 import { PUBLIC_CODE_RE } from './social';
 
-export async function fetchMyProfile(userId: string): Promise<Profile | null> {
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', userId)
-    .single();
-  if (error) {
-    // PGRST116 = مفيش صف (مش فشل شبكة) — غيره بيرمي عشان
-    // المستدعي ما يمسحش ملف معروض بقيمة null صالحة.
-    if ((error as { code?: string }).code === 'PGRST116') return null;
-    throw error;
-  }
-  return data as Profile;
-}
-
 /** جلب الملف مع التمييز بين "مفيش صف" و"الجلب فشل" (شبكة/قاعدة).
  *  PGRST116 = مفيش صف مطابق — مش فشل، فـ error=false.
  *  أي خطأ تاني = فشل جلب، والمتصل لازم يعرض شاشة إعادة محاولة
@@ -93,7 +78,7 @@ export async function fetchBirthdateChangesLeft(): Promise<number | null> {
 }
 
 /** هل الاسم المعروض متاح؟ (غير اسم المستخدم نفسه — الـ RPC بيستثنيه) */
-export async function isDisplayNameAvailable(name: string): Promise<boolean> {
+async function isDisplayNameAvailable(name: string): Promise<boolean> {
   const { data, error } = await supabase.rpc('is_display_name_available', {
     p_name: name.trim(),
   });
@@ -147,35 +132,6 @@ export async function validateDisplayName(
     };
   }
   return { ok: true };
-}
-
-/** حقول الخصوصية القابلة للتحديث واحدًا واحدًا من الإعدادات.
- *  القيم: boolean للمفاتيح، ونص للجمهور/الاكتشاف
- *  (discoverability: all|direct|none، last_seen_audience: all|friends|none،
- *  online_audience: same|all). close_friends بتتحدث بـ setCloseFriends. */
-export type PrivacySettingField =
-  | 'discoverable'
-  | 'share_photo'
-  | 'share_info'
-  | 'show_last_seen'
-  | 'is_private'
-  | 'discoverability'
-  | 'last_seen_audience'
-  | 'online_audience'
-  | 'read_receipts'
-  | 'show_visitors';
-
-/** تحديث إعداد خصوصية واحد فقط في كل مرة */
-export async function updatePrivacySetting(
-  userId: string,
-  field: PrivacySettingField,
-  value: string | boolean,
-): Promise<boolean> {
-  const { error } = await supabase
-    .from('profiles')
-    .update({ [field]: value })
-    .eq('id', userId);
-  return !error;
 }
 
 export async function uploadAvatar(

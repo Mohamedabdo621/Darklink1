@@ -84,41 +84,9 @@ export async function toggleConversationFlag(
   return !error;
 }
 
-/** قبول/رفض طلب رسائل وارد (request_state=pending وأنا مش requested_by) */
-export async function decideMessageRequest(
-  conversationId: string,
-  accept: boolean,
-): Promise<boolean> {
-  const { data, error } = await supabase.rpc('decide_message_request', {
-    p_conversation: conversationId,
-    p_accept: accept,
-  });
-  if (error) return false;
-  return (data as { ok?: boolean } | null)?.ok ?? true;
-}
-
-/** منع/السماح بتحميل وحفظ وسائط المحادثة عند الطرف التاني */
-export async function setMediaDownloadBlock(
-  conversationId: string,
-  blocked: boolean,
-): Promise<boolean> {
-  const { data, error } = await supabase.rpc('set_media_download_block', {
-    p_conversation: conversationId,
-    p_blocked: blocked,
-  });
-  if (error) return false;
-  return (data as { ok?: boolean } | null)?.ok ?? true;
-}
-
 /** وقت آخر قراءة بتاعي في المحادثة (read_a_at/read_b_at حسب طرفي) */
-export function myReadAt(conv: Conversation, myId: string): string | null {
+function myReadAt(conv: Conversation, myId: string): string | null {
   return (conv.user_a === myId ? conv.read_a_at : conv.read_b_at) ?? null;
-}
-
-/** وقت آخر قراءة للطرف التاني — أساس علامات الصح (تتعرض بس لو
- *  إيصالات القراءة مفعّلة عند الطرفين) */
-export function peerReadAt(conv: Conversation, myId: string): string | null {
-  return (conv.user_a === myId ? conv.read_b_at : conv.read_a_at) ?? null;
 }
 
 // ---------------- التفاعلات ----------------
@@ -260,33 +228,6 @@ export async function fetchLastMessage(
     rows.find((m) => !(m.is_deleted && myIdentityId && m.sender_id === myIdentityId)) ??
     null
   );
-}
-
-/** غير المقروء عندي: رسايل الطرف التاني بعد آخر قراءة ليّ
- *  (read_a_at/read_b_at حسب طرفي) — مش معتمد على read_at بتاع
- *  الرسالة، فبيفضل صح حتى لو إيصالات القراءة مقفولة.
- *  لو مفيش وقت قراءة لسه (محادثة قديمة قبل الأعمدة) بنرجع
- *  لحساب read_at القديم بدل عدّ كل الرسايل. */
-export async function fetchUnreadCount(
-  conversationId: string,
-  myId: string,
-): Promise<number> {
-  const { data: conv, error: convError } = await supabase
-    .from('conversations')
-    .select('user_a, user_b, read_a_at, read_b_at')
-    .eq('id', conversationId)
-    .maybeSingle();
-  if (convError) throw convError;
-  const readAt = conv ? myReadAt(conv as Conversation, myId) : null;
-  let q = supabase
-    .from('messages')
-    .select('id', { count: 'exact', head: true })
-    .eq('conversation_id', conversationId)
-    .neq('sender_id', myId);
-  q = readAt ? q.gt('created_at', readAt) : q.is('read_at', null);
-  const { count, error } = await q;
-  if (error) throw error;
-  return count ?? 0;
 }
 
 /** غير المقروء لكل المحادثات باستعلام واحد بدل استعلامين لكل
@@ -499,7 +440,7 @@ export async function fetchChatListData(
 /** ملء body للرسائل المشفرة (enc_version=3) من المخزن المحلي
  *  المفكوك على الجهاز. اللي لسه ما اتفكش يفضل body=null — حالة
  *  انتظار صامتة، عمر الظرف ما يظهر وعمر ما يطلع تنبيه. */
-export async function fillDecryptedBodies(
+async function fillDecryptedBodies(
   msgs: Message[],
   myIdentityId?: string | null,
 ): Promise<Message[]> {
@@ -526,7 +467,7 @@ export async function fillDecryptedBodies(
 }
 
 /** جلب معاينات الرسائل الأصلية لرسائل الرد (اقتباس) دفعة واحدة */
-export async function fetchReplyPreviews(
+async function fetchReplyPreviews(
   ids: string[],
   myIdentityId?: string | null,
 ): Promise<Map<string, ReplyPreview>> {
@@ -982,11 +923,11 @@ export function clearChatSendError(): void {
   lastSendError = null;
 }
 
-export const SIGNAL_UPDATE_REQUIRED = 'signal_update_required';
+const SIGNAL_UPDATE_REQUIRED = 'signal_update_required';
 export function isSignalUpdateRequiredError(err: string | null): boolean {
   return !!err && err.includes(SIGNAL_UPDATE_REQUIRED);
 }
-export function isSignalIdentityConflictError(err: string | null): boolean {
+function isSignalIdentityConflictError(err: string | null): boolean {
   return !!err && err.includes('signal_identity_conflict');
 }
 
@@ -1007,7 +948,7 @@ export function rateLimitMessage(err: string | null): string | null {
 /** حظر مؤكد بس: الخادم بيرمي exception نصها 'blocked' بالظبط لما
  *  يكون فيه حظر فعلي. أي خطأ تاني (شبكة/RLS/جلسة) مش حظر ومينفعش
  *  يتعرض للمستخدم على إنه حظر. */
-export function isConfirmedBlockError(err: string | null): boolean {
+function isConfirmedBlockError(err: string | null): boolean {
   return err?.trim() === 'blocked';
 }
 
@@ -1224,7 +1165,7 @@ export async function fetchSharedPost(
 
 /** حذف ملف مرفوع من التخزين — لما إدخال الرسالة يفشل بعد نجاح الرفع،
  *  عشان الملف ميبقاش يتيم في الـ bucket. */
-export async function deleteChatFile(
+async function deleteChatFile(
   bucket: 'chat-media' | 'voice-notes',
   path: string,
 ): Promise<void> {
@@ -1534,7 +1475,7 @@ export async function deleteViewOnceStorage(result: {
   if (result.thumbnailPath) await deleteMedia(bucket, result.thumbnailPath);
 }
 
-export async function softDeleteMessage(messageId: string): Promise<boolean> {
+async function softDeleteMessage(messageId: string): Promise<boolean> {
   const { error } = await supabase
     .from('messages')
     .update({

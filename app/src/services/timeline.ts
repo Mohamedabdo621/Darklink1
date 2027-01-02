@@ -1,4 +1,3 @@
-import * as ImagePicker from 'expo-image-picker';
 import { registerSignedUrlClearer, setCapped } from '../lib/media/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/media/compressImage';
@@ -14,7 +13,7 @@ import {
   uploadMedia,
   uploadMediaWithProgress,
 } from '../lib/media/mediaStorage';
-import type { FollowRequest, FollowUser, Post, PostComment } from '../lib/types';
+import type { FollowUser, Post, PostComment } from '../lib/types';
 import {
   enqueueSocialAction,
   isNetworkError,
@@ -131,10 +130,6 @@ export async function fetchUserPostsPage(
     nextBefore: exhausted ? null : (cursor ?? null),
     hasMore: !exhausted,
   };
-}
-
-export async function fetchUserPosts(userId: string): Promise<Post[]> {
-  return (await fetchUserPostsPage(userId)).posts;
 }
 
 export interface PollDraft {
@@ -264,17 +259,6 @@ export async function createPost(
     return { ok: false, reason: 'cancelled' };
   }
   return result;
-}
-
-export async function pickPostImage(): Promise<string | null> {
-  const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (!perm.granted) return null;
-  const res = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: ['images'],
-    quality: 1,
-  });
-  if (res.canceled || !res.assets[0]) return null;
-  return res.assets[0].uri;
 }
 
 const postMediaSignedCache = new Map<string, { url: string; at: number }>();
@@ -425,27 +409,6 @@ export async function toggleFollow(
     return { ok: false };
   }
   return parseToggleResult(data);
-}
-
-/** طلبات المتابعة الواردة ليّ (للحساب الخاص) */
-export async function fetchFollowRequests(): Promise<FollowRequest[]> {
-  const { data, error } = await supabase.rpc('list_follow_requests');
-  if (error) throw error;
-  if (!data) return [];
-  return data as FollowRequest[];
-}
-
-/** قبول/رفض طلب متابعة وارد */
-export async function decideFollowRequest(
-  requesterId: string,
-  accept: boolean,
-): Promise<boolean> {
-  const { data, error } = await supabase.rpc('decide_follow_request', {
-    p_requester: requesterId,
-    p_accept: accept,
-  });
-  if (error) return false;
-  return (data as { ok?: boolean } | null)?.ok ?? true;
 }
 
 export async function toggleRepost(

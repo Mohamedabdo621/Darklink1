@@ -171,7 +171,7 @@ if (Platform.OS !== 'web') {
  *  بصوت الافتراضي #7 «بلبل»؛ وكل صوت من السبعة ليه قناة خاصة بيه
  *  (NOTIFICATION_CHANNEL_ID + رقم الصوت) — push-send بيختار
  *  القناة حسب اختيار المستخدم (profiles.notif_sound). */
-export const NOTIFICATION_CHANNEL_ID = 'darklink-notifications';
+const NOTIFICATION_CHANNEL_ID = 'darklink-notifications';
 
 /** أصوات الإشعارات السبعة — ملفات .wav محزومة مع التطبيق
  *  (app/assets/sounds/). الـ .wav مش الـ .mp3 عشان iOS مبيشغّلش
@@ -198,7 +198,7 @@ export const DEFAULT_NOTIFICATION_SOUND = 'sound_7_bird.wav';
 
 /** الصوت من اسم الملف — أي قيمة برّه القايمة (ومنها اختيار
  *  محفوظ لصوت اتشال) بترجع للافتراضي #1 من غير انهيار. */
-export function notificationSoundByFile(
+function notificationSoundByFile(
   file: string | null | undefined,
 ): NotificationSound {
   return (
@@ -206,11 +206,6 @@ export function notificationSoundByFile(
     NOTIFICATION_SOUNDS.find((s) => s.file === DEFAULT_NOTIFICATION_SOUND) ??
     NOTIFICATION_SOUNDS[0]
   );
-}
-
-/** معرّف قناة أندرويد لصوت معين (لازم يطابق اللي push-send بيبعته). */
-export function notificationChannelIdForSound(file: string): string {
-  return `${NOTIFICATION_CHANNEL_ID}-${notificationSoundByFile(file).id}`;
 }
 
 /** مفتاح اختيار الصوت — AsyncStorage محلي للجهاز (مراية لاختيار
@@ -429,7 +424,7 @@ const SUMMARY_NOTIFICATION_ID = 'darklink-message-summary';
 /** إشعار واحد لكل محادثة في الستارة: أي إشعار قديم لنفس المحادثة
  *  يتمسح لما يوصل جديد (الخادم بيبعت tag/collapseId بنفس المعنى،
  *  وده بيغطي الإشعارات القديمة اللي وصلت قبل التعديل). */
-export async function dismissOlderForConversation(
+async function dismissOlderForConversation(
   conversationId: string,
   keepIdentifier?: string,
 ): Promise<void> {
@@ -457,7 +452,7 @@ export async function dismissOlderForConversation(
  *  فوق، وكل محادثة إشعارها لوحده بزر الرد بتاعها تحت الملخص.
  *  بيتحسب من الإشعارات المعروضة فعلًا وبيتحدث مع كل رسالة/رد/فتح
  *  شات، وبيختفي لو فضل إشعار واحد أو أقل. */
-export async function updateGroupSummary(): Promise<void> {
+async function updateGroupSummary(): Promise<void> {
   if (Platform.OS !== 'android') return;
   try {
     const presented = await Notifications.getPresentedNotificationsAsync();

@@ -11,7 +11,7 @@ const PAGE = 20;
 /** الكود العام للحساب: حروف-أرقام (A-1، B-27، AB-3…) — غير حساس لحالة الأحرف */
 export const PUBLIC_CODE_RE = /^[A-Za-z]+-\d+$/;
 
-export function isPublicCode(v: string): boolean {
+function isPublicCode(v: string): boolean {
   return PUBLIC_CODE_RE.test(v.trim());
 }
 
@@ -129,17 +129,6 @@ export function fetchPublicProfile(userId: string): Promise<PublicProfile | null
   if (!data) return null;
   return parsePublicProfile<PublicProfile>(data);
   });
-}
-
-/** تعيين قائمة الأصدقاء المقربين كاملة (ستوري close_friends).
- *  القائمة الحالية بتيجي في profile.close_friends. */
-export async function setCloseFriends(ids: string[]): Promise<boolean> {
-  const { data, error } = await supabase.rpc('set_close_friends', {
-    p_ids: [...new Set(ids)],
-  });
-  if (error) return false;
-  // غياب تأكيد صريح من الخادم = فشل، مش نجاح وهمي
-  return (data as { ok?: boolean } | null)?.ok === true;
 }
 
 export async function blockUser(myId: string, otherId: string): Promise<boolean> {

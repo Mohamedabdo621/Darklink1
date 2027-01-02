@@ -19,7 +19,7 @@
 import { supabase } from '../lib/supabase';
 import type { Post } from '../lib/types';
 
-export const FEED_PAGE_SIZE = 20;
+const FEED_PAGE_SIZE = 20;
 
 export interface FeedSession {
   sessionId: string;

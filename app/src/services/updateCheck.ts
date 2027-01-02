@@ -17,9 +17,9 @@ import { logError } from './errorLog';
 export const PLAY_STORE_URL =
   'https://play.google.com/store/apps/details?id=com.alex.darklink';
 
-export type DistributionChannel = 'play' | 'apk';
+type DistributionChannel = 'play' | 'apk';
 
-export type UpdateStatus = 'none' | 'optional' | 'forced';
+type UpdateStatus = 'none' | 'optional' | 'forced';
 
 export interface UpdateInfo {
   status: UpdateStatus;
@@ -32,7 +32,7 @@ export interface UpdateInfo {
 }
 
 /** القناة من eas.json (EXPO_PUBLIC_DISTRIBUTION_CHANNEL) — الافتراضي apk */
-export function getDistributionChannel(): DistributionChannel {
+function getDistributionChannel(): DistributionChannel {
   const v = (process.env.EXPO_PUBLIC_DISTRIBUTION_CHANNEL ?? '').trim().toLowerCase();
   return v === 'play' ? 'play' : 'apk';
 }
@@ -49,7 +49,7 @@ export function getInstalledVersion(): string | null {
 
 /** مقارنة نسخ (1.0.0): سالب لو a < b، صفر لو متساوية، موجب لو a > b.
  *  بيتحمّل بادئة v وأجزاء ناقصة وقيم فاضية (الفاضي = 0.0.0). */
-export function compareVersions(a: string, b: string): number {
+function compareVersions(a: string, b: string): number {
   const norm = (s: string) =>
     s
       .trim()
@@ -74,7 +74,7 @@ type RawConfig = Partial<Record<string, string>>;
 /** يقرأ المفاتيح الأربعة عبر RPC عام public_app_info (نفس نمط
  *  public_cash_info) — بيرجع null لو مفيش أي مفتاح أو لو القراءة
  *  فشلت (مفيش نت / المفاتيح لسه متعملتش). */
-export async function fetchUpdateConfig(): Promise<RawConfig | null> {
+async function fetchUpdateConfig(): Promise<RawConfig | null> {
   try {
     const { data, error } = await supabase.rpc('public_app_info');
     if (error) throw error;
