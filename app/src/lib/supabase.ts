@@ -19,7 +19,7 @@ const extra = (Constants.expoConfig?.extra ?? {}) as {
 const supabaseUrl = extra.supabaseUrl ?? '';
 const supabaseAnonKey = extra.supabaseAnonKey ?? '';
 
-export const appConfigValidation = validateAppConfig(extra);
+const appConfigValidation = validateAppConfig(extra);
 export const isSupabaseConfigured = appConfigValidation.ok;
 
 // جلسة Supabase في SecureStore (كيشين الجهاز) مجزأة: قيمة

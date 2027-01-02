@@ -102,7 +102,7 @@ function isDuplicate(href: Href): boolean {
 
 /** رجوع عادي لو فيه تاريخ، وإلا الرئيسية — وجهة احتياطية للرابط العميق. */
 let lastBackAt = 0;
-export function goBackOrHome(): void {
+function goBackOrHome(): void {
   // رجوع مزدوج سريع ما يطلّعش شاشتين: دوسة واحدة = رجوع واحد
   const nowBack = Date.now();
   if (nowBack - lastBackAt < 600) return;

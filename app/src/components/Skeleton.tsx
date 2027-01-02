@@ -45,11 +45,6 @@ export function Skeleton({
   );
 }
 
-/** سطر نص هيكلي */
-export function SkeletonLine({ width = '80%' }: { width?: number | string }) {
-  return <Skeleton width={width} height={14} borderRadius={7} />;
-}
-
 /** صف محادثة هيكلي (أفاتار + سطرين) */
 export function SkeletonChatRow() {
   return (

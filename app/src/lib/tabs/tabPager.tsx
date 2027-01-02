@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useSyncExternalStore } from 'react';
+import React, { createContext, useContext } from 'react';
 import { AppState } from 'react-native';
 
 // DARKLINK — هل الشاشة دي مرسومة جوه pager التبويبات؟
@@ -34,11 +34,6 @@ export function TabPageProvider({
   children: React.ReactNode;
 }) {
   return <TabPageContext.Provider value={index}>{children}</TabPageContext.Provider>;
-}
-
-/** رقم صفحة التبويب اللي المكوّن مرسوم فيها، أو null بره التبويبات. */
-export function useTabPageIndex(): number | null {
-  return useContext(TabPageContext);
 }
 
 // ── بوابة تشغيل فيديو التغذية (بند 7) ─────────────────────────────
@@ -103,36 +98,4 @@ export function setFeedVideoGateTab(index: number | null): void {
   gateTabIndex = index;
   pauseClosedVideos();
   notifyGate();
-}
-
-/** تسجيل مشغل فيديو تغذية للإيقاف الفوري — بيرجع دالة إلغاء التسجيل. */
-export function registerFeedVideoPause(
-  pageIndex: number | null,
-  pause: () => void,
-): () => void {
-  wireAppState();
-  const key = Symbol('feedVideo');
-  registeredPauses.set(key, { pageIndex, pause });
-  return () => {
-    registeredPauses.delete(key);
-  };
-}
-
-// اشتراك ثابت على مستوى الوحدة: كل فيديو تغذية بيستخدم الهوك
-// ده، واشتراك جديد مع كل ريندر (تحديث تقدّم التشغيل مثلًا) كان
-// بيفك ويربط المستمع كل مرة على الفاضي.
-function subscribeGate(onChange: () => void): () => void {
-  gateListeners.add(onChange);
-  return () => {
-    gateListeners.delete(onChange);
-  };
-}
-
-/** هل بوابة التشغيل مفتوحة لصفحة التبويب دي دلوقتي؟ (نسخة React) */
-export function useFeedVideoGateOpen(pageIndex: number | null): boolean {
-  return useSyncExternalStore(
-    subscribeGate,
-    () => gateOpenFor(pageIndex),
-    () => false,
-  );
 }

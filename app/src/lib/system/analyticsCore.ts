@@ -3,7 +3,7 @@
 // بالاسم بس، ومفيش محتوى رسائل/منشورات ولا معرّفات شخصية أبدًا.
 
 /** الأحداث الوحيدة المسموح تتبّعها — أي اسم تاني بيترمي */
-export const ALLOWED_EVENTS = [
+const ALLOWED_EVENTS = [
   'app_open',
   'tab_view',
   'post_created',

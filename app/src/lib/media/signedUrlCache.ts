@@ -21,7 +21,7 @@ export function clearSignedUrlCaches(): void {
 
 /** سقف افتراضي لخرائط الروابط الموقّعة في الذاكرة — من غيره كل
  *  صورة اتشافت في الجلسة بتفضل مدخلًا للأبد والخريطة بتنمو بلا حد. */
-export const SIGNED_URL_CACHE_CAP = 300;
+const SIGNED_URL_CACHE_CAP = 300;
 
 /**
  * كتابة بسقف وإخلاء الأقدم (LRU بترتيب الإدخال): إعادة كتابة مفتاح

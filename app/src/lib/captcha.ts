@@ -1,8 +1,8 @@
 import Constants from 'expo-constants';
 import { parseCaptchaConfig, type CaptchaConfig } from './captchaCore';
 
-export type { CaptchaConfig, CaptchaProvider } from './captchaCore';
-export { parseCaptchaConfig } from './captchaCore';
+export type { CaptchaConfig,  } from './captchaCore';
+;
 
 // CAPTCHA (Turnstile أو hCaptcha) لحماية التسجيل والدخول من
 // الحسابات الوهمية. بيشتغل بس لما يتحط مفتاح موقع عام في

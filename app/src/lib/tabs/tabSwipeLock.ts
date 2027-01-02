@@ -20,11 +20,6 @@ export function registerTabSwipeGo(tab: string, go: (dir: 1 | -1) => void) {
   tabSwipeGoByTab.set(tab, go);
 }
 
-export function requestTabSwipe(tab: string, dir: 1 | -1) {
-  tabSwipeGoByTab.get(tab)?.(dir);
-}
-
-
 // القفل الصلب: سحبة أفقية جوه المحتوى (كاروسيل الصور في PostCard)
 // لازم تمنع تبديل التبويب تمامًا وهي شغالة — الكاروسيل هو صاحب السحبة.
 //
@@ -107,10 +102,6 @@ export function isTabSwipeLocked() {
 // أي تنقل: بيقفل كل الصفوف وبيرجّع true لو كان فيه صف مفتوح مستقر
 // (ساعتها السحبة تقفله بس ومتنقلش التبويب).
 let openRowCloser: (() => boolean) | null = null;
-
-export function registerOpenRowCloser(fn: (() => boolean) | null) {
-  openRowCloser = fn;
-}
 
 export function closeOpenRows(): boolean {
   return openRowCloser ? openRowCloser() : false;

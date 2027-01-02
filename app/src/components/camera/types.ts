@@ -1,6 +1,6 @@
 export type CameraFacing = 'back' | 'front';
 export type CameraFlash = 'off' | 'auto' | 'on';
-export interface CapturedPhoto { uri: string; width: number; height: number }
+interface CapturedPhoto { uri: string; width: number; height: number }
 export interface CameraPreviewHandle {
   takePhoto: () => Promise<CapturedPhoto | null>;
   focus: (x: number, y: number) => void;

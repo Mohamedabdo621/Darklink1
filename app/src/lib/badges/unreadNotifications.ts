@@ -23,7 +23,7 @@ function subscribe(l: () => void): () => void {
   };
 }
 
-export function getUnreadNotificationsCount(): number {
+function getUnreadNotificationsCount(): number {
   return count;
 }
 

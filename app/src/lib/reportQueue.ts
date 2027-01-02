@@ -7,7 +7,7 @@ export interface QueueReport {
   created_at: string;
 }
 
-export function reportQueueScore(r: QueueReport): number {
+function reportQueueScore(r: QueueReport): number {
   const priority =
     r.priority === 'high' ? 1000 : r.priority === 'normal' ? 100 : 0;
   return priority + Math.min(r.open_against_user ?? 0, 20) * 10;

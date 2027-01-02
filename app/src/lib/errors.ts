@@ -1,7 +1,7 @@
 // DARKLINK — أنواع أخطاء موحدة. أي خطأ يتصنف هنا مرة واحدة،
 // والواجهة تعرض رسالة هادية من غير تفاصيل تقنية، والسجل يحتفظ
 // بالسبب الحقيقي. الفشل العابر يتصلح تلقائيًا بصمت (retryable).
-export type ErrorKind =
+type ErrorKind =
   | 'network'
   | 'auth'
   | 'permission'
@@ -71,14 +71,4 @@ export function classifyError(error: unknown): ClassifiedError {
   else if (status !== null && status >= 500) kind = 'server';
   const m = MESSAGES[kind];
   return { kind, retryable: m.retryable, messageAr: m.ar, messageEn: m.en, cause };
-}
-
-export class AppError extends Error {
-  readonly classified: ClassifiedError;
-  constructor(error: unknown) {
-    const classified = classifyError(error);
-    super(classified.cause);
-    this.name = 'AppError';
-    this.classified = classified;
-  }
 }

@@ -21,9 +21,9 @@ export interface OfflineAction {
 const KINDS: SocialActionKind[] = ['like', 'save', 'repost', 'follow', 'vote'];
 
 /** سقف الطابور — حماية من نمو بلا حد لو النت غاب طويلًا */
-export const OFFLINE_QUEUE_CAP = 200;
+const OFFLINE_QUEUE_CAP = 200;
 
-export function actionKey(a: Pick<OfflineAction, 'kind' | 'target' | 'accountId'>): string {
+function actionKey(a: Pick<OfflineAction, 'kind' | 'target' | 'accountId'>): string {
   return `${a.accountId}:${a.kind}:${a.target}`;
 }
 

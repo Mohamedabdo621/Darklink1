@@ -192,7 +192,7 @@ let autoRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let autoRefreshAccount: string | null = null;
 let refreshing = false;
 
-export function stopRecoveryAutoRefresh(): void {
+function stopRecoveryAutoRefresh(): void {
   autoRefreshOff?.();
   autoRefreshOff = null;
   autoRefreshAccount = null;

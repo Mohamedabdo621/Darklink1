@@ -149,7 +149,7 @@ export async function enqueueSocialAction(
 }
 
 /** إرسال الطابور تسلسليًا — أفعال الحساب الحالي بس */
-export async function flushOfflineQueue(): Promise<void> {
+async function flushOfflineQueue(): Promise<void> {
   if (flushing) return;
   flushing = true;
   try {

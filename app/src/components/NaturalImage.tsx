@@ -31,13 +31,10 @@ import { cachedBlurhash, ensureBlurhash } from '../lib/media/blurhash';
  */
 
 /** نسبة إطار صور البوستات الثابتة — طولي 4:5 (عرض/ارتفاع) */
-export const POST_IMAGE_FRAME_RATIO = 4 / 5;
-
-/** الاسم القديم لنفس النسبة — باقي للتوافق مع المستدعين الحاليين */
-export const DEFAULT_FRAME_RATIO = POST_IMAGE_FRAME_RATIO;
+const POST_IMAGE_FRAME_RATIO = 4 / 5;
 
 /** كاش نسب الوسائط بالذاكرة: رابط → نسبة طبيعية (عرض/ارتفاع) */
-export const mediaRatioCache = new Map<string, number>();
+const mediaRatioCache = new Map<string, number>();
 
 /**
  * نسبة إطار الميديا في البوست: ثابتة 4:5 مهما كانت النسبة

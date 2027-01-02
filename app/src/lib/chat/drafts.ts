@@ -26,7 +26,7 @@ const key = (accountId: string, conversationId: string) =>
 const legacyKey = (conversationId: string) => `${PREFIX}${conversationId}`;
 
 /** سقف مسودات كل حساب — الأقدم (بوقت الحفظ) بيُخلى بعد الحفظ. */
-export const MAX_DRAFTS_PER_ACCOUNT = 50;
+const MAX_DRAFTS_PER_ACCOUNT = 50;
 
 /** مدة منع الحفظ لحساب اتمسحت مسوداته لسه (خروج): حفظ مؤجل انطلق
  *  بعد طلب المسح نفسه ما يرجّعش المسودة. إسقاط مسودة في النافذة

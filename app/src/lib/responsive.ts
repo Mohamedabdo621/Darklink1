@@ -30,6 +30,3 @@ export function useResponsiveLayout() {
     mediaWidth: Math.max(160, Math.min(260, width * 0.68)),
   };
 }
-
-export const clamp = (value: number, min: number, max: number) =>
-  Math.max(min, Math.min(max, value));

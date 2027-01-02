@@ -66,7 +66,7 @@ export interface TabIntentSnapshot {
 }
 
 /** مهلة تراجع الدوسة اللي انزلقت بره الزر قبل اكتمالها. */
-export const TAB_PRESS_FALLBACK_MS = 50;
+const TAB_PRESS_FALLBACK_MS = 50;
 
 /**
  * مهلة watchdog النية المعلّقة: انزلاق الـ pager الناتيف

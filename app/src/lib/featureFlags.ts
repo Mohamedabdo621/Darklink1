@@ -2,7 +2,7 @@
 // دلوقتي بالظبط؛ إيقاف أي ميزة بسرعة بيبقى بتجاوز (override) من
 // غير ما نمس كودها. التجاوز البعيد لما يتوصل لازم يبقى من السيرفر
 // وبقيم boolean بس — أي قيمة غريبة بتتجاهل والافتراضي يكسب.
-export const featureFlagDefaults = {
+const featureFlagDefaults = {
   nova: true,
   stories: true,
   storyNotifications: true,

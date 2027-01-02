@@ -14,7 +14,6 @@ import { supabase } from '../supabase';
 import { gcm } from '@noble/ciphers/aes.js';
 import { base64ToBytes, bytesToBase64, randomBytes } from './cryptoUtils';
 
-
 export interface DecryptedText {
   clientId: string;
   conversationId: string;
@@ -931,10 +930,6 @@ export function initSignal(userId: string): Promise<boolean> {
   return initPromise;
 }
 
-export function signalReady(userId: string): boolean {
-  return !!client && clientUserId === userId;
-}
-
 /** الطرف التاني عنده هوية سيجنال منشورة؟ بيرمي لو الفحص فشل —
  *  «الفحص فشل» مش «مفيش هوية»، وممنوع أي رجوع لنص عادي. */
 export async function peerHasSignal(peerId: string): Promise<boolean> {
@@ -949,7 +944,7 @@ export async function peerHasSignal(peerId: string): Promise<boolean> {
 }
 
 /** إيقاف عميل سيجنال واشتراكه — عند الخروج/تبديل الحساب. */
-export async function stopSignal(accountId?: string): Promise<void> {
+async function stopSignal(accountId?: string): Promise<void> {
   if (accountId && clientUserId && clientUserId !== accountId) return;
   clientGeneration++;
   const c = client;

@@ -1,7 +1,7 @@
 // DARKLINK — حدود استخدام لكل مستخدم، مراية لحدود السيرفر
 // عشان الواجهة تقول الحقيقة قبل ما الطلب يترفض. السيرفر هو
 // الحكم النهائي دائمًا.
-export const usageLimits = {
+const usageLimits = {
   storiesPerDay: 30,
   commentsPerHour: 120,
   followsPerHour: 100,

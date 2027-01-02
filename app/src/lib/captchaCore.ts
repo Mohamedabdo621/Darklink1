@@ -1,6 +1,6 @@
 // إعداد CAPTCHA النقي — بلا اعتماديات عشان يختبر في Node.
 
-export type CaptchaProvider = 'turnstile' | 'hcaptcha';
+type CaptchaProvider = 'turnstile' | 'hcaptcha';
 
 export interface CaptchaConfig {
   provider: CaptchaProvider;

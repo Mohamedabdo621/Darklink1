@@ -1,5 +1,5 @@
 // DARKLINK — أنواع البيانات المشتركة (تطابق مخطط قاعدة البيانات)
-export type IdentityMode = 'public';
+type IdentityMode = 'public';
 export type Language = 'ar' | 'en';
 
 // ---------------- الخصوصية (حزمة أ) ----------------
@@ -12,7 +12,7 @@ export type OnlineAudience = 'same' | 'all';
 /** جمهور الستوري */
 export type StoryAudience = 'all' | 'close_friends';
 /** حالة طلب الرسائل في محادثة */
-export type MessageRequestState = 'accepted' | 'pending' | 'declined';
+type MessageRequestState = 'accepted' | 'pending' | 'declined';
 /** وصف آخر ظهور من الخادم (get_public_profile.last_seen_label) */
 export type LastSeenLabel =
   | 'online'
@@ -161,13 +161,6 @@ export interface Conversation {
   read_a_at?: string | null;
   /** آخر قراءة لطرف user_b */
   read_b_at?: string | null;
-}
-
-/** تجميع تفاعلات رسالة واحدة للعرض */
-export interface ReactionSummary {
-  emoji: string;
-  count: number;
-  mine: boolean;
 }
 
 export interface Story {

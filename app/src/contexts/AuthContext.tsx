@@ -26,7 +26,7 @@ import {
  *  المحفوظ هنا بدل ما تحوّل المستخدم لصفحة إكمال البيانات كل مرة.
  *  المفتاح نفسه معرّف في lib/accountCleanup (مصدر واحد مع مسح
  *  الخروج) وبيتعاد تصديره هنا للي بيستورده من السياق. */
-export { CACHED_PROFILE_KEY };
+;
 
 export async function getCachedProfile(): Promise<Profile | null> {
   try {

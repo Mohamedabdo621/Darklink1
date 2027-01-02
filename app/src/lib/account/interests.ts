@@ -13,6 +13,4 @@ export const INTEREST_KEYS = [
   'fashion',
   'cars',
 ] as const;
-
-export type InterestKey = (typeof INTEREST_KEYS)[number];
 export const MAX_INTERESTS = 5;

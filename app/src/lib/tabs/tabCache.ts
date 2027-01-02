@@ -37,7 +37,7 @@ export const TAB_CACHE_TTL_MS = 60_000;
 /** إصدار مخطط الكاش — كاش بإصدار أحدث من اللي الكود يعرفه (رجوع
  *  لنسخة أقدم) أو شكل تالف بيترفض بدل ما يكسر شاشة. غياب الإصدار
  *  = كاش قديم قبل الإصدارات، بيُقبل مرة وبيتكتب بالإصدار الجديد. */
-export const TAB_CACHE_VERSION = 1;
+const TAB_CACHE_VERSION = 1;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -62,12 +62,12 @@ const MAX_AGE_BY_KIND: Record<string, number> = {
   chats: 30 * DAY_MS,
   profile: 30 * DAY_MS,
 };
-export const CHAT_CACHE_MAX_AGE_MS = 30 * DAY_MS;
+const CHAT_CACHE_MAX_AGE_MS = 30 * DAY_MS;
 const DEFAULT_MAX_AGE_MS = 7 * DAY_MS;
 
 /** سقف عدد مفاتيح tabcache: على الجهاز كله (كل الحسابات) — التبويبات
  *  ~٦ لكل حساب، فده يسيب مكان لعدة حسابات ويمسح الأقدم بعدها. */
-export const MAX_TAB_CACHE_KEYS = 24;
+const MAX_TAB_CACHE_KEYS = 24;
 
 /** مدة منع الكتابة لنطاق اتمسح لسه (خروج): كتابة مؤجلة انطلقت
  *  أثناء/بعد المسح مباشرة ما ترجّعش الكاش. الكاش تحسين سرعة بس،

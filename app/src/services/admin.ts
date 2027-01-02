@@ -2,7 +2,7 @@ import { supabase } from '../lib/supabase';
 import type { PostReportRow } from '../lib/types';
 import { sortReportQueue } from '../lib/reportQueue';
 
-export { reportQueueScore, sortReportQueue } from '../lib/reportQueue';
+;
 
 // ---------------- لوحة الإدارة (كل الدوال محمية خادميًا بـ is_admin) --------
 // (أقسام المحفظة/الهدايا/الدفع/البرومو/الدعوات/المسابقة اتشالت

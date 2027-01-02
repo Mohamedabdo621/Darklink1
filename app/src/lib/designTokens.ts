@@ -32,17 +32,5 @@ export const fontSize = {
   display: 26,
 } as const;
 
-export const iconSize = {
-  sm: 18,
-  md: 22,
-  lg: 26,
-} as const;
-
 /** أقل مساحة لمس مريحة على أندرويد */
 export const touchTarget = 44;
-
-/** ارتفاع شريط التبويبات الأساسي قبل تكبير خط النظام */
-export const tabBarHeight = 56;
-
-export type SpacingToken = keyof typeof spacing;
-export type RadiusToken = keyof typeof radius;

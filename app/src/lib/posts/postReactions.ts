@@ -1,5 +1,5 @@
 export const POST_REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'] as const;
-export type PostReactionEmoji = (typeof POST_REACTIONS)[number];
+type PostReactionEmoji = (typeof POST_REACTIONS)[number];
 export interface PostReactionSummary { emoji: string; count: number; mine: boolean }
 export function summarizePostReactions(
   rows: { emoji: string; user_id: string }[],

@@ -47,7 +47,7 @@ function toHtml(text: string): string {
   return `<p>${html}</p>`;
 }
 
-export function hasRichTokens(text: string | null | undefined): boolean {
+function hasRichTokens(text: string | null | undefined): boolean {
   if (!text) return false;
   return /https?:\/\/|@[^\s@#]|#[^\s@#]/.test(text);
 }

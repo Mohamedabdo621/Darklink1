@@ -9,7 +9,7 @@
  *   رفع الإصبع من غير أي تأخير مضاف.
  * - أطول من 500ms = ضغطة مطولة، مش دوسة فتح.
  */
-export const TOUCH_MIN_PRESS_MS = 40;
+const TOUCH_MIN_PRESS_MS = 40;
 export const TOUCH_MAX_MOVE_DP = 12;
 export const TOUCH_LONG_PRESS_MS = 500;
 export const TOUCH_REPEAT_GUARD_MS = 350;

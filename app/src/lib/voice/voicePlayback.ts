@@ -9,7 +9,7 @@ import { resolveVoiceUri } from './voiceUri';
  *  السلسلة. لو اللي بعده لسه بيتحمل، بنستناه يجهز ونشغّله أول ما
  *  يوصل؛ أي دوسة فويس تانية أثناء الانتظار بتلغيه فورًا. */
 
-export interface VoicePlaybackSnapshot {
+interface VoicePlaybackSnapshot {
   /** id الرسالة اللي شغالة/متوقفة حاليًا — null لو مفيش حاجة */
   currentId: string | null;
   playing: boolean;

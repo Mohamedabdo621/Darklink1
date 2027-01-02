@@ -27,7 +27,7 @@ import { useTheme } from '../contexts/ThemeContext';
  */
 
 /** مدد موحّدة لكل القوائم — أنعم من الافتراضي، بلا بطء مزعج */
-export const SMOOTH = {
+const SMOOTH = {
   backdropIn: 340,
   backdropOut: 300,
   sheetOut: 340,

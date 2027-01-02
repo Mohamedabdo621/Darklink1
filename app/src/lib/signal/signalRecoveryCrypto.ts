@@ -8,7 +8,7 @@ import { base64ToBytes, bytesToBase64, randomBytes } from './cryptoUtils';
 
 /** أبجدية واضحة بلا حروف بتتلخبط (لا 0/O ولا 1/I/L) */
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-export const RECOVERY_CODE_LENGTH = 32;
+const RECOVERY_CODE_LENGTH = 32;
 const PBKDF2_ITERATIONS = 210_000;
 
 /** كود استرداد 32 رمز، معروض مجموعات من 4 عشان يتنقل بسهولة. */
@@ -20,7 +20,7 @@ export function generateRecoveryCode(): string {
 }
 
 /** تطبيع الكود المدخل: بلا مسافات/شرطات، حروف كبيرة. */
-export function normalizeRecoveryCode(code: string): string {
+function normalizeRecoveryCode(code: string): string {
   return code.replace(/[\s-]/g, '').toUpperCase();
 }
 
@@ -46,21 +46,6 @@ export interface RecoveryBlob {
   salt: string;
   /** base64(nonce || ciphertext) */
   ciphertext: string;
-}
-
-/** تشفير نص النسخة الاحتياطية بكود الاسترداد (PBKDF2 210k + AES-GCM). */
-export async function encryptRecovery(
-  code: string,
-  plaintext: string,
-): Promise<RecoveryBlob> {
-  const salt = randomBytes(16);
-  const nonce = randomBytes(12);
-  const key = await deriveKey(code, salt);
-  const ct = gcm(key, nonce).encrypt(new TextEncoder().encode(plaintext));
-  const packed = new Uint8Array(nonce.length + ct.length);
-  packed.set(nonce);
-  packed.set(ct, nonce.length);
-  return { salt: toBase64(salt), ciphertext: toBase64(packed) };
 }
 
 /** فك النسخة الاحتياطية — كود غلط بيرمي خطأ (GCM بيرفض). */

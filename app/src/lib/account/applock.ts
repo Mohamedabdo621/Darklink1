@@ -60,15 +60,6 @@ export async function setPin(pin: string): Promise<void> {
   await storePin(pin);
 }
 
-export async function clearPin(): Promise<void> {
-  try {
-    if (Platform.OS === 'web') await AsyncStorage.removeItem(PIN_KEY);
-    else await SecureStore.deleteItemAsync(PIN_KEY);
-  } catch {
-    // تجاهل
-  }
-}
-
 export async function verifyPin(pin: string): Promise<boolean> {
   const stored = await readPin();
   if (!stored) return false;

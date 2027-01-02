@@ -23,11 +23,11 @@ export type BirthdateChangeState = 'first' | 'one' | 'locked' | 'unknown';
 /** الحد الأدنى للعمر — بوابة ١٦+ */
 export const MIN_AGE = 16;
 
-export function daysInMonth(year: number, month: number): number {
+function daysInMonth(year: number, month: number): number {
   return new Date(year, month, 0).getDate();
 }
 
-export function clampBirthdate(v: BirthdateValue): BirthdateValue {
+function clampBirthdate(v: BirthdateValue): BirthdateValue {
   const month = Math.max(1, Math.min(12, Math.round(v.month) || 1));
   const year = Math.round(v.year) || new Date().getFullYear();
   const day = Math.max(

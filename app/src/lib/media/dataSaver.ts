@@ -25,11 +25,6 @@ const useDataSaverStore = create<DataSaverState>((set) => ({
   set: (v) => set({ value: v }),
 }));
 
-/** هوك للمكوّنات: القيمة الحالية وتتحدث فورًا مع أي تغيير */
-export function useDataSaver(): boolean {
-  return useDataSaverStore((s) => s.value === true);
-}
-
 export async function loadDataSaver(): Promise<boolean> {
   const cached = useDataSaverStore.getState().value;
   if (cached !== null) return cached;

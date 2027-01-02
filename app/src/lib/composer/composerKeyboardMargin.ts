@@ -40,7 +40,7 @@ import {
 } from 'react-native-reanimated';
 
 /** المسافة تحت الكمبوزر والكيبورد مفتوح — ثابتة على كل الأجهزة. */
-export const COMPOSER_KEYBOARD_OPEN_MARGIN = 6;
+const COMPOSER_KEYBOARD_OPEN_MARGIN = 6;
 
 export function useComposerBottomMargin(closedBottom: number) {
   const { progress } = useReanimatedKeyboardAnimation();

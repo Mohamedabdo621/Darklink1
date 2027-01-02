@@ -1,7 +1,7 @@
 // DARKLINK — التحقق من النسخة الاحتياطية قبل الاسترجاع:
 // بصمة بسيطة لكل ملف، وأي اختلاف يوقف الاسترجاع بدل ما
 // يرجع بيانات بايظة.
-export function checksum(text: string): string {
+function checksum(text: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) {
     hash ^= text.charCodeAt(i);

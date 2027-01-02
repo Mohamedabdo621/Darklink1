@@ -1,8 +1,8 @@
 // نظام الروابط الموحد: كل روابط المشاركة من مكان واحد.
 // الرابط العام يفتح صفحة الموقع (معاينة + تحميل)، وصفحة الموقع
 // تودي للتطبيق بـ darklink:// لو متثبت.
-export const SITE_URL = 'https://darklinkeg.vercel.app';
-export const APP_SCHEME = 'darklink';
+const SITE_URL = 'https://darklinkeg.vercel.app';
+const APP_SCHEME = 'darklink';
 
 const enc = (v: string) => encodeURIComponent(String(v).trim());
 
@@ -13,7 +13,6 @@ export const storyLink = (userId: string, storyId?: string) =>
   `${SITE_URL}/story/${enc(userId)}${storyId ? `?s=${enc(storyId)}` : ''}`;
 
 export const postDeepLink = (postId: string) => `${APP_SCHEME}://post/${enc(postId)}`;
-export const profileDeepLink = (publicCode: string) => `${APP_SCHEME}://user/${enc(publicCode)}`;
 export const inviteDeepLink = (publicCode: string) =>
   `${APP_SCHEME}://register?ref=${enc(publicCode)}`;
 export const storyDeepLink = (userId: string, storyId?: string) =>

@@ -7,10 +7,6 @@ export const WEB_SIDEBAR_WIDTH = 280;
 /** أقصى عرض لمنطقة المحتوى على الويب الديسكتوب */
 export const WEB_CONTENT_MAX_WIDTH = 1100;
 
-export function useIsWeb(): boolean {
-  return Platform.OS === 'web';
-}
-
 /** true على الويب بس لما العرض ≥ 1024 — بيتحدّث مع تغيير حجم النافذة.
  *  على الموبايل (تطبيق أو ويب) بيرجع false دايمًا. */
 export function useIsDesktopWeb(): boolean {

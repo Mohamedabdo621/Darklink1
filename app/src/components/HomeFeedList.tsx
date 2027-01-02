@@ -50,7 +50,7 @@ const VIEWABILITY_CONFIG = {
   minimumViewTime: 1000,
 };
 
-export interface HomeFeedListProps {
+interface HomeFeedListProps {
   /** الهيدر + شريط الستوري (بيترسموا فوق القائمة زي قبل كده) */
   header: React.ReactNode;
   posts: Post[];

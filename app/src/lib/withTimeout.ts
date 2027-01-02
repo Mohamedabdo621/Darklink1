@@ -1,7 +1,7 @@
 /** مهلة للوعود — عشان طلب شبكة واقف ميعلّقش الواجهة للأبد. */
 
 /** خطأ المهلة — بيميزه عن باقي الأخطاء عند الـ catch. */
-export class TimeoutError extends Error {
+class TimeoutError extends Error {
   constructor(label = 'request') {
     super(`timed out: ${label}`);
     this.name = 'TimeoutError';

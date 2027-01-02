@@ -25,7 +25,7 @@ import { fonts, spacing, type ThemeColors } from '../theme';
  * منطق المصادقة نفسه مبيتغيّرش — الغلاف ده شكل بس.
  */
 
-export function WebBrandPanel() {
+function WebBrandPanel() {
   const { colors } = useTheme();
   const { t } = useTranslation();
   const styles = useMemo(() => makeStyles(colors), [colors]);

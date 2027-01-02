@@ -31,15 +31,13 @@ const THEME_STORAGE_KEY = 'darklink:theme-preference';
  *  الداكن/الفاتح فقط، ومفيش تغيير خادم في البند ده. */
 const FAMILY_STORAGE_KEY = 'darklink:theme-family';
 const FONT_STORAGE_KEY = 'darklink:font-size';
-export const WALLPAPER_KEY = 'darklink:chat-wallpaper';
+const WALLPAPER_KEY = 'darklink:chat-wallpaper';
 // مرة واحدة: خلفية الشات القديمة كانت ممكن تفضل محبوسة على 'dark' فالشات
 // يفضل غامق حتى في الوضع الفاتح — أول تحميل بعد التحديث بيرجّعها
 // للافتراضي (حسب الثيم) وبيعلّم إنه اتعملت عشان متتكررش.
 const WALLPAPER_MIGRATION_KEY = 'darklink:wallpaper-v2-migrated';
 
 export type FontSize = 'small' | 'medium' | 'large';
-/** خلفية الشات: افتراضي (حسب الثيم) / صورة فاتحة / صورة غامقة / من غير صورة */
-export type ChatWallpaper = 'default' | 'light' | 'dark' | 'none';
 
 const FONT_SCALES: Record<FontSize, number> = {
   small: 0.88,
@@ -56,24 +54,6 @@ function applyFontScale(scale: number) {
   const sizes = fonts.sizes as unknown as Record<string, number>;
   for (const k of Object.keys(BASE_SIZES)) {
     sizes[k] = Math.max(8, Math.round(BASE_SIZES[k] * scale));
-  }
-}
-
-export async function loadChatWallpaper(): Promise<ChatWallpaper> {
-  try {
-    const v = await AsyncStorage.getItem(WALLPAPER_KEY);
-    if (v === 'light' || v === 'dark' || v === 'none' || v === 'default') return v;
-  } catch {
-    // تجاهل — الافتراضي
-  }
-  return 'default';
-}
-
-export async function saveChatWallpaper(w: ChatWallpaper): Promise<void> {
-  try {
-    await AsyncStorage.setItem(WALLPAPER_KEY, w);
-  } catch {
-    // تجاهل
   }
 }
 

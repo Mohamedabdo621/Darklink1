@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { getFastString, setFastString } from '../fastStorage';
 import { blurhashStorageKey, isValidBlurhash } from './blurhashCore';
 
-export { blurhashStorageKey, isValidBlurhash } from './blurhashCore';
+;
 
 // BlurHash placeholder خفيف: بيتولّد من نسخة الصورة اللي في كاش
 // expo-image على الجهاز بعد أول تحميل (getCachePathAsync)، فمفيش

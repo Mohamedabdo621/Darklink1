@@ -23,7 +23,7 @@ const MAX_ATTEMPTS = 3;
 /** سقف عدد عناصر الطابور (كل الحسابات — مفتاح واحد). عند تجاوزه
  *  بيُخلى الأقدم المستنفد أولًا ثم الأقدم عمومًا، فالطابور ما
  *  ينموش بلا حد على الجهاز. */
-export const OUTBOX_MAX_ITEMS = 200;
+const OUTBOX_MAX_ITEMS = 200;
 /** عنصر استنفد محاولاته واتنبّه عنه المستخدم (إعادة/حذف/لاحقًا):
  *  بعد ٧ أيام من استنفاده بيتنضف من الطابور بدل ما يقعد للأبد —
  *  إعادة المحاولة اليدوية قبل كده بتصفّر العداد والانتهاء معًا. */
@@ -35,9 +35,8 @@ const RETRY_DELAYS_MS = [5_000, 15_000, 60_000, 180_000, 600_000, 900_000];
  *  التطبيق بعد الركن أو إعادة يدوية بيصفّر العداد. */
 const MAX_AUTO_ATTEMPTS = 12;
 const PARKED_RETRY_MS = 6 * 60 * 60 * 1000;
-export const OUTBOX_MAX_ATTEMPTS = MAX_ATTEMPTS;
 
-export type OutboxItemType = 'text' | 'image' | 'video' | 'voice';
+type OutboxItemType = 'text' | 'image' | 'video' | 'voice';
 
 export interface OutboxItem {
   localId: string;
@@ -107,7 +106,7 @@ function pruneOutboxItems(items: OutboxItem[], now = Date.now()): OutboxItem[] {
 // الجاية للحفظ بتعيد كتابة المراية كلها.
 let memoryMirror: OutboxItem[] | null = null;
 
-export async function loadOutbox(): Promise<OutboxItem[]> {
+async function loadOutbox(): Promise<OutboxItem[]> {
   if (memoryMirror) return pruneOutboxItems(memoryMirror);
   let raw: string | null = null;
   try {
@@ -211,7 +210,7 @@ function hookForegroundFlush(): void {
 }
 
 /** جدولة تفريغ تلقائي بتراجع زمني — أي فشل عابر ما يبقاش تعليقًا دائمًا */
-export function scheduleOutboxRetry(attempts = 0, delayMs?: number): void {
+function scheduleOutboxRetry(attempts = 0, delayMs?: number): void {
   hookForegroundFlush();
   if (retryTimer) clearTimeout(retryTimer);
   const delay = delayMs ?? RETRY_DELAYS_MS[Math.min(attempts, RETRY_DELAYS_MS.length - 1)];
@@ -236,7 +235,7 @@ export async function enqueueOutbox(
   return full;
 }
 
-export async function removeOutbox(localId: string): Promise<void> {
+async function removeOutbox(localId: string): Promise<void> {
   await mutateOutbox((items) => ({
     items: items.filter((i) => i.localId !== localId),
     result: null,
@@ -298,15 +297,6 @@ function emitOutboxProgress(localId: string, ratio: number | null): void {
   progressListeners.forEach((fn) => fn(localId, ratio));
 }
 const rateLimitedListeners = new Set<OutboxRateLimitedListener>();
-
-/** مستمع لما الإرسال يترفض من حد السرعة على السيرفر (20/دقيقة أو 300/يوم)
- *  — عشان شاشة الشات تقدر تعرض الرسالة العربية جوّه المحادثة نفسها. */
-export function onOutboxRateLimited(fn: OutboxRateLimitedListener): () => void {
-  rateLimitedListeners.add(fn);
-  return () => {
-    rateLimitedListeners.delete(fn);
-  };
-}
 
 /** إعادة محاولة عنصر معلّق يدويًا (بتصفّر عداد المحاولات وبتبعت القائمة). */
 export async function retryOutboxItem(localId: string): Promise<void> {

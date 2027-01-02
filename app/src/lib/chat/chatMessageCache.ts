@@ -1,7 +1,7 @@
 import { pruneCacheKeys, readTabCache, writeTabCache } from '../tabs/tabCache';
 import type { Message, PublicProfile } from '../types';
 
-export type CachedReactionSummary = { emoji: string; count: number; mine: boolean };
+type CachedReactionSummary = { emoji: string; count: number; mine: boolean };
 
 /**
  * كاش رسائل الشات على الجهاز (cache-first): كل دخول لشات اتفتح قبل
@@ -55,9 +55,9 @@ const MAX_REACTIONS_PER_MESSAGE = 8;
  *  قصاد نمو بلا حد. */
 const MAX_HIDDEN_IDS = 1000;
 /** سقف عدد شاتات محفوظة لكل حساب — الأقدم (بـ savedAt) بيُخلى. */
-export const MAX_CHAT_CACHE_KEYS_PER_ACCOUNT = 50;
+const MAX_CHAT_CACHE_KEYS_PER_ACCOUNT = 50;
 
-export function chatCacheKey(myId: string, conversationId: string): string {
+function chatCacheKey(myId: string, conversationId: string): string {
   return `chatcache:${myId}:${conversationId}`;
 }
 

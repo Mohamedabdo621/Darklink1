@@ -7,14 +7,14 @@ import { initReactI18next } from 'react-i18next';
 import { ar, en } from './locales';
 import type { Language } from '../lib/types';
 
-export const LANG_KEY = 'darklink.language';
+const LANG_KEY = 'darklink.language';
 
-export function deviceDefaultLanguage(): Language {
+function deviceDefaultLanguage(): Language {
   const code = Localization.getLocales()[0]?.languageCode;
   return code === 'ar' ? 'ar' : 'en';
 }
 
-export async function storedLanguage(): Promise<Language | null> {
+async function storedLanguage(): Promise<Language | null> {
   const v = await AsyncStorage.getItem(LANG_KEY);
   return v === 'ar' || v === 'en' ? v : null;
 }
@@ -31,7 +31,7 @@ export async function storedLanguage(): Promise<Language | null> {
  * - ويب: I18nManager لا شيء هناك، فالاتجاه بيتحط على المستند
  *   نفسه (dir/lang) وده اللي بيعكس CSS كله.
  */
-export function applyDirection(lang: Language) {
+function applyDirection(lang: Language) {
   const rtl = lang === 'ar';
   I18nManager.allowRTL(rtl);
   I18nManager.forceRTL(rtl);

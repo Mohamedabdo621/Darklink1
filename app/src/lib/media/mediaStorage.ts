@@ -16,9 +16,9 @@ import {
  * الرفع/العرض بيعدّي على Edge Function `media-sign` اللي بتوقّع روابط
  * S3 (SigV4) — مفاتيح B2 عمرها ما بتدخل التطبيق.
  */
-export const B2_PREFIX = 'b2/';
+const B2_PREFIX = 'b2/';
 
-export function isB2Path(path: string | null | undefined): boolean {
+function isB2Path(path: string | null | undefined): boolean {
   return !!path && path.startsWith(B2_PREFIX);
 }
 
