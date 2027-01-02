@@ -1,5 +1,11 @@
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/media/compressImage';
+import { IMAGE_SIZES } from '../lib/media/imageSizes';
+import {
+  imageContentTypeFromUri,
+  imageExtensionFromUri,
+} from '../lib/media/imageFormat';
+
 import { readLocalFileBytes } from '../lib/media/localFile';
 import { resolveMediaUrl, uploadMediaWithProgress } from '../lib/media/mediaStorage';
 import { registerSignedUrlClearer, setCapped } from '../lib/media/signedUrlCache';
@@ -177,15 +183,15 @@ export async function uploadAvatar(
   localUri: string,
   onProgress?: (ratio: number) => void,
 ): Promise<string | null> {
-  const path = `${userId}/avatar.jpg`;
-  // الصورة الرمزية: أطول ضلع 512 @ 75% — والضغط بيرجع الأصلي لو فشل.
-  const uri = await compressImage(localUri, { maxSide: 768, quality: 0.9 });
+  // الصورة الرمزية: أطول ضلع 768 @ 90% WebP — والضغط بيرجع الأصلي لو فشل.
+  const uri = await compressImage(localUri, IMAGE_SIZES.avatar);
+  const path = `${userId}/avatar.${imageExtensionFromUri(uri)}`;
   // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
   // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
   const bytes = await readLocalFileBytes(uri);
   // رفع جديد → B2 (بيرجع المسار ببادئة b2/) — الـ PUT بيكتب فوق
   // الأفاتار القديم زي upsert.
-  const stored = await uploadMediaWithProgress('avatars', path, bytes, 'image/jpeg', { onProgress });
+  const stored = await uploadMediaWithProgress('avatars', path, bytes, imageContentTypeFromUri(uri), { onProgress });
   if (!stored) return null;
   // رفع صورة جديدة لا يغيّر share_photo — اختيار المشاركة بتاع
   // المستخدم يفضل زي ما هو (مبيتفرضش عليه المشاركة).

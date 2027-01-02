@@ -161,8 +161,21 @@ Deno.serve(async (req) => {
       fallback: ["DARKLINK", "You have a new notification"],
     },
   }[lang];
+  const kind = typeof payload.kind === "string" ? payload.kind : "";
+  const kindLabel: Record<string, string[]> = {
+    new_story: [
+      senderName || "DARKLINK",
+      lang === "en" ? "Posted a new story" : "نزّل قصة جديدة",
+    ],
+    post_new: [
+      senderName || "DARKLINK",
+      lang === "en" ? "Posted something new" : "نشر منشوراً جديداً",
+    ],
+  };
   const [title0, body0] =
-    (L as Record<string, string[]>)[notif.type] ?? L.fallback;
+    kindLabel[kind] ??
+    (L as Record<string, string[]>)[notif.type] ??
+    L.fallback;
   const title = title0;
   let body = body0;
 
@@ -235,12 +248,24 @@ Deno.serve(async (req) => {
     ...(notif.type === "new_message" || notif.type === "voice_note"
       ? {
           categoryId: "darklinkmessage",
-          // تجميع إشعارات نفس المحادثة بدل ما تتفرق في الستارة.
+          // إشعار واحد لكل محادثة: الرسالة الجديدة تحل محل القديمة
+          // في الستارة (tag أندرويد + collapseId آيفون/الترانزيت)
+          // بدل ما يظهر القديم والجديد مع بعض. كل محادثة ليها
+          // إشعارها المستقل بزر الرد، فالرد على كذا شخص شغال.
           ...(payload.conversation_id
-            ? { threadId: String(payload.conversation_id) }
+            ? {
+                threadId: String(payload.conversation_id),
+                tag: `conv-${String(payload.conversation_id)}`,
+                collapseId: `conv-${String(payload.conversation_id)}`,
+              }
             : {}),
         }
-      : {}),
+      : {
+          // باقي الأنواع: إعادة إرسال نفس الإشعار تحل محل نفسها
+          // بدل التكرار في الستارة.
+          tag: `notif-${notif.id}`,
+          collapseId: `notif-${notif.id}`,
+        }),
     // أولوية عالية: إشعارات الرسائل لازم توصل وتتعرض فورًا
     // حتى والتطبيق مقفول، مش تتأجل في وضع توفير الطاقة.
     priority: "high",

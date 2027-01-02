@@ -25,7 +25,11 @@
   // TODO: keep in sync with the app's linking scheme (darklink://).
   // Post deep link is real: src/app/post/[id].tsx reads `id` from the
   // route params, and Expo Router maps darklink://post/<id> to it.
-  var deepLink = kind === "r"
+  var storyId = new URLSearchParams(window.location.search).get("s");
+  var deepLink = kind === "story"
+    ? "darklink://story-viewer?userId=" + encodeURIComponent(code) +
+      (storyId ? "&storyId=" + encodeURIComponent(storyId) : "")
+    : kind === "r"
     ? "darklink://register?ref=" + encodeURIComponent(code)
     : kind === "post"
       ? "darklink://post/" + encodeURIComponent(code)

@@ -2,6 +2,11 @@ import * as ImagePicker from 'expo-image-picker';
 import { registerSignedUrlClearer, setCapped } from '../lib/media/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { compressImage } from '../lib/media/compressImage';
+import { IMAGE_SIZES } from '../lib/media/imageSizes';
+import {
+  imageContentTypeFromUri,
+  imageExtensionFromUri,
+} from '../lib/media/imageFormat';
 import { readLocalFileBytes } from '../lib/media/localFile';
 import {
   deleteMedia,
@@ -10,6 +15,43 @@ import {
   uploadMediaWithProgress,
 } from '../lib/media/mediaStorage';
 import type { FollowRequest, FollowUser, Post, PostComment } from '../lib/types';
+import {
+  enqueueSocialAction,
+  isNetworkError,
+  isOfflineNow,
+} from '../lib/system/offlineQueue';
+import {
+  parsePost,
+  parsePosts,
+  parseToggleResult,
+} from '../lib/system/schemas';
+
+/** سياق الأوفلاين الاختياري: الحالة المطلوبة واللي قبل الضغطة.
+ *  من غيره السلوك القديم زي ما هو بالظبط. */
+export interface OfflineToggleCtx {
+  desired: boolean;
+  baseline: boolean;
+}
+
+async function queueIfOffline(
+  kind: 'like' | 'save' | 'repost' | 'follow',
+  target: string,
+  ctx?: OfflineToggleCtx,
+): Promise<boolean> {
+  if (!ctx) return false;
+  if (!(await isOfflineNow())) return false;
+  return enqueueSocialAction(kind, target, ctx.desired, ctx.baseline);
+}
+
+async function queueOnNetworkError(
+  kind: 'like' | 'save' | 'repost' | 'follow',
+  target: string,
+  ctx: OfflineToggleCtx | undefined,
+  message: string,
+): Promise<boolean> {
+  if (!ctx || !isNetworkError(message)) return false;
+  return enqueueSocialAction(kind, target, ctx.desired, ctx.baseline);
+}
 
 export type TimelineFilter = 'all' | 'friends' | 'saved' | 'mine' | 'tag' | 'foryou';
 
@@ -26,7 +68,7 @@ export async function fetchTimeline(
   });
   if (error) throw error;
   if (!data) return [];
-  return data as Post[];
+  return parsePosts(data);
 }
 
 /** بوست واحد برقمه بنفس شكل صف get_timeline — لصفحة التفاصيل لما
@@ -38,7 +80,7 @@ export async function fetchPost(postId: string): Promise<Post | null> {
   });
   if (error) throw error;
   if (!data) return null;
-  return data as Post;
+  return parsePost(data);
 }
 
 export interface UserPostsPage {
@@ -125,18 +167,18 @@ export async function createPost(
   if (mediaUri) {
     try {
       // الصور بس بتتضغط (أطول ضلع 1920 @ 90%) — الفيديو والصوت بيترفعوا زي ما هم.
-      // الـ URI المضغوط JPEG فالامتداد بيبقى jpg والـ contentType بيبقى image/jpeg.
+      // الـ URI المضغوط WebP غالبًا — الامتداد ونوع المحتوى من الـ URI نفسه.
       const uploadUri =
         mediaType === 'image'
-          ? await compressImage(mediaUri, { maxSide: 1920, quality: 0.9 })
+          ? await compressImage(mediaUri, IMAGE_SIZES.post)
           : mediaUri;
       // بايتات حقيقية من الملف — fetch().blob() بيرجع الملف المحلي
       // كنص (text/plain) فالرفع كان بيحفظ نص بدل الصورة.
       const bytes = await readLocalFileBytes(uploadUri);
-      const ext = uploadUri.split('.').pop()?.split('?')[0] ?? 'jpg';
+      const ext = imageExtensionFromUri(uploadUri);
       const rawPath = `${folderId ?? uid}/${Date.now()}.${ext}`;
       const contentType =
-        mediaType === 'voice' ? 'audio/mp4' : 'image/jpeg';
+        mediaType === 'voice' ? 'audio/mp4' : imageContentTypeFromUri(uploadUri);
       // رفع جديد → B2 (بيرجع المسار ببادئة b2/) — الملفات القديمة
       // بتفضل في Supabase وبتشتغل زي ما هي.
       const stored =
@@ -256,12 +298,21 @@ export async function postMediaUrl(path: string | null): Promise<string | null> 
 
 export async function togglePostLike(
   postId: string,
-): Promise<{ ok: boolean; liked?: boolean; likes?: number }> {
+  ctx?: OfflineToggleCtx,
+): Promise<{ ok: boolean; liked?: boolean; likes?: number; queued?: boolean }> {
+  if (await queueIfOffline('like', postId, ctx)) {
+    return { ok: true, liked: ctx!.desired, queued: true };
+  }
   const { data, error } = await supabase.rpc('toggle_post_like', {
     p_post: postId,
   });
-  if (error) return { ok: false };
-  return data as { ok: boolean; liked?: boolean; likes?: number };
+  if (error) {
+    if (await queueOnNetworkError('like', postId, ctx, error.message)) {
+      return { ok: true, liked: ctx!.desired, queued: true };
+    }
+    return { ok: false };
+  }
+  return parseToggleResult(data);
 }
 
 export async function fetchPostComments(postId: string): Promise<PostComment[]> {
@@ -282,7 +333,7 @@ export async function addPostComment(
     p_body: body,
   });
   if (error) return { ok: false, reason: 'error' };
-  return data as { ok: boolean; id?: string; reason?: string };
+  return parseToggleResult(data);
 }
 
 export async function deletePost(postId: string): Promise<boolean> {
@@ -299,7 +350,7 @@ export async function editPost(
     p_body: body,
   });
   if (error) return { ok: false, reason: 'error' };
-  return data as { ok: boolean };
+  return parseToggleResult(data);
 }
 
 export async function togglePinPost(
@@ -307,37 +358,73 @@ export async function togglePinPost(
 ): Promise<{ ok: boolean; pinned?: boolean }> {
   const { data, error } = await supabase.rpc('toggle_pin_post', { p_post: postId });
   if (error) return { ok: false };
-  return data as { ok: boolean; pinned?: boolean };
+  return parseToggleResult(data);
 }
 
 export async function toggleSavePost(
   postId: string,
-): Promise<{ ok: boolean; saved?: boolean }> {
+  ctx?: OfflineToggleCtx,
+): Promise<{ ok: boolean; saved?: boolean; queued?: boolean }> {
+  if (await queueIfOffline('save', postId, ctx)) {
+    return { ok: true, saved: ctx!.desired, queued: true };
+  }
   const { data, error } = await supabase.rpc('toggle_save_post', { p_post: postId });
-  if (error) return { ok: false };
-  return data as { ok: boolean; saved?: boolean };
+  if (error) {
+    if (await queueOnNetworkError('save', postId, ctx, error.message)) {
+      return { ok: true, saved: ctx!.desired, queued: true };
+    }
+    return { ok: false };
+  }
+  return parseToggleResult(data);
 }
 
 export async function votePoll(
   postId: string,
   option: number,
-): Promise<{ ok: boolean; votes?: number[]; my_vote?: number }> {
+  baselineVote?: number | null,
+): Promise<{ ok: boolean; votes?: number[]; my_vote?: number; queued?: boolean }> {
+  // أوفلاين: آخر اختيار بس يتخزّن ويتبعت عند رجوع النت
+  if (
+    baselineVote !== undefined &&
+    (await isOfflineNow()) &&
+    (await enqueueSocialAction('vote', postId, option, baselineVote))
+  ) {
+    return { ok: true, my_vote: option, queued: true };
+  }
   const { data, error } = await supabase.rpc('vote_poll', {
     p_post: postId,
     p_option: option,
   });
-  if (error) return { ok: false };
-  return data as { ok: boolean; votes?: number[]; my_vote?: number };
+  if (error) {
+    if (
+      baselineVote !== undefined &&
+      isNetworkError(error.message) &&
+      (await enqueueSocialAction('vote', postId, option, baselineVote))
+    ) {
+      return { ok: true, my_vote: option, queued: true };
+    }
+    return { ok: false };
+  }
+  return parseToggleResult(data);
 }
 
 /** متابعة/إلغاء متابعة. الحساب الخاص: أول ضغطة بتبعت طلب متابعة
  *  (requested=true وfollowing=false)، وضغطة تانية بتلغي الطلب. */
 export async function toggleFollow(
   userId: string,
-): Promise<{ ok: boolean; following?: boolean; requested?: boolean }> {
+  ctx?: OfflineToggleCtx,
+): Promise<{ ok: boolean; following?: boolean; requested?: boolean; queued?: boolean }> {
+  if (await queueIfOffline('follow', userId, ctx)) {
+    return { ok: true, following: ctx!.desired, queued: true };
+  }
   const { data, error } = await supabase.rpc('toggle_follow', { p_user: userId });
-  if (error) return { ok: false };
-  return data as { ok: boolean; following?: boolean; requested?: boolean };
+  if (error) {
+    if (await queueOnNetworkError('follow', userId, ctx, error.message)) {
+      return { ok: true, following: ctx!.desired, queued: true };
+    }
+    return { ok: false };
+  }
+  return parseToggleResult(data);
 }
 
 /** طلبات المتابعة الواردة ليّ (للحساب الخاص) */
@@ -363,12 +450,21 @@ export async function decideFollowRequest(
 
 export async function toggleRepost(
   postId: string,
-): Promise<{ ok: boolean; reposted?: boolean; reposts_count?: number }> {
+  ctx?: OfflineToggleCtx,
+): Promise<{ ok: boolean; reposted?: boolean; reposts_count?: number; queued?: boolean }> {
+  if (await queueIfOffline('repost', postId, ctx)) {
+    return { ok: true, reposted: ctx!.desired, queued: true };
+  }
   const { data, error } = await supabase.rpc('toggle_repost', {
     p_post: postId,
   });
-  if (error) return { ok: false };
-  return data as { ok: boolean; reposted?: boolean; reposts_count?: number };
+  if (error) {
+    if (await queueOnNetworkError('repost', postId, ctx, error.message)) {
+      return { ok: true, reposted: ctx!.desired, queued: true };
+    }
+    return { ok: false };
+  }
+  return parseToggleResult(data);
 }
 
 /** قائمة المتابعين لمستخدم — بترجع من RPC ‏get_followers */
@@ -412,4 +508,49 @@ export async function reportPost(
   });
   if (error) return { ok: false };
   return data as { ok: boolean; reports?: number };
+}
+
+/** تفاعلات المنشور: ملخص + مين تفاعل (صفوف خام للشاشة). */
+export async function fetchPostReactions(postId: string) {
+  const { data, error } = await supabase
+    .from('post_reactions')
+    .select('emoji, user_id, created_at')
+    .eq('post_id', postId)
+    .order('created_at', { ascending: false })
+    .limit(500);
+  if (error) return null;
+  return (data ?? []) as { emoji: string; user_id: string; created_at: string }[];
+}
+
+export async function setPostReaction(
+  postId: string,
+  userId: string,
+  emoji: string | null,
+): Promise<boolean> {
+  if (!emoji) {
+    const { error } = await supabase
+      .from('post_reactions')
+      .delete()
+      .eq('post_id', postId)
+      .eq('user_id', userId);
+    return !error;
+  }
+  const { error } = await supabase
+    .from('post_reactions')
+    .upsert(
+      { post_id: postId, user_id: userId, emoji },
+      { onConflict: 'post_id,user_id' },
+    );
+  return !error;
+}
+
+/** «مش مهتم»: إشارة سلبية للخوارزمية + إخفاء فوري محلي. */
+export async function markNotInterested(
+  postId: string,
+  userId: string,
+  authorId: string,
+): Promise<boolean> {
+  void userId; void authorId;
+  const { error } = await supabase.rpc('mark_post_not_interested', { p_post: postId });
+  return !error;
 }

@@ -1,6 +1,11 @@
 import { registerSignedUrlClearer, setCapped } from '../lib/media/signedUrlCache';
 import { supabase } from '../lib/supabase';
 import { readLocalFileBytes } from '../lib/media/localFile';
+import {
+  imageContentTypeFromUri,
+  imageExtensionFromUri,
+} from '../lib/media/imageFormat';
+
 import { deleteMedia, resolveMediaUrl, uploadMedia, uploadMediaWithProgress } from '../lib/media/mediaStorage';
 import type { Post, PublicProfile, Story, StoryAudience } from '../lib/types';
 import { loadDraft, saveDraft } from '../lib/chat/drafts';
@@ -62,12 +67,12 @@ export async function createImageStory(
   caption?: string | null,
   audience: StoryAudience = 'all',
 ): Promise<boolean> {
-  const path = `${myId}/${Date.now()}.jpg`;
+  const path = `${myId}/${Date.now()}.${imageExtensionFromUri(localUri)}`;
   // بايتات حقيقية — fetch().blob() بيرجع الملف المحلي كنص (نفس مشكلة
   // صور البوستات) فالرفع كان ممكن يحفظ نص بدل JPEG.
   const bytes = await readLocalFileBytes(localUri);
   // رفع جديد → B2 (بيرجع المسار ببادئة b2/).
-  const stored = await uploadMedia('stories', path, bytes, 'image/jpeg');
+  const stored = await uploadMedia('stories', path, bytes, imageContentTypeFromUri(localUri));
   if (!stored) return false;
   const { error } = await supabase
     .from('stories')

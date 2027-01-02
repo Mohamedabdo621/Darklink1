@@ -8,7 +8,7 @@ import { AndroidImportance } from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
-import { fetchMessages, sendTextMessage } from './chat';
+import { fetchMessages, markMessagesDelivered, sendTextMessage } from './chat';
 import { readChatCache, writeChatCache } from '../lib/chat/chatMessageCache';
 import { logError } from './errorLog';
 import i18n from '../i18n';
@@ -107,6 +107,23 @@ if (Platform.OS !== 'web') {
       BACKGROUND_NOTIFICATION_TASK,
       async ({ data, error }) => {
         if (error || !data || !('actionIdentifier' in data)) {
+          // وصول إشعار رسالة والتطبيق مقفول/خلفية = الجهاز استلم
+          // فعلًا والنت مفتوح: علّم الوصول خادميًا فالمرسل يشوف
+          // علامتين، وامسح أي إشعار قديم لنفس المحادثة من الستارة
+          // (يبقى الجديد بس).
+          const notif = (
+            data as { notification?: Notifications.Notification } | null
+          )?.notification;
+          const d = notif?.request.content.data as
+            | { conversation_id?: string | null }
+            | undefined;
+          if (d?.conversation_id) {
+            await markMessagesDelivered(d.conversation_id);
+            await dismissOlderForConversation(
+              d.conversation_id,
+              notif?.request.identifier,
+            );
+          }
           await updateGroupSummary();
           return Notifications.BackgroundNotificationTaskResult.NoData;
         }
@@ -409,6 +426,33 @@ async function handleNotificationReply(
  *  الشات بيفتح عادي حتى لو الإشعار فضل في الستارة. */
 const SUMMARY_NOTIFICATION_ID = 'darklink-message-summary';
 
+/** إشعار واحد لكل محادثة في الستارة: أي إشعار قديم لنفس المحادثة
+ *  يتمسح لما يوصل جديد (الخادم بيبعت tag/collapseId بنفس المعنى،
+ *  وده بيغطي الإشعارات القديمة اللي وصلت قبل التعديل). */
+export async function dismissOlderForConversation(
+  conversationId: string,
+  keepIdentifier?: string,
+): Promise<void> {
+  try {
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    for (const n of presented) {
+      const d = n.request.content.data as {
+        conversation_id?: string | null;
+      };
+      if (
+        d?.conversation_id === conversationId &&
+        n.request.identifier !== keepIdentifier
+      ) {
+        await Notifications.dismissNotificationAsync(
+          n.request.identifier,
+        ).catch(() => {});
+      }
+    }
+  } catch {
+    // تجميلي — فشله ما يكسرش الإشعار الجديد
+  }
+}
+
 /** ملخص الستارة زي واتساب: «DARKLINK • X رسالة من Y محادثات»
  *  فوق، وكل محادثة إشعارها لوحده بزر الرد بتاعها تحت الملخص.
  *  بيتحسب من الإشعارات المعروضة فعلًا وبيتحدث مع كل رسالة/رد/فتح
@@ -431,7 +475,9 @@ export async function updateGroupSummary(): Promise<void> {
             .conversation_id,
       ),
     );
-    if (msgs.length < 2) {
+    // الملخص يظهر بس لما يكون فيه أكتر من محادثة — محادثة واحدة
+    // إشعارها لوحده كفاية، والملخص فوقه كان بيبان كإشعار مكرر.
+    if (convs.size < 2) {
       await Notifications.dismissNotificationAsync(
         SUMMARY_NOTIFICATION_ID,
       ).catch(() => {});
@@ -525,10 +571,19 @@ export function setupNotificationHandler() {
     // الاهتزاز بس. مفيش اهتزاز لو المفتاح مقفول، أو نوع الإشعار
     // معطّل، أو المحادثة مكتومة.
     Notifications.addNotificationReceivedListener((notification) => {
-      if (
-        (notification.request.content.data as { type?: string })?.type !==
-        'summary'
-      ) {
+      const recvData = notification.request.content.data as {
+        type?: string;
+        conversation_id?: string | null;
+      };
+      if (recvData?.conversation_id) {
+        // الجهاز استلم والنت مفتوح: علّم الوصول (علامتين عند
+        // المرسل) وامسح القديم من نفس المحادثة — الجديد بس يفضل.
+        void markMessagesDelivered(recvData.conversation_id);
+        void dismissOlderForConversation(
+          recvData.conversation_id,
+          notification.request.identifier,
+        ).then(() => updateGroupSummary());
+      } else if (recvData?.type !== 'summary') {
         void updateGroupSummary();
       }
       // تجهيز الشات قبل ما يفتحه: الرسالة الجديدة تتجاب وتتحفظ في

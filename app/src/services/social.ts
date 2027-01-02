@@ -1,5 +1,10 @@
 import { supabase } from '../lib/supabase';
 import type { FollowUser, PublicProfile } from '../lib/types';
+import {
+  parsePublicProfile,
+  parsePublicProfiles,
+} from '../lib/system/schemas';
+import { dedupeRequest } from '../lib/system/requestDedupe';
 
 const PAGE = 20;
 
@@ -87,13 +92,13 @@ export async function fetchDiscover(
           if (interest) eq = eq.contains('interests', [interest]);
           const { data, error } = await eq;
           if (error) return [];
-          return (data ?? []) as PublicProfile[];
+          return parsePublicProfiles<PublicProfile>(data);
         })().catch(() => [])
       : Promise.resolve([]);
 
   const [{ data, error }, exact] = await Promise.all([q, exactP]);
   if (error) throw error;
-  const rows = (data ?? []) as PublicProfile[];
+  const rows = parsePublicProfiles<PublicProfile>(data);
   if (!s) return rows;
   const exactIds = new Set(exact.map((p) => p.id));
   const merged = [...exact, ...rows.filter((p) => !exactIds.has(p.id))];
@@ -107,20 +112,23 @@ export async function fetchDiscover(
 
 /** ملف آمن لمستخدم واحد عبر RPC — يعمل بالمعرف حتى لو غير قابل للاكتشاف.
  *  يقبل الـ UUID أو الكود العام (A-1…) — الكود بيتطبيع لحروف كبيرة. */
-export async function fetchPublicProfile(userId: string): Promise<PublicProfile | null> {
+export function fetchPublicProfile(userId: string): Promise<PublicProfile | null> {
   const key = userId.trim();
+  // طلبات متزامنة لنفس الشخص من شاشات مختلفة = طلب سيرفر واحد.
+  return dedupeRequest(`public-profile:${key.toLowerCase()}`, async () => {
   if (isPublicCode(key)) {
     const { data, error } = await supabase.rpc('get_public_profile_by_code', {
       p_code: key.toUpperCase(),
     });
     if (error) throw error;
     if (!data) return null;
-    return data as PublicProfile;
+    return parsePublicProfile<PublicProfile>(data);
   }
   const { data, error } = await supabase.rpc('get_public_profile', { target: key });
   if (error) throw error;
   if (!data) return null;
-  return data as PublicProfile;
+  return parsePublicProfile<PublicProfile>(data);
+  });
 }
 
 /** تعيين قائمة الأصدقاء المقربين كاملة (ستوري close_friends).

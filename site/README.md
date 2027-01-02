@@ -7,10 +7,9 @@
 - اربط ريبو جيت هاب في Vercel، وخلّي **Root Directory = `site/`**.
 - الدومين الرسمي: **`darklinkeg.vercel.app`** (مضاف كـ domain على مشروع Vercel
   `darklink` — الدومين القديم `darklink-kappa.vercel.app` شغال برضه كـ alias).
-- الـ rewrites في `vercel.json` بتحوّل:
-  - `/u/<code>` ← `u.html` (صفحة مشاركة بروفايل)
-  - `/r/<code>` ← `r.html` (صفحة دعوة)
-  - `/post/<id>` ← `post.html` (صفحة مشاركة بوست)
+- الـ rewrites في `vercel.json` بتحوّل `/u/<code>` و `/r/<code>` و `/post/<id>` ← `index.html`
+  (تطبيق React الـ SPA هو اللي بيعرض صفحات المشاركة والدعوة والبوست).
+  ملفات `u.html` / `r.html` / `post.html` الثابتة موجودة كـ fallback بس لو الـ SPA مشتغلش.
 - نسخة Netlify (`darklinkeg.netlify.app`) موجودة كـ backup بس — `*.netlify.app`
   محظور في مصر على مستوى شركات النت، فمش هو الدومين الرسمي.
 
@@ -18,7 +17,7 @@
 
 | الملف | الوصف |
 |---|---|
-| `index.html` | الرئيسية: هيرو + تحميل + مميزات + أكواد الهدايا |
+| `index.html` | الرئيسية (الـ SPA المبني من `web-redesign-v2/`): هيرو + تحميل + مميزات |
 | `download.html` | صفحة النسخ الرسمية (v1.0.0) |
 | `privacy.html` | سياسة الخصوصية — نفس نص التطبيق الحالي |
 | `terms.html` | شروط الاستخدام — نفس نص التطبيق الحالي |
@@ -26,13 +25,12 @@
 | `style.css` / `app.js` | الستايل والجافاسكربت المشترك |
 | `assets/logo.png` | شعار DARKLINK |
 
-## TODO — بعد بناء الإطلاق (1 ديسمبر)
+## حالة روابط التحميل (محدّثة 2026-12-10)
 
-1. **رابط الـ APK:** غيّر الـ href في `index.html` و `u.html` و `r.html` من
-   `https://github.com/Mohamedabdo621/Darklink1/releases/tag/test-apk-20261128-release`
-   إلى رابط إصدار v1.0.0 الرسمي (متعلّم بـ `TODO` في الكود).
-2. **صفحة النسخ:** املأ في `download.html` رابط التحميل المباشر + الحجم الدقيق +
-   بصمة SHA-256 بتاعة ملف `DARKLINK-1.0.0.apk` (متعلّم بـ `TODO` في الكود).
+- رابط الـ APK في كل مكان (الـ SPA + `u.html` / `r.html` / `post.html` / `download.html`)
+  هو رابط الـ Expo artifact بتاع بناء v1.0.0 الحالي (versionCode 8، بناء EAS `080e80b8`).
+- `download.html` فيها الحجم الدقيق (~140MB) وبصمة SHA-256 الحقيقية.
+- **ممنوع تغيير رابط التحميل لبناء جديد قبل ما Alex يقول «ارفع».**
 
 ## ملاحظات
 

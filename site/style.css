@@ -1,4 +1,4 @@
-/* DARKLINK — official site. Dark premium neon-purple. Mobile-first, RTL. */
+/* DARKLINK — official site. Dark premium, flat (Minimal + Premium + Familiar). Mobile-first, RTL. */
 :root {
   --bg: #030014;
   --surface: #0d0221;
@@ -19,9 +19,7 @@
 html { direction: rtl; }
 
 body {
-  background:
-    radial-gradient(600px 300px at 50% -80px, rgba(168, 85, 247, 0.25), transparent 70%),
-    var(--bg);
+  background: var(--bg);
   color: var(--text);
   font-family: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
   line-height: 1.8;
@@ -65,16 +63,13 @@ nav.main a:hover, nav.main a.active { color: var(--text); background: var(--glas
 
 /* Hero */
 .hero { text-align: center; padding: 56px 0 32px; }
-.hero .logo { width: 148px; height: 148px; border-radius: 32px; box-shadow: 0 0 60px rgba(168, 85, 247, 0.45); }
+.hero .logo { width: 148px; height: 148px; border-radius: 32px; }
 .hero h1 {
   font-size: clamp(40px, 9vw, 64px);
   font-weight: 900;
   letter-spacing: 3px;
   margin-top: 18px;
-  background: linear-gradient(90deg, #a855f7, #e879f9, #fbbf24);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--text);
 }
 .hero .tagline { color: var(--muted); font-size: clamp(17px, 4.5vw, 21px); margin-top: 6px; }
 .badge {
@@ -103,12 +98,11 @@ nav.main a:hover, nav.main a.active { color: var(--text); background: var(--glas
 }
 .btn:hover { text-decoration: none; filter: brightness(1.12); }
 .btn-primary {
-  background: linear-gradient(135deg, #7c3aed, #a855f7, #e879f9);
+  background: #7c3aed;
   color: #fff;
-  box-shadow: 0 8px 30px rgba(168, 85, 247, 0.45);
 }
 .btn-ghost { background: var(--glass); color: var(--text); border: 1px solid var(--glass-border); }
-.btn-gold { background: linear-gradient(135deg, #d97706, #fbbf24); color: #2a0a4a; }
+.btn-gold { background: #d97706; color: #fff; }
 .btn-block { display: block; width: 100%; }
 .btn-row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 24px; }
 .btn-row .btn { flex: 1 1 200px; }
@@ -158,8 +152,7 @@ section h2 { font-size: 24px; margin-bottom: 16px; text-align: center; }
   border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   font-size: 44px;
-  background: linear-gradient(135deg, #7c3aed, #e879f9);
-  box-shadow: 0 0 40px rgba(168, 85, 247, 0.5);
+  background: #7c3aed;
 }
 .share .code {
   display: inline-block;
